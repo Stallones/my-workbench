@@ -26,7 +26,6 @@ import java.util.*;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertSet;
-import static cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils.skipPermissionCheck;
 import static cn.iocoder.yudao.module.system.enums.ErrorCodeConstants.*;
 
 /**
@@ -126,10 +125,6 @@ public class DeptServiceImpl implements DeptService {
     @VisibleForTesting
     void validateDeptListDataScope(Collection<Long> ids, Long userId) {
         if (CollUtil.isEmpty(ids)) {
-            return;
-        }
-        // 特殊：跨租户访问、忽略数据权限时，与数据权限插件保持一致，无需校验
-        if (skipPermissionCheck()) {
             return;
         }
         DataPermission dataPermission = DataPermissionContextHolder.get();

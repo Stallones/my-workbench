@@ -95,11 +95,11 @@
 <!--        </dependency>-->
 
         <!-- ERP 相关模块。默认注释，保证编译速度 -->
-<!--        <dependency>-->
-<!--            <groupId>cn.iocoder.boot</groupId>-->
-<!--            <artifactId>yudao-module-erp</artifactId>-->
-<!--            <version>${revision}</version>-->
-<!--        </dependency>-->
+        <dependency>
+            <groupId>cn.iocoder.boot</groupId>
+            <artifactId>yudao-module-erp</artifactId>
+            <version>${revision}</version>
+        </dependency>
 
         <!-- AI 大模型相关模块。默认注释，保证编译速度 -->
 <!--        <dependency>-->
@@ -170,6 +170,23 @@
 <!--            <artifactId>yudao-module-im</artifactId>-->
 <!--            <version>${revision}</version>-->
 <!--        </dependency>-->
+
+        <!-- PostgreSQL 驱动：starter-mybatis 中为 optional，不会传递，必须显式声明 -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+        </dependency>
+
+        <!-- Flyway：官方 system/infra 脚本只做 baseline；V1 起管理 erp_*/workbench_* 新对象，
+             V2 另按 D-007/D-008 做一次性菜单授权与演示数据清理 -->
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-database-postgresql</artifactId>
+        </dependency>
 
         <!-- spring boot 配置所需依赖 -->
         <dependency>

@@ -20,11 +20,6 @@
 
     <dependencies>
         <!-- 业务组件 -->
-        <dependency>
-            <groupId>cn.iocoder.boot</groupId>
-            <artifactId>yudao-spring-boot-starter-biz-tenant</artifactId>
-        </dependency>
-
         <!-- Web 相关 -->
         <dependency>
             <groupId>cn.iocoder.boot</groupId>

@@ -38,16 +38,22 @@ spring:
         time-between-eviction-runs-millis: 60000 # 配置间隔多久才进行一次检测，检测需要关闭的空闲连接，单位：毫秒（1 分钟）
         min-evictable-idle-time-millis: 600000 # 配置一个连接在池中最小生存的时间，单位：毫秒（10 分钟）
         max-evictable-idle-time-millis: 1800000 # 配置一个连接在池中最大生存的时间，单位：毫秒（30 分钟）
-        validation-query: SELECT 1 FROM DUAL # 配置检测连接是否有效
+        validation-query: SELECT 1 # 配置检测连接是否有效（PG 无 DUAL，用 SELECT 1）
         test-while-idle: true
         test-on-borrow: false
         test-on-return: false
-        pool-prepared-statements: true # 是否开启 PreparedStatement 缓存
-        max-pool-prepared-statement-per-connection-size: 20 # 每个连接缓存的 PreparedStatement 数量
+        # PostgreSQL 下必须关闭 Druid 的 PreparedStatement 缓存：
+        # MyBatis-Plus 的 selectOne 走 selectCursor，Druid 复用已关闭的语句会抛
+        # "This statement has been closed"，表现为登录成功一次、失败一次（2026-11-16 复现并验证）。
+        # 注意：Druid 的 setMaxPoolPreparedStatementPerConnectionSize(n) 在 n > 0 时会把
+        # poolPreparedStatements 强制改回 true（DruidAbstractDataSource 字节码确认），
+        # 因此这两项必须同时为 false / 0，否则缓存仍会被打开。
+        pool-prepared-statements: false # 是否开启 PreparedStatement 缓存
+        max-pool-prepared-statement-per-connection-size: 0 # 必须为 0：>0 会自动开启上面的缓存
       primary: master
       datasource:
         master:
-          url: jdbc:mysql://127.0.0.1:3306/ruoyi-vue-pro?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&nullCatalogMeansCurrent=true&rewriteBatchedStatements=true # MySQL Connector/J 8.X 连接的示例
+          url: jdbc:postgresql://127.0.0.1:5433/my-workbench # PostgreSQL（postgresql-local 容器）；库名见 D-007/P-01
           #          url: jdbc:mysql://127.0.0.1:3306/ruoyi-vue-pro?useSSL=true&allowPublicKeyRetrieval=true&useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&rewriteBatchedStatements=true # MySQL Connector/J 5.X 连接的示例
           #          url: jdbc:postgresql://127.0.0.1:5432/ruoyi-vue-pro # PostgreSQL 连接的示例
           #          url: jdbc:oracle:thin:@127.0.0.1:1521:xe # Oracle 连接的示例
@@ -56,8 +62,8 @@ spring:
           #          url: jdbc:kingbase8://127.0.0.1:54321/test  # 人大金仓 KingbaseES 连接的示例
           #          url: jdbc:postgresql://127.0.0.1:5432/postgres # OpenGauss 连接的示例
           #          url: jdbc:postgresql://127.0.0.1:5866/ruoyi-vue-pro # 瀚高 HighGo 连接的示例
-          username: root
-          password: 123456
+          username: ${DB_USERNAME:postgres}
+          password: ${DB_PASSWORD} # 只从环境变量读取，不落盘；启动前 export DB_PASSWORD=...
           #          username: sa # SQL Server 连接的示例
           #          password: Yudao@2024 # SQL Server 连接的示例
           #          username: SYSDBA # DM 连接的示例
@@ -68,9 +74,9 @@ spring:
           #          password: 123456 # 瀚高 HighGo 连接的示例
         slave: # 模拟从库，可根据自己需要修改
           lazy: true # 开启懒加载，保证启动速度
-          url: jdbc:mysql://127.0.0.1:3306/ruoyi-vue-pro?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&rewriteBatchedStatements=true&nullCatalogMeansCurrent=true
-          username: root
-          password: 123456
+          url: jdbc:postgresql://127.0.0.1:5433/my-workbench
+          username: ${DB_USERNAME:postgres}
+          password: ${DB_PASSWORD}
 #        tdengine: # IoT 数据库（需要 IoT 物联网，且 yudao.iot.storage.type 为 tdengine 再开启噢！）
 #          lazy: true # 开启懒加载，保证启动速度
 #          url: jdbc:TAOS-WS://127.0.0.1:6041/ruoyi_vue_pro?varcharAsString=true&enableAutoReconnect=true # 参见：https://t.zsxq.com/qaX9c，开启 TDengine WebSocket 自动重连
@@ -89,6 +95,17 @@ spring:
 #          hikari:
 #            maximum-pool-size: 8
 #            connection-test-query: SELECT 1 # IoTDB 数据源的有效性检查 SQL
+
+  # Flyway 迁移：官方 PG 脚本先手工导入作为 baseline 0；V1 建 erp_* 新对象，
+  # V2 按 D-007/D-008 对 system 菜单/角色做一次性授权与清理。base 配置默认关闭，仅此处开启。
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true # 已有官方表结构的库，先建 baseline 再执行 V1+
+    baseline-version: 0 # 让 V1 在 baseline 0 之后执行
+    baseline-description: yudao-official-pg-baseline
+    validate-on-migrate: true
+    out-of-order: false
 
   # Redis 配置。Redisson 默认的配置足够使用，一般不需要进行调优
   data:
