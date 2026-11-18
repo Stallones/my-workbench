@@ -2,32 +2,36 @@ import type { RouteRecordRaw } from 'vue-router';
 
 import { $t } from '#/locales';
 
+/**
+ * Vben 演示 dashboard 已删除（多模块残留清理，2026-11-18）。
+ * 保留旧路径重定向，避免浏览器缓存的 preferences.defaultHomePath
+ * 或旧标签页仍指向 /dashboard/*；真正的首页是 /workbench。
+ */
 const routes: RouteRecordRaw[] = [
   {
     meta: {
-      icon: 'lucide:layout-dashboard',
-      order: -1,
+      hideInMenu: true,
       title: $t('page.dashboard.title'),
     },
     name: 'Dashboard',
     path: '/dashboard',
+    redirect: '/workbench',
     children: [
       {
         name: 'Workspace',
         path: 'workspace',
-        component: () => import('#/views/dashboard/workspace/index.vue'),
+        redirect: '/workbench',
         meta: {
-          affixTab: true,
-          icon: 'carbon:workspace',
+          hideInMenu: true,
           title: $t('page.dashboard.workspace'),
         },
       },
       {
         name: 'Analytics',
         path: 'analytics',
-        component: () => import('#/views/dashboard/analytics/index.vue'),
+        redirect: '/workbench',
         meta: {
-          icon: 'lucide:area-chart',
+          hideInMenu: true,
           title: $t('page.dashboard.analytics'),
         },
       },
