@@ -5,7 +5,7 @@ import { $t } from '#/locales';
 /**
  * Vben 演示 dashboard 已删除（多模块残留清理，2026-11-18）。
  * 保留旧路径重定向，避免浏览器缓存的 preferences.defaultHomePath
- * 或旧标签页仍指向 /dashboard/*；真正的首页是 /workbench。
+ * 或旧标签页仍指向 /dashboard/*；真正的首页是 /erp/home。
  */
 const routes: RouteRecordRaw[] = [
   {
@@ -15,12 +15,12 @@ const routes: RouteRecordRaw[] = [
     },
     name: 'Dashboard',
     path: '/dashboard',
-    redirect: '/workbench',
+    redirect: '/erp/home',
     children: [
       {
         name: 'Workspace',
         path: 'workspace',
-        redirect: '/workbench',
+        redirect: '/erp/home',
         meta: {
           hideInMenu: true,
           title: $t('page.dashboard.workspace'),
@@ -29,7 +29,7 @@ const routes: RouteRecordRaw[] = [
       {
         name: 'Analytics',
         path: 'analytics',
-        redirect: '/workbench',
+        redirect: '/erp/home',
         meta: {
           hideInMenu: true,
           title: $t('page.dashboard.analytics'),

@@ -1,0 +1,234 @@
+<script lang="ts" setup>
+import type { VxeTableGridOptions } from '#/adapter/vxe-table';
+import type { ErpConstructionOwnerFinanceApi } from '#/api/erp/construction/owner-finance';
+
+import { Page, useVbenModal } from '@vben/common-ui';
+
+import { message } from 'ant-design-vue';
+
+import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
+import {
+  deleteMeasurement,
+  getMeasurementPage,
+  submitMeasurement,
+  voidMeasurement,
+} from '#/api/erp/construction/owner-finance';
+import { $t } from '#/locales';
+
+import { MEASUREMENT_STATUS } from '../owner-constants';
+import { useGridColumns, useGridFormSchema } from './data';
+import ApproveForm from './modules/approve-form.vue';
+import Detail from './modules/detail.vue';
+import Form from './modules/form.vue';
+
+/** 月度计量 */
+defineOptions({ name: 'ErpConstructionFinanceMeasurement' });
+
+const [FormModal, formModalApi] = useVbenModal({
+  connectedComponent: Form,
+  destroyOnClose: true,
+});
+
+const [ApproveModal, approveModalApi] = useVbenModal({
+  connectedComponent: ApproveForm,
+  destroyOnClose: true,
+});
+
+const [DetailModal, detailModalApi] = useVbenModal({
+  connectedComponent: Detail,
+  destroyOnClose: true,
+});
+
+/** 刷新表格 */
+function handleRefresh() {
+  gridApi.query();
+}
+
+/** 新增计量单 */
+function handleCreate() {
+  formModalApi.setData({}).open();
+}
+
+/** 编辑计量单 */
+function handleEdit(row: ErpConstructionOwnerFinanceApi.Measurement) {
+  formModalApi.setData({ id: row.id }).open();
+}
+
+/** 查看详情 */
+function handleDetail(row: ErpConstructionOwnerFinanceApi.Measurement) {
+  detailModalApi.setData(row).open();
+}
+
+/** 审定 */
+function handleApprove(row: ErpConstructionOwnerFinanceApi.Measurement) {
+  approveModalApi.setData(row).open();
+}
+
+/** 提交计量单 */
+async function handleSubmit(row: ErpConstructionOwnerFinanceApi.Measurement) {
+  const hideLoading = message.loading({ content: '提交中...', duration: 0 });
+  try {
+    await submitMeasurement(row.id as number);
+    message.success('提交成功');
+    handleRefresh();
+  } finally {
+    hideLoading();
+  }
+}
+
+/** 作废计量单 */
+async function handleVoid(row: ErpConstructionOwnerFinanceApi.Measurement) {
+  const hideLoading = message.loading({ content: '作废中...', duration: 0 });
+  try {
+    await voidMeasurement(row.id as number);
+    message.success('作废成功');
+    handleRefresh();
+  } finally {
+    hideLoading();
+  }
+}
+
+/** 删除计量单 */
+async function handleDelete(row: ErpConstructionOwnerFinanceApi.Measurement) {
+  const hideLoading = message.loading({
+    content: $t('ui.actionMessage.deleting', [row.no]),
+    duration: 0,
+  });
+  try {
+    await deleteMeasurement(row.id as number);
+    message.success($t('ui.actionMessage.deleteSuccess', [row.no]));
+    handleRefresh();
+  } finally {
+    hideLoading();
+  }
+}
+
+/** 是否可作废 */
+function canVoid(row: ErpConstructionOwnerFinanceApi.Measurement) {
+  return (
+    row.status === MEASUREMENT_STATUS.DRAFT ||
+    row.status === MEASUREMENT_STATUS.DECLARED ||
+    row.status === MEASUREMENT_STATUS.APPROVED
+  );
+}
+
+const [Grid, gridApi] = useVbenVxeGrid({
+  formOptions: {
+    schema: useGridFormSchema(),
+  },
+  gridOptions: {
+    columns: useGridColumns(),
+    height: 'auto',
+    keepSource: true,
+    proxyConfig: {
+      ajax: {
+        query: async ({ page }, formValues) => {
+          return await getMeasurementPage({
+            pageNo: page.currentPage,
+            pageSize: page.pageSize,
+            ...formValues,
+          });
+        },
+      },
+    },
+    rowConfig: {
+      keyField: 'id',
+      isHover: true,
+    },
+    toolbarConfig: {
+      refresh: true,
+      search: true,
+    },
+  } as VxeTableGridOptions<ErpConstructionOwnerFinanceApi.Measurement>,
+});
+</script>
+
+<template>
+  <Page auto-content-height>
+    <FormModal @success="handleRefresh" />
+    <ApproveModal @success="handleRefresh" />
+    <DetailModal />
+    <Grid table-title="月度计量">
+      <template #toolbar-tools>
+        <TableAction
+          :actions="[
+            {
+              label: $t('ui.actionTitle.create', ['月度计量']),
+              type: 'primary',
+              icon: ACTION_ICON.ADD,
+              auth: ['erp:measurement:create'],
+              onClick: handleCreate,
+            },
+          ]"
+        />
+      </template>
+      <template #actions="{ row }">
+        <TableAction
+          :actions="[
+            {
+              label: $t('common.detail'),
+              type: 'link',
+              icon: ACTION_ICON.VIEW,
+              auth: ['erp:measurement:query'],
+              onClick: handleDetail.bind(null, row),
+            },
+            {
+              label: $t('common.edit'),
+              type: 'link',
+              icon: ACTION_ICON.EDIT,
+              auth: ['erp:measurement:update'],
+              ifShow: () => row.status === MEASUREMENT_STATUS.DRAFT,
+              onClick: handleEdit.bind(null, row),
+            },
+            {
+              label: '提交',
+              type: 'link',
+              icon: ACTION_ICON.AUDIT,
+              auth: ['erp:measurement:submit'],
+              ifShow: () => row.status === MEASUREMENT_STATUS.DRAFT,
+              popConfirm: {
+                title: `确认要提交计量单 ${row.no} 吗？提交后将冻结当月质保金率。`,
+                confirm: handleSubmit.bind(null, row),
+              },
+            },
+            {
+              label: '审定',
+              type: 'link',
+              icon: ACTION_ICON.AUDIT,
+              auth: ['erp:measurement:approve'],
+              ifShow: () => row.status === MEASUREMENT_STATUS.DECLARED,
+              onClick: handleApprove.bind(null, row),
+            },
+            {
+              label: '作废',
+              type: 'link',
+              danger: true,
+              icon: ACTION_ICON.CLOSE,
+              auth: ['erp:measurement:void'],
+              ifShow: () => canVoid(row),
+              popConfirm: {
+                title:
+                  row.status === MEASUREMENT_STATUS.APPROVED
+                    ? `确认要作废计量单 ${row.no} 吗？将反冲已生成的应收、质保金与 BOQ 累计计量。`
+                    : `确认要作废计量单 ${row.no} 吗？`,
+                confirm: handleVoid.bind(null, row),
+              },
+            },
+            {
+              label: $t('common.delete'),
+              type: 'link',
+              danger: true,
+              icon: ACTION_ICON.DELETE,
+              auth: ['erp:measurement:delete'],
+              ifShow: () => row.status === MEASUREMENT_STATUS.DRAFT,
+              popConfirm: {
+                title: $t('ui.actionMessage.deleteConfirm', [row.no]),
+                confirm: handleDelete.bind(null, row),
+              },
+            },
+          ]"
+        />
+      </template>
+    </Grid>
+  </Page>
+</template>

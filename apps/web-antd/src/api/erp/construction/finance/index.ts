@@ -1,0 +1,504 @@
+import type { PageParam, PageResult } from '@vben/request';
+
+import { requestClient } from '#/api/request';
+
+export namespace ErpConstructionFinanceApi {
+  // ==================== 报销 ====================
+
+  /** 报销明细 */
+  export interface ReimburseItem {
+    id?: number; // 明细编号
+    reimburseId?: number; // 报销单编号
+    projectId?: number; // 项目编号（为空时取单头项目）
+    projectName?: string; // 项目名称
+    costCodeId?: number; // 成本科目编号（0 表示未指定）
+    costCodeName?: string; // 成本科目名称
+    expenseCategory: string; // 费用类型
+    amount: number; // 金额
+    taxAmount?: number; // 税额
+    invoiceNo?: string; // 发票号
+    workerId?: number; // 工人编号
+    workerName?: string; // 工人姓名
+    teamId?: number; // 班组编号
+    teamName?: string; // 班组名称
+    description?: string; // 费用说明
+    remark?: string; // 备注
+  }
+
+  /** 报销单 */
+  export interface Reimburse {
+    id?: number; // 报销单编号
+    no?: string; // 报销单号
+    projectId?: number; // 项目编号
+    projectName?: string; // 项目名称
+    applicantType: string; // 申请人类型：WORKER/TEAM/EMPLOYEE/OTHER
+    applicantId: number; // 申请人编号
+    applicantName?: string; // 申请人名称
+    reimburseDate: string; // 报销日期
+    totalAmount?: number; // 报销总金额
+    approvedAmount?: number; // 审批金额
+    loanOffsetAmount?: number; // 冲借支金额
+    paidAmount?: number; // 已付金额
+    payWithSalary?: boolean; // 是否随工资发放
+    payrollId?: number; // 关联工资单编号
+    paymentId?: number; // 付款单编号
+    status?: number; // 状态：0 草稿，10 已审批，20 已付款，30 已作废
+    remark?: string; // 备注
+    items?: ReimburseItem[]; // 报销明细
+    createTime?: string; // 创建时间
+  }
+
+  /** 报销单分页查询参数 */
+  export interface ReimbursePageParam extends PageParam {
+    no?: string;
+    projectId?: number;
+    applicantType?: string;
+    applicantId?: number;
+    status?: number;
+    payWithSalary?: boolean;
+    expenseCategory?: string;
+    reimburseDate?: string[];
+  }
+
+  /** 报销单新增/修改请求 */
+  export interface ReimburseSaveReq {
+    id?: number;
+    projectId?: number;
+    applicantType: string;
+    applicantId: number;
+    reimburseDate: string;
+    payWithSalary?: boolean;
+    loanOffsetAmount?: number;
+    remark?: string;
+    items: ReimburseItem[];
+  }
+
+  /** 报销单审批请求 */
+  export interface ReimburseApproveReq {
+    id: number;
+    approvedAmount: number;
+    loanOffsetAmount?: number;
+    comment?: string;
+  }
+
+  /** 报销附件 */
+  export interface ReimburseAttachment {
+    id?: number;
+    bizType?: string;
+    bizId?: number;
+    fileId?: number;
+    fileUrl: string;
+    fileName?: string;
+    fileSize?: number;
+    remark?: string;
+    createTime?: string;
+  }
+
+  /** 报销附件新增请求 */
+  export interface ReimburseAttachmentSaveReq {
+    bizId: number;
+    fileId?: number;
+    fileUrl: string;
+    fileName?: string;
+    fileSize?: number;
+    remark?: string;
+  }
+
+  // ==================== 付款 ====================
+
+  /** 付款明细 */
+  export interface PaymentItem {
+    id?: number; // 明细编号
+    paymentId?: number; // 付款单编号
+    bizType: string; // 业务类型：PAYROLL/REIMBURSE/LOAN/...
+    bizId: number; // 业务单据编号
+    payableAmount?: number; // 应付金额
+    paidAmount?: number; // 本次付款前的已付金额
+    amount: number; // 本次付款金额
+    status?: number; // 状态：0 待处理，10 成功，20 失败
+    bankTxnNo?: string; // 银行流水号
+    failReason?: string; // 失败原因
+    remark?: string; // 备注
+  }
+
+  /** 付款单 */
+  export interface Payment {
+    id?: number; // 付款单编号
+    no?: string; // 付款单号
+    paymentType: string; // 付款类型
+    payeeType: string; // 收款对象类型
+    payeeId?: number; // 收款对象编号
+    payeeName?: string; // 收款对象名称
+    accountId: number; // 付款账户编号
+    accountName?: string; // 付款账户名称
+    paymentMethod?: string; // 付款方式
+    paymentDate: string; // 付款日期
+    totalAmount?: number; // 付款总金额
+    status?: number; // 状态：0 草稿，10 已审批，20 已过账，30 失败，40 已作废
+    projectId?: number; // 项目编号
+    projectName?: string; // 项目名称
+    batchNo?: string; // 批次号
+    postedTime?: string; // 过账时间
+    remark?: string; // 备注
+    items?: PaymentItem[]; // 付款明细
+    createTime?: string; // 创建时间
+  }
+
+  /** 付款单分页查询参数 */
+  export interface PaymentPageParam extends PageParam {
+    no?: string;
+    paymentType?: string;
+    payeeType?: string;
+    payeeId?: number;
+    accountId?: number;
+    status?: number;
+    projectId?: number;
+    batchNo?: string;
+    paymentDate?: string[];
+  }
+
+  /** 付款单新增/修改请求 */
+  export interface PaymentSaveReq {
+    id?: number;
+    paymentType: string;
+    payeeType: string;
+    payeeId?: number;
+    accountId: number;
+    paymentMethod?: string;
+    paymentDate: string;
+    projectId?: number;
+    batchNo?: string;
+    remark?: string;
+    items: PaymentItem[];
+  }
+
+  /** 付款明细标记失败请求 */
+  export interface PaymentFailReq {
+    itemId: number;
+    failReason: string;
+  }
+
+  // ==================== 资金台账 ====================
+
+  /** 资金台账汇总查询参数 */
+  export interface FundLedgerSummaryReq {
+    accountId?: number;
+    projectId?: number;
+    beginDate?: string;
+    endDate?: string;
+  }
+
+  /** 资金台账汇总 */
+  export interface FundLedgerSummary {
+    accountId?: number;
+    accountName?: string;
+    openingDate?: string;
+    openingBalance?: number;
+    erpReceiptAmount?: number;
+    erpPaymentAmount?: number;
+    constructionReceiptAmount?: number;
+    constructionPaymentAmount?: number;
+    balance?: number;
+    beginDate?: string;
+    endDate?: string;
+  }
+
+  /** 账户期初 */
+  export interface FundAccountOpening {
+    id?: number;
+    accountId: number;
+    accountName?: string;
+    openingDate: string;
+    openingBalance: number;
+    remark?: string;
+    createTime?: string;
+  }
+
+  /** 账户期初新增/修改请求 */
+  export interface FundAccountOpeningSaveReq {
+    id?: number;
+    accountId: number;
+    openingDate: string;
+    openingBalance: number;
+    remark?: string;
+  }
+
+  // ==================== 成本科目 ====================
+
+  /** 成本科目 */
+  export interface CostCode {
+    id?: number; // 科目编号
+    parentId?: number; // 父科目编号，0 表示一级科目
+    code: string; // 科目编码
+    name: string; // 科目名称
+    costType: string; // 成本类型
+    status?: number; // 状态
+    sort?: number; // 排序
+    remark?: string; // 备注
+    createTime?: string; // 创建时间
+  }
+
+  /** 成本科目分页查询参数 */
+  export interface CostCodePageParam extends PageParam {
+    parentId?: number;
+    code?: string;
+    name?: string;
+    costType?: string;
+    status?: number;
+  }
+
+  // ==================== 项目成本 ====================
+
+  /** 项目成本 */
+  export interface ProjectCost {
+    id?: number; // 编号
+    projectId: number; // 项目编号
+    projectName?: string; // 项目名称
+    costType: string; // 成本类型
+    costCodeId?: number; // 成本科目编号
+    costCodeName?: string; // 成本科目名称
+    sourceType: string; // 来源类型
+    sourceId: number; // 来源单据编号
+    sourceItemId?: number; // 来源单据明细编号
+    amount: number; // 金额
+    businessDate: string; // 业务日期
+    direction?: number; // 方向：1 正向，-1 反向
+    reversalOf?: number; // 被冲销的成本编号
+    remark?: string; // 备注
+    createTime?: string; // 创建时间
+  }
+
+  /** 项目成本分页查询参数 */
+  export interface ProjectCostPageParam extends PageParam {
+    projectId?: number;
+    costType?: string;
+    costCodeId?: number;
+    sourceType?: string;
+    sourceId?: number;
+    sourceItemId?: number;
+    direction?: number;
+    businessDate?: string[];
+  }
+}
+
+// ==================== 报销 ====================
+
+/** 创建报销单 */
+export function createReimburse(
+  data: ErpConstructionFinanceApi.ReimburseSaveReq,
+) {
+  return requestClient.post<number>('/erp/reimburse/create', data);
+}
+
+/** 更新报销单 */
+export function updateReimburse(
+  data: ErpConstructionFinanceApi.ReimburseSaveReq,
+) {
+  return requestClient.put<boolean>('/erp/reimburse/update', data);
+}
+
+/** 删除报销单 */
+export function deleteReimburse(id: number) {
+  return requestClient.delete<boolean>(`/erp/reimburse/delete?id=${id}`);
+}
+
+/** 查询报销单详情 */
+export function getReimburse(id: number) {
+  return requestClient.get<ErpConstructionFinanceApi.Reimburse>(
+    `/erp/reimburse/get?id=${id}`,
+  );
+}
+
+/** 查询报销单分页 */
+export function getReimbursePage(
+  params: ErpConstructionFinanceApi.ReimbursePageParam,
+) {
+  return requestClient.get<PageResult<ErpConstructionFinanceApi.Reimburse>>(
+    '/erp/reimburse/page',
+    { params },
+  );
+}
+
+/** 审批报销单 */
+export function approveReimburse(
+  data: ErpConstructionFinanceApi.ReimburseApproveReq,
+) {
+  return requestClient.post<boolean>('/erp/reimburse/approve', data);
+}
+
+/** 作废报销单 */
+export function voidReimburse(id: number) {
+  return requestClient.post<boolean>(`/erp/reimburse/void?id=${id}`);
+}
+
+/** 新增报销附件 */
+export function createReimburseAttachment(
+  data: ErpConstructionFinanceApi.ReimburseAttachmentSaveReq,
+) {
+  return requestClient.post<number>('/erp/reimburse/attachment/create', data);
+}
+
+/** 删除报销附件 */
+export function deleteReimburseAttachment(id: number) {
+  return requestClient.delete<boolean>(
+    `/erp/reimburse/attachment/delete?id=${id}`,
+  );
+}
+
+/** 查询报销附件列表 */
+export function getReimburseAttachmentList(reimburseId: number) {
+  return requestClient.get<ErpConstructionFinanceApi.ReimburseAttachment[]>(
+    '/erp/reimburse/attachment/list',
+    { params: { reimburseId } },
+  );
+}
+
+// ==================== 付款 ====================
+
+/** 创建付款单 */
+export function createPayment(data: ErpConstructionFinanceApi.PaymentSaveReq) {
+  return requestClient.post<number>('/erp/payment/create', data);
+}
+
+/** 更新付款单 */
+export function updatePayment(data: ErpConstructionFinanceApi.PaymentSaveReq) {
+  return requestClient.put<boolean>('/erp/payment/update', data);
+}
+
+/** 删除付款单 */
+export function deletePayment(id: number) {
+  return requestClient.delete<boolean>(`/erp/payment/delete?id=${id}`);
+}
+
+/** 查询付款单详情 */
+export function getPayment(id: number) {
+  return requestClient.get<ErpConstructionFinanceApi.Payment>(
+    `/erp/payment/get?id=${id}`,
+  );
+}
+
+/** 查询付款单分页 */
+export function getPaymentPage(
+  params: ErpConstructionFinanceApi.PaymentPageParam,
+) {
+  return requestClient.get<PageResult<ErpConstructionFinanceApi.Payment>>(
+    '/erp/payment/page',
+    { params },
+  );
+}
+
+/** 审批付款单 */
+export function approvePayment(id: number) {
+  return requestClient.post<boolean>(`/erp/payment/approve?id=${id}`);
+}
+
+/** 付款过账 / 失败重试 */
+export function postPayment(id: number) {
+  return requestClient.post<boolean>(`/erp/payment/post?id=${id}`);
+}
+
+/** 标记付款明细失败并回滚源单 */
+export function failPaymentItem(
+  data: ErpConstructionFinanceApi.PaymentFailReq,
+) {
+  return requestClient.post<boolean>('/erp/payment/fail-item', data);
+}
+
+/** 作废付款单 */
+export function voidPayment(id: number) {
+  return requestClient.post<boolean>(`/erp/payment/void?id=${id}`);
+}
+
+// ==================== 资金台账 ====================
+
+/** 查询资金台账汇总 */
+export function getFundLedgerSummary(
+  params: ErpConstructionFinanceApi.FundLedgerSummaryReq,
+) {
+  return requestClient.get<ErpConstructionFinanceApi.FundLedgerSummary>(
+    '/erp/fund-ledger/summary',
+    { params },
+  );
+}
+
+/** 查询账户期初详情 */
+export function getAccountOpening(id: number) {
+  return requestClient.get<ErpConstructionFinanceApi.FundAccountOpening>(
+    `/erp/fund-ledger/opening/get?id=${id}`,
+  );
+}
+
+/** 查询账户期初列表 */
+export function getAccountOpeningList(accountId?: number) {
+  return requestClient.get<ErpConstructionFinanceApi.FundAccountOpening[]>(
+    '/erp/fund-ledger/opening/list',
+    { params: accountId ? { accountId } : undefined },
+  );
+}
+
+/** 保存账户期初（按账户 upsert） */
+export function saveAccountOpening(
+  data: ErpConstructionFinanceApi.FundAccountOpeningSaveReq,
+) {
+  return requestClient.post<number>('/erp/fund-ledger/opening/save', data);
+}
+
+/** 删除账户期初 */
+export function deleteAccountOpening(id: number) {
+  return requestClient.delete<boolean>(
+    `/erp/fund-ledger/opening/delete?id=${id}`,
+  );
+}
+
+// ==================== 成本科目 ====================
+
+/** 创建成本科目 */
+export function createCostCode(data: ErpConstructionFinanceApi.CostCode) {
+  return requestClient.post<number>('/erp/cost-code/create', data);
+}
+
+/** 更新成本科目 */
+export function updateCostCode(data: ErpConstructionFinanceApi.CostCode) {
+  return requestClient.put<boolean>('/erp/cost-code/update', data);
+}
+
+/** 删除成本科目 */
+export function deleteCostCode(id: number) {
+  return requestClient.delete<boolean>(`/erp/cost-code/delete?id=${id}`);
+}
+
+/** 查询成本科目详情 */
+export function getCostCode(id: number) {
+  return requestClient.get<ErpConstructionFinanceApi.CostCode>(
+    `/erp/cost-code/get?id=${id}`,
+  );
+}
+
+/** 查询成本科目分页 */
+export function getCostCodePage(
+  params: ErpConstructionFinanceApi.CostCodePageParam,
+) {
+  return requestClient.get<PageResult<ErpConstructionFinanceApi.CostCode>>(
+    '/erp/cost-code/page',
+    { params },
+  );
+}
+
+/** 查询成本科目精简列表 */
+export function getCostCodeSimpleList() {
+  return requestClient.get<ErpConstructionFinanceApi.CostCode[]>(
+    '/erp/cost-code/simple-list',
+  );
+}
+
+// ==================== 项目成本 ====================
+
+/** 查询项目成本分页 */
+export function getProjectCostPage(
+  params: ErpConstructionFinanceApi.ProjectCostPageParam,
+) {
+  return requestClient.get<PageResult<ErpConstructionFinanceApi.ProjectCost>>(
+    '/erp/project-cost/page',
+    { params },
+  );
+}
