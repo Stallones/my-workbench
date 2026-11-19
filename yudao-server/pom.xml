@@ -177,7 +177,7 @@
             <artifactId>postgresql</artifactId>
         </dependency>
 
-        <!-- Flyway：官方 system/infra 脚本只做 baseline；V1 起管理 erp_*/workbench_* 新对象，
+        <!-- Flyway：官方 system/infra 脚本只做 baseline；V1 起管理 erp_* 新对象（含施工业务），
              V2 另按 D-007/D-008 做一次性菜单授权与演示数据清理 -->
         <dependency>
             <groupId>org.flywaydb</groupId>

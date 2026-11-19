@@ -1,0 +1,28 @@
+package cn.iocoder.yudao.module.erp.construction.enums;
+
+/**
+ * erp 单据业务类型常量
+ *
+ * 用于 {@link cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpDocumentEventDO} 的 bizType
+ */
+public interface DocumentBizTypeConstants {
+
+    String PROJECT = "PROJECT";
+    String CONTRACT = "CONTRACT";
+    String WORK_LOG = "WORK_LOG";
+    String PAYROLL = "PAYROLL";
+    String LOAN = "LOAN";
+    String REIMBURSE = "REIMBURSE";
+    String PAYMENT = "PAYMENT";
+
+    // ========== P2 甲方财务 ==========
+    String BOQ_ITEM = "BOQ_ITEM";
+    String MEASUREMENT = "MEASUREMENT";
+    String RECEIVABLE = "RECEIVABLE";
+    String OWNER_RECEIPT = "OWNER_RECEIPT";
+    String RETENTION_RELEASE = "RETENTION_RELEASE";
+    String RETENTION_ADJUSTMENT = "RETENTION_ADJUSTMENT";
+    String PAYMENT_PLAN = "PAYMENT_PLAN";
+    String RECONCILIATION = "RECONCILIATION";
+
+}

@@ -14,7 +14,7 @@
     <name>${project.artifactId}</name>
     <description>
         erp 包下，企业资源管理（Enterprise Resource Planning）。
-        例如说：采购、销售、库存、财务、产品等等
+        例如说：采购、销售、库存、财务、产品，以及项目/合同/劳务/施工财务（construction 子包）。
     </description>
 
     <dependencies>
@@ -52,6 +52,13 @@
         <dependency>
             <groupId>cn.iocoder.boot</groupId>
             <artifactId>yudao-spring-boot-starter-excel</artifactId>
+        </dependency>
+
+        <!-- 测试相关 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
         </dependency>
 
     </dependencies>

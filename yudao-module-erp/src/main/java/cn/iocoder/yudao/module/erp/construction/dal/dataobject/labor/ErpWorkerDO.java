@@ -1,0 +1,110 @@
+package cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor;
+
+import cn.iocoder.yudao.framework.mybatis.core.dataobject.BaseDO;
+import cn.iocoder.yudao.framework.mybatis.core.type.EncryptTypeHandler;
+import com.baomidou.mybatisplus.annotation.KeySequence;
+import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import lombok.*;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+
+/**
+ * erp 工人档案 DO
+ *
+ * idCard、bankAccount 使用 {@link EncryptTypeHandler} 加密落库；
+ * idCardHash 存 SHA-256 十六进制，用于唯一校验，禁止返回前端。
+ */
+@TableName(value = "erp_worker", autoResultMap = true)
+@KeySequence("erp_worker_seq") // 用于 Oracle、PostgreSQL、Kingbase、DB2、H2 数据库的主键自增。如果是 MySQL 等数据库，可不写。
+@Data
+@EqualsAndHashCode(callSuper = true)
+@ToString(callSuper = true)
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+public class ErpWorkerDO extends BaseDO {
+
+    /**
+     * 工人编号
+     */
+    @TableId
+    private Long id;
+    /**
+     * 工人工号
+     */
+    private String no;
+    /**
+     * 姓名
+     */
+    private String name;
+    /**
+     * 身份证号（加密存储）
+     */
+    @TableField(typeHandler = EncryptTypeHandler.class)
+    private String idCard;
+    /**
+     * 身份证号 SHA-256 十六进制，用于唯一校验
+     */
+    private String idCardHash;
+    /**
+     * 手机号
+     */
+    private String mobile;
+    /**
+     * 工种编号
+     *
+     * 关联 {@link ErpWorkTypeDO#getId()}
+     */
+    private Long workTypeId;
+    /**
+     * 默认班组编号（已退役，仅保留历史列，不再读写）
+     *
+     * 关联 {@link ErpTeamDO#getId()}
+     */
+    private Long defaultTeamId;
+    /**
+     * 默认日工价，单位：元/天，为空表示回退工种默认日工价
+     */
+    private BigDecimal defaultDailyWage;
+    /**
+     * 开户行
+     */
+    private String bankName;
+    /**
+     * 银行卡号（加密存储）
+     */
+    @TableField(typeHandler = EncryptTypeHandler.class)
+    private String bankAccount;
+    /**
+     * 开户名
+     */
+    private String bankAccountName;
+    /**
+     * 个税类型
+     *
+     * 枚举 {@link cn.iocoder.yudao.module.erp.construction.enums.TaxTypeEnum}
+     */
+    private String taxType;
+    /**
+     * 入场日期
+     */
+    private LocalDate entryDate;
+    /**
+     * 退场日期
+     */
+    private LocalDate leaveDate;
+    /**
+     * 状态
+     *
+     * 枚举 {@link cn.iocoder.yudao.module.erp.construction.enums.WorkerStatusEnum}
+     */
+    private Integer status;
+    /**
+     * 备注
+     */
+    private String remark;
+
+}

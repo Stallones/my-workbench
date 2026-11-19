@@ -17,7 +17,9 @@
 --   erp:    erp_audit_status, erp_stock_record_biz_type
 --   common: common_status, user_type
 --
--- 预检按 2026-11-18 的读数（类型 345 / 数据 1558；保留 27/127；删除 318/1431）断言；
+-- 预检按官方 PG 种子的读数（类型 344 / 数据 1557；保留 27/127；删除 317/1430）断言；
+-- 2026-11-19 重建库时发现旧读数 345/1558 多出的是本机 E2E 测试软删字典
+-- （e2e_dict_1116，type id=353 / data id=1635），官方种子不含该行。
 -- 若库被手工加过字典导致读数漂移，迁移会失败而不是静默扩大删除面。
 -- 无外键/触发器依赖；顺序必须先生 data 后删 type。
 -- 回滚：使用 .local/module-cleanup-20261118/dict-before.sql（data-only INSERT）。
@@ -69,13 +71,13 @@ BEGIN
 
     DELETE FROM system_dict_data WHERE NOT (dict_type = ANY (v_keep));
     GET DIAGNOSTICS v_deleted_data = ROW_COUNT;
-    IF v_deleted_data <> 1431 THEN
-        RAISE EXCEPTION 'V9 deleted % dict data rows, expected 1431', v_deleted_data;
+    IF v_deleted_data <> 1430 THEN
+        RAISE EXCEPTION 'V9 deleted % dict data rows, expected 1430', v_deleted_data;
     END IF;
 
     DELETE FROM system_dict_type WHERE NOT (type = ANY (v_keep));
     GET DIAGNOSTICS v_deleted_types = ROW_COUNT;
-    IF v_deleted_types <> 318 THEN
-        RAISE EXCEPTION 'V9 deleted % dict types, expected 318', v_deleted_types;
+    IF v_deleted_types <> 317 THEN
+        RAISE EXCEPTION 'V9 deleted % dict types, expected 317', v_deleted_types;
     END IF;
 END $$;

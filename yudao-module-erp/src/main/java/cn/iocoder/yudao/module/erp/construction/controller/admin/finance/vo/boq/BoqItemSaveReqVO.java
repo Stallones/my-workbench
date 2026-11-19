@@ -1,0 +1,62 @@
+package cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.boq;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
+import lombok.Data;
+
+import java.math.BigDecimal;
+
+@Schema(description = "管理后台 - BOQ 清单项新增/修改 Request VO")
+@Data
+public class BoqItemSaveReqVO {
+
+    @Schema(description = "清单项编号", example = "1024")
+    private Long id;
+
+    @Schema(description = "内部单号，后端自动生成，传入值会被忽略", example = "QD20261118000001")
+    private String no;
+
+    @Schema(description = "项目编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "4096")
+    @NotNull(message = "项目编号不能为空")
+    private Long projectId;
+
+    @Schema(description = "合同编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "2048")
+    @NotNull(message = "合同编号不能为空")
+    private Long contractId;
+
+    @Schema(description = "父清单项编号，0 表示根", example = "0")
+    private Long parentId;
+
+    @Schema(description = "清单编码，同一合同下唯一", requiredMode = Schema.RequiredMode.REQUIRED, example = "0101")
+    @NotEmpty(message = "清单编码不能为空")
+    private String itemCode;
+
+    @Schema(description = "清单名称", requiredMode = Schema.RequiredMode.REQUIRED, example = "土方开挖")
+    @NotEmpty(message = "清单名称不能为空")
+    private String itemName;
+
+    @Schema(description = "WBS 编码", example = "WBS-01")
+    private String wbsCode;
+
+    @Schema(description = "单位", example = "m3")
+    private String unit;
+
+    @Schema(description = "清单数量", requiredMode = Schema.RequiredMode.REQUIRED, example = "100.000000")
+    @NotNull(message = "清单数量不能为空")
+    private BigDecimal quantity;
+
+    @Schema(description = "清单单价", requiredMode = Schema.RequiredMode.REQUIRED, example = "500.000000")
+    @NotNull(message = "清单单价不能为空")
+    private BigDecimal unitPrice;
+
+    @Schema(description = "状态：0 启用，20 停用", example = "0")
+    private Integer status;
+
+    @Schema(description = "排序", example = "1")
+    private Integer sort;
+
+    @Schema(description = "备注", example = "备注")
+    private String remark;
+
+}

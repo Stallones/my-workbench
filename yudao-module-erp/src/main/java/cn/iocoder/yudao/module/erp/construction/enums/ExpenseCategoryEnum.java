@@ -1,0 +1,45 @@
+package cn.iocoder.yudao.module.erp.construction.enums;
+
+import cn.iocoder.yudao.framework.common.core.ArrayValuable;
+import lombok.Getter;
+import lombok.RequiredArgsConstructor;
+
+import java.util.Arrays;
+
+/**
+ * erp 报销费用类型枚举
+ *
+ * 与 plan §3.3 的 erp_expense_category 字典保持一致。
+ */
+@RequiredArgsConstructor
+@Getter
+public enum ExpenseCategoryEnum implements ArrayValuable<String> {
+
+    WORKER_TRAVEL("WORKER_TRAVEL", "工人往返/调遣车船费"),
+    TRAVEL("TRAVEL", "差旅"),
+    MEAL("MEAL", "餐费"),
+    HOTEL("HOTEL", "住宿"),
+    MATERIAL_MISC("MATERIAL_MISC", "材料杂费"),
+    MISC("MISC", "其他");
+
+    public static final String[] ARRAYS = Arrays.stream(values()).map(ExpenseCategoryEnum::getCategory).toArray(String[]::new);
+
+    /**
+     * 费用类型
+     */
+    private final String category;
+    /**
+     * 费用类型名
+     */
+    private final String name;
+
+    @Override
+    public String[] array() {
+        return ARRAYS;
+    }
+
+    public static boolean isValid(String category) {
+        return category != null && Arrays.stream(ARRAYS).anyMatch(item -> item.equals(category));
+    }
+
+}

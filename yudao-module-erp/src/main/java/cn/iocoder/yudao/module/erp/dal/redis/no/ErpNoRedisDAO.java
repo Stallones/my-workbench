@@ -73,6 +73,49 @@ public class ErpNoRedisDAO {
      */
     public static final String FINANCE_RECEIPT_NO_PREFIX = "SKD";
 
+    // ========== 施工业务 ==========
+
+    /** 记工单 */
+    public static final String WORK_LOG_NO_PREFIX = "WG";
+    /** 工资单 */
+    public static final String PAYROLL_NO_PREFIX = "GZ";
+    /** 借支单 */
+    public static final String LOAN_NO_PREFIX = "JZ";
+    /** 报销单 */
+    public static final String REIMBURSE_NO_PREFIX = "BX";
+    /** 付款单 */
+    public static final String PAYMENT_NO_PREFIX = "FK";
+    /** 项目 */
+    public static final String PROJECT_NO_PREFIX = "XM";
+    /** 合同 */
+    public static final String CONTRACT_NO_PREFIX = "HT";
+    /** 班组 */
+    public static final String TEAM_NO_PREFIX = "BZ";
+    /** 工人 */
+    public static final String WORKER_NO_PREFIX = "GR";
+    /** 工种 */
+    public static final String WORK_TYPE_NO_PREFIX = "GZL";
+    /** 成本科目 */
+    public static final String COST_CODE_NO_PREFIX = "CB";
+    /** BOQ 清单项 */
+    public static final String BOQ_ITEM_NO_PREFIX = "QD";
+    /** 月度计量 */
+    public static final String MEASUREMENT_NO_PREFIX = "JL";
+    /** 应收 */
+    public static final String RECEIVABLE_NO_PREFIX = "YS";
+    /** 甲方收款 */
+    public static final String OWNER_RECEIPT_NO_PREFIX = "SK";
+    /** 质保金台账 */
+    public static final String RETENTION_NO_PREFIX = "ZBJ";
+    /** 质保金释放 */
+    public static final String RETENTION_RELEASE_NO_PREFIX = "ZBS";
+    /** 质保金调整 */
+    public static final String RETENTION_ADJUSTMENT_NO_PREFIX = "ZBTZ";
+    /** 对账 */
+    public static final String RECONCILIATION_NO_PREFIX = "DZ";
+    /** 付款计划 */
+    public static final String PAYMENT_PLAN_NO_PREFIX = "FKJH";
+
     @Resource
     private StringRedisTemplate stringRedisTemplate;
 

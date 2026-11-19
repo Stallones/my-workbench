@@ -1,0 +1,45 @@
+package cn.iocoder.yudao.module.erp.construction.enums;
+
+import cn.iocoder.yudao.framework.common.core.ArrayValuable;
+import lombok.Getter;
+import lombok.RequiredArgsConstructor;
+
+import java.util.Arrays;
+
+/**
+ * 成本类型枚举
+ */
+@RequiredArgsConstructor
+@Getter
+public enum CostTypeEnum implements ArrayValuable<String> {
+
+    LABOR("LABOR", "人工"),
+    MATERIAL("MATERIAL", "材料"),
+    MACHINE("MACHINE", "机械"),
+    SUBCONTRACT("SUBCONTRACT", "分包"),
+    EXPENSE("EXPENSE", "费用"),
+    REWORK("REWORK", "返工"),
+    TAX("TAX", "税金"),
+    OTHER("OTHER", "其他");
+
+    public static final String[] ARRAYS = Arrays.stream(values()).map(CostTypeEnum::getCostType).toArray(String[]::new);
+
+    /**
+     * 成本类型
+     */
+    private final String costType;
+    /**
+     * 成本类型名
+     */
+    private final String name;
+
+    @Override
+    public String[] array() {
+        return ARRAYS;
+    }
+
+    public static boolean isValid(String costType) {
+        return costType != null && Arrays.stream(ARRAYS).anyMatch(item -> item.equals(costType));
+    }
+
+}
