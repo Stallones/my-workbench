@@ -130,6 +130,12 @@ const CRM_DICT = {
 const ERP_DICT = {
   ERP_AUDIT_STATUS: 'erp_audit_status', // ERP 审批状态
   ERP_STOCK_RECORD_BIZ_TYPE: 'erp_stock_record_biz_type', // 库存明细的业务类型
+  ERP_STOCK_OWNER_TYPE: 'erp_stock_owner_type', // 库存货主类型
+  ERP_STOCK_SOURCE_TYPE: 'erp_stock_source_type', // 库存来源类型
+  ERP_STOCK_BATCH_STATUS: 'erp_stock_batch_status', // 库存批次状态
+  ERP_CONSUMPTION_STATUS: 'erp_consumption_status', // 工程量消耗状态
+  ERP_STOCK_BIZ_TYPE: 'erp_stock_biz_type', // 库存流水业务类型
+  ERP_STOCK_SCENE: 'erp_stock_scene', // 出入库场景
 } as const;
 
 /** ========== FMS - 财务管理模块 ========== */

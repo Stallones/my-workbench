@@ -14,6 +14,7 @@ import { TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
   createMeasurement,
   getBoqItemListByContract,
+  getBoqMaterialList,
   getMeasurement,
   updateMeasurement,
 } from '#/api/erp/construction/owner-finance';
@@ -38,6 +39,11 @@ const initializing = ref(false);
 const rows = ref<MeasurementRow[]>([]);
 const boqOptions = ref<ErpConstructionOwnerFinanceApi.BoqItemSimple[]>([]);
 const boqToAdd = ref<number>();
+const materialOptions = ref<ErpConstructionOwnerFinanceApi.BoqItemSimple[]>([]);
+const activeRow = ref<MeasurementRow>();
+const activeConsumptions = ref<
+  ErpConstructionOwnerFinanceApi.MeasurementConsumptionSaveReq[]
+>([]);
 let rowKeySeed = 0;
 
 const boqSelectOptions = computed(() =>
@@ -139,6 +145,125 @@ async function syncGrid() {
   }
 }
 
+/** 材料消耗表格列 */
+const getConsumptionColumns = (): VxeTableGridOptions['columns'] => [
+  { type: 'seq', title: '序号', width: 60 },
+  {
+    field: 'boqItemId',
+    title: '材料名称',
+    minWidth: 220,
+    slots: { default: 'boqItemId' },
+  },
+  {
+    field: 'ownerType',
+    title: '货主',
+    minWidth: 120,
+    slots: { default: 'ownerType' },
+  },
+  {
+    field: 'quantity',
+    title: '消耗数量',
+    minWidth: 140,
+    slots: { default: 'quantity' },
+  },
+  {
+    field: 'unit',
+    title: '单位',
+    width: 90,
+  },
+  {
+    field: 'remark',
+    title: '备注',
+    minWidth: 160,
+    slots: { default: 'remark' },
+  },
+  {
+    title: '操作',
+    width: 70,
+    slots: { default: 'actions' },
+  },
+];
+
+const [ConsumptionGrid, consumptionGridApi] = useVbenVxeGrid({
+  gridOptions: {
+    columns: getConsumptionColumns(),
+    data: [],
+    minHeight: 200,
+    border: true,
+    rowConfig: {
+      isHover: true,
+    },
+    pagerConfig: {
+      enabled: false,
+    },
+    toolbarConfig: {
+      enabled: false,
+    },
+  } as VxeTableGridOptions,
+});
+
+/** 加载项目材料项（消耗选择器） */
+async function loadMaterialOptions(projectId?: number) {
+  if (!projectId) {
+    materialOptions.value = [];
+    return;
+  }
+  materialOptions.value = await getBoqMaterialList({ projectId, status: 0 });
+}
+
+/** 同步消耗表格 */
+async function syncConsumptions() {
+  await nextTick();
+  if (consumptionGridApi.grid) {
+    await consumptionGridApi.grid.reloadData(activeConsumptions.value);
+  }
+}
+
+/** 打开某计量行的材料消耗 */
+async function handleOpenConsumptions(row: MeasurementRow) {
+  if (!row.consumptions) {
+    row.consumptions = [];
+  }
+  activeRow.value = row;
+  activeConsumptions.value = row.consumptions as any[];
+  await syncConsumptions();
+}
+
+/** 添加消耗行 */
+async function handleAddConsumption() {
+  if (!activeRow.value) {
+    return;
+  }
+  activeConsumptions.value.push({
+    boqItemId: undefined as unknown as number,
+    ownerType: 'B',
+    quantity: 1,
+    remark: undefined,
+  });
+  await syncConsumptions();
+}
+
+/** 删除消耗行 */
+async function handleDeleteConsumption(row: any) {
+  const index = activeConsumptions.value.indexOf(row);
+  if (index !== -1) {
+    activeConsumptions.value.splice(index, 1);
+  }
+  await syncConsumptions();
+}
+
+/** 消耗材料变更 */
+function handleConsumptionMaterialChange(boqItemId: any, row: any) {
+  const material = materialOptions.value.find((m) => m.id === boqItemId);
+  if (!material) {
+    return;
+  }
+  row.boqItemId = boqItemId;
+  row.itemCode = material.itemCode;
+  row.itemName = material.itemName;
+  row.unit = material.stockUnit || material.unit;
+}
+
 async function loadBoqOptions(contractId?: number) {
   if (!contractId) {
     boqOptions.value = [];
@@ -184,6 +309,7 @@ async function handleAddRow() {
     declaredQuantity: 0,
     approvedQuantity: undefined,
     remainingQuantity: getRemainingQuantity(option.id),
+    consumptions: [],
     remark: undefined,
   });
   boqToAdd.value = undefined;
@@ -194,6 +320,11 @@ async function handleDeleteRow(row: MeasurementRow) {
   const index = rows.value.findIndex((item) => item._rowKey === row._rowKey);
   if (index !== -1) {
     rows.value.splice(index, 1);
+  }
+  if (activeRow.value === row) {
+    activeRow.value = undefined;
+    activeConsumptions.value = [];
+    await syncConsumptions();
   }
   await syncGrid();
 }
@@ -225,6 +356,26 @@ function validateRows() {
       }
     }
     totalDeclared += declared;
+    // 校验材料消耗
+    const keys = new Set<string>();
+    (row.consumptions || []).forEach((consumption, cIndex) => {
+      const cPrefix = `${prefix}消耗第 ${cIndex + 1} 行：`;
+      if (!consumption.boqItemId) {
+        throw new Error(`${cPrefix}材料不能为空`);
+      }
+      if (!consumption.ownerType) {
+        throw new Error(`${cPrefix}货主不能为空`);
+      }
+      const quantity = Number(consumption.quantity ?? 0);
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+        throw new Error(`${cPrefix}消耗数量必须大于 0`);
+      }
+      const key = `${consumption.boqItemId}-${consumption.ownerType}`;
+      if (keys.has(key)) {
+        throw new Error(`${cPrefix}同一材料同一货主重复`);
+      }
+      keys.add(key);
+    });
   });
   if (totalDeclared <= 0) {
     throw new Error('申报总数量必须大于 0');
@@ -251,6 +402,10 @@ const [Form, formApi] = useVbenForm({
       rows.value = [];
       boqOptions.value = [];
       boqToAdd.value = undefined;
+      activeRow.value = undefined;
+      activeConsumptions.value = [];
+      void loadMaterialOptions(values.projectId);
+      void syncConsumptions();
       void syncGrid();
     }
     if (changedFields.includes('contractId')) {
@@ -289,6 +444,15 @@ const [Modal, modalApi] = useVbenModal({
             row.approvedQuantity === undefined || row.approvedQuantity === null
               ? undefined
               : Number(row.approvedQuantity),
+          consumptions: ((row.consumptions || []) as any[]).map(
+            (consumption) => ({
+              boqItemId: consumption.boqItemId,
+              ownerType: consumption.ownerType,
+              warehouseId: consumption.warehouseId,
+              quantity: Number(consumption.quantity ?? 0),
+              remark: consumption.remark,
+            }),
+          ),
           remark: row.remark,
         })),
       };
@@ -311,6 +475,9 @@ const [Modal, modalApi] = useVbenModal({
       rows.value = [];
       boqOptions.value = [];
       boqToAdd.value = undefined;
+      activeRow.value = undefined;
+      activeConsumptions.value = [];
+      materialOptions.value = [];
       return;
     }
     const data = (modalApi.getData() as MeasurementFormData) ?? {};
@@ -329,7 +496,11 @@ const [Modal, modalApi] = useVbenModal({
       rows.value = [];
       boqOptions.value = [];
       boqToAdd.value = undefined;
+      activeRow.value = undefined;
+      activeConsumptions.value = [];
+      materialOptions.value = [];
       await syncGrid();
+      await syncConsumptions();
       return;
     }
     modalApi.lock();
@@ -347,13 +518,27 @@ const [Modal, modalApi] = useVbenModal({
       });
       initializing.value = false;
       await loadBoqOptions(measurement.value.contractId);
+      await loadMaterialOptions(measurement.value.projectId);
       rows.value = (measurement.value.items ?? []).map((item) => ({
         ...item,
         _rowKey: ++rowKeySeed,
         remainingQuantity: getRemainingQuantity(item.boqItemId),
+        consumptions: (item.consumptions ?? []).map((consumption) => ({
+          boqItemId: consumption.boqItemId,
+          ownerType: consumption.ownerType,
+          warehouseId: consumption.warehouseId,
+          quantity: consumption.quantity,
+          itemCode: consumption.itemCode,
+          itemName: consumption.itemName,
+          unit: consumption.unit,
+          remark: consumption.remark,
+        })),
       }));
       boqToAdd.value = undefined;
+      activeRow.value = undefined;
+      activeConsumptions.value = [];
       await syncGrid();
+      await syncConsumptions();
     } finally {
       initializing.value = false;
       modalApi.unlock();
@@ -429,6 +614,11 @@ const [Modal, modalApi] = useVbenModal({
             <TableAction
               :actions="[
                 {
+                  label: '消耗',
+                  type: 'link',
+                  onClick: handleOpenConsumptions.bind(null, row),
+                },
+                {
                   label: '删除',
                   type: 'link',
                   danger: true,
@@ -441,6 +631,73 @@ const [Modal, modalApi] = useVbenModal({
             />
           </template>
         </ItemGrid>
+
+        <div v-if="activeRow" class="mt-4 rounded border p-3">
+          <div class="mb-2 flex items-center justify-between">
+            <span class="font-medium">
+              材料消耗：{{ activeRow.itemCode }} {{ activeRow.itemName }}
+            </span>
+            <Button size="small" @click="handleAddConsumption">
+              添加消耗
+            </Button>
+          </div>
+          <ConsumptionGrid class="w-full">
+            <template #boqItemId="{ row }">
+              <Select
+                v-model:value="row.boqItemId"
+                :options="materialOptions"
+                :field-names="{ label: 'itemName', value: 'id' }"
+                show-search
+                allow-clear
+                class="w-full"
+                placeholder="请选择材料"
+                @change="handleConsumptionMaterialChange($event, row)"
+              />
+            </template>
+            <template #ownerType="{ row }">
+              <Select
+                v-model:value="row.ownerType"
+                :options="[
+                  { label: '甲供', value: 'A' },
+                  { label: '乙自购', value: 'B' },
+                ]"
+                class="w-full"
+              />
+            </template>
+            <template #quantity="{ row }">
+              <InputNumber
+                v-model:value="row.quantity"
+                :min="0"
+                :precision="4"
+                :step="0.0001"
+                class="w-full"
+                placeholder="消耗数量"
+              />
+            </template>
+            <template #remark="{ row }">
+              <Input
+                v-model:value="row.remark"
+                class="w-full"
+                placeholder="备注"
+              />
+            </template>
+            <template #actions="{ row }">
+              <TableAction
+                :actions="[
+                  {
+                    label: '删除',
+                    type: 'link',
+                    danger: true,
+                    popConfirm: {
+                      title: '确认删除该消耗行吗？',
+                      confirm: handleDeleteConsumption.bind(null, row),
+                    },
+                  },
+                ]"
+              />
+            </template>
+          </ConsumptionGrid>
+        </div>
       </template>
     </Form>
   </Modal>

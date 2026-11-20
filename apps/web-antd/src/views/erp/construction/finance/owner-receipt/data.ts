@@ -7,8 +7,8 @@ import { getDictOptions } from '@vben/hooks';
 import { z } from '#/adapter/form';
 import { getOwnerContractsByProjectId } from '#/api/erp/construction/owner-finance';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
+import { getCustomerSimpleList } from '#/api/erp/customer';
 import { getAccountSimpleList } from '#/api/erp/finance/account';
-import { getCustomerSimpleList } from '#/api/erp/sale/customer';
 
 import {
   ERP_OWNER_DICT,

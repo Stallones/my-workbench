@@ -223,6 +223,90 @@ export namespace ErpConstructionFinanceApi {
     remark?: string;
   }
 
+  /** 收支明细总账行 */
+  export interface FundLedgerLine {
+    lineKey: string; // 行唯一键
+    sourceType: string; // 来源类型
+    sourceName?: string; // 来源名称
+    sourceId?: number; // 来源单据编号
+    bizNo?: string; // 单据号
+    bizDate?: number[] | string; // 业务日期（后端 LocalDate 可能为数组）
+    accountId?: number; // 账户编号
+    accountName?: string; // 账户名称
+    direction?: string; // 方向：IN 收入 / OUT 支出
+    amount?: number; // 金额
+    balance?: number; // 账户余额（Running Balance）
+    projectId?: number; // 项目编号
+    projectName?: string; // 项目名称
+    counterpartyName?: string; // 对方名称
+    remark?: string; // 备注
+    internal?: boolean; // 是否内部流水（期初/转账，不计本期收支）
+  }
+
+  /** 收支明细总账分页查询参数 */
+  export interface FundLedgerLinePageParam extends PageParam {
+    accountId?: number; // 账户编号
+    projectId?: number; // 项目编号
+    beginDate?: string; // 开始日期（含）
+    endDate?: string; // 结束日期（含）
+    direction?: string; // 方向：IN/OUT
+    sourceType?: string; // 来源类型；TRANSFER 匹配转入+转出，OTHER 匹配其他收入+支出
+    keyword?: string; // 单号/来源名称/对方/备注
+  }
+
+  /** 收支明细总账分页结果（含汇总） */
+  export interface FundLedgerPage extends PageResult<FundLedgerLine> {
+    beginBalance?: number; // 期初余额合计
+    endBalance?: number; // 期末余额合计
+    totalIncome?: number; // 本期收入
+    totalExpense?: number; // 本期支出
+    transferInAmount?: number; // 转账流入合计
+    transferOutAmount?: number; // 转账流出合计
+    balanced?: boolean; // 余额校验是否一致
+    checkDifference?: number; // 校验差异
+  }
+
+  /** 其他收入/支出 */
+  export interface FundOtherEntry {
+    id?: number; // 编号
+    no?: string; // 单号
+    accountId?: number; // 账户编号
+    accountName?: string; // 账户名称
+    entryDate?: string; // 发生日期
+    direction?: string; // 方向：IN 收入 / OUT 支出
+    category?: string; // 类别
+    amount?: number; // 金额
+    projectId?: number; // 项目编号
+    projectName?: string; // 项目名称
+    counterparty?: string; // 对方
+    status?: number; // 状态：10 已生效，40 已作废
+    remark?: string; // 备注
+    createTime?: string; // 创建时间
+  }
+
+  /** 其他收入/支出分页查询参数 */
+  export interface FundOtherEntryPageParam extends PageParam {
+    no?: string; // 单号（模糊）
+    accountId?: number; // 账户编号
+    projectId?: number; // 项目编号
+    direction?: string; // 方向：IN/OUT
+    category?: string; // 类别
+    status?: number; // 状态：10 已生效，40 已作废
+    entryDate?: string[]; // 收支日期区间 [开始, 结束]
+  }
+
+  /** 其他收入/支出新增请求 */
+  export interface FundOtherEntrySaveReq {
+    direction: string; // 方向：IN 收入 / OUT 支出
+    accountId: number; // 账户编号
+    entryDate: string; // 发生日期
+    category: string; // 类别
+    amount: number; // 金额
+    projectId?: number; // 项目编号
+    counterparty?: string; // 对方
+    remark?: string; // 备注
+  }
+
   // ==================== 成本科目 ====================
 
   /** 成本科目 */
@@ -360,6 +444,13 @@ export function createPayment(data: ErpConstructionFinanceApi.PaymentSaveReq) {
   return requestClient.post<number>('/erp/payment/create', data);
 }
 
+/** 创建并过账付款单 */
+export function createAndPostPayment(
+  data: ErpConstructionFinanceApi.PaymentSaveReq,
+) {
+  return requestClient.post<number>('/erp/payment/create-and-post', data);
+}
+
 /** 更新付款单 */
 export function updatePayment(data: ErpConstructionFinanceApi.PaymentSaveReq) {
   return requestClient.put<boolean>('/erp/payment/update', data);
@@ -448,6 +539,39 @@ export function deleteAccountOpening(id: number) {
   return requestClient.delete<boolean>(
     `/erp/fund-ledger/opening/delete?id=${id}`,
   );
+}
+
+/** 查询收支明细总账分页（含期初/期末余额与校验汇总） */
+export function getFundLedgerPage(
+  params: ErpConstructionFinanceApi.FundLedgerLinePageParam,
+) {
+  return requestClient.get<ErpConstructionFinanceApi.FundLedgerPage>(
+    '/erp/fund-ledger/page',
+    { params },
+  );
+}
+
+// ==================== 其他收入/支出 ====================
+
+/** 查询其他收入/支出分页 */
+export function getOtherEntryPage(
+  params: ErpConstructionFinanceApi.FundOtherEntryPageParam,
+) {
+  return requestClient.get<
+    PageResult<ErpConstructionFinanceApi.FundOtherEntry>
+  >('/erp/fund-other-entry/page', { params });
+}
+
+/** 登记其他收入/支出 */
+export function createOtherEntry(
+  data: ErpConstructionFinanceApi.FundOtherEntrySaveReq,
+) {
+  return requestClient.post<number>('/erp/fund-other-entry/create', data);
+}
+
+/** 作废其他收入/支出 */
+export function voidOtherEntry(id: number) {
+  return requestClient.post<boolean>(`/erp/fund-other-entry/void?id=${id}`);
 }
 
 // ==================== 成本科目 ====================

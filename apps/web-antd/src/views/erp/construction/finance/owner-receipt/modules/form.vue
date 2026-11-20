@@ -19,7 +19,7 @@ import dayjs from 'dayjs';
 import { useVbenForm } from '#/adapter/form';
 import { TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
-  createOwnerReceipt,
+  createAndPostOwnerReceipt,
   getOwnerReceipt,
   getReceivableListUnreceived,
   updateOwnerReceipt,
@@ -299,15 +299,19 @@ const [Modal, modalApi] = useVbenModal({
           remark: row.remark,
         })),
       };
-      if (receipt.value?.id) {
-        data.id = receipt.value.id;
+      const isEdit = !!receipt.value?.id;
+      if (isEdit) {
+        data.id = receipt.value?.id;
         await updateOwnerReceipt(data);
       } else {
-        await createOwnerReceipt(data);
+        // 新增收款保存即过账入账；历史草稿仍走页面上的「过账」入口
+        await createAndPostOwnerReceipt(data);
       }
       await modalApi.close();
       emit('success');
-      message.success($t('ui.actionMessage.operationSuccess'));
+      message.success(
+        isEdit ? $t('ui.actionMessage.operationSuccess') : '收款成功，已入账',
+      );
     } finally {
       modalApi.unlock();
     }

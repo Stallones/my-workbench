@@ -41,19 +41,6 @@ const [Form, formApi] = useVbenForm({
         .min(0, '审批金额不能小于 0'),
     },
     {
-      fieldName: 'loanOffsetAmount',
-      label: '冲借支金额',
-      component: 'InputNumber',
-      componentProps: {
-        class: '!w-full',
-        min: 0,
-        precision: 2,
-        step: 0.01,
-        placeholder: '请输入冲借支金额，单位：元',
-      },
-      rules: z.number().min(0, '冲借支金额不能小于 0'),
-    },
-    {
       fieldName: 'comment',
       label: '审批意见',
       component: 'Textarea',
@@ -74,18 +61,9 @@ const [Modal, modalApi] = useVbenModal({
     }
     const values = await formApi.getValues();
     const approvedAmount = Number(values.approvedAmount);
-    const loanOffsetAmount = Number(values.loanOffsetAmount ?? 0);
     const totalAmount = Number(reimburse.value.totalAmount ?? 0);
     if (approvedAmount > totalAmount) {
       message.error(`审批金额不能超过报销金额 ${formatMoney(totalAmount)}`);
-      return;
-    }
-    if (loanOffsetAmount > approvedAmount) {
-      message.error('冲借支金额不能超过审批金额');
-      return;
-    }
-    if (loanOffsetAmount > 0 && reimburse.value.applicantType !== 'WORKER') {
-      message.error('仅工人类型的报销单支持冲借支');
       return;
     }
     modalApi.lock();
@@ -93,7 +71,7 @@ const [Modal, modalApi] = useVbenModal({
       await approveReimburse({
         id: reimburse.value.id,
         approvedAmount,
-        loanOffsetAmount,
+        loanOffsetAmount: 0,
         comment: values.comment,
       });
       await modalApi.close();
@@ -118,7 +96,6 @@ const [Modal, modalApi] = useVbenModal({
       await formApi.reset();
       await formApi.setValues({
         approvedAmount: Number(reimburse.value.totalAmount ?? 0),
-        loanOffsetAmount: Number(reimburse.value.loanOffsetAmount ?? 0),
         comment: '',
       });
     } finally {

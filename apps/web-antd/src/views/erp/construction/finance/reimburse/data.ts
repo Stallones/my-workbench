@@ -4,7 +4,6 @@ import type { ErpConstructionFinanceApi } from '#/api/erp/construction/finance';
 
 import { getDictOptions } from '@vben/hooks';
 
-import { z } from '#/adapter/form';
 import {
   getTeamSimpleList,
   getWorkerSimpleList,
@@ -204,13 +203,6 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionFinanceApi.
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
-      field: 'loanOffsetAmount',
-      title: '冲借支',
-      minWidth: 110,
-      align: 'right',
-      formatter: ({ cellValue }) => formatMoney(cellValue),
-    },
-    {
       field: 'paidAmount',
       title: '已付金额',
       minWidth: 110,
@@ -332,20 +324,6 @@ export function useReimburseFormSchema(): VbenFormSchema[] {
       },
     },
     {
-      fieldName: 'loanOffsetAmount',
-      label: '冲借支金额',
-      component: 'InputNumber',
-      defaultValue: 0,
-      componentProps: {
-        class: '!w-full',
-        min: 0,
-        precision: 2,
-        step: 0.01,
-        placeholder: '请输入冲借支金额，单位：元',
-      },
-      rules: z.number().min(0, '冲借支金额不能小于 0'),
-    },
-    {
       fieldName: 'remark',
       label: '备注',
       component: 'Textarea',
@@ -383,12 +361,6 @@ export function useReimburseItemColumns(): VxeTableGridOptions<ErpConstructionFi
       title: '金额',
       minWidth: 120,
       slots: { default: 'amount' },
-    },
-    {
-      field: 'taxAmount',
-      title: '税额',
-      minWidth: 110,
-      slots: { default: 'taxAmount' },
     },
     {
       field: 'workerId',

@@ -13,13 +13,28 @@ import { message } from 'ant-design-vue';
 import { useVbenForm } from '#/adapter/form';
 import { getAccountSimpleList } from '#/api/erp/finance/account';
 import {
-  createFinancePayment,
+  createAndApproveFinancePayment,
   getFinancePayment,
   updateFinancePayment,
 } from '#/api/erp/finance/payment';
 
 import { useFormSchema } from '../data';
 import ItemForm from './item-form.vue';
+
+/** 新建付款单的预置数据（如待付款入口带出的入库单） */
+interface PaymentFormPreset {
+  accountId?: number;
+  discountPrice?: number;
+  items?: ErpFinancePaymentApi.FinancePaymentItem[];
+  paymentTime?: number;
+  supplierId?: number;
+}
+
+interface PaymentFormData {
+  formType: FormType;
+  id?: number;
+  preset?: PaymentFormPreset;
+}
 
 const emit = defineEmits(['success']);
 const formData = ref<
@@ -130,13 +145,17 @@ const [Modal, modalApi] = useVbenModal({
     const data =
       (await formApi.getValues()) as ErpFinancePaymentApi.FinancePayment;
     try {
-      await (formType.value === 'create'
-        ? createFinancePayment(data)
-        : updateFinancePayment(data));
+      if (formType.value === 'create') {
+        // 采购付款一步创建并审批
+        await createAndApproveFinancePayment(data);
+        message.success('付款成功');
+      } else {
+        await updateFinancePayment(data);
+        message.success($t('ui.actionMessage.operationSuccess'));
+      }
       // 关闭并提示
       await modalApi.close();
       emit('success');
-      message.success($t('ui.actionMessage.operationSuccess'));
     } finally {
       modalApi.unlock();
     }
@@ -147,17 +166,42 @@ const [Modal, modalApi] = useVbenModal({
       return;
     }
     // 加载数据
-    const data = modalApi.getData() as { formType: FormType; id?: number };
+    const data = modalApi.getData() as PaymentFormData;
     formType.value = data.formType;
     formApi.setDisabled(formType.value === 'detail');
     formApi.updateSchema(useFormSchema(formType.value));
     if (!data || !data.id) {
-      // 新增时，默认选中账户
+      const preset = data?.preset ?? {};
+      // 新增时，默认选中账户（预置账户优先）
       const accountList = await getAccountSimpleList();
       const defaultAccount = accountList.find((item) => item.defaultStatus);
-      if (defaultAccount) {
-        await formApi.setValues({ accountId: defaultAccount.id });
-      }
+      // 预置明细（如从待付款入库单进入），并同步供应商、优惠金额、付款时间
+      const presetItems = preset.items ?? [];
+      const discountPrice = preset.discountPrice ?? 0;
+      const totalPrice = presetItems.reduce(
+        (sum, item) => sum + (item.paymentPrice || 0),
+        0,
+      );
+      formData.value = {
+        ...formData.value,
+        supplierId: preset.supplierId,
+        discountPrice,
+        totalPrice,
+        paymentPrice: totalPrice - discountPrice,
+        items: presetItems,
+      } as ErpFinancePaymentApi.FinancePayment;
+      await formApi.setValues(
+        {
+          supplierId: preset.supplierId,
+          accountId: preset.accountId ?? defaultAccount?.id,
+          paymentTime: preset.paymentTime,
+          discountPrice,
+          totalPrice,
+          paymentPrice: totalPrice - discountPrice,
+          items: presetItems,
+        },
+        false,
+      );
       return;
     }
     modalApi.lock();

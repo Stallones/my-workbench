@@ -2,6 +2,7 @@
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionFinanceApi } from '#/api/erp/construction/finance';
 
+import { useAccess } from '@vben/access';
 import { Page, useVbenModal } from '@vben/common-ui';
 
 import { message } from 'ant-design-vue';
@@ -39,9 +40,18 @@ function handleRefresh() {
   gridApi.query();
 }
 
-/** 新增付款单 */
+const { hasAccessByCodes } = useAccess();
+
+/** 新增付款单：保存即过账，需要同时具备创建与过账权限 */
 function handleCreate() {
-  formModalApi.setData({ title: '新增付款单' }).open();
+  if (
+    !hasAccessByCodes(['erp:payment:create']) ||
+    !hasAccessByCodes(['erp:payment:post'])
+  ) {
+    message.warning('新增付款保存即入账，需要「付款新增」与「付款过账」权限');
+    return;
+  }
+  formModalApi.setData({ title: '新增付款单', postImmediately: true }).open();
 }
 
 /** 编辑付款单 */

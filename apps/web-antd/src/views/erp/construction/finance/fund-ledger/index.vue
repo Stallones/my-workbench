@@ -1,61 +1,101 @@
 <script lang="ts" setup>
 import type { VbenFormSchema } from '#/adapter/form';
+import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionFinanceApi } from '#/api/erp/construction/finance';
 
-import { onMounted, ref } from 'vue';
+import { computed, ref } from 'vue';
 
 import { Page, useVbenModal } from '@vben/common-ui';
 
-import { Button, Descriptions, Spin } from 'ant-design-vue';
+import { Descriptions, message } from 'ant-design-vue';
 
-import { useVbenForm } from '#/adapter/form';
-import { getFundLedgerSummary } from '#/api/erp/construction/finance';
+import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
+import {
+  getFundLedgerPage,
+  voidOtherEntry,
+} from '#/api/erp/construction/finance';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 import { getAccountSimpleList } from '#/api/erp/finance/account';
 
 import { formatMoney } from '../constants';
 import { toDateString } from '../owner-constants';
 import OpeningList from './modules/opening-list.vue';
+import OtherEntryForm from './modules/other-entry-form.vue';
 
-/** 资金流水 */
+/** 收支明细总账 */
 defineOptions({ name: 'ErpConstructionFinanceFundLedger' });
 
-const loading = ref(false);
-const summary = ref<ErpConstructionFinanceApi.FundLedgerSummary>();
-const lastQuery = ref<ErpConstructionFinanceApi.FundLedgerSummaryReq>({});
+/** 方向筛选 */
+const DIRECTION_OPTIONS = [
+  { label: '收入', value: 'IN' },
+  { label: '支出', value: 'OUT' },
+];
 
-const [OpeningModal, openingModalApi] = useVbenModal({
-  connectedComponent: OpeningList,
-  destroyOnClose: true,
-});
+/** 来源筛选（账户转账匹配转入+转出） */
+const SOURCE_TYPE_OPTIONS = [
+  { label: '销售收款', value: 'SALES_RECEIPT' },
+  { label: '采购付款', value: 'PURCHASE_PAYMENT' },
+  { label: '项目收款', value: 'PROJECT_RECEIPT' },
+  { label: '工资付款', value: 'SALARY' },
+  { label: '报销付款', value: 'REIMBURSE' },
+  { label: '项目付款', value: 'PROJECT_PAYMENT' },
+  { label: '账户转账', value: 'TRANSFER' },
+  { label: '其他收入', value: 'OTHER_INCOME' },
+  { label: '其他支出', value: 'OTHER_EXPENSE' },
+  { label: '期初', value: 'OPENING' },
+];
 
-/** 查询汇总 */
-async function loadSummary(
-  params: ErpConstructionFinanceApi.FundLedgerSummaryReq,
-) {
-  loading.value = true;
-  try {
-    lastQuery.value = params;
-    summary.value = await getFundLedgerSummary(params);
-  } finally {
-    loading.value = false;
-  }
+/** 来源类型 -> 展示标签 */
+const SOURCE_TYPE_LABEL_MAP: Record<string, string> = {
+  OPENING: '期初',
+  SALES_RECEIPT: '销售收款',
+  PURCHASE_PAYMENT: '采购付款',
+  PROJECT_RECEIPT: '项目收款',
+  SALARY: '工资付款',
+  REIMBURSE: '报销付款',
+  PROJECT_PAYMENT: '项目付款',
+  TRANSFER_IN: '账户转入',
+  TRANSFER_OUT: '账户转出',
+  OTHER_INCOME: '其他收入',
+  OTHER_EXPENSE: '其他支出',
+};
+
+const summary = ref<ErpConstructionFinanceApi.FundLedgerPage>();
+
+/** 转账净额 = 转入 - 转出 */
+const transferNetAmount = computed(
+  () =>
+    Number(summary.value?.transferInAmount ?? 0) -
+    Number(summary.value?.transferOutAmount ?? 0),
+);
+
+/** 是否为其他收入/支出行（可作废） */
+function isOtherEntry(row: ErpConstructionFinanceApi.FundLedgerLine) {
+  return (
+    row.sourceType === 'OTHER_INCOME' || row.sourceType === 'OTHER_EXPENSE'
+  );
 }
 
-/** 刷新汇总（期初维护后） */
-function refreshSummary() {
-  loadSummary(lastQuery.value);
+/** 来源展示：优先后端名称，其次本地映射 */
+function getSourceLabel(row: ErpConstructionFinanceApi.FundLedgerLine) {
+  return (
+    row.sourceName ||
+    SOURCE_TYPE_LABEL_MAP[row.sourceType] ||
+    row.sourceType ||
+    '-'
+  );
 }
 
-/** 打开期初维护 */
-function handleOpening() {
-  openingModalApi.setData({}).open();
+/** 作废确认文案 */
+function getVoidConfirmTitle(row: ErpConstructionFinanceApi.FundLedgerLine) {
+  const label = row.sourceType === 'OTHER_INCOME' ? '其他收入' : '其他支出';
+  return `确认作废该笔${label}吗？作废后将从总账移除并重算余额。`;
 }
 
-const schema: VbenFormSchema[] = [
+const searchSchema: VbenFormSchema[] = [
   {
     fieldName: 'accountId',
-    label: '付款账户',
+    label: '账户',
     component: 'ApiSelect',
     componentProps: {
       api: getAccountSimpleList,
@@ -64,28 +104,6 @@ const schema: VbenFormSchema[] = [
       allowClear: true,
       showSearch: true,
       placeholder: '全部账户',
-    },
-  },
-  {
-    fieldName: 'beginDate',
-    label: '开始日期',
-    component: 'DatePicker',
-    componentProps: {
-      valueFormat: 'YYYY-MM-DD',
-      format: 'YYYY-MM-DD',
-      allowClear: true,
-      placeholder: '请选择开始日期',
-    },
-  },
-  {
-    fieldName: 'endDate',
-    label: '结束日期',
-    component: 'DatePicker',
-    componentProps: {
-      valueFormat: 'YYYY-MM-DD',
-      format: 'YYYY-MM-DD',
-      allowClear: true,
-      placeholder: '请选择结束日期',
     },
   },
   {
@@ -98,74 +116,266 @@ const schema: VbenFormSchema[] = [
       valueField: 'id',
       allowClear: true,
       showSearch: true,
-      placeholder: '请选择项目',
+      placeholder: '全部项目',
+    },
+  },
+  {
+    fieldName: 'dateRange',
+    label: '日期范围',
+    component: 'RangePicker',
+    componentProps: {
+      format: 'YYYY-MM-DD',
+      valueFormat: 'YYYY-MM-DD',
+      allowClear: true,
+      placeholder: ['开始日期', '结束日期'],
+    },
+  },
+  {
+    fieldName: 'direction',
+    label: '方向',
+    component: 'Select',
+    componentProps: {
+      options: DIRECTION_OPTIONS,
+      allowClear: true,
+      placeholder: '全部',
+    },
+  },
+  {
+    fieldName: 'sourceType',
+    label: '来源',
+    component: 'Select',
+    componentProps: {
+      options: SOURCE_TYPE_OPTIONS,
+      allowClear: true,
+      placeholder: '全部来源',
+    },
+  },
+  {
+    fieldName: 'keyword',
+    label: '关键字',
+    component: 'Input',
+    componentProps: {
+      allowClear: true,
+      placeholder: '单号/来源/对方/备注',
     },
   },
 ];
 
-const [Form] = useVbenForm({
-  commonConfig: {
-    componentProps: {
-      class: 'w-full',
+const columns: VxeTableGridOptions<ErpConstructionFinanceApi.FundLedgerLine>['columns'] =
+  [
+    {
+      field: 'bizDate',
+      title: '日期',
+      minWidth: 110,
+      formatter: ({ cellValue }) => toDateString(cellValue) ?? '',
     },
-    labelWidth: 80,
-  },
-  wrapperClass: 'grid-cols-4',
-  layout: 'horizontal',
-  schema,
-  showDefaultActions: true,
-  submitButtonOptions: {
-    content: '查询',
-  },
-  handleSubmit: async (values) => {
-    await loadSummary(values as ErpConstructionFinanceApi.FundLedgerSummaryReq);
-  },
+    { field: 'accountName', title: '账户', minWidth: 130 },
+    {
+      field: 'sourceName',
+      title: '来源',
+      minWidth: 110,
+      formatter: ({ row }) => getSourceLabel(row),
+    },
+    { field: 'bizNo', title: '单据号', minWidth: 160 },
+    { field: 'projectName', title: '项目', minWidth: 150 },
+    { field: 'counterpartyName', title: '对方', minWidth: 130 },
+    {
+      title: '收入',
+      minWidth: 110,
+      align: 'right',
+      slots: { default: 'income' },
+    },
+    {
+      title: '支出',
+      minWidth: 110,
+      align: 'right',
+      slots: { default: 'expense' },
+    },
+    {
+      field: 'balance',
+      title: '余额',
+      minWidth: 120,
+      align: 'right',
+      formatter: ({ cellValue }) => formatMoney(cellValue),
+    },
+    { field: 'remark', title: '备注', minWidth: 160 },
+    {
+      title: '操作',
+      width: 100,
+      fixed: 'right',
+      slots: { default: 'actions' },
+    },
+  ];
+
+const [OtherEntryModal, otherEntryModalApi] = useVbenModal({
+  connectedComponent: OtherEntryForm,
+  destroyOnClose: true,
 });
 
-onMounted(() => refreshSummary());
+const [OpeningModal, openingModalApi] = useVbenModal({
+  connectedComponent: OpeningList,
+  destroyOnClose: true,
+});
+
+const [Grid, gridApi] = useVbenVxeGrid({
+  formOptions: {
+    schema: searchSchema,
+  },
+  gridOptions: {
+    columns,
+    height: 'auto',
+    keepSource: true,
+    proxyConfig: {
+      ajax: {
+        query: async ({ page }, formValues) => {
+          const { dateRange, ...rest } = formValues as Record<string, any>;
+          const result = await getFundLedgerPage({
+            pageNo: page.currentPage,
+            pageSize: page.pageSize,
+            ...rest,
+            beginDate: dateRange?.[0],
+            endDate: dateRange?.[1],
+          });
+          summary.value = result;
+          return { list: result.list, total: result.total };
+        },
+      },
+    },
+    rowConfig: {
+      keyField: 'lineKey',
+      isHover: true,
+    },
+    toolbarConfig: {
+      refresh: true,
+      search: true,
+      custom: true,
+    },
+  } as VxeTableGridOptions<ErpConstructionFinanceApi.FundLedgerLine>,
+});
+
+/** 刷新表格（同时刷新汇总） */
+function handleRefresh() {
+  gridApi.query();
+}
+
+/** 打开其他收支登记：IN 其他收入 / OUT 其他支出 */
+function handleOtherEntry(direction: 'IN' | 'OUT') {
+  otherEntryModalApi.setData({ direction }).open();
+}
+
+/** 打开期初维护 */
+function handleOpening() {
+  openingModalApi.setData({}).open();
+}
+
+/** 作废其他收入/支出 */
+async function handleVoidOtherEntry(
+  row: ErpConstructionFinanceApi.FundLedgerLine,
+) {
+  if (!row.sourceId) {
+    return;
+  }
+  const hideLoading = message.loading({ content: '作废中...', duration: 0 });
+  try {
+    await voidOtherEntry(row.sourceId);
+    message.success('作废成功');
+    handleRefresh();
+  } finally {
+    hideLoading();
+  }
+}
 </script>
 
 <template>
-  <Page>
-    <OpeningModal @success="refreshSummary" />
-    <div class="mb-4 rounded-lg bg-card p-4">
-      <Form />
+  <Page auto-content-height>
+    <OtherEntryModal @success="handleRefresh" />
+    <OpeningModal @success="handleRefresh" />
+    <div class="flex h-full min-h-0 flex-col gap-3">
+      <div class="shrink-0 rounded-md bg-card p-3">
+        <Descriptions bordered :column="6" size="small">
+          <Descriptions.Item label="期初余额">
+            {{ formatMoney(summary?.beginBalance) }}
+          </Descriptions.Item>
+          <Descriptions.Item label="本期收入">
+            {{ formatMoney(summary?.totalIncome) }}
+          </Descriptions.Item>
+          <Descriptions.Item label="本期支出">
+            {{ formatMoney(summary?.totalExpense) }}
+          </Descriptions.Item>
+          <Descriptions.Item label="转账净额">
+            {{ formatMoney(transferNetAmount) }}
+          </Descriptions.Item>
+          <Descriptions.Item label="期末余额">
+            <span class="font-semibold">
+              {{ formatMoney(summary?.endBalance) }}
+            </span>
+          </Descriptions.Item>
+          <Descriptions.Item label="校验">
+            <template v-if="summary && summary.balanced !== undefined">
+              <span v-if="summary.balanced" class="text-green-600">一致</span>
+              <span v-else class="text-red-500">
+                不一致（差异 {{ formatMoney(summary.checkDifference) }}）
+              </span>
+            </template>
+            <span v-else>-</span>
+          </Descriptions.Item>
+        </Descriptions>
+      </div>
+      <div class="min-h-0 flex-1">
+        <Grid table-title="收支明细总账">
+          <template #toolbar-tools>
+            <TableAction
+              :actions="[
+                {
+                  label: '其他收入',
+                  type: 'primary',
+                  icon: ACTION_ICON.ADD,
+                  auth: ['erp:fund-ledger:entry:create'],
+                  onClick: () => handleOtherEntry('IN'),
+                },
+                {
+                  label: '其他支出',
+                  type: 'primary',
+                  icon: ACTION_ICON.ADD,
+                  auth: ['erp:fund-ledger:entry:create'],
+                  onClick: () => handleOtherEntry('OUT'),
+                },
+                {
+                  label: '期初维护',
+                  type: 'primary',
+                  icon: ACTION_ICON.EDIT,
+                  auth: ['erp:fund-ledger:update'],
+                  onClick: handleOpening,
+                },
+              ]"
+            />
+          </template>
+          <template #income="{ row }">
+            {{ row.direction === 'IN' ? formatMoney(row.amount) : '' }}
+          </template>
+          <template #expense="{ row }">
+            {{ row.direction === 'OUT' ? formatMoney(row.amount) : '' }}
+          </template>
+          <template #actions="{ row }">
+            <TableAction
+              :actions="[
+                {
+                  label: '作废',
+                  type: 'link',
+                  danger: true,
+                  icon: ACTION_ICON.CLOSE,
+                  auth: ['erp:fund-ledger:entry:void'],
+                  ifShow: () => isOtherEntry(row),
+                  popConfirm: {
+                    title: getVoidConfirmTitle(row),
+                    confirm: handleVoidOtherEntry.bind(null, row),
+                  },
+                },
+              ]"
+            />
+          </template>
+        </Grid>
+      </div>
     </div>
-    <div class="mb-2 flex items-center justify-between">
-      <div class="text-base font-medium">资金台账汇总</div>
-      <Button v-access:code="['erp:fund-ledger:update']" @click="handleOpening">
-        期初维护
-      </Button>
-    </div>
-    <Spin :spinning="loading">
-      <Descriptions bordered :column="3" size="small">
-        <Descriptions.Item label="付款账户">
-          {{ summary?.accountName || '全部账户' }}
-        </Descriptions.Item>
-        <Descriptions.Item label="期初日期">
-          {{ toDateString(summary?.openingDate) || '-' }}
-        </Descriptions.Item>
-        <Descriptions.Item label="期初余额">
-          {{ formatMoney(summary?.openingBalance) }}
-        </Descriptions.Item>
-        <Descriptions.Item label="ERP 收款">
-          {{ formatMoney(summary?.erpReceiptAmount) }}
-        </Descriptions.Item>
-        <Descriptions.Item label="ERP 付款">
-          {{ formatMoney(summary?.erpPaymentAmount) }}
-        </Descriptions.Item>
-        <Descriptions.Item label="项目付款">
-          {{ formatMoney(summary?.constructionPaymentAmount) }}
-        </Descriptions.Item>
-        <Descriptions.Item label="项目收款">
-          {{ formatMoney(summary?.constructionReceiptAmount) }}
-        </Descriptions.Item>
-        <Descriptions.Item label="余额" :span="2">
-          <span class="text-lg font-semibold">
-            {{ formatMoney(summary?.balance) }}
-          </span>
-        </Descriptions.Item>
-      </Descriptions>
-    </Spin>
   </Page>
 </template>

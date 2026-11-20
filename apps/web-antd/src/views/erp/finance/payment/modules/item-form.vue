@@ -14,7 +14,7 @@ import { TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 
 import { useFormItemColumns } from '../data';
 import PurchaseInSelect from './purchase-in-select.vue';
-import SaleReturnSelect from './sale-return-select.vue';
+import PurchaseReturnSelect from './purchase-return-select.vue';
 
 interface Props {
   items?: ErpFinancePaymentApi.FinancePaymentItem[];
@@ -138,16 +138,18 @@ const handleAddPurchaseIn = (rows: ErpPurchaseInApi.PurchaseIn[]) => {
 };
 
 /** 添加采购退货单 */
-const saleReturnSelectRef = ref();
-const handleOpenSaleReturn = () => {
+const purchaseReturnSelectRef = ref();
+const handleOpenPurchaseReturn = () => {
   if (!props.supplierId) {
     message.error('请选择供应商');
     return;
   }
-  saleReturnSelectRef.value?.open(props.supplierId);
+  purchaseReturnSelectRef.value?.open(props.supplierId);
 };
 
-const handleAddSaleReturn = (rows: ErpPurchaseReturnApi.PurchaseReturn[]) => {
+const handleAddPurchaseReturn = (
+  rows: ErpPurchaseReturnApi.PurchaseReturn[],
+) => {
   rows.forEach((row) => {
     const totalPrice = row.totalPrice ?? 0;
     const refundPrice = row.refundPrice ?? 0;
@@ -275,7 +277,7 @@ defineExpose({ validate });
             {
               label: '添加采购退货单',
               type: 'default',
-              onClick: handleOpenSaleReturn,
+              onClick: handleOpenPurchaseReturn,
             },
           ]"
         />
@@ -288,9 +290,9 @@ defineExpose({ validate });
       @success="handleAddPurchaseIn"
     />
     <!-- 采购退货单选择组件 -->
-    <SaleReturnSelect
-      ref="saleReturnSelectRef"
-      @success="handleAddSaleReturn"
+    <PurchaseReturnSelect
+      ref="purchaseReturnSelectRef"
+      @success="handleAddPurchaseReturn"
     />
   </div>
 </template>

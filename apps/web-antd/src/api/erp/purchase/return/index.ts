@@ -7,39 +7,51 @@ export namespace ErpPurchaseReturnApi {
   export interface PurchaseReturn {
     id?: number; // 采购退货编号
     no?: string; // 采购退货号
-    supplierId?: number; // 供应商编号
-    returnTime?: Date; // 退货时间
-    totalCount?: number; // 合计数量
-    totalPrice: number; // 合计金额，单位：元
-    refundPrice?: number; // 已退款金额，单位：元
-    discountPercent?: number; // 折扣百分比
-    discountPrice?: number; // 折扣金额
     status?: number; // 状态
+    supplierId?: number; // 供应商编号
+    supplierName?: string; // 供应商名称
+    accountId?: number; // 结算账户编号
+    returnTime?: Date | string; // 退货时间
+    projectId?: number; // 项目编号
+    contractId?: number; // 合同编号
+    warehouseId?: number; // 现场仓编号
+    arrivalDate?: string; // 到场日
+    truckNo?: string; // 车号
+    postingVersion?: number; // 过账版本
+    orderId?: number; // 采购订单编号
+    orderNo?: string; // 采购订单号
+    totalCount?: number; // 合计数量
+    totalPrice?: number; // 含税金额合计
+    refundPrice?: number; // 已退款金额
+    totalProductPrice?: number; // 未税金额合计
+    totalTaxPrice?: number; // 税额合计
+    discountPercent?: number; // 优惠率，百分比
+    discountPrice?: number; // 优惠金额
+    otherPrice?: number; // 其它金额
+    fileUrl?: string; // 附件地址
     remark?: string; // 备注
-    totalTaxPrice?: number; // 合计税额
-    otherPrice?: number; // 其他费用
+    itemNames?: string; // 材料名称列表
     items?: PurchaseReturnItem[];
   }
 
   /** 采购退货项 */
   export interface PurchaseReturnItem {
-    count?: number;
     id?: number;
     seq?: number; // 前端行号
-    orderItemId?: number;
-    productBarCode?: string;
-    productId?: number;
-    productName: string;
-    productPrice: number;
-    productUnitId?: number;
-    productUnitName?: string;
-    totalProductPrice?: number;
-    remark: string;
-    stockCount?: number;
-    taxPercent?: number;
-    taxPrice?: number;
-    totalPrice?: number;
-    warehouseId?: number;
+    orderItemId?: number; // 采购订单项编号
+    sourcePurchaseInItemId?: number; // 原采购入库行编号
+    warehouseId?: number; // 仓库编号（必须等于表头现场仓）
+    boqItemId?: number; // BOQ 材料项编号
+    itemCode?: string; // 材料编码快照
+    itemName?: string; // 材料名称快照
+    unit?: string; // 单位快照
+    purchasePrice?: number; // 采购单价
+    count?: number; // 数量
+    taxPercent?: number; // 税率，百分比
+    taxPrice?: number; // 税额
+    totalPrice?: number; // 含税金额
+    totalProductPrice?: number; // 未税金额
+    remark?: string; // 备注
   }
 }
 

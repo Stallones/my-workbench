@@ -4,7 +4,6 @@ import type { ErpConstructionLaborApi } from '#/api/erp/construction/labor';
 
 import { getDictOptions } from '@vben/hooks';
 
-import { z } from '#/adapter/form';
 import { getTeamSimpleList } from '#/api/erp/construction/labor';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 
@@ -68,13 +67,6 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionLaborApi.Pa
       field: 'totalGrossAmount',
       title: '应发合计',
       minWidth: 130,
-      align: 'right',
-      formatter: ({ cellValue }) => formatMoney(cellValue),
-    },
-    {
-      field: 'totalTaxAmount',
-      title: '税额合计',
-      minWidth: 120,
       align: 'right',
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
@@ -171,17 +163,6 @@ export function useGenerateFormSchema(): VbenFormSchema[] {
       rules: 'selectRequired',
     },
     {
-      fieldName: 'taxEnabled',
-      label: '是否扣税',
-      component: 'Switch',
-      defaultValue: false,
-      rules: z.boolean().default(false),
-      componentProps: {
-        checkedChildren: '扣税',
-        unCheckedChildren: '不扣税',
-      },
-    },
-    {
       fieldName: 'remark',
       label: '备注',
       component: 'Textarea',
@@ -234,25 +215,11 @@ export function usePayrollItemColumns(): VxeTableGridOptions<ErpConstructionLabo
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
-      field: 'loanOffsetAmount',
-      title: '借支冲销',
-      minWidth: 120,
-      align: 'right',
-      slots: { default: 'loanOffsetAmount' },
-    },
-    {
       field: 'deductionAmount',
       title: '扣款金额',
       minWidth: 120,
       align: 'right',
       slots: { default: 'deductionAmount' },
-    },
-    {
-      field: 'taxAmount',
-      title: '税额',
-      minWidth: 110,
-      align: 'right',
-      slots: { default: 'taxAmount' },
     },
     {
       field: 'netAmount',

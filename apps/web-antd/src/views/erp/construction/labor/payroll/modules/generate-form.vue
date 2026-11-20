@@ -44,7 +44,7 @@ const [Modal, modalApi] = useVbenModal({
         periodYm: values.periodYm,
         scopeType: values.scopeType,
         scopeId: values.scopeType === 'ALL' ? undefined : values.scopeId,
-        taxEnabled: Boolean(values.taxEnabled),
+        taxEnabled: false,
         remark: values.remark,
       };
       await createPayroll(data);

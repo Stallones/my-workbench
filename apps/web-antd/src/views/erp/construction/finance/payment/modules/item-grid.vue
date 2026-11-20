@@ -25,7 +25,9 @@ const emit = defineEmits(['update:items']);
 
 const rows = ref<EditablePaymentItem[]>([]);
 const bizTypeOptions = ref(
-  getDictOptions(ERP_FINANCE_DICT.PAYMENT_ITEM_BIZ_TYPE, 'string'),
+  getDictOptions(ERP_FINANCE_DICT.PAYMENT_ITEM_BIZ_TYPE, 'string').filter(
+    (option) => option.value !== 'LOAN',
+  ),
 );
 let rowKeySeed = 0;
 

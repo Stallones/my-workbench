@@ -6,7 +6,7 @@ import { getDictOptions } from '@vben/hooks';
 
 import { getOwnerContractsByProjectId } from '#/api/erp/construction/owner-finance';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
-import { getCustomerSimpleList } from '#/api/erp/sale/customer';
+import { getCustomerSimpleList } from '#/api/erp/customer';
 
 import { ERP_OWNER_DICT, formatMoney, toDateString } from '../owner-constants';
 

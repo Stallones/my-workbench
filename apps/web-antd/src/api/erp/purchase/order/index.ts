@@ -5,29 +5,34 @@ import { requestClient } from '#/api/request';
 export namespace ErpPurchaseOrderApi {
   /** 采购订单信息 */
   export interface PurchaseOrder {
-    id?: number; // 订单工单编号
+    id?: number; // 订单编号
     no?: string; // 采购订单号
+    status?: number; // 状态
     supplierId?: number; // 供应商编号
     supplierName?: string; // 供应商名称
-    orderTime?: Date | string; // 订单时间
-    totalCount?: number; // 合计数量
-    totalPrice?: number; // 合计金额，单位：元
-    totalProductPrice?: number; // 产品金额，单位：元
-    discountPercent?: number; // 优惠率，百分比
-    discountPrice?: number; // 优惠金额，单位：元
-    depositPrice?: number; // 定金金额，单位：元
     accountId?: number; // 结算账户编号
-    status?: number; // 状态
-    remark?: string; // 备注
+    orderTime?: Date | string; // 订单时间
+    projectId?: number; // 项目编号
+    contractId?: number; // 合同编号
+    warehouseId?: number; // 现场仓编号
+    arrivalDate?: string; // 到场日
+    truckNo?: string; // 车号
+    postingVersion?: number; // 过账版本
+    totalCount?: number; // 合计数量
+    totalPrice?: number; // 含税金额合计
+    totalProductPrice?: number; // 未税金额合计
+    totalTaxPrice?: number; // 税额合计
+    discountPercent?: number; // 优惠率，百分比
+    discountPrice?: number; // 优惠金额
+    depositPrice?: number; // 定金金额
     fileUrl?: string; // 附件地址
-    inCount?: number; // 采购入库数量
-    count?: number; // 数量
-    returnCount?: number; // 采购退货数量
-    inStatus?: number; // 入库状态
-    returnStatus?: number; // 退货状态
-    productNames?: string; // 产品名称列表
+    remark?: string; // 备注
+    creator?: string;
     creatorName?: string; // 创建人名称
     createTime?: Date; // 创建时间
+    inCount?: number; // 采购入库数量
+    returnCount?: number; // 采购退货数量
+    itemNames?: string; // 材料名称列表
     items?: PurchaseOrderItem[]; // 订单项列表
   }
 
@@ -36,20 +41,19 @@ export namespace ErpPurchaseOrderApi {
     id?: number; // 订单项编号
     seq?: number; // 前端行号
     orderId?: number; // 采购订单编号
-    productId?: number; // 产品编号
-    productName?: string; // 产品名称
-    productBarCode?: string; // 产品条码
-    productUnitId?: number; // 产品单位编号
-    productUnitName?: string; // 产品单位名称
-    productPrice?: number; // 产品单价，单位：元
-    totalProductPrice?: number; // 产品总价，单位：元
+    boqItemId?: number; // BOQ 材料项编号
+    itemCode?: string; // 材料编码快照
+    itemName?: string; // 材料名称快照
+    unit?: string; // 单位快照
+    purchasePrice?: number; // 采购单价
     count?: number; // 数量
-    totalPrice?: number; // 总价，单位：元
     taxPercent?: number; // 税率，百分比
-    taxPrice?: number; // 税额，单位：元
-    totalTaxPrice?: number; // 含税总价，单位：元
+    taxPrice?: number; // 税额
+    totalPrice?: number; // 含税金额
+    totalProductPrice?: number; // 未税金额
     remark?: string; // 备注
-    stockCount?: number; // 库存数量（显示字段）
+    inCount?: number; // 已入库数量
+    returnCount?: number; // 已退货数量
   }
 }
 

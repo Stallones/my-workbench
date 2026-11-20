@@ -76,7 +76,8 @@ function toPayload(
     costCodeId: row.costCodeId ?? 0,
     expenseCategory: row.expenseCategory,
     amount: row.amount,
-    taxAmount: row.taxAmount ?? 0,
+    taxAmount: 0,
+    invoiceNo: row.invoiceNo,
     workerId: row.workerId,
     teamId: row.teamId,
     description: row.description,
@@ -159,13 +160,6 @@ function validate() {
       throw new Error(`${prefix}金额必须大于 0`);
     }
     if (
-      row.taxAmount !== undefined &&
-      row.taxAmount !== null &&
-      (row.taxAmount < 0 || Number(row.taxAmount) > Number(row.amount))
-    ) {
-      throw new Error(`${prefix}税额不能小于 0 或大于金额`);
-    }
-    if (
       (props.payWithSalary || row.expenseCategory === 'WORKER_TRAVEL') &&
       !row.workerId
     ) {
@@ -225,17 +219,6 @@ onMounted(async () => {
         :step="0.01"
         class="w-full"
         placeholder="金额"
-        @change="handleRowChange"
-      />
-    </template>
-    <template #taxAmount="{ row }">
-      <InputNumber
-        v-model:value="row.taxAmount"
-        :min="0"
-        :precision="2"
-        :step="0.01"
-        class="w-full"
-        placeholder="税额"
         @change="handleRowChange"
       />
     </template>

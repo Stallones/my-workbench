@@ -207,6 +207,14 @@ export function getProjectWarehousePage(params: PageParam) {
   >('/erp/project-warehouse/page', { params });
 }
 
+/** 查询项目下的现场仓列表 */
+export function getProjectWarehouseListByProjectId(projectId: number) {
+  return requestClient.get<ErpConstructionProjectApi.ProjectWarehouse[]>(
+    '/erp/project-warehouse/list',
+    { params: { projectId } },
+  );
+}
+
 /** 查询项目仓映射详情 */
 export function getProjectWarehouse(id: number) {
   return requestClient.get<ErpConstructionProjectApi.ProjectWarehouse>(

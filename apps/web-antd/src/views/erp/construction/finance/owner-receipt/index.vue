@@ -2,6 +2,9 @@
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionOwnerFinanceApi } from '#/api/erp/construction/owner-finance';
 
+import { computed } from 'vue';
+
+import { useAccess } from '@vben/access';
 import { Page, useVbenModal } from '@vben/common-ui';
 
 import { message } from 'ant-design-vue';
@@ -39,6 +42,15 @@ const [DetailModal, detailModalApi] = useVbenModal({
   destroyOnClose: true,
 });
 
+const { hasAccessByCodes } = useAccess();
+
+/** 新增收款保存即过账，需要同时具备新增与过账权限 */
+const canCreateAndPost = computed(
+  () =>
+    hasAccessByCodes(['erp:owner-receipt:create']) &&
+    hasAccessByCodes(['erp:owner-receipt:post']),
+);
+
 /** 刷新表格 */
 function handleRefresh() {
   gridApi.query();
@@ -46,6 +58,10 @@ function handleRefresh() {
 
 /** 新增收款 */
 function handleCreate() {
+  if (!canCreateAndPost.value) {
+    message.warning('新增收款保存即入账，需要「收款新增」与「收款过账」权限');
+    return;
+  }
   formModalApi.setData({}).open();
 }
 
@@ -155,12 +171,13 @@ const [Grid, gridApi] = useVbenVxeGrid({
     <FormModal @success="handleRefresh" />
     <AllocateModal @success="handleRefresh" />
     <DetailModal />
-    <Grid table-title="甲方收款">
+    <Grid table-title="收款单">
       <template #toolbar-tools>
         <TableAction
+          v-if="canCreateAndPost"
           :actions="[
             {
-              label: $t('ui.actionTitle.create', ['甲方收款']),
+              label: '新增收款（保存即入账）',
               type: 'primary',
               icon: ACTION_ICON.ADD,
               auth: ['erp:owner-receipt:create'],

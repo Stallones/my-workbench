@@ -500,8 +500,85 @@ export function usePurchaseInGridColumns(): VxeTableGridOptions['columns'] {
   ];
 }
 
+/** 待付款采购入库单的搜索表单 */
+export function usePendingPaymentGridFormSchema(): VbenFormSchema[] {
+  return [
+    {
+      fieldName: 'no',
+      label: '入库单号',
+      component: 'Input',
+      componentProps: {
+        placeholder: '请输入入库单号',
+        allowClear: true,
+      },
+    },
+    {
+      fieldName: 'supplierId',
+      label: '供应商',
+      component: 'ApiSelect',
+      componentProps: {
+        placeholder: '请选择供应商',
+        allowClear: true,
+        showSearch: true,
+        api: getSupplierSimpleList,
+        labelField: 'name',
+        valueField: 'id',
+      },
+    },
+  ];
+}
+
+/** 待付款采购入库单的列表字段 */
+export function usePendingPaymentGridColumns(): VxeTableGridOptions['columns'] {
+  return [
+    {
+      field: 'no',
+      title: '入库单号',
+      width: 180,
+      fixed: 'left',
+    },
+    {
+      field: 'supplierName',
+      title: '供应商',
+      minWidth: 120,
+    },
+    {
+      field: 'inTime',
+      title: '入库时间',
+      width: 160,
+      formatter: 'formatDate',
+    },
+    {
+      field: 'totalPrice',
+      title: '应付金额',
+      formatter: 'formatAmount2',
+      minWidth: 120,
+    },
+    {
+      field: 'paymentPrice',
+      title: '已付金额',
+      formatter: 'formatAmount2',
+      minWidth: 120,
+    },
+    {
+      field: 'unPaymentPrice',
+      title: '未付金额',
+      formatter: ({ row }) => {
+        return erpPriceInputFormatter(row.totalPrice - row.paymentPrice || 0);
+      },
+      minWidth: 120,
+    },
+    {
+      title: '操作',
+      width: 100,
+      fixed: 'right',
+      slots: { default: 'actions' },
+    },
+  ];
+}
+
 /** 采购退货单选择表单的配置项 */
-export function useSaleReturnGridFormSchema(): VbenFormSchema[] {
+export function usePurchaseReturnGridFormSchema(): VbenFormSchema[] {
   return [
     {
       fieldName: 'no',
@@ -539,7 +616,7 @@ export function useSaleReturnGridFormSchema(): VbenFormSchema[] {
 }
 
 /** 采购退货单选择列表的字段 */
-export function useSaleReturnGridColumns(): VxeTableGridOptions['columns'] {
+export function usePurchaseReturnGridColumns(): VxeTableGridOptions['columns'] {
   return [
     {
       type: 'checkbox',

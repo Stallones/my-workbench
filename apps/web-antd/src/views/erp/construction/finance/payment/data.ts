@@ -28,6 +28,8 @@ export interface PaymentFormData {
   id?: number;
   /** 新建时预填（来自工资/报销/借支） */
   preset?: Partial<ErpConstructionFinanceApi.PaymentSaveReq>;
+  /** 新建后是否立即过账 */
+  postImmediately?: boolean;
   /** 成功提示文案 */
   successMessage?: string;
   /** 弹窗标题 */
@@ -98,7 +100,9 @@ export function useGridFormSchema(): VbenFormSchema[] {
       label: '付款类型',
       component: 'Select',
       componentProps: {
-        options: getDictOptions(ERP_FINANCE_DICT.PAYMENT_TYPE, 'string'),
+        options: getDictOptions(ERP_FINANCE_DICT.PAYMENT_TYPE, 'string').filter(
+          (option) => option.value !== 'LOAN',
+        ),
         allowClear: true,
         placeholder: '请选择付款类型',
       },
@@ -266,7 +270,9 @@ export function usePaymentFormSchema(): VbenFormSchema[] {
       label: '付款类型',
       component: 'Select',
       componentProps: {
-        options: getDictOptions(ERP_FINANCE_DICT.PAYMENT_TYPE, 'string'),
+        options: getDictOptions(ERP_FINANCE_DICT.PAYMENT_TYPE, 'string').filter(
+          (option) => option.value !== 'LOAN',
+        ),
         placeholder: '请选择付款类型',
       },
       defaultValue: 'OTHER',

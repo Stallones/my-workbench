@@ -1,13 +1,15 @@
 <script lang="ts" setup>
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpFinancePaymentApi } from '#/api/erp/finance/payment';
+import type { ErpPurchaseInApi } from '#/api/erp/purchase/in';
 
-import { ref } from 'vue';
+import { nextTick, ref } from 'vue';
 
 import { DocAlert, Page, useVbenModal } from '@vben/common-ui';
+import { ErpBizType } from '@vben/constants';
 import { downloadFileFromBlobPart, isEmpty } from '@vben/utils';
 
-import { message } from 'ant-design-vue';
+import { message, Modal } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -16,9 +18,15 @@ import {
   getFinancePaymentPage,
   updateFinancePaymentStatus,
 } from '#/api/erp/finance/payment';
+import { getPurchaseInPage } from '#/api/erp/purchase/in';
 import { $t } from '#/locales';
 
-import { useGridColumns, useGridFormSchema } from './data';
+import {
+  useGridColumns,
+  useGridFormSchema,
+  usePendingPaymentGridColumns,
+  usePendingPaymentGridFormSchema,
+} from './data';
 import Form from './modules/form.vue';
 
 /** ERP 付款单列表 */
@@ -29,9 +37,15 @@ const [FormModal, formModalApi] = useVbenModal({
   destroyOnClose: true,
 });
 
+/** 待付款弹窗是否打开 */
+const pendingOpen = ref(false);
+
 /** 刷新表格 */
 function handleRefresh() {
   gridApi.query();
+  if (pendingOpen.value) {
+    pendingGridApi.query();
+  }
 }
 
 /** 导出表格 */
@@ -130,6 +144,80 @@ const [Grid, gridApi] = useVbenVxeGrid({
     checkboxChange: handleRowCheckboxChange,
   },
 });
+
+/** 待付款采购入库单表格 */
+const [PendingGrid, pendingGridApi] = useVbenVxeGrid({
+  formOptions: {
+    schema: usePendingPaymentGridFormSchema(),
+  },
+  gridOptions: {
+    columns: usePendingPaymentGridColumns(),
+    height: 520,
+    keepSource: true,
+    proxyConfig: {
+      autoLoad: false,
+      ajax: {
+        query: async ({ page }, formValues) => {
+          return await getPurchaseInPage({
+            pageNo: page.currentPage,
+            pageSize: page.pageSize,
+            paymentEnable: true, // 仅查询可付款（已审批且未付清）的入库单
+            ...formValues,
+          });
+        },
+      },
+    },
+    rowConfig: {
+      keyField: 'id',
+      isHover: true,
+    },
+    toolbarConfig: {
+      refresh: true,
+      search: true,
+    },
+  } as VxeTableGridOptions<ErpPurchaseInApi.PurchaseIn>,
+});
+
+/** 打开待付款列表 */
+async function handleOpenPending() {
+  pendingOpen.value = true;
+  await nextTick();
+  await pendingGridApi.formApi.reset();
+  await nextTick();
+  await pendingGridApi.formApi.submit();
+}
+
+/** 对待付款入库单发起付款 */
+function handlePendingPay(row: ErpPurchaseInApi.PurchaseIn) {
+  const totalPrice = Number(row.totalPrice ?? 0);
+  const paidPrice = Number(row.paymentPrice ?? 0);
+  const unPaymentPrice = totalPrice - paidPrice;
+  if (unPaymentPrice <= 0) {
+    message.warning('该入库单已无未付金额');
+    return;
+  }
+  pendingOpen.value = false;
+  formModalApi
+    .setData({
+      formType: 'create',
+      preset: {
+        supplierId: row.supplierId,
+        paymentTime: Date.now(),
+        discountPrice: 0,
+        items: [
+          {
+            bizId: row.id!,
+            bizType: ErpBizType.PURCHASE_IN,
+            bizNo: row.no ?? '',
+            totalPrice,
+            paidPrice,
+            paymentPrice: unPaymentPrice,
+          },
+        ],
+      },
+    })
+    .open();
+}
 </script>
 
 <template>
@@ -142,7 +230,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
     </template>
 
     <FormModal @success="handleRefresh" />
-    <Grid table-title="付款单列表">
+    <Grid table-title="采购付款">
       <template #toolbar-tools>
         <TableAction
           :actions="[
@@ -152,6 +240,12 @@ const [Grid, gridApi] = useVbenVxeGrid({
               icon: ACTION_ICON.ADD,
               auth: ['erp:finance-payment:create'],
               onClick: handleCreate,
+            },
+            {
+              label: '待付款',
+              type: 'primary',
+              auth: ['erp:finance-payment:create'],
+              onClick: handleOpenPending,
             },
             {
               label: $t('ui.actionTitle.export'),
@@ -222,5 +316,22 @@ const [Grid, gridApi] = useVbenVxeGrid({
         />
       </template>
     </Grid>
+
+    <Modal v-model:open="pendingOpen" title="待付款" width="80%" :footer="null">
+      <PendingGrid table-title="待付款采购入库单">
+        <template #actions="{ row }">
+          <TableAction
+            :actions="[
+              {
+                label: '付款',
+                type: 'link',
+                auth: ['erp:finance-payment:create'],
+                onClick: handlePendingPay.bind(null, row),
+              },
+            ]"
+          />
+        </template>
+      </PendingGrid>
+    </Modal>
   </Page>
 </template>

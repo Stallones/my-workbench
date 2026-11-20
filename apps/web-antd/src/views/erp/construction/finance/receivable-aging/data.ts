@@ -6,7 +6,7 @@ import dayjs from 'dayjs';
 
 import { getOwnerContractsByProjectId } from '#/api/erp/construction/owner-finance';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
-import { getCustomerSimpleList } from '#/api/erp/sale/customer';
+import { getCustomerSimpleList } from '#/api/erp/customer';
 
 import {
   AGING_BUCKET_OPTIONS,

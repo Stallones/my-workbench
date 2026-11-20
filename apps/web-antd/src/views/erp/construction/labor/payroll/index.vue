@@ -51,10 +51,14 @@ function getRemainingAmount(row: ErpConstructionLaborApi.Payroll) {
   );
 }
 
-/** 创建工资付款草稿 */
+/** 工资付款（一步创建并过账） */
 function handlePay(row: ErpConstructionLaborApi.Payroll) {
-  if (!hasAccessByCodes(['erp:payment:create'])) {
-    message.warning('创建付款单需要权限 erp:payment:create');
+  // hasAccessByCodes 是 any-of 语义，一步付款必须分别校验创建与过账
+  if (
+    !hasAccessByCodes(['erp:payment:create']) ||
+    !hasAccessByCodes(['erp:payment:post'])
+  ) {
+    message.warning('付款需要权限 erp:payment:create 和 erp:payment:post');
     return;
   }
   const amount = getRemainingAmount(row);
@@ -66,7 +70,8 @@ function handlePay(row: ErpConstructionLaborApi.Payroll) {
   paymentModalApi
     .setData({
       title: '创建工资付款单',
-      successMessage: '付款草稿已创建，请到付款单审批并过账',
+      successMessage: '付款成功',
+      postImmediately: true,
       preset: {
         paymentType: 'SALARY',
         payeeType,
@@ -188,7 +193,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
     <GenerateModal @success="handleRefresh" />
     <DetailModal @success="handleRefresh" />
     <PaymentModal @success="handleRefresh" />
-    <Grid table-title="月工资">
+    <Grid table-title="工资单">
       <template #toolbar-tools>
         <TableAction
           :actions="[

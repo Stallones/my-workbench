@@ -50,16 +50,35 @@ export namespace ErpConstructionOwnerFinanceApi {
     createTime?: string; // 创建时间
   }
 
-  /** BOQ 精简项（计量选择用） */
+  /** BOQ 精简项（计量/材料选择用） */
   export interface BoqItemSimple {
     id?: number; // 清单项编号
     no?: string; // 内部号
     itemCode?: string; // 清单编码
     itemName?: string; // 清单名称
     unit?: string; // 单位
+    itemType?: string; // 清单项类型：WORK/MATERIAL
+    stockUnit?: string; // 材料项库存单位
     quantity?: number; // 清单数量
     measuredQuantity?: number; // 累计计量数量
+    remainingQuantity?: number; // 剩余数量
     unitPrice?: number; // 单价
+  }
+
+  /** 计量材料消耗行 */
+  export interface MeasurementConsumption {
+    id?: number;
+    sourceItemId?: number;
+    boqItemId?: number;
+    itemCode?: string;
+    itemName?: string;
+    ownerType?: string; // A 甲供 / B 乙自购
+    warehouseId?: number;
+    quantity?: number;
+    unit?: string;
+    status?: number; // 0 草稿 / 20 已过账 / 40 已反冲
+    postingVersion?: number;
+    remark?: string;
   }
 
   /** BOQ 分页查询参数 */
@@ -105,6 +124,7 @@ export namespace ErpConstructionOwnerFinanceApi {
     unitPrice?: number; // 单价（BOQ 快照）
     declaredAmount?: number; // 申报金额
     approvedAmount?: number; // 审定金额
+    consumptions?: MeasurementConsumption[]; // 材料消耗行
     remark?: string; // 备注
   }
 
@@ -136,6 +156,7 @@ export namespace ErpConstructionOwnerFinanceApi {
     approvedBy?: number; // 审定人
     approveRemark?: string; // 审定意见
     remark?: string; // 备注
+    consumptionPostingVersion?: number; // 消耗过账版本
     items?: MeasurementItem[]; // 计量明细
     createTime?: string; // 创建时间
   }
@@ -149,11 +170,21 @@ export namespace ErpConstructionOwnerFinanceApi {
     measureDate?: string[];
   }
 
+  /** 计量材料消耗新增/修改请求 */
+  export interface MeasurementConsumptionSaveReq {
+    boqItemId: number;
+    ownerType: string;
+    warehouseId?: number;
+    quantity: number;
+    remark?: string;
+  }
+
   /** 计量明细新增/修改请求 */
   export interface MeasurementItemSaveReq {
     boqItemId: number;
     declaredQuantity: number;
     approvedQuantity?: number;
+    consumptions?: MeasurementConsumptionSaveReq[];
     remark?: string;
   }
 
@@ -172,6 +203,12 @@ export namespace ErpConstructionOwnerFinanceApi {
   export interface MeasurementApproveItem {
     id: number; // 计量明细编号
     approvedQuantity: number; // 审定数量
+  }
+
+  /** 计量消耗修改请求 */
+  export interface MeasurementConsumptionUpdateReq {
+    measurementId: number;
+    items: Array<MeasurementConsumptionSaveReq & { sourceItemId: number }>;
   }
 
   /** 计量审定请求 */
@@ -695,6 +732,18 @@ export function getBoqItem(id: number) {
   );
 }
 
+/** 查询项目下可用材料项（采购/甲供/消耗选择器） */
+export function getBoqMaterialList(params: {
+  contractId?: number;
+  projectId: number;
+  status?: number;
+}) {
+  return requestClient.get<ErpConstructionOwnerFinanceApi.BoqItemSimple[]>(
+    '/erp/boq-item/material-list',
+    { params },
+  );
+}
+
 /** 按合同查询 BOQ 清单（默认仅启用叶子行） */
 export function getBoqItemListByContract(
   contractId: number,
@@ -780,6 +829,29 @@ export function approveMeasurement(
   data: ErpConstructionOwnerFinanceApi.MeasurementApproveReq,
 ) {
   return requestClient.post<boolean>('/erp/measurement/approve', data);
+}
+
+/** 修改月度计量材料消耗（仅草稿/已申报） */
+export function updateMeasurementConsumptions(
+  data: ErpConstructionOwnerFinanceApi.MeasurementConsumptionUpdateReq,
+) {
+  return requestClient.put<boolean>(
+    '/erp/measurement/update-consumptions',
+    data,
+  );
+}
+
+/** 更正已审定计量的材料消耗（管理员，生成 104 流水） */
+export function correctMeasurementConsumption(data: {
+  batchItemId?: number;
+  consumptionId: number;
+  quantity: number;
+  reason: string;
+}) {
+  return requestClient.post<boolean>(
+    '/erp/measurement/correct-consumption',
+    data,
+  );
 }
 
 /** 作废计量单 */
@@ -910,6 +982,13 @@ export function createOwnerReceipt(
   data: ErpConstructionOwnerFinanceApi.OwnerReceiptSaveReq,
 ) {
   return requestClient.post<number>('/erp/owner-receipt/create', data);
+}
+
+/** 创建并过账甲方收款（保存即入账，失败整体回滚） */
+export function createAndPostOwnerReceipt(
+  data: ErpConstructionOwnerFinanceApi.OwnerReceiptSaveReq,
+) {
+  return requestClient.post<number>('/erp/owner-receipt/create-and-post', data);
 }
 
 /** 更新甲方收款（仅草稿） */

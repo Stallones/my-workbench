@@ -5,45 +5,55 @@ import { requestClient } from '#/api/request';
 export namespace ErpPurchaseInApi {
   /** 采购入库信息 */
   export interface PurchaseIn {
-    id?: number; // 入库工单编号
+    id?: number; // 入库编号
     no?: string; // 采购入库号
-    supplierId?: number; // 供应商编号
-    inTime?: Date; // 入库时间
-    totalCount?: number; // 合计数量
-    totalPrice?: number; // 合计金额，单位：元
     status?: number; // 状态
+    supplierId?: number; // 供应商编号
+    supplierName?: string; // 供应商名称
+    accountId?: number; // 结算账户编号
+    inTime?: Date | string; // 入库时间
+    projectId?: number; // 项目编号
+    contractId?: number; // 合同编号
+    warehouseId?: number; // 现场仓编号
+    arrivalDate?: string; // 到场日
+    truckNo?: string; // 车号
+    postingVersion?: number; // 过账版本
+    orderId?: number; // 采购订单编号
+    orderNo?: string; // 采购订单号
+    totalCount?: number; // 合计数量
+    totalPrice?: number; // 含税金额合计
+    paymentPrice?: number; // 已付款金额
+    totalProductPrice?: number; // 未税金额合计
+    totalTaxPrice?: number; // 税额合计
+    discountPercent?: number; // 优惠率，百分比
+    discountPrice?: number; // 优惠金额
+    otherPrice?: number; // 其它金额
+    fileUrl?: string; // 附件地址
     remark?: string; // 备注
-    outCount?: number; // 采购出库数量
-    returnCount?: number; // 采购退货数量
-    discountPercent?: number; // 折扣百分比
-    discountPrice?: number; // 折扣金额
-    paymentPrice?: number; // 实际支付金额
-    otherPrice?: number; // 其他费用
-    totalProductPrice?: number; // 合计商品金额
-    taxPrice?: number; // 合计税额
+    creator?: string;
+    creatorName?: string; // 创建人名称
+    createTime?: Date; // 创建时间
+    itemNames?: string; // 材料名称列表
     items?: PurchaseInItem[]; // 采购入库明细
   }
 
-  /** 采购项信息 */
+  /** 采购入库明细 */
   export interface PurchaseInItem {
-    count?: number;
     id?: number;
     seq?: number; // 前端行号
-    orderItemId?: number;
-    productBarCode?: string;
-    productId?: number;
-    productName: string;
-    productPrice: number;
-    productUnitId?: number;
-    productUnitName?: string;
-    totalProductPrice?: number;
-    remark: string;
-    stockCount?: number;
-    taxPercent?: number;
-    taxPrice?: number;
-    totalPrice?: number;
-    warehouseId?: number;
-    inCount?: number;
+    orderItemId?: number; // 采购订单项编号
+    warehouseId?: number; // 仓库编号（必须等于表头现场仓）
+    boqItemId?: number; // BOQ 材料项编号
+    itemCode?: string; // 材料编码快照
+    itemName?: string; // 材料名称快照
+    unit?: string; // 单位快照
+    purchasePrice?: number; // 采购单价
+    count?: number; // 数量
+    taxPercent?: number; // 税率，百分比
+    taxPrice?: number; // 税额
+    totalPrice?: number; // 含税金额
+    totalProductPrice?: number; // 未税金额
+    remark?: string; // 备注
   }
 }
 

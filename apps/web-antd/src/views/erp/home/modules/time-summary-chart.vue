@@ -2,7 +2,6 @@
 import type { EChartsOption, EchartsUIType } from '@vben/plugins/echarts';
 
 import type { ErpPurchaseStatisticsApi } from '#/api/erp/statistics/purchase';
-import type { ErpSaleStatisticsApi } from '#/api/erp/statistics/sale';
 
 import { onMounted, ref, watch } from 'vue';
 
@@ -10,40 +9,17 @@ import { EchartsUI, useEcharts } from '@vben/plugins/echarts';
 
 import { Card } from 'ant-design-vue';
 
-import {
-  getPurchaseSummary,
-  getPurchaseTimeSummary,
-} from '#/api/erp/statistics/purchase';
-import { getSaleSummary, getSaleTimeSummary } from '#/api/erp/statistics/sale';
+import { getPurchaseTimeSummary } from '#/api/erp/statistics/purchase';
 
 interface Props {
   title: string;
-  type?: 'purchase' | 'sale';
 }
 
-const props = withDefaults(defineProps<Props>(), {
-  type: 'sale',
-});
+const props = defineProps<Props>();
 
-/** 销售统计数据 */
-const saleSummary = ref<ErpSaleStatisticsApi.SaleSummaryRespVO>(); // 销售概况统计
-const saleTimeSummaryList = ref<ErpSaleStatisticsApi.SaleTimeSummaryRespVO[]>(); // 销售时段统计
-const getSaleStatistics = async () => {
-  saleSummary.value = await getSaleSummary();
-  saleTimeSummaryList.value = await getSaleTimeSummary();
-};
-
-/** 采购统计数据 */
-const purchaseSummary = ref<ErpPurchaseStatisticsApi.PurchaseSummaryRespVO>(); // 采购概况统计
+/** 采购时段统计 */
 const purchaseTimeSummaryList =
-  ref<ErpPurchaseStatisticsApi.PurchaseTimeSummaryRespVO[]>(); // 采购时段统计
-const getPurchaseStatistics = async () => {
-  purchaseSummary.value = await getPurchaseSummary();
-  purchaseTimeSummaryList.value = await getPurchaseTimeSummary();
-};
-
-/** 获取当前类型的时段数据 */
-const currentTimeSummaryList = ref<Array<{ price: number; time: string }>>();
+  ref<ErpPurchaseStatisticsApi.PurchaseTimeSummaryRespVO[]>();
 
 const chartRef = ref<EchartsUIType>();
 const { renderEcharts } = useEcharts(chartRef);
@@ -62,7 +38,7 @@ const lineChartOptions: EChartsOption = {
   },
   series: [
     {
-      name: '金额',
+      name: '采购金额',
       type: 'line',
       smooth: true,
       areaStyle: {},
@@ -107,23 +83,16 @@ const lineChartOptions: EChartsOption = {
 
 /** 初始化数据 */
 const initData = async () => {
-  if (props.type === 'sale') {
-    await getSaleStatistics();
-    currentTimeSummaryList.value = saleTimeSummaryList.value;
-  } else {
-    await getPurchaseStatistics();
-    currentTimeSummaryList.value = purchaseTimeSummaryList.value;
-  }
+  purchaseTimeSummaryList.value = await getPurchaseTimeSummary();
 };
 
 /** 监听数据变化并更新图表 */
 watch(
-  () => currentTimeSummaryList.value,
+  () => purchaseTimeSummaryList.value,
   (val) => {
     if (!val || val.length === 0) {
       return;
     }
-    // 更新图表数据
     const xAxisData = val.map((item) => item.time);
     const seriesData = val.map((item) => item.price);
     const options = {

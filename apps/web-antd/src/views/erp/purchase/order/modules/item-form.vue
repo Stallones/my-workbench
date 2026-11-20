@@ -1,8 +1,8 @@
 <script lang="ts" setup>
-import type { ErpProductApi } from '#/api/erp/product/product';
+import type { ErpConstructionOwnerFinanceApi } from '#/api/erp/construction/owner-finance';
 import type { ErpPurchaseOrderApi } from '#/api/erp/purchase/order';
 
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 
 import {
   erpCountInputFormatter,
@@ -13,8 +13,7 @@ import {
 import { Input, InputNumber, Select } from 'ant-design-vue';
 
 import { TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
-import { getProductSimpleList } from '#/api/erp/product/product';
-import { getStockCount } from '#/api/erp/stock/stock';
+import { getBoqMaterialList } from '#/api/erp/construction/owner-finance';
 
 import { useFormItemColumns } from '../data';
 
@@ -22,12 +21,14 @@ interface Props {
   items?: ErpPurchaseOrderApi.PurchaseOrderItem[];
   disabled?: boolean;
   discountPercent?: number;
+  projectId?: number;
 }
 
 const props = withDefaults(defineProps<Props>(), {
   items: () => [],
   disabled: false,
   discountPercent: 0,
+  projectId: undefined,
 });
 
 const emit = defineEmits([
@@ -37,7 +38,27 @@ const emit = defineEmits([
 ]);
 
 const tableData = ref<ErpPurchaseOrderApi.PurchaseOrderItem[]>([]); // 表格数据
-const productOptions = ref<ErpProductApi.Product[]>([]); // 产品下拉选项
+const materialOptions = ref<ErpConstructionOwnerFinanceApi.BoqItemSimple[]>([]); // 材料下拉选项
+
+/** 加载项目的 BOQ 材料项 */
+async function loadMaterialOptions(projectId?: number) {
+  if (!projectId) {
+    materialOptions.value = [];
+    return;
+  }
+  materialOptions.value = await getBoqMaterialList({
+    projectId,
+    status: 0,
+  });
+}
+
+watch(
+  () => props.projectId,
+  async (projectId) => {
+    await loadMaterialOptions(projectId);
+  },
+  { immediate: true },
+);
 
 /** 获取表格合计数据 */
 const summaries = computed(() => {
@@ -118,17 +139,17 @@ watch(
 
 /** 处理新增 */
 function handleAdd() {
-  const newRow = {
+  const newRow: ErpPurchaseOrderApi.PurchaseOrderItem = {
     id: undefined,
-    productId: undefined,
-    productUnitName: undefined, // 产品单位
-    productBarCode: undefined, // 产品条码
-    productPrice: undefined,
-    stockCount: undefined,
+    boqItemId: undefined,
+    itemCode: undefined,
+    itemName: undefined,
+    unit: undefined,
+    purchasePrice: undefined,
     count: 1,
-    totalProductPrice: undefined,
     taxPercent: 0,
     taxPrice: undefined,
+    totalProductPrice: undefined,
     totalPrice: undefined,
     remark: undefined,
   };
@@ -139,7 +160,6 @@ function handleAdd() {
 
 /** 处理删除 */
 function handleDelete(row: ErpPurchaseOrderApi.PurchaseOrderItem) {
-  // TODO 芋艿
   const index = tableData.value.findIndex((item) => item.seq === row.seq);
   if (index !== -1) {
     tableData.value.splice(index, 1);
@@ -148,25 +168,24 @@ function handleDelete(row: ErpPurchaseOrderApi.PurchaseOrderItem) {
   emit('update:items', [...tableData.value]);
 }
 
-/** 处理产品变更 */
-async function handleProductChange(productId: any, row: any) {
-  const product = productOptions.value.find((p) => p.id === productId);
-  if (!product) {
+/** 处理材料变更 */
+function handleMaterialChange(boqItemId: any, row: any) {
+  const material = materialOptions.value.find((m) => m.id === boqItemId);
+  if (!material) {
     return;
   }
-  row.productId = productId;
-  row.productUnitId = product.unitId;
-  row.productBarCode = product.barCode;
-  row.productUnitName = product.unitName;
-  row.productName = product.name;
-  row.stockCount = (await getStockCount(productId)) || 0;
-  row.productPrice = product.purchasePrice || 0;
+  row.boqItemId = boqItemId;
+  row.itemCode = material.itemCode;
+  row.itemName = material.itemName;
+  row.unit = material.stockUnit || material.unit;
   row.count = row.count || 1;
+  initRow(row);
   handleRowChange(row);
 }
 
 /** 处理行数据变更 */
 function handleRowChange(row: any) {
+  initRow(row);
   const index = tableData.value.findIndex((item) => item.seq === row.seq);
   if (index === -1) {
     tableData.value.push(row);
@@ -179,12 +198,12 @@ function handleRowChange(row: any) {
 /** 初始化行数据 */
 function initRow(row: ErpPurchaseOrderApi.PurchaseOrderItem) {
   if (
-    row.productPrice !== null &&
-    row.productPrice !== undefined &&
+    row.purchasePrice !== null &&
+    row.purchasePrice !== undefined &&
     row.count !== null &&
     row.count !== undefined
   ) {
-    row.totalProductPrice = erpPriceMultiply(row.productPrice, row.count) ?? 0;
+    row.totalProductPrice = erpPriceMultiply(row.purchasePrice, row.count) ?? 0;
     row.taxPrice =
       erpPriceMultiply(row.totalProductPrice, (row.taxPercent || 0) / 100) ?? 0;
     row.totalPrice = row.totalProductPrice + row.taxPrice;
@@ -200,14 +219,14 @@ function validate() {
   for (let i = 0; i < tableData.value.length; i++) {
     const item = tableData.value[i];
     if (item) {
-      if (!item.productId) {
-        throw new Error(`第 ${i + 1} 行：产品不能为空`);
+      if (!item.boqItemId) {
+        throw new Error(`第 ${i + 1} 行：材料不能为空`);
       }
       if (!item.count || item.count <= 0) {
-        throw new Error(`第 ${i + 1} 行：产品数量不能为空`);
+        throw new Error(`第 ${i + 1} 行：材料数量不能为空`);
       }
-      if (!item.productPrice || item.productPrice <= 0) {
-        throw new Error(`第 ${i + 1} 行：产品单价不能为空`);
+      if (!item.purchasePrice || item.purchasePrice <= 0) {
+        throw new Error(`第 ${i + 1} 行：采购单价不能为空`);
       }
     }
   }
@@ -216,28 +235,26 @@ function validate() {
 defineExpose({
   validate,
 });
-
-/** 初始化 */
-onMounted(async () => {
-  productOptions.value = await getProductSimpleList();
-  // 目的：新增时，默认添加一行
-  if (tableData.value.length === 0) {
-    handleAdd();
-  }
-});
 </script>
 
 <template>
   <Grid class="w-full">
-    <template #productId="{ row }">
+    <template #boqItemId="{ row }">
       <Select
-        v-model:value="row.productId"
-        :options="productOptions"
-        :field-names="{ label: 'name', value: 'id' }"
+        v-model:value="row.boqItemId"
+        :options="materialOptions"
+        :field-names="{ label: 'itemName', value: 'id' }"
+        :disabled="disabled"
         class="w-full"
-        placeholder="请选择产品"
+        placeholder="请选择材料"
         show-search
-        @change="handleProductChange($event, row)"
+        :filter-option="
+          (input: string, option: any) =>
+            `${option.itemName ?? ''}${option.itemCode ?? ''}`
+              .toLowerCase()
+              .includes(input.toLowerCase())
+        "
+        @change="handleMaterialChange($event, row)"
       />
     </template>
     <template #count="{ row }">
@@ -250,15 +267,15 @@ onMounted(async () => {
       />
       <span v-else>{{ erpCountInputFormatter(row.count) || '-' }}</span>
     </template>
-    <template #productPrice="{ row }">
+    <template #purchasePrice="{ row }">
       <InputNumber
         v-if="!disabled"
-        v-model:value="row.productPrice"
+        v-model:value="row.purchasePrice"
         :min="0"
         :precision="2"
         @change="handleRowChange(row)"
       />
-      <span v-else>{{ erpPriceInputFormatter(row.productPrice) || '-' }}</span>
+      <span v-else>{{ erpPriceInputFormatter(row.purchasePrice) || '-' }}</span>
     </template>
     <template #remark="{ row }">
       <Input v-if="!disabled" v-model:value="row.remark" class="w-full" />
@@ -283,7 +300,7 @@ onMounted(async () => {
             type: 'link',
             danger: true,
             popConfirm: {
-              title: '确认删除该产品吗？',
+              title: '确认删除该材料吗？',
               confirm: handleDelete.bind(null, row),
             },
           },
@@ -302,7 +319,7 @@ onMounted(async () => {
             </span>
             <span>税额：{{ erpPriceInputFormatter(summaries.taxPrice) }}</span>
             <span>
-              税额合计：{{ erpPriceInputFormatter(summaries.totalPrice) }}
+              含税合计：{{ erpPriceInputFormatter(summaries.totalPrice) }}
             </span>
           </div>
         </div>
@@ -312,7 +329,7 @@ onMounted(async () => {
         class="mt-2 flex justify-center"
         :actions="[
           {
-            label: '添加采购产品',
+            label: '添加采购材料',
             type: 'default',
             onClick: handleAdd,
           },

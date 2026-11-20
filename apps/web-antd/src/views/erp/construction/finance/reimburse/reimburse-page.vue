@@ -129,10 +129,14 @@ function getPayableAmount(row: ErpConstructionFinanceApi.Reimburse) {
   );
 }
 
-/** 创建付款草稿（报销付款） */
+/** 报销付款（一步创建并过账） */
 function handlePay(row: ErpConstructionFinanceApi.Reimburse) {
-  if (!hasAccessByCodes(['erp:payment:create'])) {
-    message.warning('创建付款单需要权限 erp:payment:create');
+  // hasAccessByCodes 是 any-of 语义，一步付款必须分别校验创建与过账
+  if (
+    !hasAccessByCodes(['erp:payment:create']) ||
+    !hasAccessByCodes(['erp:payment:post'])
+  ) {
+    message.warning('付款需要权限 erp:payment:create 和 erp:payment:post');
     return;
   }
   const amount = getPayableAmount(row);
@@ -143,7 +147,8 @@ function handlePay(row: ErpConstructionFinanceApi.Reimburse) {
   paymentFormModalApi
     .setData({
       title: '创建报销付款单',
-      successMessage: '付款草稿已创建，请到付款单审批并过账',
+      successMessage: '付款成功',
+      postImmediately: true,
       preset: {
         paymentType: 'REIMBURSE',
         payeeType: row.applicantType,

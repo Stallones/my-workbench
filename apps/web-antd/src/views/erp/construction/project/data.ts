@@ -4,7 +4,7 @@ import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import { getDictOptions } from '@vben/hooks';
 
 import { z } from '#/adapter/form';
-import { getCustomerSimpleList } from '#/api/erp/sale/customer';
+import { getCustomerSimpleList } from '#/api/erp/customer';
 import { getSimpleUserList } from '#/api/system/user';
 
 import { ERP_PROJECT_DICT, formatMoney, toDateString } from './constants';

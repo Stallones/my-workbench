@@ -55,7 +55,6 @@ export const PAYEE_TYPE_OPTIONS = [
 export const PAYMENT_TYPE_OPTIONS = [
   { label: '工资', value: 'SALARY' },
   { label: '报销', value: 'REIMBURSE' },
-  { label: '借支', value: 'LOAN' },
   { label: '分包', value: 'SUBCONTRACT' },
   { label: '预付', value: 'PREPAY' },
   { label: '税金', value: 'TAX' },
@@ -75,7 +74,6 @@ export const PAYMENT_METHOD_OPTIONS = [
 export const PAYMENT_ITEM_BIZ_TYPE_OPTIONS = [
   { label: '工资', value: 'PAYROLL' },
   { label: '报销', value: 'REIMBURSE' },
-  { label: '借支', value: 'LOAN' },
   { label: '分包结算', value: 'SUBCONTRACT_SETTLEMENT' },
   { label: '预付', value: 'PREPAY' },
   { label: '税金', value: 'TAX' },
@@ -120,7 +118,6 @@ export const PAY_WITH_SALARY_OPTIONS = [
 export const PAYMENT_TYPE_TO_BIZ_TYPE: Record<string, string> = {
   SALARY: 'PAYROLL',
   REIMBURSE: 'REIMBURSE',
-  LOAN: 'LOAN',
   SUBCONTRACT: 'SUBCONTRACT_SETTLEMENT',
   PREPAY: 'PREPAY',
   TAX: 'TAX',

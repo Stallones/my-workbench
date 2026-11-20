@@ -6,8 +6,8 @@ import { getDictOptions } from '@vben/hooks';
 
 import { z } from '#/adapter/form';
 import { getContractListByProjectId } from '#/api/erp/construction/project';
+import { getCustomerSimpleList } from '#/api/erp/customer';
 import { getSupplierSimpleList } from '#/api/erp/purchase/supplier';
-import { getCustomerSimpleList } from '#/api/erp/sale/customer';
 
 import { ERP_PROJECT_DICT } from '../constants';
 

@@ -42,13 +42,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
         align: 'right',
         formatter: ({ cellValue }) => formatMoney(cellValue),
       },
-      {
-        field: 'taxAmount',
-        title: '税额',
-        minWidth: 100,
-        align: 'right',
-        formatter: ({ cellValue }) => formatMoney(cellValue),
-      },
       { field: 'workerName', title: '工人', minWidth: 120 },
       { field: 'teamName', title: '班组', minWidth: 120 },
       { field: 'projectName', title: '项目', minWidth: 160 },
@@ -135,9 +128,6 @@ const [Modal, modalApi] = useVbenModal({
         </Descriptions.Item>
         <Descriptions.Item label="审批金额">
           {{ formatMoney(reimburse.approvedAmount) }}
-        </Descriptions.Item>
-        <Descriptions.Item label="冲借支金额">
-          {{ formatMoney(reimburse.loanOffsetAmount) }}
         </Descriptions.Item>
         <Descriptions.Item label="已付金额">
           {{ formatMoney(reimburse.paidAmount) }}

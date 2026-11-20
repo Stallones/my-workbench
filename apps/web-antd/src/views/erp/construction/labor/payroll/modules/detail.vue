@@ -7,13 +7,7 @@ import { computed, nextTick, ref } from 'vue';
 import { useAccess } from '@vben/access';
 import { useVbenModal } from '@vben/common-ui';
 
-import {
-  Descriptions,
-  Input,
-  InputNumber,
-  message,
-  Switch,
-} from 'ant-design-vue';
+import { Descriptions, Input, InputNumber, message } from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import { getPayroll, updatePayroll } from '#/api/erp/construction/labor';
@@ -32,7 +26,6 @@ const emit = defineEmits(['success']);
 
 const payroll = ref<ErpConstructionLaborApi.Payroll>();
 const rows = ref<ErpConstructionLaborApi.PayrollItem[]>([]);
-const taxEnabled = ref(false);
 const headerRemark = ref('');
 
 const isDraft = computed(() => payroll.value?.status === 0);
@@ -79,13 +72,13 @@ const [Modal, modalApi] = useVbenModal({
     try {
       await updatePayroll({
         id: payroll.value.id,
-        taxEnabled: taxEnabled.value,
+        taxEnabled: false,
         remark: headerRemark.value,
         items: rows.value.map((item) => ({
           id: item.id,
-          loanOffsetAmount: item.loanOffsetAmount ?? 0,
+          loanOffsetAmount: 0,
           deductionAmount: item.deductionAmount ?? 0,
-          taxAmount: item.taxAmount ?? 0,
+          taxAmount: 0,
           remark: item.remark,
         })),
       });
@@ -100,7 +93,6 @@ const [Modal, modalApi] = useVbenModal({
     if (!isOpen) {
       payroll.value = undefined;
       rows.value = [];
-      taxEnabled.value = false;
       headerRemark.value = '';
       return;
     }
@@ -112,7 +104,6 @@ const [Modal, modalApi] = useVbenModal({
     try {
       payroll.value = await getPayroll(data.id);
       rows.value = payroll.value.items ?? [];
-      taxEnabled.value = Boolean(payroll.value.taxEnabled);
       headerRemark.value = payroll.value.remark ?? '';
       await syncGrid();
     } finally {
@@ -148,15 +139,8 @@ const [Modal, modalApi] = useVbenModal({
       <Descriptions.Item label="范围对象">
         {{ payroll.scopeName || '-' }}
       </Descriptions.Item>
-      <Descriptions.Item label="是否扣税">
-        <Switch v-if="canUpdate" v-model:checked="taxEnabled" />
-        <span v-else>{{ taxEnabled ? '是' : '否' }}</span>
-      </Descriptions.Item>
       <Descriptions.Item label="应发合计">
         {{ formatMoney(payroll.totalGrossAmount) }}
-      </Descriptions.Item>
-      <Descriptions.Item label="税额合计">
-        {{ formatMoney(payroll.totalTaxAmount) }}
       </Descriptions.Item>
       <Descriptions.Item label="实发合计">
         {{ formatMoney(payroll.totalNetAmount) }}
@@ -172,17 +156,6 @@ const [Modal, modalApi] = useVbenModal({
     </Descriptions>
 
     <Grid table-title="工资明细">
-      <template #loanOffsetAmount="{ row }">
-        <InputNumber
-          v-if="canUpdate"
-          v-model:value="row.loanOffsetAmount"
-          :min="0"
-          :precision="2"
-          :step="0.01"
-          class="w-full"
-        />
-        <span v-else>{{ formatMoney(row.loanOffsetAmount) }}</span>
-      </template>
       <template #deductionAmount="{ row }">
         <InputNumber
           v-if="canUpdate"
@@ -193,17 +166,6 @@ const [Modal, modalApi] = useVbenModal({
           class="w-full"
         />
         <span v-else>{{ formatMoney(row.deductionAmount) }}</span>
-      </template>
-      <template #taxAmount="{ row }">
-        <InputNumber
-          v-if="canUpdate"
-          v-model:value="row.taxAmount"
-          :min="0"
-          :precision="2"
-          :step="0.01"
-          class="w-full"
-        />
-        <span v-else>{{ formatMoney(row.taxAmount) }}</span>
       </template>
       <template #remark="{ row }">
         <Input

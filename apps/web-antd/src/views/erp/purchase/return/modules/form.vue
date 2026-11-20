@@ -2,7 +2,7 @@
 // oxlint-disable unicorn/no-nested-ternary
 import type { FormType } from '../data';
 
-import type { ErpPurchaseOrderApi } from '#/api/erp/purchase/order';
+import type { ErpPurchaseInApi } from '#/api/erp/purchase/in';
 import type { ErpPurchaseReturnApi } from '#/api/erp/purchase/return';
 
 import { computed, ref } from 'vue';
@@ -22,7 +22,7 @@ import {
 
 import { useFormSchema } from '../data';
 import ItemForm from './item-form.vue';
-import PurchaseOrderSelect from './purchase-order-select.vue';
+import PurchaseInSelect from './purchase-in-select.vue';
 
 const emit = defineEmits(['success']);
 const formData = ref<
@@ -30,7 +30,7 @@ const formData = ref<
     accountId?: number;
     discountPercent?: number;
     fileUrl?: string;
-    order?: ErpPurchaseOrderApi.PurchaseOrder;
+    purchaseIn?: ErpPurchaseInApi.PurchaseIn;
     orderId?: number;
     orderNo?: string;
     supplierId?: number;
@@ -113,28 +113,41 @@ function handleUpdateTotalPrice(totalPrice: number) {
   });
 }
 
-/** 选择采购订单 */
-function handleUpdateOrder(order: ErpPurchaseOrderApi.PurchaseOrder) {
+/** 选择原采购入库单 */
+function handleUpdatePurchaseIn(purchaseIn: ErpPurchaseInApi.PurchaseIn) {
   formData.value = {
     ...formData.value,
-    orderId: order.id,
-    orderNo: order.no!,
-    supplierId: order.supplierId!,
-    accountId: order.accountId!,
-    remark: order.remark!,
-    discountPercent: order.discountPercent!,
-    fileUrl: order.fileUrl!,
+    orderId: purchaseIn.orderId,
+    orderNo: purchaseIn.no!,
+    supplierId: purchaseIn.supplierId!,
+    accountId: purchaseIn.accountId!,
+    projectId: purchaseIn.projectId,
+    contractId: purchaseIn.contractId,
+    warehouseId: purchaseIn.warehouseId,
+    arrivalDate: purchaseIn.arrivalDate,
+    truckNo: purchaseIn.truckNo,
+    remark: purchaseIn.remark!,
+    discountPercent: purchaseIn.discountPercent!,
+    fileUrl: purchaseIn.fileUrl!,
   };
-  // 将订单项设置到退货单项
-  order.items!.forEach((item: any) => {
-    item.totalCount = item.count;
-    item.count = (item.inCount ?? 0) - (item.returnCount ?? 0);
-    item.orderItemId = item.id;
-    item.id = undefined;
-  });
-  formData.value.items = order.items!.filter(
-    (item) => item.count && item.count > 0,
-  ) as ErpPurchaseReturnApi.PurchaseReturnItem[];
+  // 将以原采购入库行为基础生成退货行（需指定 sourcePurchaseInItemId）
+  formData.value.items = (purchaseIn.items || [])
+    .filter((item) => (item.count ?? 0) > 0)
+    .map((item) => ({
+      id: undefined,
+      orderItemId: item.orderItemId,
+      sourcePurchaseInItemId: item.id,
+      warehouseId: purchaseIn.warehouseId,
+      boqItemId: item.boqItemId,
+      itemCode: item.itemCode,
+      itemName: item.itemName,
+      unit: item.unit,
+      purchasePrice: item.purchasePrice,
+      count: item.count,
+      taxPercent: item.taxPercent,
+      remark: item.remark,
+      inCount: item.count,
+    })) as ErpPurchaseReturnApi.PurchaseReturnItem[];
   formApi.setValues(formData.value, false);
 }
 
@@ -224,9 +237,10 @@ const [Modal, modalApi] = useVbenModal({
         />
       </template>
       <template #orderNo>
-        <PurchaseOrderSelect
-          :order-no="formData?.orderNo"
-          @update:order="handleUpdateOrder"
+        <PurchaseInSelect
+          :in-no="formData?.orderNo"
+          :disabled="formType === 'detail'"
+          @update:in="handleUpdatePurchaseIn"
         />
       </template>
     </Form>

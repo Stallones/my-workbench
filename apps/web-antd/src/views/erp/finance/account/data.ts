@@ -6,6 +6,7 @@ import { CommonStatusEnum, DICT_TYPE } from '@vben/constants';
 import { getDictOptions } from '@vben/hooks';
 
 import { z } from '#/adapter/form';
+import { formatMoney } from '#/views/erp/construction/finance/constants';
 
 /** 新增/修改的表单 */
 export function useFormSchema(): VbenFormSchema[] {
@@ -141,6 +142,34 @@ export function useGridColumns(
       field: 'no',
       title: '编码',
       minWidth: 120,
+    },
+    {
+      field: 'openingBalance',
+      title: '期初余额',
+      minWidth: 120,
+      align: 'right',
+      formatter: ({ cellValue }) => formatMoney(cellValue),
+    },
+    {
+      field: 'incomeAmount',
+      title: '累计流入',
+      minWidth: 120,
+      align: 'right',
+      formatter: ({ cellValue }) => formatMoney(cellValue),
+    },
+    {
+      field: 'expenseAmount',
+      title: '累计流出',
+      minWidth: 120,
+      align: 'right',
+      formatter: ({ cellValue }) => formatMoney(cellValue),
+    },
+    {
+      field: 'balance',
+      title: '当前余额',
+      minWidth: 120,
+      align: 'right',
+      formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
       field: 'remark',

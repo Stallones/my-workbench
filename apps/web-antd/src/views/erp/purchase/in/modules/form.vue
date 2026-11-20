@@ -122,20 +122,33 @@ const handleUpdateOrder = (order: ErpPurchaseOrderApi.PurchaseOrder) => {
     orderNo: order.no!,
     supplierId: order.supplierId!,
     accountId: order.accountId!,
+    projectId: order.projectId,
+    contractId: order.contractId,
+    warehouseId: order.warehouseId,
+    arrivalDate: order.arrivalDate,
+    truckNo: order.truckNo,
     remark: order.remark!,
     discountPercent: order.discountPercent!,
     fileUrl: order.fileUrl!,
   };
-  // 将订单项设置到入库单项
-  order.items!.forEach((item: any) => {
-    item.totalCount = item.count;
-    item.count = (item.totalCount ?? 0) - (item.inCount ?? 0);
-    item.orderItemId = item.id;
-    item.id = undefined;
-  });
-  formData.value.items = order.items!.filter(
-    (item) => item.count && item.count > 0,
-  ) as ErpPurchaseInApi.PurchaseInItem[];
+  // 将订单项设置到入库单项：可入库数量 = 订单数量 - 已入库数量
+  formData.value.items = (order.items || [])
+    .map((item) => {
+      const totalCount = item.count ?? 0;
+      const inCount = item.inCount ?? 0;
+      return {
+        ...item,
+        id: undefined,
+        orderItemId: item.id,
+        warehouseId: order.warehouseId,
+        totalCount,
+        inCount,
+        count: totalCount - inCount,
+      };
+    })
+    .filter(
+      (item) => (item.count ?? 0) > 0,
+    ) as ErpPurchaseInApi.PurchaseInItem[];
   formApi.setValues(formData.value, false);
 };
 

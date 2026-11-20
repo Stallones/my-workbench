@@ -102,7 +102,7 @@ const [Modal, modalApi] = useVbenModal({
         projectId: values.projectId,
         reimburseDate: values.reimburseDate,
         payWithSalary: Boolean(values.payWithSalary),
-        loanOffsetAmount: values.loanOffsetAmount ?? 0,
+        loanOffsetAmount: 0,
         remark: values.remark,
         items,
       };

@@ -64,6 +64,13 @@ export function createFinancePayment(
   return requestClient.post('/erp/finance-payment/create', data);
 }
 
+/** 新增并审批付款单 */
+export function createAndApproveFinancePayment(
+  data: ErpFinancePaymentApi.FinancePayment,
+) {
+  return requestClient.post('/erp/finance-payment/create-and-approve', data);
+}
+
 /** 修改付款单 */
 export function updateFinancePayment(
   data: ErpFinancePaymentApi.FinancePayment,

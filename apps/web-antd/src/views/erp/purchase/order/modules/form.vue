@@ -48,9 +48,15 @@ const [Form, formApi] = useVbenForm({
   schema: useFormSchema(formType.value),
   showDefaultActions: false,
   handleValuesChange: (values, changedFields) => {
-    // 目的：同步到 item-form 组件，触发整体的价格计算
-    if (formData.value && changedFields.includes('discountPercent')) {
+    // 目的：同步到 item-form 组件，触发整体的价格计算 / 材料列表加载
+    if (!formData.value) {
+      return;
+    }
+    if (changedFields.includes('discountPercent')) {
       formData.value.discountPercent = values.discountPercent;
+    }
+    if (changedFields.includes('projectId')) {
+      formData.value.projectId = values.projectId;
     }
   },
 });
@@ -162,6 +168,7 @@ const [Modal, modalApi] = useVbenModal({
           :items="formData?.items"
           :disabled="formType === 'detail'"
           :discount-percent="formData?.discountPercent ?? 0"
+          :project-id="formData?.projectId"
           @update:items="handleUpdateItems"
           @update:discount-price="handleUpdateDiscountPrice"
           @update:total-price="handleUpdateTotalPrice"

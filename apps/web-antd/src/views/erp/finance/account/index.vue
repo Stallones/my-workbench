@@ -2,6 +2,8 @@
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpAccountApi } from '#/api/erp/finance/account';
 
+import { ref } from 'vue';
+
 import { confirm, DocAlert, Page, useVbenModal } from '@vben/common-ui';
 import { downloadFileFromBlobPart } from '@vben/utils';
 
@@ -11,21 +13,50 @@ import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
   deleteAccount,
   exportAccount,
+  getAccountBalanceList,
   getAccountPage,
   updateAccountDefaultStatus,
 } from '#/api/erp/finance/account';
 import { $t } from '#/locales';
+import { formatMoney } from '#/views/erp/construction/finance/constants';
+import OpeningList from '#/views/erp/construction/finance/fund-ledger/modules/opening-list.vue';
 
 import { useGridColumns, useGridFormSchema } from './data';
 import Form from './modules/form.vue';
+import TransferList from './modules/transfer-list.vue';
 
 /** 结算账户管理 */
 defineOptions({ name: 'ErpAccount' });
+
+/** 账户数 */
+const accountCount = ref(0);
+/** 账户余额合计 */
+const totalBalance = ref(0);
 
 const [FormModal, formModalApi] = useVbenModal({
   connectedComponent: Form,
   destroyOnClose: true,
 });
+
+const [OpeningListModal, openingListModalApi] = useVbenModal({
+  connectedComponent: OpeningList,
+  destroyOnClose: true,
+});
+
+const [TransferListModal, transferListModalApi] = useVbenModal({
+  connectedComponent: TransferList,
+  destroyOnClose: true,
+});
+
+/** 打开期初维护 */
+function handleOpening() {
+  openingListModalApi.setData({}).open();
+}
+
+/** 打开账户转账 */
+function handleTransfer() {
+  transferListModalApi.open();
+}
 
 /** 刷新表格 */
 function handleRefresh() {
@@ -93,11 +124,38 @@ const [Grid, gridApi] = useVbenVxeGrid({
     proxyConfig: {
       ajax: {
         query: async ({ page }, formValues) => {
-          return await getAccountPage({
-            pageNo: page.currentPage,
-            pageSize: page.pageSize,
-            ...formValues,
-          });
+          // 账户分页与实时余额并行查询，按账户编号合并；余额是增强信息，失败时不影响账户列表
+          const [pageResult, balances] = await Promise.all([
+            getAccountPage({
+              pageNo: page.currentPage,
+              pageSize: page.pageSize,
+              ...formValues,
+            }),
+            getAccountBalanceList().catch(() => []),
+          ]);
+          const balanceMap = new Map<number, ErpAccountApi.AccountBalance>();
+          for (const item of balances ?? []) {
+            balanceMap.set(item.accountId, item);
+          }
+          accountCount.value = pageResult.total ?? 0;
+          totalBalance.value = (balances ?? []).reduce(
+            (sum, item) => sum + Number(item.balance ?? 0),
+            0,
+          );
+          return {
+            // 余额接口可能只返回有流水的账户，缺失余额按 0 处理
+            list: (pageResult.list ?? []).map((account) => {
+              const accountBalance = balanceMap.get(account.id as number);
+              return {
+                ...account,
+                openingBalance: accountBalance?.openingBalance ?? 0,
+                incomeAmount: accountBalance?.incomeAmount ?? 0,
+                expenseAmount: accountBalance?.expenseAmount ?? 0,
+                balance: accountBalance?.balance ?? 0,
+              };
+            }),
+            total: pageResult.total ?? 0,
+          };
         },
       },
     },
@@ -123,7 +181,23 @@ const [Grid, gridApi] = useVbenVxeGrid({
     </template>
 
     <FormModal @success="handleRefresh" />
-    <Grid table-title="结算账户列表">
+    <OpeningListModal @success="handleRefresh" />
+    <TransferListModal @success="handleRefresh" />
+    <div
+      class="mb-3 flex flex-wrap items-center gap-6 rounded-lg border bg-card px-4 py-2"
+    >
+      <div class="flex items-baseline gap-2">
+        <span class="text-sm text-gray-500">账户数</span>
+        <span class="text-base font-semibold">{{ accountCount }}</span>
+      </div>
+      <div class="flex items-baseline gap-2">
+        <span class="text-sm text-gray-500">账户余额合计</span>
+        <span class="text-base font-semibold">
+          {{ formatMoney(totalBalance) }}
+        </span>
+      </div>
+    </div>
+    <Grid table-title="账户管理">
       <template #toolbar-tools>
         <TableAction
           :actions="[
@@ -133,6 +207,20 @@ const [Grid, gridApi] = useVbenVxeGrid({
               icon: ACTION_ICON.ADD,
               auth: ['erp:account:create'],
               onClick: handleCreate,
+            },
+            {
+              label: '期初维护',
+              type: 'primary',
+              icon: ACTION_ICON.EDIT,
+              auth: ['erp:fund-ledger:update'],
+              onClick: handleOpening,
+            },
+            {
+              label: '账户转账',
+              type: 'primary',
+              icon: ACTION_ICON.COPY,
+              auth: ['erp:account:transfer:query'],
+              onClick: handleTransfer,
             },
             {
               label: $t('ui.actionTitle.export'),

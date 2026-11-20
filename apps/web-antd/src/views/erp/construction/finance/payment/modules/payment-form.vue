@@ -12,10 +12,12 @@ import dayjs from 'dayjs';
 
 import { useVbenForm } from '#/adapter/form';
 import {
+  createAndPostPayment,
   createPayment,
   getPayment,
   updatePayment,
 } from '#/api/erp/construction/finance';
+import { getAccountSimpleList } from '#/api/erp/finance/account';
 import { $t } from '#/locales';
 
 import { PAYMENT_TYPE_TO_BIZ_TYPE } from '../../constants';
@@ -90,14 +92,17 @@ const [Modal, modalApi] = useVbenModal({
       if (payment.value?.id) {
         data.id = payment.value.id;
         await updatePayment(data);
+      } else if (config.value.postImmediately) {
+        await createAndPostPayment(data);
       } else {
         await createPayment(data);
       }
+      // 关闭弹窗会重置 config，需提前取提示文案
+      const successMessage =
+        config.value.successMessage ?? $t('ui.actionMessage.operationSuccess');
       await modalApi.close();
       emit('success');
-      message.success(
-        config.value.successMessage ?? $t('ui.actionMessage.operationSuccess'),
-      );
+      message.success(successMessage);
     } finally {
       modalApi.unlock();
     }
@@ -139,6 +144,11 @@ const [Modal, modalApi] = useVbenModal({
     }
     const preset = data.preset ?? {};
     const paymentType = preset.paymentType ?? 'OTHER';
+    let accountId = preset.accountId;
+    if (!accountId) {
+      const accountList = await getAccountSimpleList();
+      accountId = accountList.find((item) => item.defaultStatus)?.id;
+    }
     initializing.value = true;
     try {
       await formApi.reset();
@@ -146,7 +156,7 @@ const [Modal, modalApi] = useVbenModal({
         paymentType,
         payeeType: preset.payeeType ?? 'OTHER',
         payeeId: preset.payeeId,
-        accountId: preset.accountId,
+        accountId,
         paymentMethod: preset.paymentMethod ?? 'BANK',
         paymentDate: preset.paymentDate ?? dayjs().format('YYYY-MM-DD'),
         projectId: preset.projectId,

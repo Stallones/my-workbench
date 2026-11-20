@@ -57,37 +57,7 @@ export function getFinanceReceipt(id: number) {
   );
 }
 
-/** 新增收款单 */
-export function createFinanceReceipt(
-  data: ErpFinanceReceiptApi.FinanceReceipt,
-) {
-  return requestClient.post('/erp/finance-receipt/create', data);
-}
-
-/** 修改收款单 */
-export function updateFinanceReceipt(
-  data: ErpFinanceReceiptApi.FinanceReceipt,
-) {
-  return requestClient.put('/erp/finance-receipt/update', data);
-}
-
-/** 更新收款单的状态 */
-export function updateFinanceReceiptStatus(id: number, status: number) {
-  return requestClient.put('/erp/finance-receipt/update-status', null, {
-    params: { id, status },
-  });
-}
-
-/** 删除收款单 */
-export function deleteFinanceReceipt(ids: number[]) {
-  return requestClient.delete('/erp/finance-receipt/delete', {
-    params: {
-      ids: ids.join(','),
-    },
-  });
-}
-
-/** 导出收款单 Excel */
+/** 导出收款单 Excel（历史只读） */
 export function exportFinanceReceipt(params: any) {
   return requestClient.download('/erp/finance-receipt/export-excel', {
     params,

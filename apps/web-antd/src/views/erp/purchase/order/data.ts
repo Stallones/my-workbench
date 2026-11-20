@@ -6,9 +6,10 @@ import { getDictOptions } from '@vben/hooks';
 import { erpPriceInputFormatter } from '@vben/utils';
 
 import { z } from '#/adapter/form';
+import { getProjectSimpleList } from '#/api/erp/construction/project';
 import { getAccountSimpleList } from '#/api/erp/finance/account';
-import { getProductSimpleList } from '#/api/erp/product/product';
 import { getSupplierSimpleList } from '#/api/erp/purchase/supplier';
+import { getWarehouseSimpleList } from '#/api/erp/stock/warehouse';
 import { getSimpleUserList } from '#/api/system/user';
 import { getRangePickerDefaultProps } from '#/utils';
 
@@ -17,6 +18,7 @@ export type FormType = 'create' | 'detail' | 'edit';
 
 /** 表单的配置项 */
 export function useFormSchema(formType: FormType): VbenFormSchema[] {
+  const disabled = formType === 'detail';
   return [
     {
       fieldName: 'id',
@@ -40,6 +42,7 @@ export function useFormSchema(formType: FormType): VbenFormSchema[] {
       label: '订单时间',
       component: 'DatePicker',
       componentProps: {
+        disabled,
         placeholder: '选择订单时间',
         showTime: true,
         format: 'YYYY-MM-DD HH:mm:ss',
@@ -48,10 +51,41 @@ export function useFormSchema(formType: FormType): VbenFormSchema[] {
       rules: 'required',
     },
     {
+      fieldName: 'projectId',
+      label: '项目',
+      component: 'ApiSelect',
+      componentProps: {
+        disabled,
+        placeholder: '请选择项目',
+        allowClear: true,
+        showSearch: true,
+        api: getProjectSimpleList,
+        labelField: 'name',
+        valueField: 'id',
+      },
+      rules: 'required',
+    },
+    {
+      fieldName: 'warehouseId',
+      label: '现场仓',
+      component: 'ApiSelect',
+      componentProps: {
+        disabled,
+        placeholder: '请选择现场仓',
+        allowClear: true,
+        showSearch: true,
+        api: getWarehouseSimpleList,
+        labelField: 'name',
+        valueField: 'id',
+      },
+      rules: 'required',
+    },
+    {
       label: '供应商',
       fieldName: 'supplierId',
       component: 'ApiSelect',
       componentProps: {
+        disabled,
         placeholder: '请选择供应商',
         allowClear: true,
         showSearch: true,
@@ -62,13 +96,34 @@ export function useFormSchema(formType: FormType): VbenFormSchema[] {
       rules: 'required',
     },
     {
+      fieldName: 'arrivalDate',
+      label: '到场日',
+      component: 'DatePicker',
+      componentProps: {
+        disabled,
+        placeholder: '选择到场日',
+        format: 'YYYY-MM-DD',
+        valueFormat: 'YYYY-MM-DD',
+      },
+    },
+    {
+      fieldName: 'truckNo',
+      label: '车号',
+      component: 'Input',
+      componentProps: {
+        disabled,
+        placeholder: '请输入车号',
+        allowClear: true,
+      },
+    },
+    {
       fieldName: 'remark',
       label: '备注',
       component: 'Textarea',
       componentProps: {
         placeholder: '请输入备注',
         autoSize: { minRows: 1, maxRows: 1 },
-        disabled: formType === 'detail',
+        disabled,
       },
       formItemClass: 'col-span-2',
     },
@@ -90,14 +145,14 @@ export function useFormSchema(formType: FormType): VbenFormSchema[] {
           'jpeg',
           'png',
         ],
-        showDescription: formType !== 'detail',
-        disabled: formType === 'detail',
+        showDescription: !disabled,
+        disabled,
       },
       formItemClass: 'col-span-3',
     },
     {
       fieldName: 'items',
-      label: '采购产品清单',
+      label: '采购材料清单',
       component: 'Input',
       formItemClass: 'col-span-3',
     },
@@ -107,6 +162,7 @@ export function useFormSchema(formType: FormType): VbenFormSchema[] {
       component: 'InputNumber',
       componentProps: {
         class: '!w-full',
+        disabled,
         placeholder: '请输入优惠率',
         min: 0,
         max: 100,
@@ -143,6 +199,7 @@ export function useFormSchema(formType: FormType): VbenFormSchema[] {
       label: '结算账户',
       component: 'ApiSelect',
       componentProps: {
+        disabled,
         placeholder: '请选择结算账户',
         allowClear: true,
         showSearch: true,
@@ -155,6 +212,7 @@ export function useFormSchema(formType: FormType): VbenFormSchema[] {
       component: 'InputNumber',
       componentProps: {
         class: '!w-full',
+        disabled,
         placeholder: '请输入支付订金',
         precision: 2,
         min: 0,
@@ -173,23 +231,18 @@ export function useFormItemColumns(
   return [
     { type: 'seq', title: '序号', minWidth: 50, fixed: 'left' },
     {
-      field: 'productId',
-      title: '产品名称',
-      minWidth: 200,
-      slots: { default: 'productId' },
+      field: 'boqItemId',
+      title: '材料名称',
+      minWidth: 220,
+      slots: { default: 'boqItemId' },
     },
     {
-      field: 'stockCount',
-      title: '库存',
-      minWidth: 80,
-    },
-    {
-      field: 'productBarCode',
-      title: '条码',
+      field: 'itemCode',
+      title: '材料编码',
       minWidth: 120,
     },
     {
-      field: 'productUnitName',
+      field: 'unit',
       title: '单位',
       minWidth: 80,
     },
@@ -207,11 +260,11 @@ export function useFormItemColumns(
       slots: { default: 'count' },
     },
     {
-      field: 'productPrice',
-      title: '产品单价',
+      field: 'purchasePrice',
+      title: '采购单价',
       minWidth: 120,
       fixed: 'right',
-      slots: { default: 'productPrice' },
+      slots: { default: 'purchasePrice' },
     },
     {
       field: 'totalProductPrice',
@@ -236,7 +289,7 @@ export function useFormItemColumns(
     },
     {
       field: 'totalPrice',
-      title: '税额合计',
+      title: '含税金额',
       minWidth: 120,
       fixed: 'right',
       formatter: 'formatAmount2',
@@ -264,25 +317,16 @@ export function useGridFormSchema(): VbenFormSchema[] {
       },
     },
     {
-      fieldName: 'productId',
-      label: '产品',
+      fieldName: 'projectId',
+      label: '项目',
       component: 'ApiSelect',
       componentProps: {
-        placeholder: '请选择产品',
+        placeholder: '请选择项目',
         allowClear: true,
         showSearch: true,
-        api: getProductSimpleList,
+        api: getProjectSimpleList,
         labelField: 'name',
         valueField: 'id',
-      },
-    },
-    {
-      fieldName: 'orderTime',
-      label: '订单时间',
-      component: 'RangePicker',
-      componentProps: {
-        ...getRangePickerDefaultProps(),
-        allowClear: true,
       },
     },
     {
@@ -296,6 +340,15 @@ export function useGridFormSchema(): VbenFormSchema[] {
         api: getSupplierSimpleList,
         labelField: 'name',
         valueField: 'id',
+      },
+    },
+    {
+      fieldName: 'orderTime',
+      label: '订单时间',
+      component: 'RangePicker',
+      componentProps: {
+        ...getRangePickerDefaultProps(),
+        allowClear: true,
       },
     },
     {
@@ -376,10 +429,10 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
       fixed: 'left',
     },
     {
-      field: 'productNames',
-      title: '产品信息',
+      field: 'itemNames',
+      title: '材料信息',
       showOverflow: 'tooltip',
-      minWidth: 120,
+      minWidth: 160,
     },
     {
       field: 'supplierName',
