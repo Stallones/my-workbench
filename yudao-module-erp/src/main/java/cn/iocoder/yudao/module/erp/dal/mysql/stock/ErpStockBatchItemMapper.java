@@ -1,0 +1,57 @@
+package cn.iocoder.yudao.module.erp.dal.mysql.stock;
+
+import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
+import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockBatchItemDO;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+
+import java.math.BigDecimal;
+import java.util.List;
+
+/**
+ * ERP 库存批次明细 Mapper
+ */
+@Mapper
+public interface ErpStockBatchItemMapper extends BaseMapperX<ErpStockBatchItemDO> {
+
+    default List<ErpStockBatchItemDO> selectListByBatchId(Long batchId) {
+        return selectList(ErpStockBatchItemDO::getBatchId, batchId);
+    }
+
+    default ErpStockBatchItemDO selectByBatchIdAndBoqItemId(Long batchId, Long boqItemId) {
+        return selectOne(ErpStockBatchItemDO::getBatchId, batchId,
+                ErpStockBatchItemDO::getBoqItemId, boqItemId);
+    }
+
+    default long selectCountByBoqItemId(Long boqItemId) {
+        return selectCount(ErpStockBatchItemDO::getBoqItemId, boqItemId);
+    }
+
+    /**
+     * 按 FIFO 锁定可用批次明细；调用方必须在同一事务内。
+     * 锁序：批次头 arrival_date,batch.id → 明细 batch_item.id。
+     */
+    @Select("SELECT i.* FROM erp_stock_batch_item i "
+            + "JOIN erp_stock_batch b ON b.id = i.batch_id "
+            + "WHERE i.deleted = 0 AND b.deleted = 0 AND b.status = 20 "
+            + "AND i.remain_count > 0 "
+            + "AND b.project_id = #{projectId} AND b.warehouse_id = #{warehouseId} "
+            + "AND b.owner_type = #{ownerType} AND i.boq_item_id = #{boqItemId} "
+            + "ORDER BY b.arrival_date ASC, b.id ASC, i.id ASC FOR UPDATE")
+    List<ErpStockBatchItemDO> selectAvailableForUpdate(@Param("projectId") Long projectId,
+                                                       @Param("warehouseId") Long warehouseId,
+                                                       @Param("ownerType") String ownerType,
+                                                       @Param("boqItemId") Long boqItemId);
+
+    @Select("SELECT COALESCE(SUM(i.remain_count), 0) FROM erp_stock_batch_item i "
+            + "JOIN erp_stock_batch b ON b.id = i.batch_id "
+            + "WHERE i.deleted = 0 AND b.deleted = 0 AND b.status = 20 "
+            + "AND b.project_id = #{projectId} AND b.warehouse_id = #{warehouseId} "
+            + "AND b.owner_type = #{ownerType} AND i.boq_item_id = #{boqItemId}")
+    BigDecimal selectSumRemainByBoq(@Param("projectId") Long projectId,
+                                    @Param("warehouseId") Long warehouseId,
+                                    @Param("ownerType") String ownerType,
+                                    @Param("boqItemId") Long boqItemId);
+
+}

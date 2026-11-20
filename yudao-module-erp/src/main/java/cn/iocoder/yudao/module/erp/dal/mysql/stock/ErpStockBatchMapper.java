@@ -1,0 +1,43 @@
+package cn.iocoder.yudao.module.erp.dal.mysql.stock;
+
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
+import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
+import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpStockBatchPageReqVO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockBatchDO;
+import org.apache.ibatis.annotations.Mapper;
+
+/**
+ * ERP 库存批次 Mapper
+ */
+@Mapper
+public interface ErpStockBatchMapper extends BaseMapperX<ErpStockBatchDO> {
+
+    default PageResult<ErpStockBatchDO> selectPage(ErpStockBatchPageReqVO reqVO) {
+        return selectPage(reqVO, new LambdaQueryWrapperX<ErpStockBatchDO>()
+                .likeIfPresent(ErpStockBatchDO::getBatchNo, reqVO.getBatchNo())
+                .eqIfPresent(ErpStockBatchDO::getProjectId, reqVO.getProjectId())
+                .eqIfPresent(ErpStockBatchDO::getWarehouseId, reqVO.getWarehouseId())
+                .eqIfPresent(ErpStockBatchDO::getOwnerType, reqVO.getOwnerType())
+                .eqIfPresent(ErpStockBatchDO::getSourceType, reqVO.getSourceType())
+                .eqIfPresent(ErpStockBatchDO::getStatus, reqVO.getStatus())
+                .betweenIfPresent(ErpStockBatchDO::getArrivalDate, reqVO.getArrivalDate())
+                .orderByDesc(ErpStockBatchDO::getId));
+    }
+
+    default ErpStockBatchDO selectByBatchNo(String batchNo) {
+        return selectOne(ErpStockBatchDO::getBatchNo, batchNo);
+    }
+
+    default ErpStockBatchDO selectActiveBySource(String sourceType, Long sourceId) {
+        return selectOne(new LambdaQueryWrapperX<ErpStockBatchDO>()
+                .eq(ErpStockBatchDO::getSourceType, sourceType)
+                .eq(ErpStockBatchDO::getSourceId, sourceId)
+                .eq(ErpStockBatchDO::getStatus, 20));
+    }
+
+    default ErpStockBatchDO selectByIdForUpdate(Long id) {
+        return selectOneForUpdate(ErpStockBatchDO::getId, id);
+    }
+
+}

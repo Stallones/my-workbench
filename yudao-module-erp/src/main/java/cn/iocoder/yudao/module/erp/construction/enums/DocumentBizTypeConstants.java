@@ -25,4 +25,8 @@ public interface DocumentBizTypeConstants {
     String PAYMENT_PLAN = "PAYMENT_PLAN";
     String RECONCILIATION = "RECONCILIATION";
 
+    // ========== P0b 账户与总账 ==========
+    String ACCOUNT_TRANSFER = "ACCOUNT_TRANSFER";
+    String OTHER_ENTRY = "OTHER_ENTRY";
+
 }

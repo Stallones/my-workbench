@@ -24,6 +24,12 @@ public class BoqItemSimpleRespVO {
     @Schema(description = "单位", example = "m3")
     private String unit;
 
+    @Schema(description = "清单项类型：WORK/MATERIAL", example = "MATERIAL")
+    private String itemType;
+
+    @Schema(description = "材料项库存单位", example = "m3")
+    private String stockUnit;
+
     @Schema(description = "清单数量", example = "100.000000")
     private BigDecimal quantity;
 

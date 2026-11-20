@@ -1,7 +1,6 @@
 package cn.iocoder.yudao.module.erp.dal.dataobject.stock;
 
 import cn.iocoder.yudao.framework.mybatis.core.dataobject.BaseDO;
-import cn.iocoder.yudao.module.erp.dal.dataobject.product.ErpProductDO;
 import com.baomidou.mybatisplus.annotation.KeySequence;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -32,9 +31,21 @@ public class ErpStockDO extends BaseDO {
     /**
      * 产品编号
      *
-     * 关联 {@link ErpProductDO#getId()}
+     * 关联 旧产品编号
      */
     private Long productId;
+    /**
+     * BOQ 材料项编号；旧产品库存为空
+     */
+    private Long boqItemId;
+    /**
+     * 项目编号
+     */
+    private Long projectId;
+    /**
+     * 货主类型：A 甲供 / B 乙自购
+     */
+    private String ownerType;
     /**
      * 仓库编号
      *

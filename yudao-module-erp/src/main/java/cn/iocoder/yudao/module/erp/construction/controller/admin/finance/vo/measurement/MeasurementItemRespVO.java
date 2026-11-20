@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 @Schema(description = "管理后台 - 月度计量明细 Response VO")
 @Data
@@ -47,6 +48,9 @@ public class MeasurementItemRespVO {
 
     @Schema(description = "审定金额", example = "27500.000000")
     private BigDecimal approvedAmount;
+
+    @Schema(description = "材料消耗行")
+    private List<MeasurementConsumptionRespVO> consumptions;
 
     @Schema(description = "备注", example = "备注")
     private String remark;

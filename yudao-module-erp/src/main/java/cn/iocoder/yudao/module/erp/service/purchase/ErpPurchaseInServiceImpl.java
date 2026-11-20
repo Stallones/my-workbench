@@ -5,9 +5,11 @@ import cn.hutool.core.util.ObjectUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.number.MoneyUtils;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInSaveReqVO;
-import cn.iocoder.yudao.module.erp.dal.dataobject.product.ErpProductDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInItemDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseOrderDO;
@@ -17,11 +19,12 @@ import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
 import cn.iocoder.yudao.module.erp.enums.stock.ErpStockRecordBizTypeEnum;
+import cn.iocoder.yudao.module.erp.enums.stock.ErpStockSourceTypeEnum;
 import cn.iocoder.yudao.module.erp.service.finance.ErpAccountService;
-import cn.iocoder.yudao.module.erp.service.product.ErpProductService;
-import cn.iocoder.yudao.module.erp.service.stock.ErpStockRecordService;
-import cn.iocoder.yudao.module.erp.service.stock.bo.ErpStockRecordCreateReqBO;
-import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
+import cn.iocoder.yudao.module.erp.service.stock.ErpStockLedgerService;
+import cn.iocoder.yudao.module.erp.service.stock.bo.ErpStockPostCmd;
+import cn.iocoder.yudao.module.erp.service.stock.bo.ErpStockPostItem;
+import cn.iocoder.yudao.module.erp.service.stock.bo.ErpStockReverseCmd;
 import jakarta.annotation.Resource;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
@@ -29,10 +32,16 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.*;
@@ -43,11 +52,17 @@ import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.*;
 /**
  * ERP 采购入库 Service 实现类
  *
+ * 一车一验收单：头带项目/合同/现场仓/到场日/车号，行维度为 BOQ MATERIAL 材料项；
+ * 审核经 {@link ErpStockLedgerService} 生成 B 批次并写 70 流水，反审核写 71 并作废批次。
+ *
  * @author 芋道源码
  */
 @Service
 @Validated
 public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
+
+    private static final int AMOUNT_SCALE = 6;
+    private static final String OWNER_TYPE_B = "B";
 
     @Resource
     private ErpPurchaseInMapper purchaseInMapper;
@@ -58,28 +73,32 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
     private ErpNoRedisDAO noRedisDAO;
 
     @Resource
-    private ErpProductService productService;
-    @Resource
     @Lazy // 延迟加载，避免循环依赖
     private ErpPurchaseOrderService purchaseOrderService;
     @Resource
     private ErpAccountService accountService;
     @Resource
-    private ErpStockRecordService stockRecordService;
-
+    private ErpStockLedgerService stockLedgerService;
     @Resource
-    private AdminUserApi adminUserApi;
+    private ErpBoqItemService boqItemService;
+    @Resource
+    private ErpProjectWarehouseMapper projectWarehouseMapper;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long createPurchaseIn(ErpPurchaseInSaveReqVO createReqVO) {
+        Long contractId = normalizeContractId(createReqVO.getContractId());
         // 1.1 校验采购订单已审核
         ErpPurchaseOrderDO purchaseOrder = purchaseOrderService.validatePurchaseOrder(createReqVO.getOrderId());
-        // 1.2 校验入库项的有效性
-        List<ErpPurchaseInItemDO> purchaseInItems = validatePurchaseInItems(createReqVO.getItems());
-        // 1.3 校验结算账户
+        // 1.2 校验表头与采购订单一致
+        validateHeaderMatchesOrder(createReqVO.getProjectId(), contractId,
+                createReqVO.getWarehouseId(), purchaseOrder);
+        // 1.3 校验入库项的有效性
+        List<ErpPurchaseInItemDO> purchaseInItems = validatePurchaseInItems(
+                createReqVO.getItems(), purchaseOrder, contractId);
+        // 1.4 校验结算账户
         accountService.validateAccount(createReqVO.getAccountId());
-        // 1.4 生成入库单号，并校验唯一性
+        // 1.5 生成入库单号，并校验唯一性
         String no = noRedisDAO.generate(ErpNoRedisDAO.PURCHASE_IN_NO_PREFIX);
         if (purchaseInMapper.selectByNo(no) != null) {
             throw exception(PURCHASE_IN_NO_EXISTS);
@@ -87,7 +106,7 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
 
         // 2.1 插入入库
         ErpPurchaseInDO purchaseIn = BeanUtils.toBean(createReqVO, ErpPurchaseInDO.class, in -> in
-                .setNo(no).setStatus(ErpAuditStatus.PROCESS.getStatus()))
+                .setNo(no).setStatus(ErpAuditStatus.PROCESS.getStatus()).setContractId(contractId))
                 .setOrderNo(purchaseOrder.getNo()).setSupplierId(purchaseOrder.getSupplierId());
         calculateTotalPrice(purchaseIn, purchaseInItems);
         purchaseInMapper.insert(purchaseIn);
@@ -103,6 +122,7 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updatePurchaseIn(ErpPurchaseInSaveReqVO updateReqVO) {
+        Long contractId = normalizeContractId(updateReqVO.getContractId());
         // 1.1 校验存在
         ErpPurchaseInDO purchaseIn = validatePurchaseInExists(updateReqVO.getId());
         if (ErpAuditStatus.APPROVE.getStatus().equals(purchaseIn.getStatus())) {
@@ -110,13 +130,18 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
         }
         // 1.2 校验采购订单已审核
         ErpPurchaseOrderDO purchaseOrder = purchaseOrderService.validatePurchaseOrder(updateReqVO.getOrderId());
-        // 1.3 校验结算账户
+        // 1.3 校验表头与采购订单一致
+        validateHeaderMatchesOrder(updateReqVO.getProjectId(), contractId,
+                updateReqVO.getWarehouseId(), purchaseOrder);
+        // 1.4 校验结算账户
         accountService.validateAccount(updateReqVO.getAccountId());
-        // 1.4 校验订单项的有效性
-        List<ErpPurchaseInItemDO> purchaseInItems = validatePurchaseInItems(updateReqVO.getItems());
+        // 1.5 校验入库项的有效性
+        List<ErpPurchaseInItemDO> purchaseInItems = validatePurchaseInItems(
+                updateReqVO.getItems(), purchaseOrder, contractId);
 
         // 2.1 更新入库
         ErpPurchaseInDO updateObj = BeanUtils.toBean(updateReqVO, ErpPurchaseInDO.class)
+                .setContractId(contractId)
                 .setOrderNo(purchaseOrder.getNo()).setSupplierId(purchaseOrder.getSupplierId());
         calculateTotalPrice(updateObj, purchaseInItems);
         purchaseInMapper.updateById(updateObj);
@@ -141,7 +166,8 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
             purchaseIn.setDiscountPercent(BigDecimal.ZERO);
         }
         purchaseIn.setDiscountPrice(MoneyUtils.priceMultiplyPercent(purchaseIn.getTotalPrice(), purchaseIn.getDiscountPercent()));
-        purchaseIn.setTotalPrice(purchaseIn.getTotalPrice().subtract(purchaseIn.getDiscountPrice()).add(purchaseIn.getOtherPrice()));
+        purchaseIn.setTotalPrice(purchaseIn.getTotalPrice().subtract(purchaseIn.getDiscountPrice())
+                .add(nullToZero(purchaseIn.getOtherPrice())));
     }
 
     private void updatePurchaseOrderInCount(Long orderId) {
@@ -160,7 +186,7 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
             BigDecimal allCount = allCountMap.getOrDefault(item.getId(), BigDecimal.ZERO);
             if (allCount.compareTo(item.getCount()) > 0) {
                 throw exception(PURCHASE_ORDER_ITEM_IN_FAIL_PRODUCT_EXCEED,
-                        productService.getProduct(item.getProductId()).getName(), item.getCount());
+                        item.getItemName(), item.getCount());
             }
         }
 
@@ -182,27 +208,125 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
         if (!approve && purchaseIn.getPaymentPrice().compareTo(BigDecimal.ZERO) > 0) {
             throw exception(PURCHASE_IN_PROCESS_FAIL_EXISTS_PAYMENT);
         }
+        List<ErpPurchaseInItemDO> purchaseInItems = purchaseInItemMapper.selectListByInId(id);
 
-        // 2. 更新状态
-        int updateCount = purchaseInMapper.updateByIdAndStatus(id, purchaseIn.getStatus(),
-                new ErpPurchaseInDO().setStatus(status));
+        // 2. 更新状态；审核时递增过账版本
+        int nextVersion = nullToZeroInt(purchaseIn.getPostingVersion()) + 1;
+        ErpPurchaseInDO updateObj = new ErpPurchaseInDO().setStatus(status);
+        if (approve) {
+            updateObj.setPostingVersion(nextVersion);
+        }
+        int updateCount = purchaseInMapper.updateByIdAndStatus(id, purchaseIn.getStatus(), updateObj);
         if (updateCount == 0) {
             throw exception(approve ? PURCHASE_IN_APPROVE_FAIL : PURCHASE_IN_PROCESS_FAIL);
         }
 
-        // 3. 变更库存
-        List<ErpPurchaseInItemDO> purchaseInItems = purchaseInItemMapper.selectListByInId(id);
-        Integer bizType = approve ? ErpStockRecordBizTypeEnum.PURCHASE_IN.getType()
-                : ErpStockRecordBizTypeEnum.PURCHASE_IN_CANCEL.getType();
-        purchaseInItems.forEach(purchaseInItem -> {
-            BigDecimal count = approve ? purchaseInItem.getCount() : purchaseInItem.getCount().negate();
-            stockRecordService.createStockRecord(new ErpStockRecordCreateReqBO(
-                    purchaseInItem.getProductId(), purchaseInItem.getWarehouseId(), count,
-                    bizType, purchaseInItem.getInId(), purchaseInItem.getId(), purchaseIn.getNo()));
-        });
+        // 3. 库存过账 / 反冲
+        if (approve) {
+            postPurchaseIn(purchaseIn, purchaseInItems, nextVersion);
+        } else {
+            reversePurchaseIn(purchaseIn);
+        }
 
         // 4. 更新采购订单的入库数量
         updatePurchaseOrderInCount(purchaseIn.getOrderId());
+    }
+
+    /**
+     * 审核过账：一条入库单一个批次；头级优惠/其它费用按行含税毛额分摊，尾差落最大行。
+     */
+    private void postPurchaseIn(ErpPurchaseInDO purchaseIn, List<ErpPurchaseInItemDO> items, int postingVersion) {
+        BigDecimal netTotal = nullToZero(purchaseIn.getTotalPrice())
+                .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
+        if (netTotal.signum() < 0) {
+            throw exception(PURCHASE_IN_COST_INVALID);
+        }
+        // 1. 按行含税毛额分摊最终含税金额
+        List<BigDecimal> grossList = new ArrayList<>(items.size());
+        BigDecimal grossTotal = BigDecimal.ZERO;
+        int largestIndex = 0;
+        for (int i = 0; i < items.size(); i++) {
+            BigDecimal gross = nullToZero(items.get(i).getTotalPrice())
+                    .add(nullToZero(items.get(i).getTaxPrice()));
+            grossList.add(gross);
+            grossTotal = grossTotal.add(gross);
+            if (gross.compareTo(grossList.get(largestIndex)) > 0) {
+                largestIndex = i;
+            }
+        }
+        List<BigDecimal> amounts = new ArrayList<>(items.size());
+        BigDecimal allocated = BigDecimal.ZERO;
+        for (BigDecimal gross : grossList) {
+            BigDecimal amount = grossTotal.signum() == 0 ? BigDecimal.ZERO
+                    : netTotal.multiply(gross).divide(grossTotal, AMOUNT_SCALE, RoundingMode.HALF_UP);
+            amounts.add(amount);
+            allocated = allocated.add(amount);
+        }
+        // 尾差落最大行
+        amounts.set(largestIndex, amounts.get(largestIndex).add(netTotal.subtract(allocated)));
+        BigDecimal allocatedTotal = BigDecimal.ZERO;
+        for (BigDecimal amount : amounts) {
+            allocatedTotal = allocatedTotal.add(amount);
+        }
+        if (allocatedTotal.setScale(AMOUNT_SCALE, RoundingMode.HALF_UP).compareTo(netTotal) != 0) {
+            throw exception(PURCHASE_IN_COST_INVALID);
+        }
+
+        // 2. 组装过账明细
+        List<ErpStockPostItem> postItems = new ArrayList<>(items.size());
+        for (int i = 0; i < items.size(); i++) {
+            ErpPurchaseInItemDO item = items.get(i);
+            BigDecimal quantity = item.getCount();
+            BigDecimal amount = amounts.get(i);
+            BigDecimal unitCost = quantity.signum() == 0 ? BigDecimal.ZERO
+                    : amount.divide(quantity, AMOUNT_SCALE, RoundingMode.HALF_UP);
+            postItems.add(ErpStockPostItem.builder()
+                    .boqItemId(item.getBoqItemId())
+                    .sourceItemId(item.getId())
+                    .quantity(quantity)
+                    .unit(item.getUnit())
+                    .unitCostTaxIncl(unitCost)
+                    .amountTaxIncl(amount)
+                    .itemCode(item.getItemCode())
+                    .itemName(item.getItemName())
+                    .build());
+        }
+
+        // 3. 过账：生成 B 批次 + 70 流水 + 聚合投影
+        stockLedgerService.post(ErpStockPostCmd.builder()
+                .direction("IN")
+                .sourceType(ErpStockSourceTypeEnum.PURCHASE_IN.getType())
+                .sourceId(purchaseIn.getId())
+                .sourceNo(purchaseIn.getNo())
+                .postingVersion(postingVersion)
+                .bizType(ErpStockRecordBizTypeEnum.PURCHASE_IN.getType())
+                .bizTime(purchaseIn.getArrivalDate() != null
+                        ? purchaseIn.getArrivalDate().atStartOfDay() : purchaseIn.getInTime())
+                .projectId(purchaseIn.getProjectId())
+                .contractId(normalizeContractId(purchaseIn.getContractId()))
+                .warehouseId(purchaseIn.getWarehouseId())
+                .ownerType(OWNER_TYPE_B)
+                .arrivalDate(purchaseIn.getArrivalDate())
+                .truckNo(purchaseIn.getTruckNo())
+                .costBasis("PURCHASE")
+                .batchRemark(purchaseIn.getRemark())
+                .items(postItems)
+                .build());
+    }
+
+    /**
+     * 反审核：按原版本流水精确回补；批次仍被消耗/退货引用时 ledger 会拒绝。
+     */
+    private void reversePurchaseIn(ErpPurchaseInDO purchaseIn) {
+        stockLedgerService.reverse(ErpStockReverseCmd.builder()
+                .sourceType(ErpStockSourceTypeEnum.PURCHASE_IN.getType())
+                .sourceId(purchaseIn.getId())
+                .sourceNo(purchaseIn.getNo())
+                .originalBizType(ErpStockRecordBizTypeEnum.PURCHASE_IN.getType())
+                .reverseBizType(ErpStockRecordBizTypeEnum.PURCHASE_IN_CANCEL.getType())
+                .postingVersion(nullToZeroInt(purchaseIn.getPostingVersion()))
+                .bizTime(LocalDateTime.now())
+                .build());
     }
 
     @Override
@@ -217,22 +341,63 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
         purchaseInMapper.updateById(new ErpPurchaseInDO().setId(id).setPaymentPrice(paymentPrice));
     }
 
-    private List<ErpPurchaseInItemDO> validatePurchaseInItems(List<ErpPurchaseInSaveReqVO.Item> list) {
-        // 1. 校验产品存在
-        List<ErpProductDO> productList = productService.validProductList(
-                convertSet(list, ErpPurchaseInSaveReqVO.Item::getProductId));
-        Map<Long, ErpProductDO> productMap = convertMap(productList, ErpProductDO::getId);
-        // 2. 转化为 ErpPurchaseInItemDO 列表
-        return convertList(list, o -> BeanUtils.toBean(o, ErpPurchaseInItemDO.class, item -> {
-            item.setProductUnitId(productMap.get(item.getProductId()).getUnitId());
-            item.setTotalPrice(MoneyUtils.priceMultiply(item.getProductPrice(), item.getCount()));
-            if (item.getTotalPrice() == null) {
-                return;
+    private List<ErpPurchaseInItemDO> validatePurchaseInItems(List<ErpPurchaseInSaveReqVO.Item> list,
+                                                              ErpPurchaseOrderDO purchaseOrder, Long contractId) {
+        if (CollUtil.isEmpty(list)) {
+            throw exception(PURCHASE_IN_ITEM_EMPTY);
+        }
+        // 1. 采购订单行 Map
+        Map<Long, ErpPurchaseOrderItemDO> orderItemMap = convertMap(
+                purchaseOrderService.getPurchaseOrderItemListByOrderId(purchaseOrder.getId()),
+                ErpPurchaseOrderItemDO::getId);
+        // 2. 逐行校验
+        Set<Long> boqItemIds = new HashSet<>();
+        List<ErpPurchaseInItemDO> result = new ArrayList<>(list.size());
+        for (ErpPurchaseInSaveReqVO.Item reqItem : list) {
+            ErpPurchaseOrderItemDO orderItem = orderItemMap.get(reqItem.getOrderItemId());
+            if (orderItem == null
+                    || !Objects.equals(orderItem.getBoqItemId(), reqItem.getBoqItemId())) {
+                throw exception(PURCHASE_IN_ITEM_ORDER_MISMATCH, reqItem.getOrderItemId());
             }
-            if (item.getTaxPercent() != null) {
+            if (!boqItemIds.add(reqItem.getBoqItemId())) {
+                throw exception(PURCHASE_IN_ITEM_BOQ_DUPLICATE, reqItem.getBoqItemId());
+            }
+            if (reqItem.getWarehouseId() != null
+                    && !Objects.equals(reqItem.getWarehouseId(), purchaseOrder.getWarehouseId())) {
+                throw exception(PURCHASE_IN_ORDER_HEADER_MISMATCH);
+            }
+            ErpBoqItemDO boqItem = boqItemService.validateStockItem(
+                    reqItem.getBoqItemId(), purchaseOrder.getProjectId(), contractId);
+            ErpPurchaseInItemDO item = BeanUtils.toBean(reqItem, ErpPurchaseInItemDO.class);
+            item.setWarehouseId(purchaseOrder.getWarehouseId());
+            item.setProductId(null);
+            item.setProductUnitId(null);
+            item.setUnit(boqItem.getStockUnit());
+            item.setItemCode(boqItem.getItemCode());
+            item.setItemName(boqItem.getItemName());
+            BigDecimal purchasePrice = reqItem.getPurchasePrice() != null ? reqItem.getPurchasePrice()
+                    : (orderItem.getPurchasePrice() != null ? orderItem.getPurchasePrice()
+                    : nullToZero(boqItem.getUnitPrice()));
+            item.setPurchasePrice(purchasePrice);
+            item.setTotalPrice(MoneyUtils.priceMultiply(purchasePrice, item.getCount()));
+            if (item.getTotalPrice() != null && item.getTaxPercent() != null) {
                 item.setTaxPrice(MoneyUtils.priceMultiplyPercent(item.getTotalPrice(), item.getTaxPercent()));
             }
-        }));
+            result.add(item);
+        }
+        return result;
+    }
+
+    private void validateHeaderMatchesOrder(Long projectId, Long contractId, Long warehouseId,
+                                            ErpPurchaseOrderDO purchaseOrder) {
+        if (ObjectUtil.notEqual(projectId, purchaseOrder.getProjectId())
+                || ObjectUtil.notEqual(contractId, normalizeContractId(purchaseOrder.getContractId()))
+                || ObjectUtil.notEqual(warehouseId, purchaseOrder.getWarehouseId())) {
+            throw exception(PURCHASE_IN_ORDER_HEADER_MISMATCH);
+        }
+        if (projectWarehouseMapper.selectByProjectIdAndWarehouseId(projectId, warehouseId) == null) {
+            throw exception(STOCK_BATCH_WAREHOUSE_INVALID, warehouseId, projectId);
+        }
     }
 
     private void updatePurchaseInItemList(Long id, List<ErpPurchaseInItemDO> newList) {
@@ -326,6 +491,18 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
     @Override
     public Long getPurchaseInItemCountByProductId(Long productId) {
         return purchaseInItemMapper.selectCount(ErpPurchaseInItemDO::getProductId, productId);
+    }
+
+    private static Long normalizeContractId(Long contractId) {
+        return contractId != null ? contractId : 0L;
+    }
+
+    private static int nullToZeroInt(Integer value) {
+        return value != null ? value : 0;
+    }
+
+    private static BigDecimal nullToZero(BigDecimal value) {
+        return value != null ? value : BigDecimal.ZERO;
     }
 
 }

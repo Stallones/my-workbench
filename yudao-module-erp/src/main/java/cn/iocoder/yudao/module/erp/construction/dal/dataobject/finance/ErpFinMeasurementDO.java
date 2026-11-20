@@ -123,6 +123,10 @@ public class ErpFinMeasurementDO extends BaseDO {
      */
     private String approveRemark;
     /**
+     * 材料消耗过账版本，每次重新过账 +1
+     */
+    private Integer consumptionPostingVersion;
+    /**
      * 备注
      */
     private String remark;

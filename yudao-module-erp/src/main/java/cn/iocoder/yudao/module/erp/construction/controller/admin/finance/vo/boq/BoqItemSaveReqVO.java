@@ -21,9 +21,14 @@ public class BoqItemSaveReqVO {
     @NotNull(message = "项目编号不能为空")
     private Long projectId;
 
-    @Schema(description = "合同编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "2048")
-    @NotNull(message = "合同编号不能为空")
+    @Schema(description = "合同编号；MATERIAL 允许 0（项目级材料项）", example = "2048")
     private Long contractId;
+
+    @Schema(description = "清单项类型：WORK 工作项 / MATERIAL 材料项，默认 WORK", example = "WORK")
+    private String itemType;
+
+    @Schema(description = "材料项库存单位，P1 必须等于 unit", example = "m3")
+    private String stockUnit;
 
     @Schema(description = "父清单项编号，0 表示根", example = "0")
     private Long parentId;

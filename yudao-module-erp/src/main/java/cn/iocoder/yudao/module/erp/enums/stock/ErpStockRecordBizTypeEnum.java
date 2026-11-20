@@ -42,6 +42,22 @@ public enum ErpStockRecordBizTypeEnum implements ArrayValuable<Integer> {
 
     PURCHASE_RETURN(80, "采购退货出库"),
     PURCHASE_RETURN_CANCEL(81, "采购退货出库（作废）"),
+
+    OWNER_SUPPLIED_IN(90, "甲供入库"),
+    OWNER_SUPPLIED_IN_CANCEL(91, "甲供入库（作废）"),
+
+    MEASUREMENT_CONSUME(100, "工程量消耗"),
+    MEASUREMENT_CONSUME_CANCEL(101, "工程量消耗（作废）"),
+    PROGRESS_CONSUME(102, "进度工程量消耗"),
+    PROGRESS_CONSUME_CANCEL(103, "进度工程量消耗（作废）"),
+    CONSUME_CORRECTION(104, "工程量消耗更正"),
+    CONSUME_CORRECTION_CANCEL(105, "工程量消耗更正（作废）"),
+
+    OWNER_RETURN(110, "甲供退回"),
+    OWNER_RETURN_CANCEL(111, "甲供退回（作废）"),
+
+    OPENING(120, "期初入库"),
+    OPENING_CANCEL(121, "期初入库（作废）"),
     ;
 
     public static final Integer[] ARRAYS = Arrays.stream(values()).map(ErpStockRecordBizTypeEnum::getType).toArray(Integer[]::new);

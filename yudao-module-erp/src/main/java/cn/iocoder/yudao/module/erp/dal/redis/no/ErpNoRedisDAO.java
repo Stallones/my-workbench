@@ -23,6 +23,8 @@ public class ErpNoRedisDAO {
      * 其它入库 {@link cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockInDO}
      */
     public static final String STOCK_IN_NO_PREFIX = "QTRK";
+    public static final String OWNER_SUPPLIED_NO_PREFIX = "JG";
+    public static final String OWNER_RETURN_NO_PREFIX = "JT";
     /**
      * 其它出库 {@link cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockOutDO}
      */
@@ -115,6 +117,10 @@ public class ErpNoRedisDAO {
     public static final String RECONCILIATION_NO_PREFIX = "DZ";
     /** 付款计划 */
     public static final String PAYMENT_PLAN_NO_PREFIX = "FKJH";
+    /** 账户转账 */
+    public static final String ACCOUNT_TRANSFER_NO_PREFIX = "ZZ";
+    /** 其他收入/支出 */
+    public static final String OTHER_ENTRY_NO_PREFIX = "QT";
 
     @Resource
     private StringRedisTemplate stringRedisTemplate;
@@ -134,6 +140,21 @@ public class ErpNoRedisDAO {
         // 设置过期时间
         stringRedisTemplate.expire(key, Duration.ofDays(1L));
         return noPrefix + String.format("%06d", no);
+    }
+
+    /**
+     * 生成库存批次号：yyyyMMdd-A01 / yyyyMMdd-B01。
+     * A 甲供、B 乙自购分别按日递增。
+     *
+     * @param ownerType A/B
+     * @return 批次号
+     */
+    public String generateBatchNo(String ownerType) {
+        String date = DateUtil.format(LocalDateTime.now(), DatePattern.PURE_DATE_PATTERN);
+        String key = RedisKeyConstants.NO + "STOCK_BATCH:" + ownerType + ":" + date;
+        Long no = stringRedisTemplate.opsForValue().increment(key);
+        stringRedisTemplate.expire(key, Duration.ofDays(2L));
+        return date + "-" + ownerType + String.format("%02d", no);
     }
 
 }

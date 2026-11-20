@@ -38,10 +38,13 @@ import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_ITEM_EXCEED_PAYABLE;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_ITEM_DUPLICATE;
@@ -508,6 +511,83 @@ class ErpFinPaymentServiceImplTest {
         ordered.verify(projectCostService).reactivateCost(
                 DocumentBizTypeConstants.PAYMENT, PAYMENT_ID, 9L);
         ordered.verify(projectCostService).addCost(any(ProjectCostSaveReqVO.class));
+    }
+
+    // ========== 一步创建并过账 ==========
+
+    @Test
+    void createAndPostPayment_success_createsApprovesAndPosts() {
+        when(payrollService.validatePayrollExists(PAYROLL_ID))
+                .thenReturn(payroll(PayrollStatusEnum.CONFIRMED.getStatus(), "1000.000000", "0.000000"));
+        when(noRedisDAO.generate(anyString())).thenReturn("FK20261118000001");
+        doAnswer(invocation -> {
+            ErpFinPaymentDO payment = invocation.getArgument(0);
+            payment.setId(PAYMENT_ID);
+            return 1;
+        }).when(paymentMapper).insert(any(ErpFinPaymentDO.class));
+        AtomicReference<ErpFinPaymentItemDO> insertedItem = new AtomicReference<>();
+        doAnswer(invocation -> {
+            insertedItem.set(invocation.getArgument(0));
+            return 1;
+        }).when(paymentItemMapper).insert(any(ErpFinPaymentItemDO.class));
+        // 模拟创建后持久化：过账时重新读取刚插入的待处理明细
+        when(paymentItemMapper.selectListByPaymentId(PAYMENT_ID))
+                .thenAnswer(invocation -> List.of(insertedItem.get()));
+        // 审批时校验存在（草稿），过账时行锁读取（已审批）
+        when(paymentMapper.selectById(PAYMENT_ID))
+                .thenReturn(payment(PaymentStatusEnum.DRAFT.getStatus()));
+        when(paymentMapper.selectByIdForUpdate(PAYMENT_ID))
+                .thenReturn(payment(PaymentStatusEnum.APPROVED.getStatus()));
+        when(paymentMapper.update(isNull(), any())).thenReturn(1);
+
+        Long id = paymentService.createAndPostPayment(paymentReq(item("PAYROLL", PAYROLL_ID, "400.00")));
+
+        assertThat(id).isEqualTo(PAYMENT_ID);
+        // 创建 -> 审批 -> 过账，事件顺序完整
+        InOrder ordered = inOrder(documentEventService);
+        ordered.verify(documentEventService).record(eq(DocumentBizTypeConstants.PAYMENT), eq(PAYMENT_ID),
+                eq("CREATE"), isNull(), eq(PaymentStatusEnum.DRAFT.getStatus()),
+                isNull(), isNull(), isNull());
+        ordered.verify(documentEventService).record(eq(DocumentBizTypeConstants.PAYMENT), eq(PAYMENT_ID),
+                eq("APPROVE"), eq(PaymentStatusEnum.DRAFT.getStatus()),
+                eq(PaymentStatusEnum.APPROVED.getStatus()), isNull(), isNull(), isNull());
+        ordered.verify(documentEventService).record(eq(DocumentBizTypeConstants.PAYMENT), eq(PAYMENT_ID),
+                eq("POST"), eq(PaymentStatusEnum.APPROVED.getStatus()),
+                eq(PaymentStatusEnum.POSTED.getStatus()), isNull(), isNull(), isNull());
+        // 过账已回写源单，明细标记成功
+        verify(payrollService).applyPayment(PAYROLL_ID, new BigDecimal("400.000000"), PAYMENT_ID);
+        assertThat(insertedItem.get().getStatus()).isEqualTo(ErpFinPaymentItemMapper.STATUS_SUCCESS);
+        verify(paymentMapper).selectByIdForUpdate(PAYMENT_ID);
+    }
+
+    @Test
+    void createAndPostPayment_overPayable_throwsBeforeApproveAndPost() {
+        when(payrollService.validatePayrollExists(PAYROLL_ID))
+                .thenReturn(payroll(PayrollStatusEnum.CONFIRMED.getStatus(), "1000.000000", "800.000000"));
+
+        assertThatThrownBy(() -> paymentService.createAndPostPayment(
+                paymentReq(item("PAYROLL", PAYROLL_ID, "300.00"))))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PAYMENT_ITEM_EXCEED_PAYABLE.getCode());
+
+        // 创建阶段即失败：不落库、不审批、不过账、不写事件
+        verify(paymentMapper, never()).insert(any(ErpFinPaymentDO.class));
+        verify(paymentMapper, never()).selectById(any());
+        verify(paymentMapper, never()).selectByIdForUpdate(any());
+        verify(paymentMapper, never()).update(isNull(), any());
+        verify(paymentItemMapper, never()).insert(any(ErpFinPaymentItemDO.class));
+        verifyNoInteractions(documentEventService);
+        verify(payrollService, never()).applyPayment(any(), any(), any());
+    }
+
+    @Test
+    void createAndPostPayment_declaresTransactionalWithRollbackForException() throws NoSuchMethodException {
+        Method method = ErpFinPaymentServiceImpl.class.getMethod(
+                "createAndPostPayment", PaymentSaveReqVO.class);
+        Transactional transactional = method.getAnnotation(Transactional.class);
+
+        assertThat(transactional).isNotNull();
+        assertThat(transactional.rollbackFor()).contains(Exception.class);
     }
 
     // ========== 构造辅助 ==========

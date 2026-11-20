@@ -24,6 +24,16 @@ public interface ErpFinOwnerReceiptService {
     Long createOwnerReceipt(@Valid OwnerReceiptSaveReqVO createReqVO);
 
     /**
+     * 创建并过账甲方收款（一步）：草稿 -> 已过账
+     *
+     * 创建、过账在同一事务内执行，任一步失败整体回滚。
+     *
+     * @param createReqVO 创建信息
+     * @return 收款编号
+     */
+    Long createAndPostOwnerReceipt(@Valid OwnerReceiptSaveReqVO createReqVO);
+
+    /**
      * 更新甲方收款（仅草稿，整体替换分配行）
      *
      * @param updateReqVO 更新信息

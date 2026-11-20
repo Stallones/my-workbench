@@ -131,6 +131,16 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public Long createAndPostPayment(PaymentSaveReqVO createReqVO) {
+        // 自调用即可：外层事务已开启，创建/审批/过账共享同一事务，任一步失败整体回滚
+        Long id = createPayment(createReqVO);
+        approvePayment(id);
+        postPayment(id);
+        return id;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public void updatePayment(PaymentSaveReqVO updateReqVO) {
         // 1. 校验存在且为草稿
         ErpFinPaymentDO payment = validatePaymentExists(updateReqVO.getId());

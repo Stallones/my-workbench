@@ -41,8 +41,21 @@ public class ErpBoqItemDO extends BaseDO {
      * 合同编号
      *
      * 关联 {@link cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO#getId()}
+     * MATERIAL 项目级材料项允许为 0。
      */
     private Long contractId;
+    /**
+     * 清单项类型
+     *
+     * 枚举 {@link cn.iocoder.yudao.module.erp.construction.enums.BoqItemTypeEnum}
+     */
+    private String itemType;
+    /**
+     * 材料项库存单位
+     *
+     * P1 必须等于 unit；WORK 为空。
+     */
+    private String stockUnit;
     /**
      * 父清单项编号，0 表示根
      */

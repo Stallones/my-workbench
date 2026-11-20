@@ -5,9 +5,11 @@ import cn.hutool.core.util.ObjectUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.number.MoneyUtils;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.order.ErpPurchaseOrderPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.order.ErpPurchaseOrderSaveReqVO;
-import cn.iocoder.yudao.module.erp.dal.dataobject.product.ErpProductDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseOrderDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseOrderItemDO;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseOrderItemMapper;
@@ -15,17 +17,19 @@ import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseOrderMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
 import cn.iocoder.yudao.module.erp.service.finance.ErpAccountService;
-import cn.iocoder.yudao.module.erp.service.product.ErpProductService;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.*;
@@ -35,6 +39,8 @@ import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.*;
 
 /**
  * ERP 采购订单 Service 实现类
+ *
+ * 采购订单只表达采购承诺，不写库存；行维度为 BOQ MATERIAL 材料项。
  *
  * @author 芋道源码
  */
@@ -51,24 +57,30 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
     private ErpNoRedisDAO noRedisDAO;
 
     @Resource
-    private ErpProductService productService;
-    @Resource
     private ErpSupplierService supplierService;
     @Resource
     private ErpAccountService accountService;
+    @Resource
+    private ErpBoqItemService boqItemService;
+    @Resource
+    private ErpProjectWarehouseMapper projectWarehouseMapper;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long createPurchaseOrder(ErpPurchaseOrderSaveReqVO createReqVO) {
-        // 1.1 校验订单项的有效性
-        List<ErpPurchaseOrderItemDO> purchaseOrderItems = validatePurchaseOrderItems(createReqVO.getItems());
-        // 1.2 校验供应商
+        Long contractId = normalizeContractId(createReqVO.getContractId());
+        // 1.1 校验项目现场仓
+        validateProjectWarehouse(createReqVO.getProjectId(), createReqVO.getWarehouseId());
+        // 1.2 校验订单项的有效性
+        List<ErpPurchaseOrderItemDO> purchaseOrderItems = validatePurchaseOrderItems(
+                createReqVO.getItems(), createReqVO.getProjectId(), contractId);
+        // 1.3 校验供应商
         supplierService.validateSupplier(createReqVO.getSupplierId());
-        // 1.3 校验结算账户
+        // 1.4 校验结算账户
         if (createReqVO.getAccountId() != null) {
             accountService.validateAccount(createReqVO.getAccountId());
         }
-        // 1.4 生成订单号，并校验唯一性
+        // 1.5 生成订单号，并校验唯一性
         String no = noRedisDAO.generate(ErpNoRedisDAO.PURCHASE_ORDER_NO_PREFIX);
         if (purchaseOrderMapper.selectByNo(no) != null) {
             throw exception(PURCHASE_ORDER_NO_EXISTS);
@@ -76,7 +88,7 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
 
         // 2.1 插入订单
         ErpPurchaseOrderDO purchaseOrder = BeanUtils.toBean(createReqVO, ErpPurchaseOrderDO.class, in -> in
-                .setNo(no).setStatus(ErpAuditStatus.PROCESS.getStatus()));
+                .setNo(no).setStatus(ErpAuditStatus.PROCESS.getStatus()).setContractId(contractId));
         calculateTotalPrice(purchaseOrder, purchaseOrderItems);
         purchaseOrderMapper.insert(purchaseOrder);
         // 2.2 插入订单项
@@ -88,22 +100,27 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updatePurchaseOrder(ErpPurchaseOrderSaveReqVO updateReqVO) {
+        Long contractId = normalizeContractId(updateReqVO.getContractId());
         // 1.1 校验存在
         ErpPurchaseOrderDO purchaseOrder = validatePurchaseOrderExists(updateReqVO.getId());
         if (ErpAuditStatus.APPROVE.getStatus().equals(purchaseOrder.getStatus())) {
             throw exception(PURCHASE_ORDER_UPDATE_FAIL_APPROVE, purchaseOrder.getNo());
         }
-        // 1.2 校验供应商
+        // 1.2 校验项目现场仓
+        validateProjectWarehouse(updateReqVO.getProjectId(), updateReqVO.getWarehouseId());
+        // 1.3 校验供应商
         supplierService.validateSupplier(updateReqVO.getSupplierId());
-        // 1.3 校验结算账户
+        // 1.4 校验结算账户
         if (updateReqVO.getAccountId() != null) {
             accountService.validateAccount(updateReqVO.getAccountId());
         }
-        // 1.4 校验订单项的有效性
-        List<ErpPurchaseOrderItemDO> purchaseOrderItems = validatePurchaseOrderItems(updateReqVO.getItems());
+        // 1.5 校验订单项的有效性
+        List<ErpPurchaseOrderItemDO> purchaseOrderItems = validatePurchaseOrderItems(
+                updateReqVO.getItems(), updateReqVO.getProjectId(), contractId);
 
         // 2.1 更新订单
-        ErpPurchaseOrderDO updateObj = BeanUtils.toBean(updateReqVO, ErpPurchaseOrderDO.class);
+        ErpPurchaseOrderDO updateObj = BeanUtils.toBean(updateReqVO, ErpPurchaseOrderDO.class)
+                .setContractId(contractId);
         calculateTotalPrice(updateObj, purchaseOrderItems);
         purchaseOrderMapper.updateById(updateObj);
         // 2.2 更新订单项
@@ -150,22 +167,38 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
         }
     }
 
-    private List<ErpPurchaseOrderItemDO> validatePurchaseOrderItems(List<ErpPurchaseOrderSaveReqVO.Item> list) {
-        // 1. 校验产品存在
-        List<ErpProductDO> productList = productService.validProductList(
-                convertSet(list, ErpPurchaseOrderSaveReqVO.Item::getProductId));
-        Map<Long, ErpProductDO> productMap = convertMap(productList, ErpProductDO::getId);
-        // 2. 转化为 ErpPurchaseOrderItemDO 列表
-        return convertList(list, o -> BeanUtils.toBean(o, ErpPurchaseOrderItemDO.class, item -> {
-            item.setProductUnitId(productMap.get(item.getProductId()).getUnitId());
-            item.setTotalPrice(MoneyUtils.priceMultiply(item.getProductPrice(), item.getCount()));
-            if (item.getTotalPrice() == null) {
-                return;
+    private List<ErpPurchaseOrderItemDO> validatePurchaseOrderItems(List<ErpPurchaseOrderSaveReqVO.Item> list,
+                                                                    Long projectId, Long contractId) {
+        if (CollUtil.isEmpty(list)) {
+            throw exception(PURCHASE_ORDER_ITEM_EMPTY);
+        }
+        Set<Long> boqItemIds = new HashSet<>();
+        List<ErpPurchaseOrderItemDO> result = new ArrayList<>(list.size());
+        for (ErpPurchaseOrderSaveReqVO.Item reqItem : list) {
+            // 1. 同一单据同一材料项只允许一行
+            if (!boqItemIds.add(reqItem.getBoqItemId())) {
+                throw exception(PURCHASE_ORDER_ITEM_BOQ_DUPLICATE, reqItem.getBoqItemId());
             }
-            if (item.getTaxPercent() != null) {
+            // 2. 校验材料项：启用、MATERIAL、同项目、合同匹配或项目级
+            ErpBoqItemDO boqItem = boqItemService.validateStockItem(
+                    reqItem.getBoqItemId(), projectId, contractId);
+            // 3. 转化为订单项，单位/编码/名称以材料项为准
+            ErpPurchaseOrderItemDO item = BeanUtils.toBean(reqItem, ErpPurchaseOrderItemDO.class);
+            item.setProductId(null);
+            item.setProductUnitId(null);
+            item.setUnit(boqItem.getStockUnit());
+            item.setItemCode(boqItem.getItemCode());
+            item.setItemName(boqItem.getItemName());
+            BigDecimal purchasePrice = reqItem.getPurchasePrice() != null
+                    ? reqItem.getPurchasePrice() : nullToZero(boqItem.getUnitPrice());
+            item.setPurchasePrice(purchasePrice);
+            item.setTotalPrice(MoneyUtils.priceMultiply(purchasePrice, item.getCount()));
+            if (item.getTotalPrice() != null && item.getTaxPercent() != null) {
                 item.setTaxPrice(MoneyUtils.priceMultiplyPercent(item.getTotalPrice(), item.getTaxPercent()));
             }
-        }));
+            result.add(item);
+        }
+        return result;
     }
 
     private void updatePurchaseOrderItemList(Long id, List<ErpPurchaseOrderItemDO> newList) {
@@ -198,7 +231,7 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
             }
             if (inCount.compareTo(item.getCount()) > 0) {
                 throw exception(PURCHASE_ORDER_ITEM_IN_FAIL_PRODUCT_EXCEED,
-                        productService.getProduct(item.getProductId()).getName(), item.getCount());
+                        item.getItemName(), item.getCount());
             }
             purchaseOrderItemMapper.updateById(new ErpPurchaseOrderItemDO().setId(item.getId()).setInCount(inCount));
         });
@@ -218,7 +251,7 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
             }
             if (returnCount.compareTo(item.getInCount()) > 0) {
                 throw exception(PURCHASE_ORDER_ITEM_RETURN_FAIL_IN_EXCEED,
-                        productService.getProduct(item.getProductId()).getName(), item.getInCount());
+                        item.getItemName(), item.getInCount());
             }
             purchaseOrderItemMapper.updateById(new ErpPurchaseOrderItemDO().setId(item.getId()).setReturnCount(returnCount));
         });
@@ -258,6 +291,12 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
         return purchaseOrder;
     }
 
+    private void validateProjectWarehouse(Long projectId, Long warehouseId) {
+        if (projectWarehouseMapper.selectByProjectIdAndWarehouseId(projectId, warehouseId) == null) {
+            throw exception(STOCK_BATCH_WAREHOUSE_INVALID, warehouseId, projectId);
+        }
+    }
+
     @Override
     public ErpPurchaseOrderDO getPurchaseOrder(Long id) {
         return purchaseOrderMapper.selectById(id);
@@ -295,6 +334,14 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
     @Override
     public Long getPurchaseOrderItemCountByProductId(Long productId) {
         return purchaseOrderItemMapper.selectCount(ErpPurchaseOrderItemDO::getProductId, productId);
+    }
+
+    private static Long normalizeContractId(Long contractId) {
+        return contractId != null ? contractId : 0L;
+    }
+
+    private static BigDecimal nullToZero(BigDecimal value) {
+        return value != null ? value : BigDecimal.ZERO;
     }
 
 }

@@ -41,6 +41,19 @@ public class ErpPurchaseOrderRespVO {
     @ExcelProperty("采购时间")
     private LocalDateTime orderTime;
 
+    @Schema(description = "项目编号", example = "4096")
+    private Long projectId;
+    @Schema(description = "合同编号；项目级材料项为 0", example = "2048")
+    private Long contractId;
+    @Schema(description = "现场仓编号", example = "1024")
+    private Long warehouseId;
+    @Schema(description = "到场日")
+    private java.time.LocalDate arrivalDate;
+    @Schema(description = "车号")
+    private String truckNo;
+    @Schema(description = "过账版本", example = "1")
+    private Integer postingVersion;
+
     @Schema(description = "合计数量", requiredMode = Schema.RequiredMode.REQUIRED, example = "15663")
     @ExcelProperty("合计数量")
     private BigDecimal totalCount;
@@ -83,9 +96,9 @@ public class ErpPurchaseOrderRespVO {
     @Schema(description = "订单项列表", requiredMode = Schema.RequiredMode.REQUIRED)
     private List<Item> items;
 
-    @Schema(description = "产品信息", requiredMode = Schema.RequiredMode.REQUIRED)
-    @ExcelProperty("产品信息")
-    private String productNames;
+    @Schema(description = "材料信息", requiredMode = Schema.RequiredMode.REQUIRED)
+    @ExcelProperty("材料信息")
+    private String itemNames;
 
     // ========== 采购入库 ==========
 
@@ -103,17 +116,19 @@ public class ErpPurchaseOrderRespVO {
         @Schema(description = "订单项编号", example = "11756")
         private Long id;
 
-        @Schema(description = "产品编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "3113")
-        private Long productId;
+        @Schema(description = "BOQ 材料项编号", example = "3113")
+        private Long boqItemId;
+        @Schema(description = "材料编码")
+        private String itemCode;
+        @Schema(description = "材料名称")
+        private String itemName;
+        @Schema(description = "单位")
+        private String unit;
+        @Schema(description = "采购单价", example = "100.00")
+        private BigDecimal purchasePrice;
 
-        @Schema(description = "产品单位单位", requiredMode = Schema.RequiredMode.REQUIRED, example = "3113")
-        private Long productUnitId;
-
-        @Schema(description = "产品单价", example = "100.00")
-        private BigDecimal productPrice;
-
-        @Schema(description = "产品数量", requiredMode = Schema.RequiredMode.REQUIRED, example = "100.00")
-        @NotNull(message = "产品数量不能为空")
+        @Schema(description = "采购数量", requiredMode = Schema.RequiredMode.REQUIRED, example = "100.00")
+        @NotNull(message = "采购数量不能为空")
         private BigDecimal count;
 
         @Schema(description = "税率，百分比", example = "99.88")
@@ -134,18 +149,6 @@ public class ErpPurchaseOrderRespVO {
 
         @Schema(description = "采购退货数量", requiredMode = Schema.RequiredMode.REQUIRED, example = "100.00")
         private BigDecimal returnCount;
-
-        // ========== 关联字段 ==========
-
-        @Schema(description = "产品名称", requiredMode = Schema.RequiredMode.REQUIRED, example = "巧克力")
-        private String productName;
-        @Schema(description = "产品条码", requiredMode = Schema.RequiredMode.REQUIRED, example = "A9985")
-        private String productBarCode;
-        @Schema(description = "产品单位名称", requiredMode = Schema.RequiredMode.REQUIRED, example = "盒")
-        private String productUnitName;
-
-        @Schema(description = "库存数量", requiredMode = Schema.RequiredMode.REQUIRED, example = "100.00")
-        private BigDecimal stockCount; // 该字段仅仅在“详情”和“编辑”时使用
 
     }
 

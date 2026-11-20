@@ -53,4 +53,8 @@ public interface ErpPurchaseReturnItemMapper extends BaseMapperX<ErpPurchaseRetu
         return convertMap(result, obj -> (Long) obj.get("order_item_id"), obj -> (BigDecimal) obj.get("sum_count"));
     }
 
+
+    default long selectCountByBoqItemId(Long boqItemId) {
+        return selectCount(ErpPurchaseReturnItemDO::getBoqItemId, boqItemId);
+    }
 }

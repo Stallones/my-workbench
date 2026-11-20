@@ -2,10 +2,10 @@ package cn.iocoder.yudao.module.erp.dal.mysql.stock;
 
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
-import cn.iocoder.yudao.framework.mybatis.core.query.MPJLambdaWrapperX;
-import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.out.ErpStockOutPageReqVO;
+import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.owner.ErpOwnerReturnPageReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockOutDO;
-import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockOutItemDO;
+import cn.iocoder.yudao.module.erp.enums.stock.ErpStockSceneEnum;
+import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import org.apache.ibatis.annotations.Mapper;
 
@@ -17,22 +17,18 @@ import org.apache.ibatis.annotations.Mapper;
 @Mapper
 public interface ErpStockOutMapper extends BaseMapperX<ErpStockOutDO> {
 
-    default PageResult<ErpStockOutDO> selectPage(ErpStockOutPageReqVO reqVO) {
-        MPJLambdaWrapperX<ErpStockOutDO> query = new MPJLambdaWrapperX<ErpStockOutDO>()
+    default PageResult<ErpStockOutDO> selectOwnerReturnPage(ErpOwnerReturnPageReqVO reqVO) {
+        return selectPage(reqVO, new LambdaQueryWrapperX<ErpStockOutDO>()
+                .eq(ErpStockOutDO::getScene, ErpStockSceneEnum.OWNER_RETURN.getScene())
                 .likeIfPresent(ErpStockOutDO::getNo, reqVO.getNo())
+                .eqIfPresent(ErpStockOutDO::getProjectId, reqVO.getProjectId())
+                .eqIfPresent(ErpStockOutDO::getWarehouseId, reqVO.getWarehouseId())
                 .eqIfPresent(ErpStockOutDO::getCustomerId, reqVO.getCustomerId())
                 .betweenIfPresent(ErpStockOutDO::getOutTime, reqVO.getOutTime())
                 .eqIfPresent(ErpStockOutDO::getStatus, reqVO.getStatus())
                 .likeIfPresent(ErpStockOutDO::getRemark, reqVO.getRemark())
                 .eqIfPresent(ErpStockOutDO::getCreator, reqVO.getCreator())
-                .orderByDesc(ErpStockOutDO::getId);
-        if (reqVO.getWarehouseId() != null || reqVO.getProductId() != null) {
-            query.leftJoin(ErpStockOutItemDO.class, ErpStockOutItemDO::getOutId, ErpStockOutDO::getId)
-                    .eq(reqVO.getWarehouseId() != null, ErpStockOutItemDO::getWarehouseId, reqVO.getWarehouseId())
-                    .eq(reqVO.getProductId() != null, ErpStockOutItemDO::getProductId, reqVO.getProductId())
-                    .groupBy(ErpStockOutDO::getId); // 避免 1 对多查询，产生相同的 1
-        }
-        return selectJoinPage(reqVO, ErpStockOutDO.class, query);
+                .orderByDesc(ErpStockOutDO::getId));
     }
 
     default int updateByIdAndStatus(Long id, Integer status, ErpStockOutDO updateObj) {

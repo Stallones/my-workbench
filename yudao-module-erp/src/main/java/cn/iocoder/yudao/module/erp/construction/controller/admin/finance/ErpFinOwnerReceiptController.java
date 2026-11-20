@@ -57,6 +57,13 @@ public class ErpFinOwnerReceiptController {
         return success(ownerReceiptService.createOwnerReceipt(createReqVO));
     }
 
+    @PostMapping("/create-and-post")
+    @Operation(summary = "创建并过账甲方收款（一步）")
+    @PreAuthorize("@ss.hasPermission('erp:owner-receipt:create') and @ss.hasPermission('erp:owner-receipt:post')")
+    public CommonResult<Long> createAndPostOwnerReceipt(@Valid @RequestBody OwnerReceiptSaveReqVO createReqVO) {
+        return success(ownerReceiptService.createAndPostOwnerReceipt(createReqVO));
+    }
+
     @PutMapping("/update")
     @Operation(summary = "更新甲方收款（仅草稿）")
     @PreAuthorize("@ss.hasPermission('erp:owner-receipt:update')")

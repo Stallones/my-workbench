@@ -56,6 +56,19 @@ public class ErpPurchaseOrderDO extends BaseDO {
      * 下单时间
      */
     private LocalDateTime orderTime;
+    /**
+     * 项目/合同/现场仓/到场日/车号
+     */
+    private Long projectId;
+    private Long contractId;
+    private Long warehouseId;
+    private java.time.LocalDate arrivalDate;
+    private String truckNo;
+    /**
+     * 来源单据过账版本，反审核重审递增
+     */
+    private Integer postingVersion;
+
 
     /**
      * 合计数量

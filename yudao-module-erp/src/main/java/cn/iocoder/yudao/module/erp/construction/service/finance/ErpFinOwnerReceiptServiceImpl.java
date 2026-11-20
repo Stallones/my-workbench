@@ -4,7 +4,7 @@ import cn.hutool.core.collection.CollUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpAccountDO;
-import cn.iocoder.yudao.module.erp.dal.dataobject.sale.ErpCustomerDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.customer.ErpCustomerDO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.OwnerReceiptPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.OwnerReceiptRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.OwnerReceiptSaveReqVO;
@@ -121,6 +121,15 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
         documentEventService.record(DocumentBizTypeConstants.OWNER_RECEIPT, receipt.getId(), "CREATE",
                 null, receipt.getStatus(), null, null, null);
         return receipt.getId();
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Long createAndPostOwnerReceipt(OwnerReceiptSaveReqVO createReqVO) {
+        // 自调用即可：外层事务已开启，创建/过账共享同一事务，任一步失败整体回滚
+        Long id = createOwnerReceipt(createReqVO);
+        postOwnerReceipt(id);
+        return id;
     }
 
     @Override
@@ -401,8 +410,8 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
         }
         // 3. CASH 必填账户并校验；非 CASH 不允许账户
         validateSettlementAccount(reqVO.getSettlementType(), reqVO.getAccountId());
-        // 4. 金额 > 0
-        if (reqVO.getAmount() == null || reqVO.getAmount().signum() <= 0) {
+        // 4. 金额按落库精度归一化后必须 > 0，避免极小正数落成 0 元已过账收款
+        if (reqVO.getAmount() == null || normalizeAmount(reqVO.getAmount()).signum() <= 0) {
             throw exception(OWNER_RECEIPT_AMOUNT_INVALID);
         }
         return contract;

@@ -66,4 +66,19 @@ public class ErpStockOutDO extends BaseDO {
      */
     private String fileUrl;
 
+    /**
+     * 场景：OTHER 旧其它出库 / OWNER_RETURN 甲供退回
+     */
+    private String scene;
+    private Long projectId;
+    private Long contractId;
+    private Long warehouseId;
+    private String sourceType;
+    private Long sourceId;
+    private String sourceNo;
+    /**
+     * 来源单据过账版本，反审核重审递增
+     */
+    private Integer postingVersion;
+
 }

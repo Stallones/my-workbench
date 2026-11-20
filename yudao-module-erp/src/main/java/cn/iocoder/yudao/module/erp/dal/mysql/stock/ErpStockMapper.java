@@ -1,19 +1,16 @@
 package cn.iocoder.yudao.module.erp.dal.mysql.stock;
 
-import cn.hutool.core.collection.CollUtil;
-import cn.hutool.core.map.MapUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
-import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.stock.ErpStockPageReqVO;
+import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpProjectStockPageReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockDO;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
 
 import java.math.BigDecimal;
-import java.util.List;
-import java.util.Map;
 
 /**
  * ERP 产品库存 Mapper
@@ -23,17 +20,46 @@ import java.util.Map;
 @Mapper
 public interface ErpStockMapper extends BaseMapperX<ErpStockDO> {
 
-    default PageResult<ErpStockDO> selectPage(ErpStockPageReqVO reqVO) {
+    default PageResult<ErpStockDO> selectProjectPage(ErpProjectStockPageReqVO reqVO) {
         return selectPage(reqVO, new LambdaQueryWrapperX<ErpStockDO>()
-                .eqIfPresent(ErpStockDO::getProductId, reqVO.getProductId())
+                .eqIfPresent(ErpStockDO::getProjectId, reqVO.getProjectId())
                 .eqIfPresent(ErpStockDO::getWarehouseId, reqVO.getWarehouseId())
+                .eqIfPresent(ErpStockDO::getBoqItemId, reqVO.getBoqItemId())
+                .eqIfPresent(ErpStockDO::getOwnerType, reqVO.getOwnerType())
+                .isNotNull(ErpStockDO::getBoqItemId)
+                .gt(ErpStockDO::getCount, BigDecimal.ZERO)
                 .orderByDesc(ErpStockDO::getId));
     }
 
-    default ErpStockDO selectByProductIdAndWarehouseId(Long productId, Long warehouseId) {
-        return selectOne(ErpStockDO::getProductId, productId,
-                ErpStockDO::getWarehouseId, warehouseId);
+    default ErpStockDO selectByBoqItemIdAndWarehouseIdAndOwnerType(Long boqItemId, Long warehouseId,
+                                                                   String ownerType) {
+        return selectOne(ErpStockDO::getBoqItemId, boqItemId,
+                ErpStockDO::getWarehouseId, warehouseId,
+                ErpStockDO::getOwnerType, ownerType);
     }
+
+    default long selectCountByBoqItemId(Long boqItemId) {
+        return selectCount(ErpStockDO::getBoqItemId, boqItemId);
+    }
+
+    default ErpStockDO selectByBoqItemIdAndWarehouseIdAndOwnerTypeForUpdate(Long boqItemId, Long warehouseId,
+                                                                            String ownerType) {
+        return selectOneForUpdate(ErpStockDO::getBoqItemId, boqItemId,
+                ErpStockDO::getWarehouseId, warehouseId,
+                ErpStockDO::getOwnerType, ownerType);
+    }
+
+    /**
+     * 首次并发建聚合行：INSERT ... ON CONFLICT DO NOTHING，随后再 SELECT ... FOR UPDATE。
+     */
+    @Insert("INSERT INTO erp_stock (id, product_id, boq_item_id, project_id, owner_type, warehouse_id, count, "
+            + "creator, create_time, updater, update_time, deleted) "
+            + "VALUES (nextval('erp_stock_seq'), NULL, #{boqItemId}, #{projectId}, #{ownerType}, #{warehouseId}, 0, "
+            + "'', CURRENT_TIMESTAMP, '', CURRENT_TIMESTAMP, 0) ON CONFLICT DO NOTHING")
+    int insertBoqStockIfAbsent(@Param("boqItemId") Long boqItemId,
+                               @Param("projectId") Long projectId,
+                               @Param("ownerType") String ownerType,
+                               @Param("warehouseId") Long warehouseId);
 
     default int updateCountIncrement(Long id, BigDecimal count, boolean negativeEnable) {
         LambdaUpdateWrapper<ErpStockDO> updateWrapper = new LambdaUpdateWrapper<ErpStockDO>()
@@ -47,18 +73,6 @@ public interface ErpStockMapper extends BaseMapperX<ErpStockDO> {
             updateWrapper.setSql("count = count - " + count.abs());
         }
         return update(null, updateWrapper);
-    }
-
-    default BigDecimal selectSumByProductId(Long productId) {
-        // SQL sum 查询
-        List<Map<String, Object>> result = selectMaps(new QueryWrapper<ErpStockDO>()
-                .select("SUM(count) AS sum_count")
-                .eq("product_id", productId));
-        // 获得数量
-        if (CollUtil.isEmpty(result)) {
-            return BigDecimal.ZERO;
-        }
-        return BigDecimal.valueOf(MapUtil.getDouble(result.get(0), "sum_count", 0D));
     }
 
 }

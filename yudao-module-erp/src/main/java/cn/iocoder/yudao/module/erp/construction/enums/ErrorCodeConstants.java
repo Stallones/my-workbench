@@ -183,6 +183,14 @@ public interface ErrorCodeConstants {
     ErrorCode FIN_ACCOUNT_OPENING_NOT_EXISTS = new ErrorCode(1_031_080_000, "账户期初不存在");
     ErrorCode FIN_LEDGER_DATE_RANGE_INVALID = new ErrorCode(1_031_080_001, "资金台账查询日期区间不合法");
     ErrorCode FIN_ACCOUNT_OPENING_BALANCE_INVALID = new ErrorCode(1_031_080_002, "账户期初余额不能为空");
+    ErrorCode FIN_ACCOUNT_TRANSFER_AMOUNT_INVALID = new ErrorCode(1_031_080_003, "账户转账金额必须大于 0");
+    ErrorCode FIN_ACCOUNT_TRANSFER_SAME_ACCOUNT = new ErrorCode(1_031_080_004, "转出账户与转入账户不能相同");
+    ErrorCode FIN_ACCOUNT_TRANSFER_NOT_EXISTS = new ErrorCode(1_031_080_005, "账户转账不存在");
+    ErrorCode FIN_ACCOUNT_TRANSFER_VOID_FAIL_STATUS = new ErrorCode(1_031_080_006, "账户转账({})当前状态不允许作废");
+    ErrorCode FIN_OTHER_ENTRY_NOT_EXISTS = new ErrorCode(1_031_080_007, "其他收支不存在");
+    ErrorCode FIN_OTHER_ENTRY_AMOUNT_INVALID = new ErrorCode(1_031_080_008, "其他收支金额必须大于 0");
+    ErrorCode FIN_OTHER_ENTRY_DIRECTION_INVALID = new ErrorCode(1_031_080_009, "其他收支方向({})不合法");
+    ErrorCode FIN_OTHER_ENTRY_VOID_FAIL_STATUS = new ErrorCode(1_031_080_010, "其他收支({})当前状态不允许作废");
 
     // ========== 成本科目（1-031-070-000） ==========
     ErrorCode COST_CODE_NOT_EXISTS = new ErrorCode(1_031_070_000, "成本科目不存在");
@@ -213,6 +221,14 @@ public interface ErrorCodeConstants {
     ErrorCode BOQ_ITEM_PARENT_MEASURED = new ErrorCode(1_031_090_012, "父清单项({})已有审定量，不能挂启用子项");
     ErrorCode BOQ_ITEM_CONTRACT_CHANGE_HAS_CHILDREN = new ErrorCode(1_031_090_013, "BOQ 清单项({})存在子项，不能修改合同/项目");
     ErrorCode BOQ_ITEM_DELETE_FAIL_REFERENCED = new ErrorCode(1_031_090_014, "BOQ 清单项({})已被计量单引用，无法删除");
+    ErrorCode BOQ_ITEM_TYPE_INVALID = new ErrorCode(1_031_090_015, "BOQ 清单项类型({})不合法，必须为 WORK/MATERIAL");
+    ErrorCode BOQ_ITEM_STOCK_UNIT_REQUIRED = new ErrorCode(1_031_090_016, "材料项({})必须填写单位和库存单位");
+    ErrorCode BOQ_ITEM_STOCK_UNIT_MISMATCH = new ErrorCode(1_031_090_017, "材料项({})库存单位({})与单位({})不一致，P1 不支持换算");
+    ErrorCode BOQ_ITEM_STOCK_REFERENCED = new ErrorCode(1_031_090_018, "材料项({})已被采购/批次/库存/消耗引用，不能删除、停用或修改项目/合同/编码/单位/类型");
+    ErrorCode BOQ_ITEM_TYPE_IMMUTABLE = new ErrorCode(1_031_090_019, "BOQ 清单项({})已被业务引用，不能修改类型");
+    ErrorCode BOQ_ITEM_MATERIAL_NOT_MEASURABLE = new ErrorCode(1_031_090_020, "材料项({})不能作为计量行");
+    ErrorCode BOQ_ITEM_PROJECT_INVALID = new ErrorCode(1_031_090_021, "BOQ 清单项({})不属于项目({})");
+    ErrorCode BOQ_ITEM_DISABLED = new ErrorCode(1_031_090_022, "BOQ 清单项({})未启用");
 
     // ========== 月度计量（1-031-091-000） ==========
     ErrorCode MEASUREMENT_NOT_EXISTS = new ErrorCode(1_031_091_000, "月度计量单不存在");
@@ -233,6 +249,21 @@ public interface ErrorCodeConstants {
     ErrorCode MEASUREMENT_CONTRACT_INVALID = new ErrorCode(1_031_091_015, "合同({})不满足计量条件");
     ErrorCode MEASUREMENT_APPROVE_ITEM_MISMATCH = new ErrorCode(1_031_091_016, "审定明细与计量明细不匹配");
     ErrorCode MEASUREMENT_NET_NEGATIVE = new ErrorCode(1_031_091_017, "计量净额不能为负");
+    ErrorCode MEASUREMENT_CONSUMPTION_ITEM_INVALID = new ErrorCode(1_031_091_018, "材料消耗行({})不合法");
+    ErrorCode MEASUREMENT_CONSUMPTION_APPROVED_ZERO = new ErrorCode(1_031_091_019, "计量行({})有材料消耗，审定数量必须大于 0");
+    ErrorCode MEASUREMENT_CONSUMPTION_STOCK_SHORTAGE = new ErrorCode(1_031_091_020, "材料({})货主({})库存不足：需求 {}，可用 {}");
+    ErrorCode MEASUREMENT_CONSUMPTION_UPDATE_FAIL_STATUS = new ErrorCode(1_031_091_021, "计量单({})当前状态不允许修改材料消耗");
+    ErrorCode MEASUREMENT_CONSUMPTION_DUPLICATE = new ErrorCode(1_031_091_022, "同一计量行的材料/货主/仓库({})重复");
+    ErrorCode MEASUREMENT_CONSUMPTION_NOT_FOUND = new ErrorCode(1_031_091_023, "材料消耗行({})不存在");
+    ErrorCode MEASUREMENT_CONSUMPTION_REVERSE_FAIL = new ErrorCode(1_031_091_024, "材料消耗反冲失败：原流水({})不存在或已反冲");
+    ErrorCode MEASUREMENT_CONSUMPTION_CORRECTION_INVALID = new ErrorCode(1_031_091_025, "材料消耗更正数量不合法");
+    ErrorCode MEASUREMENT_CONSUMPTION_SOURCE_INVALID = new ErrorCode(1_031_091_026, "项目({})材料消耗来源为({})，不允许按月度计量扣料");
+    ErrorCode MEASUREMENT_CONSUMPTION_WAREHOUSE_MISSING = new ErrorCode(1_031_091_027, "项目({})未配置唯一现场仓，无法扣减材料");
+    ErrorCode MEASUREMENT_CONSUMPTION_ITEM_MISMATCH = new ErrorCode(1_031_091_028, "材料消耗行({})不属于当前计量单或计量行");
+    ErrorCode MEASUREMENT_CONSUMPTION_STATUS_INVALID = new ErrorCode(1_031_091_029, "材料消耗行({})状态({})不允许操作");
+    ErrorCode MEASUREMENT_CONSUMPTION_WAREHOUSE_MISMATCH = new ErrorCode(1_031_091_030, "同一计量单的材料消耗必须使用同一现场仓({}/{})");
+    ErrorCode MEASUREMENT_CONSUMPTION_CORRECTION_STATUS = new ErrorCode(1_031_091_031, "计量单({})或材料消耗行({})当前状态不允许更正");
+    ErrorCode MEASUREMENT_CONSUMPTION_CORRECTION_VOID_BLOCKED = new ErrorCode(1_031_091_032, "计量单({})已做材料消耗更正，不允许作废");
 
     // ========== 应收（1-031-092-000） ==========
     ErrorCode RECEIVABLE_NOT_EXISTS = new ErrorCode(1_031_092_000, "应收不存在");

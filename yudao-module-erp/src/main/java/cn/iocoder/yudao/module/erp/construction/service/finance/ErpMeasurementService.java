@@ -2,6 +2,8 @@ package cn.iocoder.yudao.module.erp.construction.service.finance;
 
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.measurement.MeasurementApproveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.measurement.MeasurementConsumptionCorrectReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.measurement.MeasurementConsumptionSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.measurement.MeasurementItemRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.measurement.MeasurementPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.measurement.MeasurementRespVO;
@@ -60,6 +62,21 @@ public interface ErpMeasurementService {
      * @param id 编号
      */
     void voidMeasurement(Long id);
+
+    /**
+     * 修改材料消耗行（仅草稿/已申报）：整体替换消耗子行，不动计量数量与金额
+     *
+     * @param updateReqVO 消耗行列表
+     */
+    void updateConsumptions(@Valid MeasurementConsumptionSaveReqVO updateReqVO);
+
+    /**
+     * 更正已审定计量的材料消耗行（管理员）：按绝对数量差额补扣/退回原批次，
+     * 写 104 更正流水与单据事件，不动计量金额/应收；更正后计量单不允许作废。
+     *
+     * @param correctReqVO 更正信息
+     */
+    void correctConsumption(@Valid MeasurementConsumptionCorrectReqVO correctReqVO);
 
     /**
      * 获得月度计量单（含明细）

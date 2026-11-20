@@ -3,7 +3,7 @@ package cn.iocoder.yudao.module.erp.construction.service.finance;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpAccountDO;
-import cn.iocoder.yudao.module.erp.dal.dataobject.sale.ErpCustomerDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.customer.ErpCustomerDO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.OwnerReceiptPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.OwnerReceiptRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.OwnerReceiptSaveReqVO;
@@ -40,7 +40,9 @@ import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Collections;
@@ -244,6 +246,18 @@ class ErpFinOwnerReceiptServiceImplTest {
     }
 
     @Test
+    void createOwnerReceipt_amountRoundsToZero_throws() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(customerContract());
+        // 0.0000004 归一化后为 0，不能生成 0 元已过账收款
+        OwnerReceiptSaveReqVO reqVO = saveReq(SettlementTypeEnum.CASH.getSettlementType(),
+                "0.0000004");
+
+        assertThatThrownBy(() -> ownerReceiptService.createOwnerReceipt(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", OWNER_RECEIPT_AMOUNT_INVALID.getCode());
+    }
+
+    @Test
     void createOwnerReceipt_duplicateReceivable_throws() {
         when(contractMapper.selectById(CONTRACT_ID)).thenReturn(customerContract());
         when(receivableMapper.selectById(R1))
@@ -327,6 +341,88 @@ class ErpFinOwnerReceiptServiceImplTest {
         assertThatThrownBy(() -> ownerReceiptService.createOwnerReceipt(reqVO))
                 .isInstanceOf(ServiceException.class)
                 .hasFieldOrPropertyWithValue("code", RECEIPT_ALLOCATION_CONTRACT_MISMATCH.getCode());
+    }
+
+    // ========== 一步创建并过账 ==========
+
+    @Test
+    void createAndPostOwnerReceipt_success_createsDraftThenPosts() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(customerContract());
+        when(noRedisDAO.generate(ErpNoRedisDAO.OWNER_RECEIPT_NO_PREFIX))
+                .thenReturn("SK20261118000001");
+        doAnswer(invocation -> {
+            ErpFinOwnerReceiptDO receipt = invocation.getArgument(0);
+            receipt.setId(RECEIPT_ID);
+            return 1;
+        }).when(ownerReceiptMapper).insert(any(ErpFinOwnerReceiptDO.class));
+        when(ownerReceiptMapper.selectByIdForUpdate(RECEIPT_ID)).thenReturn(draftReceipt());
+        when(receiptAllocationMapper.selectListByReceiptId(RECEIPT_ID))
+                .thenReturn(Collections.emptyList());
+
+        Long id = ownerReceiptService.createAndPostOwnerReceipt(
+                saveReq(SettlementTypeEnum.CASH.getSettlementType(), "100000"));
+
+        assertThat(id).isEqualTo(RECEIPT_ID);
+        // 先以草稿插入
+        ArgumentCaptor<ErpFinOwnerReceiptDO> insertCaptor =
+                ArgumentCaptor.forClass(ErpFinOwnerReceiptDO.class);
+        verify(ownerReceiptMapper).insert(insertCaptor.capture());
+        assertThat(insertCaptor.getValue().getStatus())
+                .isEqualTo(OwnerReceiptStatusEnum.DRAFT.getStatus());
+        // 过账后更新为已过账
+        ArgumentCaptor<ErpFinOwnerReceiptDO> updateCaptor =
+                ArgumentCaptor.forClass(ErpFinOwnerReceiptDO.class);
+        verify(ownerReceiptMapper).updateById(updateCaptor.capture());
+        assertThat(updateCaptor.getValue().getStatus())
+                .isEqualTo(OwnerReceiptStatusEnum.POSTED.getStatus());
+        assertThat(updateCaptor.getValue().getPostedTime()).isNotNull();
+        // 单据事件依次包含 CREATE 与 POST
+        InOrder ordered = inOrder(documentEventService);
+        ordered.verify(documentEventService).record(DocumentBizTypeConstants.OWNER_RECEIPT, RECEIPT_ID,
+                "CREATE", null, OwnerReceiptStatusEnum.DRAFT.getStatus(), null, null, null);
+        ordered.verify(documentEventService).record(DocumentBizTypeConstants.OWNER_RECEIPT, RECEIPT_ID,
+                "POST", OwnerReceiptStatusEnum.DRAFT.getStatus(),
+                OwnerReceiptStatusEnum.POSTED.getStatus(), null, null, null);
+    }
+
+    @Test
+    void createAndPostOwnerReceipt_postFails_propagatesException() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(customerContract());
+        when(noRedisDAO.generate(ErpNoRedisDAO.OWNER_RECEIPT_NO_PREFIX))
+                .thenReturn("SK20261118000002");
+        doAnswer(invocation -> {
+            ErpFinOwnerReceiptDO receipt = invocation.getArgument(0);
+            receipt.setId(RECEIPT_ID);
+            return 1;
+        }).when(ownerReceiptMapper).insert(any(ErpFinOwnerReceiptDO.class));
+        // 模拟过账时读取到非草稿状态，过账失败
+        ErpFinOwnerReceiptDO posted = draftReceipt();
+        posted.setStatus(OwnerReceiptStatusEnum.POSTED.getStatus());
+        when(ownerReceiptMapper.selectByIdForUpdate(RECEIPT_ID)).thenReturn(posted);
+
+        assertThatThrownBy(() -> ownerReceiptService.createAndPostOwnerReceipt(
+                saveReq(SettlementTypeEnum.CASH.getSettlementType(), "100000")))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", OWNER_RECEIPT_POST_FAIL_STATUS.getCode());
+
+        // 创建步骤已执行；POST 事件未写入，真实运行时外层事务会整体回滚
+        verify(documentEventService).record(DocumentBizTypeConstants.OWNER_RECEIPT, RECEIPT_ID, "CREATE",
+                null, OwnerReceiptStatusEnum.DRAFT.getStatus(), null, null, null);
+        verify(documentEventService, never()).record(DocumentBizTypeConstants.OWNER_RECEIPT, RECEIPT_ID,
+                "POST", OwnerReceiptStatusEnum.DRAFT.getStatus(),
+                OwnerReceiptStatusEnum.POSTED.getStatus(), null, null, null);
+        verify(ownerReceiptMapper, never()).updateById(any(ErpFinOwnerReceiptDO.class));
+    }
+
+    @Test
+    void createAndPostOwnerReceipt_declaresTransactionalWithRollbackForException()
+            throws NoSuchMethodException {
+        Method method = ErpFinOwnerReceiptServiceImpl.class.getMethod(
+                "createAndPostOwnerReceipt", OwnerReceiptSaveReqVO.class);
+        Transactional transactional = method.getAnnotation(Transactional.class);
+
+        assertThat(transactional).isNotNull();
+        assertThat(transactional.rollbackFor()).contains(Exception.class);
     }
 
     // ========== update / delete ==========

@@ -3,6 +3,8 @@ package cn.iocoder.yudao.module.erp.construction.controller.admin.finance;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.measurement.MeasurementApproveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.measurement.MeasurementConsumptionCorrectReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.measurement.MeasurementConsumptionSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.measurement.MeasurementItemRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.measurement.MeasurementPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.measurement.MeasurementRespVO;
@@ -100,6 +102,24 @@ public class ErpMeasurementController {
     @PreAuthorize("@ss.hasPermission('erp:measurement:approve')")
     public CommonResult<Boolean> approveMeasurement(@Valid @RequestBody MeasurementApproveReqVO approveReqVO) {
         measurementService.approveMeasurement(approveReqVO);
+        return success(true);
+    }
+
+    @PutMapping("/update-consumptions")
+    @Operation(summary = "修改月度计量材料消耗（仅草稿/已申报）")
+    @PreAuthorize("@ss.hasPermission('erp:measurement:update-consumption')")
+    public CommonResult<Boolean> updateConsumptions(
+            @Valid @RequestBody MeasurementConsumptionSaveReqVO updateReqVO) {
+        measurementService.updateConsumptions(updateReqVO);
+        return success(true);
+    }
+
+    @PostMapping("/correct-consumption")
+    @Operation(summary = "更正已审定计量材料消耗（管理员，生成 104 流水）")
+    @PreAuthorize("@ss.hasPermission('erp:measurement:update-consumption')")
+    public CommonResult<Boolean> correctConsumption(
+            @Valid @RequestBody MeasurementConsumptionCorrectReqVO correctReqVO) {
+        measurementService.correctConsumption(correctReqVO);
         return success(true);
     }
 

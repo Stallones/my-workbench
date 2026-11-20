@@ -3,22 +3,28 @@ package cn.iocoder.yudao.module.erp.construction.service.finance;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.measurement.MeasurementApproveItemReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.measurement.MeasurementApproveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.measurement.MeasurementConsumptionCorrectReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.measurement.MeasurementItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.measurement.MeasurementSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpEngineeringConsumptionDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinMeasurementDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinMeasurementItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentPlanDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReceivableDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpBoqItemMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpEngineeringConsumptionMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinMeasurementItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinMeasurementMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentPlanMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReceiptAllocationMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReceivableMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
+import cn.iocoder.yudao.module.erp.service.stock.ErpStockLedgerService;
+import cn.iocoder.yudao.module.erp.service.stock.bo.ErpStockConsumptionCorrectCmd;
 import cn.iocoder.yudao.module.erp.construction.enums.BoqItemStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractPartyTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractStatusEnum;
@@ -51,6 +57,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
@@ -78,6 +85,8 @@ class ErpMeasurementServiceImplTest {
     private static final Long MEASUREMENT_ID = 5L;
     private static final Long RECEIVABLE_ID = 6L;
     private static final Long PLAN_ID = 7L;
+    private static final Long CONSUMPTION_ID = 8L;
+    private static final Long WAREHOUSE_ID = 9L;
     private static final String PERIOD_YM = "2026-11";
     private static final String MEASUREMENT_NO = "JL20261118000001";
     private static final LocalDate MEASURE_DATE = LocalDate.of(2026, 11, 10);
@@ -88,6 +97,12 @@ class ErpMeasurementServiceImplTest {
     private ErpFinMeasurementMapper measurementMapper;
     @Mock
     private ErpFinMeasurementItemMapper measurementItemMapper;
+    @Mock
+    private ErpEngineeringConsumptionMapper consumptionMapper;
+    @Mock
+    private ErpProjectWarehouseMapper projectWarehouseMapper;
+    @Mock
+    private ErpStockLedgerService stockLedgerService;
     @Mock
     private ErpBoqItemMapper boqItemMapper;
     @Mock
@@ -455,6 +470,82 @@ class ErpMeasurementServiceImplTest {
 
     // ==================== 作废 ====================
 
+    // ==================== 消耗更正 ====================
+
+    @Test
+    void correctConsumption_approvedRow_postsDifferenceAndRecordsEvent() {
+        ErpFinMeasurementDO measurement = measurement(MeasurementStatusEnum.APPROVED.getStatus());
+        measurement.setConsumptionPostingVersion(1);
+        ErpEngineeringConsumptionDO row = consumptionRow(20, 1, "2.5");
+        when(consumptionMapper.selectById(CONSUMPTION_ID)).thenReturn(row);
+        when(measurementMapper.selectByIdForUpdate(MEASUREMENT_ID)).thenReturn(measurement);
+        when(consumptionMapper.selectOneForUpdate(any(), eq(CONSUMPTION_ID))).thenReturn(row);
+        MeasurementConsumptionCorrectReqVO req = new MeasurementConsumptionCorrectReqVO();
+        req.setConsumptionId(CONSUMPTION_ID);
+        req.setQuantity(new BigDecimal("4"));
+        req.setReason("现场填报数量有误");
+
+        measurementService.correctConsumption(req);
+
+        ArgumentCaptor<ErpStockConsumptionCorrectCmd> cmdCaptor =
+                ArgumentCaptor.forClass(ErpStockConsumptionCorrectCmd.class);
+        verify(stockLedgerService).correctConsumption(cmdCaptor.capture());
+        ErpStockConsumptionCorrectCmd cmd = cmdCaptor.getValue();
+        assertThat(cmd.getSourceId()).isEqualTo(MEASUREMENT_ID);
+        assertThat(cmd.getConsumptionId()).isEqualTo(CONSUMPTION_ID);
+        assertThat(cmd.getOldQuantity()).isEqualByComparingTo("2.5");
+        assertThat(cmd.getNewQuantity()).isEqualByComparingTo("4");
+        assertThat(cmd.getPostingVersion()).isEqualTo(2);
+        ArgumentCaptor<ErpEngineeringConsumptionDO> updateCaptor =
+                ArgumentCaptor.forClass(ErpEngineeringConsumptionDO.class);
+        verify(consumptionMapper).updateById((ErpEngineeringConsumptionDO) updateCaptor.capture());
+        assertThat(updateCaptor.getValue().getId()).isEqualTo(CONSUMPTION_ID);
+        assertThat(updateCaptor.getValue().getQuantity()).isEqualByComparingTo("4");
+        assertThat(updateCaptor.getValue().getPostingVersion()).isEqualTo(2);
+        verify(documentEventService).record(eq(DocumentBizTypeConstants.MEASUREMENT),
+                eq(MEASUREMENT_ID), eq("CONSUMPTION_CORRECTION"),
+                eq(MeasurementStatusEnum.APPROVED.getStatus()),
+                eq(MeasurementStatusEnum.APPROVED.getStatus()), isNull(),
+                eq("现场填报数量有误"), contains("\"oldQuantity\":\"2.500000\""));
+    }
+
+    @Test
+    void correctConsumption_notApproved_throws091_031() {
+        ErpEngineeringConsumptionDO row = consumptionRow(20, 1, "2.5");
+        when(consumptionMapper.selectById(CONSUMPTION_ID)).thenReturn(row);
+        when(measurementMapper.selectByIdForUpdate(MEASUREMENT_ID))
+                .thenReturn(measurement(MeasurementStatusEnum.DECLARED.getStatus()));
+        when(consumptionMapper.selectOneForUpdate(any(), eq(CONSUMPTION_ID))).thenReturn(row);
+        MeasurementConsumptionCorrectReqVO req = new MeasurementConsumptionCorrectReqVO();
+        req.setConsumptionId(CONSUMPTION_ID);
+        req.setQuantity(new BigDecimal("4"));
+        req.setReason("调整");
+
+        assertThatThrownBy(() -> measurementService.correctConsumption(req))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        MEASUREMENT_CONSUMPTION_CORRECTION_STATUS.getCode());
+        verify(stockLedgerService, never()).correctConsumption(any());
+        verify(documentEventService, never()).record(any(), any(), any(), any(), any(),
+                any(), any(), any());
+    }
+
+    @Test
+    void voidMeasurement_correctedConsumption_throws091_032() {
+        ErpFinMeasurementDO measurement = measurement(MeasurementStatusEnum.APPROVED.getStatus());
+        measurement.setConsumptionPostingVersion(1);
+        when(measurementMapper.selectByIdForUpdate(MEASUREMENT_ID)).thenReturn(measurement);
+        when(consumptionMapper.selectListBySource("MEASUREMENT", MEASUREMENT_ID))
+                .thenReturn(List.of(consumptionRow(20, 2, "4")));
+
+        assertThatThrownBy(() -> measurementService.voidMeasurement(MEASUREMENT_ID))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        MEASUREMENT_CONSUMPTION_CORRECTION_VOID_BLOCKED.getCode());
+        verify(receivableService, never()).getReceivableBySource(any(), any());
+        verify(measurementMapper, never()).updateById(any(ErpFinMeasurementDO.class));
+    }
+
     @Test
     void voidMeasurement_approved_reversesReceivableBoqRetentionAndPlan() {
         ErpFinMeasurementDO measurement = measurement(MeasurementStatusEnum.APPROVED.getStatus());
@@ -712,6 +803,26 @@ class ErpMeasurementServiceImplTest {
                 .receivedAmount(new BigDecimal(receivedAmount))
                 .unreceivedAmount(new BigDecimal("50000").subtract(new BigDecimal(receivedAmount)))
                 .status(ReceivableStatusEnum.PENDING.getStatus())
+                .build();
+    }
+
+    private static ErpEngineeringConsumptionDO consumptionRow(Integer status, Integer postingVersion,
+                                                              String quantity) {
+        return ErpEngineeringConsumptionDO.builder()
+                .id(CONSUMPTION_ID)
+                .sourceType("MEASUREMENT")
+                .sourceId(MEASUREMENT_ID)
+                .sourceItemId(ITEM_ID)
+                .projectId(PROJECT_ID)
+                .boqItemId(BOQ_ITEM_ID)
+                .itemCode("M-001")
+                .itemName("水泥")
+                .ownerType("A")
+                .warehouseId(WAREHOUSE_ID)
+                .quantity(new BigDecimal(quantity))
+                .unit("t")
+                .status(status)
+                .postingVersion(postingVersion)
                 .build();
     }
 

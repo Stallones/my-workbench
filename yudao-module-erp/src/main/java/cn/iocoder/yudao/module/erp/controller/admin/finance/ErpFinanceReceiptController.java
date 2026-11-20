@@ -11,14 +11,13 @@ import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.framework.excel.core.util.ExcelUtils;
 import cn.iocoder.yudao.module.erp.controller.admin.finance.vo.receipt.ErpFinanceReceiptPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.finance.vo.receipt.ErpFinanceReceiptRespVO;
-import cn.iocoder.yudao.module.erp.controller.admin.finance.vo.receipt.ErpFinanceReceiptSaveReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpAccountDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpFinanceReceiptDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpFinanceReceiptItemDO;
-import cn.iocoder.yudao.module.erp.dal.dataobject.sale.ErpCustomerDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.customer.ErpCustomerDO;
 import cn.iocoder.yudao.module.erp.service.finance.ErpAccountService;
 import cn.iocoder.yudao.module.erp.service.finance.ErpFinanceReceiptService;
-import cn.iocoder.yudao.module.erp.service.sale.ErpCustomerService;
+import cn.iocoder.yudao.module.erp.service.customer.ErpCustomerService;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import cn.iocoder.yudao.module.system.api.user.dto.AdminUserRespDTO;
 import io.swagger.v3.oas.annotations.Operation;
@@ -55,39 +54,6 @@ public class ErpFinanceReceiptController {
 
     @Resource
     private AdminUserApi adminUserApi;
-
-    @PostMapping("/create")
-    @Operation(summary = "创建收款单")
-    @PreAuthorize("@ss.hasPermission('erp:finance-receipt:create')")
-    public CommonResult<Long> createFinanceReceipt(@Valid @RequestBody ErpFinanceReceiptSaveReqVO createReqVO) {
-        return success(financeReceiptService.createFinanceReceipt(createReqVO));
-    }
-
-    @PutMapping("/update")
-    @Operation(summary = "更新收款单")
-    @PreAuthorize("@ss.hasPermission('erp:finance-receipt:update')")
-    public CommonResult<Boolean> updateFinanceReceipt(@Valid @RequestBody ErpFinanceReceiptSaveReqVO updateReqVO) {
-        financeReceiptService.updateFinanceReceipt(updateReqVO);
-        return success(true);
-    }
-
-    @PutMapping("/update-status")
-    @Operation(summary = "更新收款单的状态")
-    @PreAuthorize("@ss.hasPermission('erp:finance-receipt:update-status')")
-    public CommonResult<Boolean> updateFinanceReceiptStatus(@RequestParam("id") Long id,
-                                                           @RequestParam("status") Integer status) {
-        financeReceiptService.updateFinanceReceiptStatus(id, status);
-        return success(true);
-    }
-
-    @DeleteMapping("/delete")
-    @Operation(summary = "删除收款单")
-    @Parameter(name = "ids", description = "编号数组", required = true)
-    @PreAuthorize("@ss.hasPermission('erp:finance-receipt:delete')")
-    public CommonResult<Boolean> deleteFinanceReceipt(@RequestParam("ids") List<Long> ids) {
-        financeReceiptService.deleteFinanceReceipt(ids);
-        return success(true);
-    }
 
     @GetMapping("/get")
     @Operation(summary = "获得收款单")

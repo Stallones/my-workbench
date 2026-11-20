@@ -63,6 +63,13 @@ public class ErpFinancePaymentController {
         return success(financePaymentService.createFinancePayment(createReqVO));
     }
 
+    @PostMapping("/create-and-approve")
+    @Operation(summary = "创建并审批付款单（一步）")
+    @PreAuthorize("@ss.hasPermission('erp:finance-payment:create') and @ss.hasPermission('erp:finance-payment:update-status')")
+    public CommonResult<Long> createAndApproveFinancePayment(@Valid @RequestBody ErpFinancePaymentSaveReqVO createReqVO) {
+        return success(financePaymentService.createAndApproveFinancePayment(createReqVO));
+    }
+
     @PutMapping("/update")
     @Operation(summary = "更新付款单")
     @PreAuthorize("@ss.hasPermission('erp:finance-payment:update')")

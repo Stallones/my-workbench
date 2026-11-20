@@ -2,10 +2,8 @@ package cn.iocoder.yudao.module.erp.service.finance;
 
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.erp.controller.admin.finance.vo.receipt.ErpFinanceReceiptPageReqVO;
-import cn.iocoder.yudao.module.erp.controller.admin.finance.vo.receipt.ErpFinanceReceiptSaveReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpFinanceReceiptDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpFinanceReceiptItemDO;
-import jakarta.validation.Valid;
 
 import java.util.Collection;
 import java.util.List;
@@ -13,39 +11,11 @@ import java.util.List;
 /**
  * ERP 收款单 Service 接口
  *
+ * 销售退出后本模块只保留历史数据只读查询，不再提供写入入口。
+ *
  * @author 芋道源码
  */
 public interface ErpFinanceReceiptService {
-
-    /**
-     * 创建收款单
-     *
-     * @param createReqVO 创建信息
-     * @return 编号
-     */
-    Long createFinanceReceipt(@Valid ErpFinanceReceiptSaveReqVO createReqVO);
-
-    /**
-     * 更新收款单
-     *
-     * @param updateReqVO 更新信息
-     */
-    void updateFinanceReceipt(@Valid ErpFinanceReceiptSaveReqVO updateReqVO);
-
-    /**
-     * 更新收款单的状态
-     *
-     * @param id 编号
-     * @param status 状态
-     */
-    void updateFinanceReceiptStatus(Long id, Integer status);
-
-    /**
-     * 删除收款单
-     *
-     * @param ids 编号数组
-     */
-    void deleteFinanceReceipt(List<Long> ids);
 
     /**
      * 获得收款单

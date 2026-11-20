@@ -1,8 +1,11 @@
 package cn.iocoder.yudao.module.erp.construction.controller.admin.finance;
 
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.fundledger.FundAccountBalanceRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.fundledger.FundAccountOpeningRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.fundledger.FundAccountOpeningSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.fundledger.FundLedgerLinePageReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.fundledger.FundLedgerPageRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.fundledger.FundLedgerSummaryReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.fundledger.FundLedgerSummaryRespVO;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFundLedgerService;
@@ -39,6 +42,23 @@ public class ErpFundLedgerController {
     public CommonResult<FundLedgerSummaryRespVO> getFundLedgerSummary(
             @Valid FundLedgerSummaryReqVO reqVO) {
         return success(fundLedgerService.getFundLedgerSummary(reqVO));
+    }
+
+    @GetMapping("/page")
+    @Operation(summary = "获得收支明细总账分页")
+    @PreAuthorize("@ss.hasPermission('erp:fund-ledger:query')")
+    public CommonResult<FundLedgerPageRespVO> getFundLedgerPage(
+            @Valid FundLedgerLinePageReqVO pageReqVO) {
+        return success(fundLedgerService.getFundLedgerPage(pageReqVO));
+    }
+
+    @GetMapping("/account-balances")
+    @Operation(summary = "获得账户余额列表")
+    @Parameter(name = "accountId", description = "账户编号，为空时返回全部账户", example = "2048")
+    @PreAuthorize("@ss.hasPermission('erp:account:query') or @ss.hasPermission('erp:fund-ledger:query')")
+    public CommonResult<List<FundAccountBalanceRespVO>> getAccountBalanceList(
+            @RequestParam(value = "accountId", required = false) Long accountId) {
+        return success(fundLedgerService.getAccountBalanceList(accountId));
     }
 
     @GetMapping("/opening/get")

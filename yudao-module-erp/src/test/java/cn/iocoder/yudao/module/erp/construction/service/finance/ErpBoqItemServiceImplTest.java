@@ -6,6 +6,12 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.boq.
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpBoqItemMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpEngineeringConsumptionMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInItemMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseOrderItemMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseReturnItemMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockBatchItemMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinMeasurementItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
@@ -52,6 +58,18 @@ class ErpBoqItemServiceImplTest {
     @Mock
     private ErpFinMeasurementItemMapper measurementItemMapper;
     @Mock
+    private ErpPurchaseOrderItemMapper purchaseOrderItemMapper;
+    @Mock
+    private ErpPurchaseInItemMapper purchaseInItemMapper;
+    @Mock
+    private ErpPurchaseReturnItemMapper purchaseReturnItemMapper;
+    @Mock
+    private ErpStockMapper stockMapper;
+    @Mock
+    private ErpStockBatchItemMapper stockBatchItemMapper;
+    @Mock
+    private ErpEngineeringConsumptionMapper consumptionMapper;
+    @Mock
     private ErpContractMapper contractMapper;
     @Mock
     private ErpProjectService projectService;
@@ -66,7 +84,7 @@ class ErpBoqItemServiceImplTest {
     @Test
     void createBoqItem_generatesNoAndCalculatesAmount() {
         when(contractMapper.selectById(CONTRACT_ID)).thenReturn(effectiveContract());
-        when(boqItemMapper.selectCountByContractIdAndItemCode(CONTRACT_ID, "0101", null)).thenReturn(0L);
+        when(boqItemMapper.selectCountByProjectIdAndContractIdAndItemCode(PROJECT_ID, CONTRACT_ID, "0101", null)).thenReturn(0L);
         when(noRedisDAO.generate(ErpNoRedisDAO.BOQ_ITEM_NO_PREFIX)).thenReturn("QD20261118000001");
         BoqItemSaveReqVO createReqVO = buildReqVO("HANDMADE001", "0101", "100", "500");
         createReqVO.setParentId(null);
@@ -89,7 +107,7 @@ class ErpBoqItemServiceImplTest {
     @Test
     void createBoqItem_duplicateItemCode_throws() {
         when(contractMapper.selectById(CONTRACT_ID)).thenReturn(effectiveContract());
-        when(boqItemMapper.selectCountByContractIdAndItemCode(CONTRACT_ID, "0101", null)).thenReturn(1L);
+        when(boqItemMapper.selectCountByProjectIdAndContractIdAndItemCode(PROJECT_ID, CONTRACT_ID, "0101", null)).thenReturn(1L);
 
         assertThatThrownBy(() -> boqItemService.createBoqItem(buildReqVO("HANDMADE001", "0101", "100", "500")))
                 .isInstanceOf(ServiceException.class)
@@ -148,7 +166,7 @@ class ErpBoqItemServiceImplTest {
                 .contractId(CONTRACT_ID)
                 .measuredQuantity(new BigDecimal("10"))
                 .build());
-        when(boqItemMapper.selectCountByContractIdAndItemCode(CONTRACT_ID, "0101", null)).thenReturn(0L);
+        when(boqItemMapper.selectCountByProjectIdAndContractIdAndItemCode(PROJECT_ID, CONTRACT_ID, "0101", null)).thenReturn(0L);
         when(noRedisDAO.generate(ErpNoRedisDAO.BOQ_ITEM_NO_PREFIX)).thenReturn("QD20261118000002");
         BoqItemSaveReqVO createReqVO = buildReqVO("HANDMADE001", "0101", "100", "500");
         createReqVO.setParentId(PARENT_ID);
@@ -205,7 +223,7 @@ class ErpBoqItemServiceImplTest {
         ErpContractDO otherContract = effectiveContract();
         otherContract.setId(OTHER_CONTRACT_ID);
         when(contractMapper.selectById(OTHER_CONTRACT_ID)).thenReturn(otherContract);
-        when(boqItemMapper.selectCountByContractIdAndItemCode(OTHER_CONTRACT_ID, "0101", ITEM_ID)).thenReturn(0L);
+        when(boqItemMapper.selectCountByProjectIdAndContractIdAndItemCode(PROJECT_ID, OTHER_CONTRACT_ID, "0101", ITEM_ID)).thenReturn(0L);
         BoqItemSaveReqVO updateReqVO = buildReqVO("HANDMADE002", "0101", "100", "500");
         updateReqVO.setId(ITEM_ID);
         updateReqVO.setContractId(OTHER_CONTRACT_ID);
@@ -235,7 +253,7 @@ class ErpBoqItemServiceImplTest {
     void updateBoqItem_measuredItemCannotChangeUnitPrice() {
         when(boqItemMapper.selectByIdForUpdate(ITEM_ID)).thenReturn(measuredItem("60"));
         when(contractMapper.selectById(CONTRACT_ID)).thenReturn(effectiveContract());
-        when(boqItemMapper.selectCountByContractIdAndItemCode(CONTRACT_ID, "0101", ITEM_ID)).thenReturn(0L);
+        when(boqItemMapper.selectCountByProjectIdAndContractIdAndItemCode(PROJECT_ID, CONTRACT_ID, "0101", ITEM_ID)).thenReturn(0L);
         BoqItemSaveReqVO updateReqVO = buildReqVO("HANDMADE002", "0101", "100", "600");
         updateReqVO.setId(ITEM_ID);
 
@@ -249,7 +267,7 @@ class ErpBoqItemServiceImplTest {
     void updateBoqItem_measuredItemCannotDropQuantityBelowMeasured() {
         when(boqItemMapper.selectByIdForUpdate(ITEM_ID)).thenReturn(measuredItem("60"));
         when(contractMapper.selectById(CONTRACT_ID)).thenReturn(effectiveContract());
-        when(boqItemMapper.selectCountByContractIdAndItemCode(CONTRACT_ID, "0101", ITEM_ID)).thenReturn(0L);
+        when(boqItemMapper.selectCountByProjectIdAndContractIdAndItemCode(PROJECT_ID, CONTRACT_ID, "0101", ITEM_ID)).thenReturn(0L);
         BoqItemSaveReqVO updateReqVO = buildReqVO("HANDMADE002", "0101", "50", "500");
         updateReqVO.setId(ITEM_ID);
 
@@ -262,7 +280,7 @@ class ErpBoqItemServiceImplTest {
     void updateBoqItem_measuredItemAllowsRemarkOnly() {
         when(boqItemMapper.selectByIdForUpdate(ITEM_ID)).thenReturn(measuredItem("60"));
         when(contractMapper.selectById(CONTRACT_ID)).thenReturn(effectiveContract());
-        when(boqItemMapper.selectCountByContractIdAndItemCode(CONTRACT_ID, "0101", ITEM_ID)).thenReturn(0L);
+        when(boqItemMapper.selectCountByProjectIdAndContractIdAndItemCode(PROJECT_ID, CONTRACT_ID, "0101", ITEM_ID)).thenReturn(0L);
         BoqItemSaveReqVO updateReqVO = buildReqVO("HANDMADE002", "0101", "100", "500");
         updateReqVO.setId(ITEM_ID);
         updateReqVO.setRemark("仅改备注");

@@ -1,7 +1,10 @@
 package cn.iocoder.yudao.module.erp.construction.service.finance;
 
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.fundledger.FundAccountBalanceRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.fundledger.FundAccountOpeningRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.fundledger.FundAccountOpeningSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.fundledger.FundLedgerLinePageReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.fundledger.FundLedgerPageRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.fundledger.FundLedgerSummaryReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.fundledger.FundLedgerSummaryRespVO;
 import jakarta.validation.Valid;
@@ -22,6 +25,22 @@ public interface ErpFundLedgerService {
      * @return 汇总
      */
     FundLedgerSummaryRespVO getFundLedgerSummary(@Valid FundLedgerSummaryReqVO reqVO);
+
+    /**
+     * 获得收支明细总账分页（按来源逐笔展示，带账户 Running Balance）
+     *
+     * @param pageReqVO 查询条件（账户/项目/日期/方向/来源/关键字）
+     * @return 总账分页与汇总
+     */
+    FundLedgerPageRespVO getFundLedgerPage(@Valid FundLedgerLinePageReqVO pageReqVO);
+
+    /**
+     * 获得账户余额列表
+     *
+     * @param accountId 账户编号，为空时返回有期初或流水的全部账户
+     * @return 账户余额列表
+     */
+    List<FundAccountBalanceRespVO> getAccountBalanceList(Long accountId);
 
     /**
      * 获得账户期初

@@ -83,11 +83,48 @@ public interface ErpBoqItemService {
     ErpBoqItemDO validateBoqItemMeasurable(Long id, Long contractId, Long projectId);
 
     /**
+     * 校验清单项可用于采购/库存/消耗：存在、启用、MATERIAL、项目一致、合同匹配
+     *
+     * @param id         清单项编号
+     * @param projectId  项目编号
+     * @param contractId 合同编号，0 表示项目级材料项
+     * @return 清单项
+     */
+    ErpBoqItemDO validateStockItem(Long id, Long projectId, Long contractId);
+
+    /**
+     * 校验清单项可用于项目内消耗：存在、启用、MATERIAL、项目一致、单位齐全；不限合同
+     *
+     * @param id        清单项编号
+     * @param projectId 项目编号
+     * @return 清单项
+     */
+    ErpBoqItemDO validateStockItemForProject(Long id, Long projectId);
+
+    /**
+     * 获得项目下可用的 MATERIAL 清单项，供采购/甲供/消耗选择器
+     *
+     * @param projectId  项目编号
+     * @param contractId 合同编号，可为空
+     * @param status     状态，可为空
+     * @return 材料项列表
+     */
+    List<BoqItemSimpleRespVO> getMaterialList(Long projectId, Long contractId, Integer status);
+
+    /**
      * 按 id 升序锁定 BOQ 行，供计量审定/作废累计数量使用
      *
      * @param ids 清单项编号集合
      * @return 清单项列表
      */
     List<ErpBoqItemDO> getBoqItemListForUpdate(Collection<Long> ids);
+
+    /**
+     * 批量获得 BOQ 清单项
+     *
+     * @param ids 清单项编号集合
+     * @return 清单项列表
+     */
+    List<ErpBoqItemDO> getBoqItemList(Collection<Long> ids);
 
 }

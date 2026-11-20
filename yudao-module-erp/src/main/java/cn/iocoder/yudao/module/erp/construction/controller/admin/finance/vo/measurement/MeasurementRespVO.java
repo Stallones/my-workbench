@@ -72,6 +72,9 @@ public class MeasurementRespVO {
     @Schema(description = "生成的应收编号", example = "32768")
     private Long receivableId;
 
+    @Schema(description = "材料消耗过账版本", example = "1")
+    private Integer consumptionPostingVersion;
+
     @Schema(description = "状态：0 草稿，10 已申报，20 已审定，40 已作废", example = "20")
     private Integer status;
 

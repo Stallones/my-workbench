@@ -67,4 +67,25 @@ public class ErpStockInDO extends BaseDO {
      */
     private String fileUrl;
 
+    /**
+     * 场景：OTHER 旧其它入库 / OWNER_SUPPLIED 甲供入库
+     */
+    private String scene;
+    private Long projectId;
+    private Long contractId;
+    private Long warehouseId;
+    private Long customerId;
+    private java.time.LocalDate arrivalDate;
+    private String truckNo;
+    /**
+     * 来源：OWNER_SUPPLIED
+     */
+    private String sourceType;
+    private Long sourceId;
+    private String sourceNo;
+    /**
+     * 来源单据过账版本，反审核重审递增
+     */
+    private Integer postingVersion;
+
 }

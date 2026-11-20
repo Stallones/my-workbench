@@ -18,6 +18,9 @@ public class BoqItemPageReqVO extends PageParam {
     @Schema(description = "合同编号", example = "2048")
     private Long contractId;
 
+    @Schema(description = "清单项类型：WORK/MATERIAL", example = "MATERIAL")
+    private String itemType;
+
     @Schema(description = "清单编码，模糊匹配", example = "0101")
     private String itemCode;
 

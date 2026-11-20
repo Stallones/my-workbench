@@ -38,7 +38,7 @@ public class ErpProjectDO extends BaseDO {
     /**
      * 业主编号
      *
-     * 关联 {@link cn.iocoder.yudao.module.erp.dal.dataobject.sale.ErpCustomerDO#getId()}
+     * 关联 {@link cn.iocoder.yudao.module.erp.dal.dataobject.customer.ErpCustomerDO#getId()}
      */
     private Long customerId;
     /**
@@ -69,6 +69,11 @@ public class ErpProjectDO extends BaseDO {
      * 合同金额，单位：元
      */
     private BigDecimal contractAmount;
+
+    /**
+     * 材料消耗来源：MEASUREMENT / PROGRESS / NONE，防同一项目双扣
+     */
+    private String consumptionSource;
     /**
      * 备注
      */

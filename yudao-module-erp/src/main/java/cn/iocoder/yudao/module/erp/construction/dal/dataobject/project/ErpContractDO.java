@@ -61,7 +61,7 @@ public class ErpContractDO extends BaseDO {
     /**
      * 相对方编号
      *
-     * 业主时关联 {@link cn.iocoder.yudao.module.erp.dal.dataobject.sale.ErpCustomerDO#getId()}
+     * 业主时关联 {@link cn.iocoder.yudao.module.erp.dal.dataobject.customer.ErpCustomerDO#getId()}
      * 供应商时关联 {@link cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO#getId()}
      */
     private Long partyId;

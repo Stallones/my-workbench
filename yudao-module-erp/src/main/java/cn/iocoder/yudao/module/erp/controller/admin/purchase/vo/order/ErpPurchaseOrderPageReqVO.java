@@ -62,7 +62,16 @@ public class ErpPurchaseOrderPageReqVO extends PageParam {
     @Schema(description = "创建者")
     private String creator;
 
-    @Schema(description = "产品编号", example = "1")
+    @Schema(description = "项目编号", example = "1")
+    private Long projectId;
+
+    @Schema(description = "现场仓编号", example = "1")
+    private Long warehouseId;
+
+    @Schema(description = "BOQ 材料项编号", example = "1")
+    private Long boqItemId;
+
+    @Schema(description = "产品编号（旧口径，归档）", example = "1")
     private Long productId;
 
     @Schema(description = "入库状态", example = "2")

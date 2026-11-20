@@ -28,6 +28,12 @@ public class BoqItemRespVO {
     @Schema(description = "合同名称", example = "某某工程业主合同")
     private String contractName;
 
+    @Schema(description = "清单项类型：WORK/MATERIAL", example = "WORK")
+    private String itemType;
+
+    @Schema(description = "材料项库存单位", example = "m3")
+    private String stockUnit;
+
     @Schema(description = "父清单项编号，0 表示根", example = "0")
     private Long parentId;
 

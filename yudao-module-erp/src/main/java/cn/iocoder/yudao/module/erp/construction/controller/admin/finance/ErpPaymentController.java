@@ -34,6 +34,13 @@ public class ErpPaymentController {
         return success(paymentService.createPayment(createReqVO));
     }
 
+    @PostMapping("/create-and-post")
+    @Operation(summary = "创建并过账付款单（一步）")
+    @PreAuthorize("@ss.hasPermission('erp:payment:create') and @ss.hasPermission('erp:payment:post')")
+    public CommonResult<Long> createAndPostPayment(@Valid @RequestBody PaymentSaveReqVO createReqVO) {
+        return success(paymentService.createAndPostPayment(createReqVO));
+    }
+
     @PutMapping("/update")
     @Operation(summary = "更新付款单")
     @PreAuthorize("@ss.hasPermission('erp:payment:update')")

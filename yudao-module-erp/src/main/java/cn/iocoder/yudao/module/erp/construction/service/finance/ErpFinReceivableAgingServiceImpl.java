@@ -2,7 +2,7 @@ package cn.iocoder.yudao.module.erp.construction.service.finance;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
-import cn.iocoder.yudao.module.erp.dal.dataobject.sale.ErpCustomerDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.customer.ErpCustomerDO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.aging.AgingBucketVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.aging.AgingDetailRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.aging.AgingReqVO;

@@ -1,7 +1,6 @@
 package cn.iocoder.yudao.module.erp.dal.dataobject.finance;
 
 import cn.iocoder.yudao.framework.mybatis.core.dataobject.BaseDO;
-import cn.iocoder.yudao.module.erp.dal.dataobject.sale.ErpSaleOutDO;
 import com.baomidou.mybatisplus.annotation.KeySequence;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -45,13 +44,13 @@ public class ErpFinanceReceiptItemDO extends BaseDO {
     /**
      * 业务编号
      *
-     * 例如说：{@link ErpSaleOutDO#getId()}
+     * 例如说：历史销售出库单编号
      */
     private Long bizId;
     /**
      * 业务单号
      *
-     * 例如说：{@link ErpSaleOutDO#getNo()}
+     * 例如说：历史销售出库单号
      */
     private String bizNo;
 

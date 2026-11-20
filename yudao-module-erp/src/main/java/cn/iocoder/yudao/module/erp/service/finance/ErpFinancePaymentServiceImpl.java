@@ -104,6 +104,15 @@ public class ErpFinancePaymentServiceImpl implements ErpFinancePaymentService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public Long createAndApproveFinancePayment(ErpFinancePaymentSaveReqVO createReqVO) {
+        // 自调用即可：外层事务已开启，创建/审批共享同一事务，任一步失败整体回滚
+        Long id = createFinancePayment(createReqVO);
+        updateFinancePaymentStatus(id, ErpAuditStatus.APPROVE.getStatus());
+        return id;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public void updateFinancePayment(ErpFinancePaymentSaveReqVO updateReqVO) {
         // 1.1 校验存在
         ErpFinancePaymentDO payment = validateFinancePaymentExists(updateReqVO.getId());

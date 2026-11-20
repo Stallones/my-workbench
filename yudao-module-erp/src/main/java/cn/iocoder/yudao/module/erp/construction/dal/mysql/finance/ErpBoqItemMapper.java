@@ -23,6 +23,7 @@ public interface ErpBoqItemMapper extends BaseMapperX<ErpBoqItemDO> {
         return selectPage(reqVO, new LambdaQueryWrapperX<ErpBoqItemDO>()
                 .eqIfPresent(ErpBoqItemDO::getProjectId, reqVO.getProjectId())
                 .eqIfPresent(ErpBoqItemDO::getContractId, reqVO.getContractId())
+                .eqIfPresent(ErpBoqItemDO::getItemType, reqVO.getItemType())
                 .likeIfPresent(ErpBoqItemDO::getItemCode, reqVO.getItemCode())
                 .likeIfPresent(ErpBoqItemDO::getItemName, reqVO.getItemName())
                 .eqIfPresent(ErpBoqItemDO::getStatus, reqVO.getStatus())
@@ -48,18 +49,33 @@ public interface ErpBoqItemMapper extends BaseMapperX<ErpBoqItemDO> {
     }
 
     /**
-     * 统计合同下清单编码数量
+     * 统计项目 + 合同下清单编码数量；MATERIAL 项目级 contractId=0 时等价于项目内唯一
      *
+     * @param projectId  项目编号
      * @param contractId 合同编号
      * @param itemCode   清单编码
      * @param excludeId  排除的清单项编号，可为空
      * @return 数量
      */
-    default Long selectCountByContractIdAndItemCode(Long contractId, String itemCode, Long excludeId) {
+    default Long selectCountByProjectIdAndContractIdAndItemCode(Long projectId, Long contractId,
+                                                                 String itemCode, Long excludeId) {
         return selectCount(new LambdaQueryWrapper<ErpBoqItemDO>()
+                .eq(ErpBoqItemDO::getProjectId, projectId)
                 .eq(ErpBoqItemDO::getContractId, contractId)
                 .eq(ErpBoqItemDO::getItemCode, itemCode)
                 .ne(excludeId != null, ErpBoqItemDO::getId, excludeId));
+    }
+
+    /**
+     * 查询项目下指定类型的清单项，供采购/消耗选择器使用
+     */
+    default List<ErpBoqItemDO> selectListByProjectIdAndItemType(Long projectId, String itemType, Integer status) {
+        return selectList(new LambdaQueryWrapperX<ErpBoqItemDO>()
+                .eq(ErpBoqItemDO::getProjectId, projectId)
+                .eq(ErpBoqItemDO::getItemType, itemType)
+                .eqIfPresent(ErpBoqItemDO::getStatus, status)
+                .orderByAsc(ErpBoqItemDO::getSort)
+                .orderByAsc(ErpBoqItemDO::getId));
     }
 
     default Long selectCountByParentId(Long parentId) {

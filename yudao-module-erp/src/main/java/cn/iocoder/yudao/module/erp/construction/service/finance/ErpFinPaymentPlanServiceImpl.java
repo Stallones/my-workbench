@@ -5,7 +5,7 @@ import cn.iocoder.yudao.framework.common.exception.ErrorCode;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
-import cn.iocoder.yudao.module.erp.dal.dataobject.sale.ErpCustomerDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.customer.ErpCustomerDO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.plan.PaymentPlanPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.plan.PaymentPlanRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.plan.PaymentPlanSaveReqVO;

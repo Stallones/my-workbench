@@ -25,6 +25,8 @@ public interface ErrorCodeConstants {
     ErrorCode PURCHASE_ORDER_PROCESS_FAIL_EXISTS_IN = new ErrorCode(1_030_101_008, "反审核失败，已存在对应的采购入库单");
 ErrorCode PURCHASE_ORDER_ITEM_RETURN_FAIL_IN_EXCEED = new ErrorCode(1_030_101_009, "采购订单项({})超过最大允许退货数量({})");
     ErrorCode PURCHASE_ORDER_PROCESS_FAIL_EXISTS_RETURN = new ErrorCode(1_030_101_010, "反审核失败，已存在对应的采购退货单");
+    ErrorCode PURCHASE_ORDER_ITEM_EMPTY = new ErrorCode(1_030_101_011, "采购订单项不能为空");
+    ErrorCode PURCHASE_ORDER_ITEM_BOQ_DUPLICATE = new ErrorCode(1_030_101_012, "采购订单中材料项({})重复");
 
     // ========== ERP 采购入库（1-030-102-000） ==========
     ErrorCode PURCHASE_IN_NOT_EXISTS = new ErrorCode(1_030_102_000, "采购入库单不存在");
@@ -36,6 +38,11 @@ ErrorCode PURCHASE_ORDER_ITEM_RETURN_FAIL_IN_EXCEED = new ErrorCode(1_030_101_00
     ErrorCode PURCHASE_IN_NOT_APPROVE = new ErrorCode(1_030_102_006, "采购入库单未审核，无法操作");
     ErrorCode PURCHASE_IN_FAIL_PAYMENT_PRICE_EXCEED = new ErrorCode(1_030_102_007, "付款金额({})超过采购入库单总金额({})");
     ErrorCode PURCHASE_IN_PROCESS_FAIL_EXISTS_PAYMENT = new ErrorCode(1_030_102_008, "反审核失败，已存在对应的付款单");
+    ErrorCode PURCHASE_IN_ITEM_EMPTY = new ErrorCode(1_030_102_009, "采购入库项不能为空");
+    ErrorCode PURCHASE_IN_ITEM_BOQ_DUPLICATE = new ErrorCode(1_030_102_010, "采购入库单中材料项({})重复");
+    ErrorCode PURCHASE_IN_ITEM_ORDER_MISMATCH = new ErrorCode(1_030_102_011, "采购入库项({})不属于采购订单或材料项不一致");
+    ErrorCode PURCHASE_IN_ORDER_HEADER_MISMATCH = new ErrorCode(1_030_102_012, "采购入库单的项目/合同/现场仓必须与采购订单一致");
+    ErrorCode PURCHASE_IN_COST_INVALID = new ErrorCode(1_030_102_013, "采购入库成本分摊结果与单据总金额不一致");
 
     // ========== ERP 采购退货（1-030-103-000） ==========
     ErrorCode PURCHASE_RETURN_NOT_EXISTS = new ErrorCode(1_030_103_000, "采购退货单不存在");
@@ -47,6 +54,10 @@ ErrorCode PURCHASE_ORDER_ITEM_RETURN_FAIL_IN_EXCEED = new ErrorCode(1_030_101_00
     ErrorCode PURCHASE_RETURN_NOT_APPROVE = new ErrorCode(1_030_103_006, "采购退货单未审核，无法操作");
     ErrorCode PURCHASE_RETURN_FAIL_REFUND_PRICE_EXCEED = new ErrorCode(1_030_103_007, "退款金额({})超过采购退货单总金额({})");
     ErrorCode PURCHASE_RETURN_PROCESS_FAIL_EXISTS_REFUND = new ErrorCode(1_030_103_008, "反审核失败，已存在对应的退款单");
+    ErrorCode PURCHASE_RETURN_ITEM_EMPTY = new ErrorCode(1_030_103_009, "采购退货项不能为空");
+    ErrorCode PURCHASE_RETURN_ITEM_BOQ_DUPLICATE = new ErrorCode(1_030_103_010, "采购退货单中材料项({})重复");
+    ErrorCode PURCHASE_RETURN_SOURCE_INVALID = new ErrorCode(1_030_103_011, "采购退货行({})引用的原采购入库行无效");
+    ErrorCode PURCHASE_RETURN_HEADER_MISMATCH = new ErrorCode(1_030_103_012, "采购退货单的项目/合同/现场仓必须与原采购入库单一致");
 
     // ========== ERP 客户（1-030-200-000）==========
     ErrorCode CUSTOMER_NOT_EXISTS = new ErrorCode(1_020_200_000, "客户不存在");
@@ -126,6 +137,23 @@ ErrorCode PURCHASE_ORDER_ITEM_RETURN_FAIL_IN_EXCEED = new ErrorCode(1_030_101_00
     // ========== ERP 产品库存 1-030-404-000 ==========
     ErrorCode STOCK_COUNT_NEGATIVE = new ErrorCode(1_030_404_000, "操作失败，产品({})所在仓库({})的库存：{}，小于变更数量：{}");
     ErrorCode STOCK_COUNT_NEGATIVE2 = new ErrorCode(1_030_404_001, "操作失败，产品({})所在仓库({})的库存不足");
+    ErrorCode STOCK_BATCH_NOT_EXISTS = new ErrorCode(1_030_404_002, "库存批次({})不存在");
+    ErrorCode STOCK_BATCH_STATUS_INVALID = new ErrorCode(1_030_404_003, "库存批次({})当前状态({})不允许操作");
+    ErrorCode STOCK_BATCH_REMAIN_INSUFFICIENT = new ErrorCode(1_030_404_004, "材料({})货主({})批次({})库存不足：需求 {}，剩余 {}");
+    ErrorCode STOCK_BATCH_SOURCE_EXISTS = new ErrorCode(1_030_404_005, "来源单据({}/{})已存在有效批次");
+    ErrorCode STOCK_BATCH_ITEM_DUPLICATE = new ErrorCode(1_030_404_006, "同一批次中材料项({})重复");
+    ErrorCode STOCK_LEDGER_UNIT_MISMATCH = new ErrorCode(1_030_404_007, "材料项({})单位({})与库存单位({})不一致");
+    ErrorCode STOCK_LEDGER_BOQ_ITEM_INVALID = new ErrorCode(1_030_404_008, "材料项({})不是启用的 MATERIAL 类型");
+    ErrorCode STOCK_LEDGER_SOURCE_INVALID = new ErrorCode(1_030_404_009, "库存来源单据({}/{})不合法");
+    ErrorCode STOCK_LEDGER_IDEMPOTENT = new ErrorCode(1_030_404_010, "库存流水幂等键冲突：来源单据重复过账");
+    ErrorCode STOCK_BATCH_COST_INVALID = new ErrorCode(1_030_404_011, "批次成本金额不合法");
+    ErrorCode STOCK_BATCH_WAREHOUSE_INVALID = new ErrorCode(1_030_404_012, "仓库({})不属于项目({})的现场仓");
+    ErrorCode STOCK_BATCH_NUMBER_GENERATE_FAIL = new ErrorCode(1_030_404_013, "生成库存批次号失败，请重试");
+    ErrorCode STOCK_LEDGER_SOURCE_ITEM_INVALID = new ErrorCode(1_030_404_014, "库存来源明细({})不合法");
+    ErrorCode STOCK_LEDGER_REVERSE_NOT_FOUND = new ErrorCode(1_030_404_015, "原库存流水不存在或已反冲：{}/{}/{}");
+    ErrorCode OWNER_STOCK_ITEM_EMPTY = new ErrorCode(1_030_404_016, "甲供入库/退回明细不能为空");
+    ErrorCode OWNER_STOCK_ITEM_DUPLICATE = new ErrorCode(1_030_404_017, "甲供单据中材料项({})重复");
+    ErrorCode OWNER_STOCK_BATCH_INVALID = new ErrorCode(1_030_404_018, "甲供退回批次({})不属于本项目现场仓或货主 A");
 
     // ========== ERP 产品 1-030-500-000 ==========
     ErrorCode PRODUCT_NOT_EXISTS = new ErrorCode(1_030_500_000, "产品不存在");

@@ -26,6 +26,16 @@ public interface ErpFinancePaymentService {
     Long createFinancePayment(@Valid ErpFinancePaymentSaveReqVO createReqVO);
 
     /**
+     * 创建并审批付款单（一步）
+     *
+     * 整体在同一事务内执行，任一步失败全部回滚。
+     *
+     * @param createReqVO 创建信息
+     * @return 编号
+     */
+    Long createAndApproveFinancePayment(@Valid ErpFinancePaymentSaveReqVO createReqVO);
+
+    /**
      * 更新付款单
      *
      * @param updateReqVO 更新信息

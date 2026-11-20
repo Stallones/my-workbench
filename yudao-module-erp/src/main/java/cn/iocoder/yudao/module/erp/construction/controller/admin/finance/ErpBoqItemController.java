@@ -81,4 +81,17 @@ public class ErpBoqItemController {
         return success(boqItemService.getBoqItemListByContract(contractId, onlyLeaf, status));
     }
 
+    @GetMapping("/material-list")
+    @Operation(summary = "获得项目下可用的材料项列表（采购/甲供/消耗选择器）")
+    @Parameter(name = "projectId", description = "项目编号", required = true, example = "4096")
+    @Parameter(name = "contractId", description = "合同编号，可为空", example = "2048")
+    @Parameter(name = "status", description = "状态", example = "0")
+    @PreAuthorize("@ss.hasPermission('erp:boq:query')")
+    public CommonResult<List<BoqItemSimpleRespVO>> getMaterialList(
+            @RequestParam("projectId") Long projectId,
+            @RequestParam(value = "contractId", required = false) Long contractId,
+            @RequestParam(value = "status", required = false) Integer status) {
+        return success(boqItemService.getMaterialList(projectId, contractId, status));
+    }
+
 }

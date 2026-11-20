@@ -22,6 +22,16 @@ public interface ErpFinPaymentService {
     Long createPayment(@Valid PaymentSaveReqVO createReqVO);
 
     /**
+     * 创建并过账付款单（一步）：草稿 -> 已审批 -> 已过账
+     *
+     * 整体在同一事务内执行，任一步失败全部回滚。
+     *
+     * @param createReqVO 创建信息
+     * @return 付款单编号
+     */
+    Long createAndPostPayment(@Valid PaymentSaveReqVO createReqVO);
+
+    /**
      * 修改付款单（仅草稿）
      *
      * @param updateReqVO 修改信息

@@ -22,9 +22,6 @@ public class FundLedgerSummaryRespVO {
     @Schema(description = "期初余额，单位：元", example = "10000.000000")
     private BigDecimal openingBalance;
 
-    @Schema(description = "ERP 已审核收款合计，单位：元", example = "5000.000000")
-    private BigDecimal erpReceiptAmount;
-
     @Schema(description = "ERP 已审核付款合计，单位：元", example = "2000.000000")
     private BigDecimal erpPaymentAmount;
 

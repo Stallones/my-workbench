@@ -1,10 +1,15 @@
 package cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.measurement;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import lombok.Data;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 @Schema(description = "管理后台 - 月度计量明细新增/修改 Request VO")
 @Data
@@ -18,7 +23,36 @@ public class MeasurementItemSaveReqVO {
     @NotNull(message = "申报数量不能为空")
     private BigDecimal declaredQuantity;
 
+    @Schema(description = "材料消耗行")
+    @Valid
+    private List<Consumption> consumptions;
+
     @Schema(description = "备注", example = "备注")
     private String remark;
+
+    @Data
+    public static class Consumption {
+
+        @Schema(description = "BOQ 材料项编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "3113")
+        @NotNull(message = "BOQ 材料项编号不能为空")
+        private Long boqItemId;
+
+        @Schema(description = "货主：A 甲供 / B 乙自购", requiredMode = Schema.RequiredMode.REQUIRED, example = "B")
+        @NotBlank(message = "货主不能为空")
+        @Pattern(regexp = "A|B", message = "货主必须为 A 或 B")
+        private String ownerType;
+
+        @Schema(description = "现场仓编号；为空时使用项目默认现场仓", example = "1024")
+        private Long warehouseId;
+
+        @Schema(description = "消耗数量（实际用量绝对数）", requiredMode = Schema.RequiredMode.REQUIRED, example = "12.500000")
+        @NotNull(message = "消耗数量不能为空")
+        @DecimalMin(value = "0", inclusive = false, message = "消耗数量必须大于 0")
+        private BigDecimal quantity;
+
+        @Schema(description = "备注", example = "混凝土浇筑")
+        private String remark;
+
+    }
 
 }

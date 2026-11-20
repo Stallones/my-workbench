@@ -16,6 +16,23 @@ public class ErpPurchaseOrderSaveReqVO {
     @Schema(description = "编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "17386")
     private Long id;
 
+    @Schema(description = "项目编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "4096")
+    @NotNull(message = "项目编号不能为空")
+    private Long projectId;
+
+    @Schema(description = "合同编号；项目级材料项可为 0", example = "2048")
+    private Long contractId;
+
+    @Schema(description = "现场仓编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "1024")
+    @NotNull(message = "现场仓编号不能为空")
+    private Long warehouseId;
+
+    @Schema(description = "到场日")
+    private java.time.LocalDate arrivalDate;
+
+    @Schema(description = "车号")
+    private String truckNo;
+
     @Schema(description = "供应商编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "1724")
     @NotNull(message = "供应商编号不能为空")
     private Long supplierId;
@@ -49,15 +66,23 @@ public class ErpPurchaseOrderSaveReqVO {
         @Schema(description = "订单项编号", example = "11756")
         private Long id;
 
-        @Schema(description = "产品编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "3113")
-        @NotNull(message = "产品编号不能为空")
+        @Schema(description = "BOQ 材料项编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "3113")
+        @NotNull(message = "BOQ 材料项编号不能为空")
+        private Long boqItemId;
+
+        @Schema(description = "单位，服务端按材料项快照，传入值忽略", example = "m3")
+        private String unit;
+
+        @Schema(description = "采购单价", example = "100.00")
+        private BigDecimal purchasePrice;
+
+        @Schema(description = "产品编号（旧口径，兼容保留）", example = "3113")
         private Long productId;
 
-        @Schema(description = "产品单位单位", requiredMode = Schema.RequiredMode.REQUIRED, example = "3113")
-        @NotNull(message = "产品单位单位不能为空")
+        @Schema(description = "产品单位单位（旧口径，兼容保留）", example = "3113")
         private Long productUnitId;
 
-        @Schema(description = "产品单价", example = "100.00")
+        @Schema(description = "产品单价（旧口径，兼容保留）", example = "100.00")
         private BigDecimal productPrice;
 
         @Schema(description = "产品数量", requiredMode = Schema.RequiredMode.REQUIRED, example = "100.00")
