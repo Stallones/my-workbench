@@ -4,8 +4,10 @@ import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.module.system.service.user.AdminUserService;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseApproveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseAttachmentSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinAttachmentDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
@@ -26,6 +28,7 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -41,7 +44,9 @@ import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_ITEM_EXCEED_PAYABLE;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_REIMBURSE_PAY_WITH_SALARY;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_SOURCE_NOT_PAYABLE;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REIMBURSE_APPROVE_ATTACHMENT_REQUIRED;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REIMBURSE_APPROVE_FAIL_STATUS;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REIMBURSE_ATTACHMENT_STATUS_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REIMBURSE_APPROVED_AMOUNT_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REIMBURSE_MACHINE_COST_INCLUDED_CONFLICT;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REIMBURSE_MACHINE_OVERRIDE_REASON_REQUIRED;
@@ -57,6 +62,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -110,6 +116,18 @@ class ErpFinReimburseServiceImplTest {
     @InjectMocks
     private ErpFinReimburseServiceImpl reimburseService;
 
+    @BeforeEach
+    void stubDefaultAttachment() {
+        // 审批默认已有付款截图凭证；无图拦截用例单独覆盖为空
+        lenient().when(attachmentMapper.selectListByBiz(anyString(), any()))
+                .thenReturn(List.of(ErpFinAttachmentDO.builder()
+                        .id(1L)
+                        .bizType(DocumentBizTypeConstants.REIMBURSE)
+                        .bizId(REIMBURSE_ID)
+                        .fileUrl("https://example.com/pay.png")
+                        .build()));
+    }
+
     @Test
     void createReimburse_draftWithTotalAndEvent() {
         when(noRedisDAO.generate(anyString())).thenReturn("BX20261118000001");
@@ -135,6 +153,27 @@ class ErpFinReimburseServiceImplTest {
         verify(documentEventService).record(eq(DocumentBizTypeConstants.REIMBURSE), eq(REIMBURSE_ID),
                 eq("CREATE"), isNull(), eq(ReimburseStatusEnum.DRAFT.getStatus()),
                 isNull(), isNull(), isNull());
+    }
+
+    @Test
+    void createReimburse_withAttachments_savesAfterHeader() {
+        when(noRedisDAO.generate(anyString())).thenReturn("BX20261118000001");
+        doAnswer(invocation -> {
+            ErpFinReimburseDO reimburse = invocation.getArgument(0);
+            reimburse.setId(REIMBURSE_ID);
+            return 1;
+        }).when(reimburseMapper).insert(any(ErpFinReimburseDO.class));
+        ReimburseSaveReqVO reqVO = buildSaveReqVO(false);
+        reqVO.setItems(List.of(item("TRAVEL", "100.00", null, null)));
+        reqVO.setAttachments(List.of(attachmentReq("https://example.com/pay.png")));
+
+        reimburseService.createReimburse(reqVO);
+
+        ArgumentCaptor<ErpFinAttachmentDO> captor =
+                ArgumentCaptor.forClass(ErpFinAttachmentDO.class);
+        verify(attachmentMapper).insert(captor.capture());
+        assertThat(captor.getValue().getBizId()).isEqualTo(REIMBURSE_ID);
+        assertThat(captor.getValue().getBizType()).isEqualTo(DocumentBizTypeConstants.REIMBURSE);
     }
 
     @Test
@@ -219,6 +258,94 @@ class ErpFinReimburseServiceImplTest {
         assertThat(costCaptor.getAllValues())
                 .extracting(ProjectCostSaveReqVO::getProjectId)
                 .containsExactly(1L, 2L, 1L, 1L);
+    }
+
+    @Test
+    void approveReimburse_withoutAttachment_throws() {
+        ErpFinReimburseDO reimburse = reimburseDraft(new BigDecimal("300.000000"));
+        when(reimburseMapper.selectByIdForUpdate(REIMBURSE_ID)).thenReturn(reimburse);
+        when(attachmentMapper.selectListByBiz(anyString(), any())).thenReturn(List.of());
+
+        assertThatThrownBy(() -> reimburseService.approveReimburse(approveReq("200.00", "0")))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        REIMBURSE_APPROVE_ATTACHMENT_REQUIRED.getCode());
+        verify(reimburseMapper, never()).update(isNull(), any());
+        verifyNoInteractions(projectCostService);
+    }
+
+    @Test
+    void approveReimburse_attachmentOnly_draftToApproved() {
+        ErpFinReimburseDO reimburse = reimburseDraft(new BigDecimal("300.000000"));
+        when(reimburseMapper.selectByIdForUpdate(REIMBURSE_ID)).thenReturn(reimburse);
+        when(reimburseItemMapper.selectListByReimburseId(REIMBURSE_ID)).thenReturn(List.of(
+                reimburseItem(1L, "100.000000", 1L)));
+        when(reimburseMapper.update(isNull(), any())).thenReturn(1);
+
+        reimburseService.approveReimburse(approveReq("100.00", "0"));
+
+        verify(projectCostService).addCost(any(ProjectCostSaveReqVO.class));
+    }
+
+    @Test
+    void updateReimburse_attachmentsNull_keepsExisting() {
+        when(reimburseMapper.selectById(REIMBURSE_ID)).thenReturn(reimburseDraft(new BigDecimal("100")));
+        when(reimburseMapper.update(any(ErpFinReimburseDO.class), any(LambdaUpdateWrapper.class)))
+                .thenReturn(1);
+        ReimburseSaveReqVO reqVO = buildSaveReqVO(false);
+        reqVO.setId(REIMBURSE_ID);
+        reqVO.setItems(List.of(item("TRAVEL", "100.00", null, null)));
+
+        reimburseService.updateReimburse(reqVO);
+
+        verify(attachmentMapper, never()).deleteByBiz(anyString(), any());
+        verify(attachmentMapper, never()).insert(any(ErpFinAttachmentDO.class));
+    }
+
+    @Test
+    void updateReimburse_attachmentsProvided_replacesExisting() {
+        when(reimburseMapper.selectById(REIMBURSE_ID)).thenReturn(reimburseDraft(new BigDecimal("100")));
+        when(reimburseMapper.update(any(ErpFinReimburseDO.class), any(LambdaUpdateWrapper.class)))
+                .thenReturn(1);
+        ReimburseSaveReqVO reqVO = buildSaveReqVO(false);
+        reqVO.setId(REIMBURSE_ID);
+        reqVO.setItems(List.of(item("TRAVEL", "100.00", null, null)));
+        reqVO.setAttachments(List.of(attachmentReq("https://example.com/new.png")));
+
+        reimburseService.updateReimburse(reqVO);
+
+        verify(attachmentMapper).deleteByBiz(DocumentBizTypeConstants.REIMBURSE, REIMBURSE_ID);
+        verify(attachmentMapper).insert(any(ErpFinAttachmentDO.class));
+    }
+
+    @Test
+    void deleteReimburseAttachment_approved_throws() {
+        ErpFinReimburseDO approved = reimburseDraft(new BigDecimal("100"));
+        approved.setStatus(ReimburseStatusEnum.APPROVED.getStatus());
+        when(attachmentMapper.selectById(1L)).thenReturn(ErpFinAttachmentDO.builder()
+                .id(1L).bizType(DocumentBizTypeConstants.REIMBURSE).bizId(REIMBURSE_ID).build());
+        when(reimburseMapper.selectByIdForUpdate(REIMBURSE_ID)).thenReturn(approved);
+
+        assertThatThrownBy(() -> reimburseService.deleteReimburseAttachment(1L))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        REIMBURSE_ATTACHMENT_STATUS_INVALID.getCode());
+        verify(attachmentMapper, never()).deleteById(any(Long.class));
+    }
+
+    @Test
+    void createReimburseAttachment_voided_throws() {
+        ErpFinReimburseDO voided = reimburseDraft(new BigDecimal("100"));
+        voided.setStatus(ReimburseStatusEnum.VOIDED.getStatus());
+        when(reimburseMapper.selectByIdForUpdate(REIMBURSE_ID)).thenReturn(voided);
+        ReimburseAttachmentSaveReqVO reqVO = attachmentReq("https://example.com/x.png");
+        reqVO.setBizId(REIMBURSE_ID);
+
+        assertThatThrownBy(() -> reimburseService.createReimburseAttachment(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        REIMBURSE_ATTACHMENT_STATUS_INVALID.getCode());
+        verify(attachmentMapper, never()).insert(any(ErpFinAttachmentDO.class));
     }
 
     @Test
@@ -631,6 +758,15 @@ class ErpFinReimburseServiceImplTest {
     }
 
     // ========== 构造辅助 ==========
+
+    private static ReimburseAttachmentSaveReqVO attachmentReq(String fileUrl) {
+        ReimburseAttachmentSaveReqVO reqVO = new ReimburseAttachmentSaveReqVO();
+        reqVO.setFileId(9L);
+        reqVO.setFileUrl(fileUrl);
+        reqVO.setFileName("pay.png");
+        reqVO.setFileSize(1024L);
+        return reqVO;
+    }
 
     private static ReimburseSaveReqVO buildSaveReqVO(boolean payWithSalary) {
         ReimburseSaveReqVO reqVO = new ReimburseSaveReqVO();

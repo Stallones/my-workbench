@@ -51,8 +51,17 @@ public class OwnerReceiptRespVO {
     @Schema(description = "收款日期", example = "2026-11-18")
     private LocalDate receiptDate;
 
-    @Schema(description = "收款金额", example = "100000.000000")
+    @Schema(description = "收款金额（冲抵应收毛额）", example = "100000.000000")
     private BigDecimal amount;
+
+    @Schema(description = "银行实收净额", example = "95000.000000")
+    private BigDecimal netCashAmount;
+
+    @Schema(description = "资质公司扣税/税差", example = "30000.000000")
+    private BigDecimal qualTaxDeductAmount;
+
+    @Schema(description = "资质公司扣管理费/挂靠费", example = "20000.000000")
+    private BigDecimal qualMgmtFeeAmount;
 
     @Schema(description = "已分配金额", example = "80000.000000")
     private BigDecimal allocatedAmount;

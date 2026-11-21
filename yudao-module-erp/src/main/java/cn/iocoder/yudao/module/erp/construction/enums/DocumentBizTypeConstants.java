@@ -39,4 +39,7 @@ public interface DocumentBizTypeConstants {
     String CHANGE_ORDER = "CHANGE_ORDER";
     String REWORK = "REWORK";
 
+    // ========== 财务管理优化：发票与税费 ==========
+    String FIN_INVOICE = "FIN_INVOICE";
+
 }

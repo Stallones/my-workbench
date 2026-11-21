@@ -66,9 +66,21 @@ public class ErpFinOwnerReceiptDO extends BaseDO {
      */
     private LocalDate receiptDate;
     /**
-     * 收款金额
+     * 收款金额（冲抵应收毛额）
      */
     private BigDecimal amount;
+    /**
+     * 资质公司扣税/税差（过账写入项目成本 TAX）
+     */
+    private BigDecimal qualTaxDeductAmount;
+    /**
+     * 资质公司扣管理费/挂靠费（过账写入项目成本 EXPENSE）
+     */
+    private BigDecimal qualMgmtFeeAmount;
+    /**
+     * 实际银行收款净额（资金总账与毛利实收口径）
+     */
+    private BigDecimal netCashAmount;
     /**
      * 已分配金额
      */

@@ -12,6 +12,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWare
 import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinInvoiceService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInInvoiceSummaryRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInPageReqVO;
@@ -101,6 +102,8 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
     private ErpBoqItemService boqItemService;
     @Resource
     private ErpProjectCostService projectCostService;
+    @Resource
+    private ErpFinInvoiceService finInvoiceService;
     @Resource
     private ErpProjectWarehouseMapper projectWarehouseMapper;
 
@@ -285,11 +288,15 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
             postPurchaseIn(purchaseIn, purchaseInItems, nextVersion);
             // 成本过账：批次成本 == totalPrice，同一事务写 MATERIAL 成本（v 为本次审核版本）
             postPurchaseInCost(purchaseIn, nextVersion);
+            // 已收票时自动同步 SUPPLIER_IN 发票台账（未收票则作废旧同步票）
+            finInvoiceService.syncPurchaseInInvoice(purchaseIn);
         } else {
             reversePurchaseIn(purchaseIn);
             // 成本反冲：使用单据当前 postingVersion（审核时写入的版本），不能使用 nextVersion
             projectCostService.reverseCost(DocumentBizTypeConstants.PURCHASE_IN, purchaseIn.getId(),
                     nullToZeroInt(purchaseIn.getPostingVersion()));
+            // 反审核同步作废采购入库发票（无同步票时为空操作）
+            finInvoiceService.voidPurchaseInInvoice(purchaseIn.getId());
         }
 
         // 4. 更新采购订单的入库数量
@@ -682,6 +689,8 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
             updateObj.setInvoiceDate(reqVO.getInvoiceDate());
         }
         purchaseInMapper.updateById(updateObj);
+        // 5. 发票台账单向同步：登记为已收票则 upsert，改为未收票则作废
+        finInvoiceService.syncPurchaseInInvoice(purchaseInMapper.selectById(purchaseIn.getId()));
     }
 
     @Override

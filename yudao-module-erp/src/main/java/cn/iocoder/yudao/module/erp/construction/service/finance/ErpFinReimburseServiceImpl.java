@@ -118,8 +118,9 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         reimburse.setPaidAmount(zero());
         reimburse.setStatus(ReimburseStatusEnum.DRAFT.getStatus());
         reimburseMapper.insert(reimburse);
-        // 3. 插入明细
+        // 3. 插入明细与付款截图凭证（新建草稿即允许直接传图）
         saveReimburseItems(reimburse.getId(), items);
+        saveReimburseAttachments(reimburse.getId(), createReqVO.getAttachments());
         // 4. 记录单据事件
         documentEventService.record(DocumentBizTypeConstants.REIMBURSE, reimburse.getId(), "CREATE",
                 null, ReimburseStatusEnum.DRAFT.getStatus(), null, null, null);
@@ -162,6 +163,11 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         // 4. 整体替换明细
         reimburseItemMapper.deleteByReimburseId(updateReqVO.getId());
         saveReimburseItems(updateReqVO.getId(), items);
+        // 4.1 附件仅在显式传入时整体替换，未传（null）保持原附件不被误删
+        if (updateReqVO.getAttachments() != null) {
+            attachmentMapper.deleteByBiz(DocumentBizTypeConstants.REIMBURSE, updateReqVO.getId());
+            saveReimburseAttachments(updateReqVO.getId(), updateReqVO.getAttachments());
+        }
         // 5. 记录单据事件
         documentEventService.record(DocumentBizTypeConstants.REIMBURSE, updateReqVO.getId(), "UPDATE",
                 ReimburseStatusEnum.DRAFT.getStatus(), ReimburseStatusEnum.DRAFT.getStatus(),
@@ -238,6 +244,12 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
                 ? scale(approveReqVO.getLoanOffsetAmount()) : scale(reimburse.getLoanOffsetAmount());
         if (loanOffsetAmount.signum() < 0 || loanOffsetAmount.compareTo(approvedAmount) > 0) {
             throw exception(REIMBURSE_LOAN_OFFSET_INVALID, loanOffsetAmount, approvedAmount);
+        }
+        // 2.1 付款截图凭证必备：拿到行锁后、状态更新前强校验，无图严禁审批
+        List<ErpFinAttachmentDO> attachments = attachmentMapper.selectListByBiz(
+                DocumentBizTypeConstants.REIMBURSE, reimburse.getId());
+        if (CollUtil.isEmpty(attachments)) {
+            throw exception(REIMBURSE_APPROVE_ATTACHMENT_REQUIRED, reimburse.getNo());
         }
         List<ErpFinReimburseItemDO> items = reimburseItemMapper.selectListByReimburseId(approveReqVO.getId());
         if (CollUtil.isEmpty(items)) {
@@ -340,8 +352,16 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long createReimburseAttachment(ReimburseAttachmentSaveReqVO createReqVO) {
-        // 1. 校验报销单存在
-        validateReimburseExists(createReqVO.getBizId());
+        // 1. 校验报销单存在，已作废单据禁止补充上传
+        if (createReqVO.getBizId() == null) {
+            throw exception(REIMBURSE_ATTACHMENT_BIZ_REQUIRED);
+        }
+        ErpFinReimburseDO reimburse = getReimburseForUpdate(createReqVO.getBizId());
+        if (!Objects.equals(reimburse.getStatus(), ReimburseStatusEnum.DRAFT.getStatus())
+                && !Objects.equals(reimburse.getStatus(), ReimburseStatusEnum.APPROVED.getStatus())
+                && !Objects.equals(reimburse.getStatus(), ReimburseStatusEnum.PAID.getStatus())) {
+            throw exception(REIMBURSE_ATTACHMENT_STATUS_INVALID, reimburse.getId());
+        }
         // 2. 插入附件，bizType 固定 REIMBURSE
         ErpFinAttachmentDO attachment = BeanUtils.toBean(createReqVO, ErpFinAttachmentDO.class);
         attachment.setBizType(DocumentBizTypeConstants.REIMBURSE);
@@ -356,6 +376,11 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         if (attachment == null
                 || !DocumentBizTypeConstants.REIMBURSE.equals(attachment.getBizType())) {
             throw exception(REIMBURSE_ATTACHMENT_NOT_EXISTS);
+        }
+        // 过审即锁定审计底稿：只有草稿允许删除凭证
+        ErpFinReimburseDO reimburse = getReimburseForUpdate(attachment.getBizId());
+        if (!Objects.equals(reimburse.getStatus(), ReimburseStatusEnum.DRAFT.getStatus())) {
+            throw exception(REIMBURSE_ATTACHMENT_STATUS_INVALID, reimburse.getId());
         }
         attachmentMapper.deleteById(id);
     }
@@ -657,6 +682,22 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         for (ErpFinReimburseItemDO item : items) {
             item.setReimburseId(reimburseId);
             reimburseItemMapper.insert(item);
+        }
+    }
+
+    /**
+     * 报销单主子表整体提交时落库付款截图凭证，bizId 一律以单头为准。
+     */
+    private void saveReimburseAttachments(Long reimburseId,
+                                          List<ReimburseAttachmentSaveReqVO> attachments) {
+        if (CollUtil.isEmpty(attachments)) {
+            return;
+        }
+        for (ReimburseAttachmentSaveReqVO reqVO : attachments) {
+            ErpFinAttachmentDO attachment = BeanUtils.toBean(reqVO, ErpFinAttachmentDO.class);
+            attachment.setBizId(reimburseId);
+            attachment.setBizType(DocumentBizTypeConstants.REIMBURSE);
+            attachmentMapper.insert(attachment);
         }
     }
 

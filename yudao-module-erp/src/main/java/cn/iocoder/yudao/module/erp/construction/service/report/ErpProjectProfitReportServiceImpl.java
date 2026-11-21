@@ -205,11 +205,9 @@ public class ErpProjectProfitReportServiceImpl implements ErpProjectProfitReport
                     context.payableEstimatedProjectIds.addAll(payableSummary.estimatedProjectIds());
                 }
             }
-            // 实收：CASH 收款的已核销分配 + 未核销余额 + 其他收入（IN），与资金总账现金口径一致
-            Map<Long, BigDecimal> allocatedReceipts = toAmountMap(
-                    reportMapper.selectAllocatedReceivedAmounts(projectIds));
-            Map<Long, BigDecimal> unallocatedReceipts = toAmountMap(
-                    reportMapper.selectUnallocatedReceivedAmounts(projectIds));
+            // 实收：CASH 收款的银行实收净额 + 其他收入（IN），与资金总账现金口径一致
+            Map<Long, BigDecimal> netCashReceipts = toAmountMap(
+                    reportMapper.selectNetCashReceivedAmounts(projectIds));
             Map<Long, BigDecimal> otherEntryReceipts = toAmountMap(
                     reportMapper.selectOtherEntryReceivedAmounts(projectIds));
             // 实付：分摊表优先 + 无分摊时 item.project_id 兜底 + 旧付款按单头项目兜底 + 其他支出（OUT）
@@ -223,8 +221,7 @@ public class ErpProjectProfitReportServiceImpl implements ErpProjectProfitReport
                     reportMapper.selectOtherEntryPaidAmounts(projectIds));
             for (Long projectId : projectIds) {
                 context.receivedAmounts.put(projectId,
-                        allocatedReceipts.getOrDefault(projectId, ZERO)
-                                .add(unallocatedReceipts.getOrDefault(projectId, ZERO))
+                        netCashReceipts.getOrDefault(projectId, ZERO)
                                 .add(otherEntryReceipts.getOrDefault(projectId, ZERO)));
                 context.paidAmounts.put(projectId,
                         allocatedPayments.getOrDefault(projectId, ZERO)

@@ -8,6 +8,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWare
 import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinInvoiceService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInInvoiceSummaryRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInPageReqVO;
@@ -85,6 +86,8 @@ class ErpPurchaseInServiceImplTest {
     private ErpProjectWarehouseMapper projectWarehouseMapper;
     @Mock
     private ErpStockAuxConsumeService stockAuxConsumeService;
+    @Mock
+    private ErpFinInvoiceService finInvoiceService;
 
     @InjectMocks
     private ErpPurchaseInServiceImpl purchaseInService;

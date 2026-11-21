@@ -11,6 +11,7 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.rece
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.ReceiptAllocationReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.ReceiptAllocationRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.ReceiptAllocationSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinOwnerReceiptDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReceiptAllocationDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReceivableDO;
@@ -22,6 +23,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReceivab
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractPartyTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.enums.OwnerReceiptStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.OwnerReceiptTypeEnum;
@@ -87,13 +89,16 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
     private ErpNoRedisDAO noRedisDAO;
     @Resource
     private ErpFinReceivableService receivableService;
+    @Resource
+    private ErpProjectCostService projectCostService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long createOwnerReceipt(OwnerReceiptSaveReqVO createReqVO) {
-        // 1. 项目/合同/类型/结算方式/金额校验
-        ErpContractDO contract = validateReceiptFields(createReqVO);
-        BigDecimal amount = normalizeAmount(createReqVO.getAmount());
+        // 1. 项目/合同/类型/结算方式/金额校验（毛额、净额、资质扣点三轨对齐）
+        ReceiptAmounts amounts = resolveReceiptAmounts(createReqVO);
+        ErpContractDO contract = validateReceiptFields(createReqVO, amounts);
+        BigDecimal amount = amounts.amount();
         // 2. 草稿分配校验：只校验不应用，不更新应收
         List<ReceiptAllocationSaveReqVO> allocations = nullToEmpty(createReqVO.getAllocations());
         BigDecimal allocatedAmount = validateDraftAllocations(createReqVO.getProjectId(),
@@ -109,6 +114,9 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
         receipt.setAccountId(createReqVO.getAccountId());
         receipt.setReceiptDate(createReqVO.getReceiptDate());
         receipt.setAmount(amount);
+        receipt.setNetCashAmount(amounts.netCash());
+        receipt.setQualTaxDeductAmount(amounts.qualTaxDeduct());
+        receipt.setQualMgmtFeeAmount(amounts.qualMgmt());
         receipt.setAllocatedAmount(allocatedAmount);
         receipt.setUnallocatedAmount(normalizeAmount(amount.subtract(allocatedAmount)));
         receipt.setBankTxnNo(createReqVO.getBankTxnNo());
@@ -141,8 +149,9 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
             throw exception(OWNER_RECEIPT_UPDATE_FAIL_NOT_DRAFT, updateReqVO.getId());
         }
         // 2. 同 create 校验
-        ErpContractDO contract = validateReceiptFields(updateReqVO);
-        BigDecimal amount = normalizeAmount(updateReqVO.getAmount());
+        ReceiptAmounts amounts = resolveReceiptAmounts(updateReqVO);
+        ErpContractDO contract = validateReceiptFields(updateReqVO, amounts);
+        BigDecimal amount = amounts.amount();
         List<ReceiptAllocationSaveReqVO> allocations = nullToEmpty(updateReqVO.getAllocations());
         BigDecimal allocatedAmount = validateDraftAllocations(updateReqVO.getProjectId(),
                 updateReqVO.getContractId(), amount, allocations);
@@ -158,6 +167,9 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
         updateObj.setAccountId(updateReqVO.getAccountId());
         updateObj.setReceiptDate(updateReqVO.getReceiptDate());
         updateObj.setAmount(amount);
+        updateObj.setNetCashAmount(amounts.netCash());
+        updateObj.setQualTaxDeductAmount(amounts.qualTaxDeduct());
+        updateObj.setQualMgmtFeeAmount(amounts.qualMgmt());
         updateObj.setAllocatedAmount(allocatedAmount);
         updateObj.setUnallocatedAmount(normalizeAmount(amount.subtract(allocatedAmount)));
         updateObj.setBankTxnNo(updateReqVO.getBankTxnNo());
@@ -217,8 +229,9 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
         if (!Objects.equals(receipt.getStatus(), OwnerReceiptStatusEnum.DRAFT.getStatus())) {
             throw exception(OWNER_RECEIPT_POST_FAIL_STATUS, id);
         }
-        // 2. 重新校验 CASH 账户
-        validateSettlementAccount(receipt.getSettlementType(), receipt.getAccountId());
+        // 2. 重新校验 CASH 账户（全额资质抵扣即净额为 0 时允许不填账户）
+        validateSettlementAccount(receipt.getSettlementType(), receipt.getAccountId(),
+                receipt.getNetCashAmount());
         // 3. 读取有效分配，按应收 id 升序加锁并逐行复核
         BigDecimal amount = normalizeAmount(receipt.getAmount());
         List<ErpFinReceiptAllocationDO> allocations = sortByReceivableId(
@@ -247,10 +260,48 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
         receipt.setStatus(OwnerReceiptStatusEnum.POSTED.getStatus());
         receipt.setPostedTime(LocalDateTime.now());
         ownerReceiptMapper.updateById(receipt);
-        // 6. 记录单据事件
+        // 6. 资质扣税与管理费写项目成本（应收核销仍按毛额 amount）
+        postQualDeductionCosts(receipt);
+        // 7. 记录单据事件
         documentEventService.record(DocumentBizTypeConstants.OWNER_RECEIPT, id, "POST",
                 OwnerReceiptStatusEnum.DRAFT.getStatus(), OwnerReceiptStatusEnum.POSTED.getStatus(),
                 null, null, null);
+    }
+
+    /**
+     * 收款过账写资质扣点成本：扣税 → TAX（sourceItemId=1），管理费 → EXPENSE（sourceItemId=2）。
+     */
+    private void postQualDeductionCosts(ErpFinOwnerReceiptDO receipt) {
+        BigDecimal qualTaxDeduct = normalizeAmount(receipt.getQualTaxDeductAmount());
+        if (qualTaxDeduct.signum() > 0) {
+            ProjectCostSaveReqVO costReqVO = new ProjectCostSaveReqVO();
+            costReqVO.setProjectId(receipt.getProjectId());
+            costReqVO.setCostType(CostTypeEnum.TAX.getCostType());
+            costReqVO.setCostCodeId(0L);
+            costReqVO.setSourceType(DocumentBizTypeConstants.OWNER_RECEIPT);
+            costReqVO.setSourceId(receipt.getId());
+            costReqVO.setSourceItemId(1L);
+            costReqVO.setPostingVersion(0);
+            costReqVO.setAmount(qualTaxDeduct);
+            costReqVO.setBusinessDate(receipt.getReceiptDate());
+            costReqVO.setRemark("收款资质扣税 " + receipt.getNo());
+            projectCostService.addCost(costReqVO);
+        }
+        BigDecimal qualMgmtFee = normalizeAmount(receipt.getQualMgmtFeeAmount());
+        if (qualMgmtFee.signum() > 0) {
+            ProjectCostSaveReqVO costReqVO = new ProjectCostSaveReqVO();
+            costReqVO.setProjectId(receipt.getProjectId());
+            costReqVO.setCostType(CostTypeEnum.EXPENSE.getCostType());
+            costReqVO.setCostCodeId(0L);
+            costReqVO.setSourceType(DocumentBizTypeConstants.OWNER_RECEIPT);
+            costReqVO.setSourceId(receipt.getId());
+            costReqVO.setSourceItemId(2L);
+            costReqVO.setPostingVersion(0);
+            costReqVO.setAmount(qualMgmtFee);
+            costReqVO.setBusinessDate(receipt.getReceiptDate());
+            costReqVO.setRemark("收款资质管理费 " + receipt.getNo());
+            projectCostService.addCost(costReqVO);
+        }
     }
 
     @Override
@@ -344,12 +395,13 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
             allocation.setStatus(ReceiptAllocationStatusEnum.VOID.getStatus());
             receiptAllocationMapper.updateById(allocation);
         }
-        // 3. 已过账：按应收 id 升序反冲有效分配
+        // 3. 已过账：按应收 id 升序反冲有效分配，并精确反冲资质扣税/管理费成本
         if (Objects.equals(fromStatus, OwnerReceiptStatusEnum.POSTED.getStatus())) {
             for (ErpFinReceiptAllocationDO allocation : sortedAllocations) {
                 receivableService.reverseReceiptAllocation(allocation.getReceivableId(),
                         normalizeAmount(allocation.getAmount()));
             }
+            projectCostService.reverseCost(DocumentBizTypeConstants.OWNER_RECEIPT, receipt.getId());
         }
         // 4. 收款置作废
         receipt.setStatus(OwnerReceiptStatusEnum.VOID.getStatus());
@@ -388,7 +440,7 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
         return receipt;
     }
 
-    private ErpContractDO validateReceiptFields(OwnerReceiptSaveReqVO reqVO) {
+    private ErpContractDO validateReceiptFields(OwnerReceiptSaveReqVO reqVO, ReceiptAmounts amounts) {
         // 1. 项目必须存在；合同存在且同项目
         projectService.validateProjectExists(reqVO.getProjectId());
         ErpContractDO contract = null;
@@ -408,24 +460,78 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
         if (!SettlementTypeEnum.isValid(reqVO.getSettlementType())) {
             throw exception(OWNER_RECEIPT_SETTLEMENT_TYPE_INVALID, reqVO.getSettlementType());
         }
-        // 3. CASH 必填账户并校验；非 CASH 不允许账户
-        validateSettlementAccount(reqVO.getSettlementType(), reqVO.getAccountId());
-        // 4. 金额按落库精度归一化后必须 > 0，避免极小正数落成 0 元已过账收款
-        if (reqVO.getAmount() == null || normalizeAmount(reqVO.getAmount()).signum() <= 0) {
+        // 3. CASH 且净额 > 0 才必填账户；全额资质抵扣净额为 0 允许无账户
+        validateSettlementAccount(reqVO.getSettlementType(), reqVO.getAccountId(), amounts.netCash());
+        // 4. 毛额必须 > 0，且严格等于净额 + 资质扣税 + 管理费
+        if (amounts.amount().signum() <= 0) {
             throw exception(OWNER_RECEIPT_AMOUNT_INVALID);
+        }
+        if (amounts.amount().compareTo(amounts.netCash()
+                .add(amounts.qualTaxDeduct()).add(amounts.qualMgmt())) != 0) {
+            throw exception(OWNER_RECEIPT_QUAL_DEDUCT_INVALID, amounts.amount(), amounts.netCash(),
+                    amounts.qualTaxDeduct(), amounts.qualMgmt());
         }
         return contract;
     }
 
-    private void validateSettlementAccount(String settlementType, Long accountId) {
+    private void validateSettlementAccount(String settlementType, Long accountId,
+                                           BigDecimal netCashAmount) {
+        boolean hasCash = normalizeAmount(netCashAmount).signum() > 0;
         if (SettlementTypeEnum.CASH.getSettlementType().equals(settlementType)) {
-            if (accountId == null) {
+            if (hasCash && accountId == null) {
                 throw exception(OWNER_RECEIPT_ACCOUNT_REQUIRED);
             }
-            erpAdapter.validateAccount(accountId);
+            if (accountId != null) {
+                erpAdapter.validateAccount(accountId);
+            }
         } else if (accountId != null) {
             throw exception(OWNER_RECEIPT_ACCOUNT_NOT_ALLOWED);
         }
+    }
+
+    /**
+     * 解析收款三轨金额，100% 兼容旧调用：
+     * - 只传 amount：净额 = amount，扣税/管理费 = 0；
+     * - 传净额与扣费：毛额可省略，按三项求和；
+     * - 同时传毛额：强校验 amount = net + tax + mgmt。
+     */
+    private static ReceiptAmounts resolveReceiptAmounts(OwnerReceiptSaveReqVO reqVO) {
+        BigDecimal amount = reqVO.getAmount() != null ? normalizeAmount(reqVO.getAmount()) : null;
+        BigDecimal netCash = reqVO.getNetCashAmount() != null
+                ? normalizeAmount(reqVO.getNetCashAmount()) : null;
+        BigDecimal qualTaxDeduct = reqVO.getQualTaxDeductAmount() != null
+                ? normalizeAmount(reqVO.getQualTaxDeductAmount()) : null;
+        BigDecimal qualMgmtFee = reqVO.getQualMgmtFeeAmount() != null
+                ? normalizeAmount(reqVO.getQualMgmtFeeAmount()) : null;
+        if (amount == null) {
+            if (netCash == null) {
+                throw exception(OWNER_RECEIPT_AMOUNT_INVALID);
+            }
+            qualTaxDeduct = qualTaxDeduct != null ? qualTaxDeduct : zero();
+            qualMgmtFee = qualMgmtFee != null ? qualMgmtFee : zero();
+            amount = normalizeAmount(netCash.add(qualTaxDeduct).add(qualMgmtFee));
+        } else {
+            if (netCash == null) {
+                qualTaxDeduct = qualTaxDeduct != null ? qualTaxDeduct : zero();
+                qualMgmtFee = qualMgmtFee != null ? qualMgmtFee : zero();
+                netCash = normalizeAmount(amount.subtract(qualTaxDeduct).subtract(qualMgmtFee));
+            } else {
+                qualTaxDeduct = qualTaxDeduct != null ? qualTaxDeduct : zero();
+                qualMgmtFee = qualMgmtFee != null ? qualMgmtFee : zero();
+            }
+        }
+        if (netCash.signum() < 0 || qualTaxDeduct.signum() < 0 || qualMgmtFee.signum() < 0) {
+            throw exception(OWNER_RECEIPT_QUAL_DEDUCT_INVALID, amount, netCash,
+                    qualTaxDeduct, qualMgmtFee);
+        }
+        return new ReceiptAmounts(amount, netCash, qualTaxDeduct, qualMgmtFee);
+    }
+
+    /**
+     * 收款金额三轨规范值
+     */
+    private record ReceiptAmounts(BigDecimal amount, BigDecimal netCash,
+                                  BigDecimal qualTaxDeduct, BigDecimal qualMgmt) {
     }
 
     /**

@@ -7,7 +7,9 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinInvoiceDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinOtherEntryDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinOwnerReceiptDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollDO;
@@ -15,7 +17,9 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachin
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpFinCostCodeDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectCostDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinInvoiceMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinOtherEntryMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinOwnerReceiptMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollMapper;
@@ -80,6 +84,10 @@ public class ErpProjectCostServiceImpl implements ErpProjectCostService {
     private ErpFinOtherEntryMapper otherEntryMapper;
     @Resource
     private ErpFinPaymentMapper paymentMapper;
+    @Resource
+    private ErpFinOwnerReceiptMapper ownerReceiptMapper;
+    @Resource
+    private ErpFinInvoiceMapper finInvoiceMapper;
 
     @Override
     public Long addCost(ProjectCostSaveReqVO createReqVO) {
@@ -301,6 +309,12 @@ public class ErpProjectCostServiceImpl implements ErpProjectCostService {
                     otherEntryMapper.selectBatchIds(ids), ErpFinOtherEntryDO::getId, ErpFinOtherEntryDO::getNo);
             case DocumentBizTypeConstants.PAYMENT -> convertMap(
                     paymentMapper.selectBatchIds(ids), ErpFinPaymentDO::getId, ErpFinPaymentDO::getNo);
+            case DocumentBizTypeConstants.OWNER_RECEIPT -> convertMap(
+                    ownerReceiptMapper.selectBatchIds(ids),
+                    ErpFinOwnerReceiptDO::getId, ErpFinOwnerReceiptDO::getNo);
+            case DocumentBizTypeConstants.FIN_INVOICE -> convertMap(
+                    finInvoiceMapper.selectBatchIds(ids),
+                    ErpFinInvoiceDO::getId, ErpFinInvoiceDO::getNo);
             default -> Collections.emptyMap();
         };
     }

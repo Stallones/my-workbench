@@ -83,11 +83,9 @@ class ErpProjectProfitReportServiceImplTest {
         when(payableQueryService.sumUnpaidDetailByProject(anyCollection()))
                 .thenReturn(new ErpPayableQueryService.UnpaidByProjectResult(
                         Map.of(PROJECT_ID, new BigDecimal("25000")), Set.of()));
-        // 实收 = CASH 已核销 300000 + 未核销 20000 + 其他收入 10000
-        when(reportMapper.selectAllocatedReceivedAmounts(anyCollection()))
-                .thenReturn(List.of(amount(PROJECT_ID, "300000")));
-        when(reportMapper.selectUnallocatedReceivedAmounts(anyCollection()))
-                .thenReturn(List.of(amount(PROJECT_ID, "20000")));
+        // 实收 = CASH 银行实收净额 320000 + 其他收入 10000
+        when(reportMapper.selectNetCashReceivedAmounts(anyCollection()))
+                .thenReturn(List.of(amount(PROJECT_ID, "320000")));
         when(reportMapper.selectOtherEntryReceivedAmounts(anyCollection()))
                 .thenReturn(List.of(amount(PROJECT_ID, "10000")));
         when(reportMapper.selectAllocatedPaidAmounts(anyCollection()))
@@ -251,9 +249,7 @@ class ErpProjectProfitReportServiceImplTest {
         lenient().when(payableQueryService.sumUnpaidDetailByProject(anyCollection()))
                 .thenReturn(new ErpPayableQueryService.UnpaidByProjectResult(
                         Collections.emptyMap(), Collections.emptySet()));
-        lenient().when(reportMapper.selectAllocatedReceivedAmounts(anyCollection()))
-                .thenReturn(Collections.emptyList());
-        lenient().when(reportMapper.selectUnallocatedReceivedAmounts(anyCollection()))
+        lenient().when(reportMapper.selectNetCashReceivedAmounts(anyCollection()))
                 .thenReturn(Collections.emptyList());
         lenient().when(reportMapper.selectOtherEntryReceivedAmounts(anyCollection()))
                 .thenReturn(Collections.emptyList());

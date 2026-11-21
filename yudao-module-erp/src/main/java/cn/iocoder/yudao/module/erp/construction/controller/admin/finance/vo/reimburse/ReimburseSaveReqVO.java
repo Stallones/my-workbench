@@ -46,4 +46,8 @@ public class ReimburseSaveReqVO {
     @Valid
     private List<ReimburseItemSaveReqVO> items;
 
+    @Schema(description = "付款截图凭证；新增时随单落库，修改时非 null 才整体替换（null 保持原附件）")
+    @Valid
+    private List<ReimburseAttachmentSaveReqVO> attachments;
+
 }

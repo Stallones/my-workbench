@@ -155,37 +155,21 @@ public interface ErpProjectProfitReportMapper {
     List<ProjectAmountRow> selectReceivableBalances(@Param("projectIds") Collection<Long> projectIds);
 
     /**
-     * 项目实收（已核销口径）：已过账且结算方式为 CASH 的收款，其有效核销分配金额按应收所属项目归集。
-     * 草稿收款也可能存在 status = 0 的分配行，故必须 JOIN 收款头过滤 status = 10；
-     * 非现金结算（甲方直付/承兑汇票/材料抵扣等）不形成资金流入，不进入实收。
-     */
-    @Select("<script>"
-            + "SELECT r.project_id AS projectId, COALESCE(SUM(a.amount), 0) AS amount "
-            + "FROM erp_fin_receipt_allocation a "
-            + "JOIN erp_fin_receivable r ON r.id = a.receivable_id AND r.deleted = 0 AND r.status &lt;&gt; 40 "
-            + "JOIN erp_fin_owner_receipt rc ON rc.id = a.receipt_id AND rc.deleted = 0 AND rc.status = 10 "
-            + "AND rc.settlement_type = 'CASH' "
-            + "WHERE a.deleted = 0 AND a.status = 0 "
-            + "AND r.project_id IN "
-            + "<foreach collection='projectIds' item='projectId' open='(' separator=',' close=')'>#{projectId}</foreach> "
-            + "GROUP BY r.project_id"
-            + "</script>")
-    List<ProjectAmountRow> selectAllocatedReceivedAmounts(@Param("projectIds") Collection<Long> projectIds);
-
-    /**
-     * 项目实收（未核销口径）：已过账 CASH 收款头按项目归集未核销余额。
-     * 这部分现金同样已实际到账，只是尚未核销到应收，不能因存在部分核销分配而被丢弃。
+     * 项目实收（现金净额口径）：已过账 CASH 收款按项目汇总银行实收净额。
+     *
+     * 资质公司扣税/管理费部分没有实际到卡，不能按毛额或核销额计入实收；
+     * 收款单 project_id 必填且与全部核销行项目一致，因此直接按收款头归集。
      */
     @Select("<script>"
             + "SELECT project_id AS projectId, "
-            + "COALESCE(SUM(GREATEST(COALESCE(unallocated_amount, 0), 0)), 0) AS amount "
+            + "COALESCE(SUM(net_cash_amount), 0) AS amount "
             + "FROM erp_fin_owner_receipt "
             + "WHERE deleted = 0 AND status = 10 AND settlement_type = 'CASH' AND project_id IS NOT NULL "
             + "AND project_id IN "
             + "<foreach collection='projectIds' item='projectId' open='(' separator=',' close=')'>#{projectId}</foreach> "
             + "GROUP BY project_id"
             + "</script>")
-    List<ProjectAmountRow> selectUnallocatedReceivedAmounts(@Param("projectIds") Collection<Long> projectIds);
+    List<ProjectAmountRow> selectNetCashReceivedAmounts(@Param("projectIds") Collection<Long> projectIds);
 
     /**
      * 项目其他收入（现金流入）：已生效、方向 IN 的其他收支按项目归集。

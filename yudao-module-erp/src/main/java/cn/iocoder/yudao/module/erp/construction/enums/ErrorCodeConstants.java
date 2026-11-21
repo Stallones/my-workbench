@@ -154,6 +154,9 @@ public interface ErrorCodeConstants {
     ErrorCode REIMBURSE_PAY_WITH_SALARY_PROJECT_REQUIRED = new ErrorCode(1_031_050_021, "随工资发放的报销单必须填写项目");
     ErrorCode REIMBURSE_MACHINE_COST_INCLUDED_CONFLICT = new ErrorCode(1_031_050_022, "报销明细({})关联的机械({})租金已{}，请确认是否重复计费并填写覆盖原因");
     ErrorCode REIMBURSE_MACHINE_OVERRIDE_REASON_REQUIRED = new ErrorCode(1_031_050_023, "报销明细({})覆盖机械含油/含修标记时必须填写原因");
+    ErrorCode REIMBURSE_APPROVE_ATTACHMENT_REQUIRED = new ErrorCode(1_031_050_024, "报销单({})必须至少上传 1 张付款截图凭证才允许审批");
+    ErrorCode REIMBURSE_ATTACHMENT_STATUS_INVALID = new ErrorCode(1_031_050_025, "报销单({})当前状态不允许新增/删除附件");
+    ErrorCode REIMBURSE_ATTACHMENT_BIZ_REQUIRED = new ErrorCode(1_031_050_026, "报销附件必须指定报销单");
 
     // ========== 付款（1-031-060-000） ==========
     ErrorCode PAYMENT_NOT_EXISTS = new ErrorCode(1_031_060_000, "付款单不存在");
@@ -351,6 +354,7 @@ public interface ErrorCodeConstants {
     ErrorCode RECEIPT_ALLOCATION_RECEIVABLE_INVALID = new ErrorCode(1_031_093_015, "核销应收({})不存在或当前状态不允许核销");
     ErrorCode RECEIPT_ALLOCATION_PROJECT_MISMATCH = new ErrorCode(1_031_093_016, "核销应收({})与收款不属于同一项目");
     ErrorCode RECEIPT_ALLOCATION_CONTRACT_MISMATCH = new ErrorCode(1_031_093_017, "核销应收({})与收款合同不一致");
+    ErrorCode OWNER_RECEIPT_QUAL_DEDUCT_INVALID = new ErrorCode(1_031_093_018, "收款毛额({})必须等于银行实收净额({}) + 资质扣税({}) + 资质管理费({})，且各项不能为负");
 
     // ========== 质保金（1-031-094-000） ==========
     ErrorCode RETENTION_NOT_EXISTS = new ErrorCode(1_031_094_000, "质保金台账不存在");
@@ -539,5 +543,19 @@ public interface ErrorCodeConstants {
     ErrorCode QUOTA_CONTRACT_INVALID = new ErrorCode(1_031_112_007, "合同({})不是该项目的有效业主合同或补充协议");
     ErrorCode QUOTA_PROJECT_CONTRACT_LOCKED = new ErrorCode(1_031_112_008, "定额({})已被计量引用或已有审定量，不能变更项目/合同");
     ErrorCode QUOTA_NOT_BELONG_CONTRACT = new ErrorCode(1_031_112_009, "定额({})不属于当前项目/合同");
+
+    // ========== 发票与税费（1-031-113-000） ==========
+    ErrorCode FIN_INVOICE_NOT_EXISTS = new ErrorCode(1_031_113_000, "发票台账记录不存在");
+    ErrorCode FIN_INVOICE_DIRECTION_INVALID = new ErrorCode(1_031_113_001, "发票方向({})不合法");
+    ErrorCode FIN_INVOICE_RECEIVER_INVALID = new ErrorCode(1_031_113_002, "发票受票方({}/{})不合法");
+    ErrorCode FIN_INVOICE_TYPE_INVALID = new ErrorCode(1_031_113_003, "发票类型({})不合法");
+    ErrorCode FIN_INVOICE_AMOUNT_INVALID = new ErrorCode(1_031_113_004, "发票金额/税率不合法：含税金额必须大于 0，且含税 = 不含税 + 税额");
+    ErrorCode FIN_INVOICE_SELF_TAX_INVALID = new ErrorCode(1_031_113_005, "个体实缴税额({})仅允许在「个体开给资质」发票中填写");
+    ErrorCode FIN_INVOICE_COST_FLAG_INVALID = new ErrorCode(1_031_113_006, "只有个体开给资质且实缴税额大于 0 的发票才能计入项目税金成本");
+    ErrorCode FIN_INVOICE_STATUS_INVALID = new ErrorCode(1_031_113_007, "发票({})当前状态不允许该操作");
+    ErrorCode FIN_INVOICE_SYNCED_LOCKED = new ErrorCode(1_031_113_008, "采购入库同步发票({})只允许修改抬头归属，金额/票号请回到采购入库操作");
+    ErrorCode FIN_INVOICE_SYNCED_CANNOT_VOID = new ErrorCode(1_031_113_009, "采购入库同步发票({})不能直接作废，请到采购入库反审核或改为未收票");
+    ErrorCode FIN_INVOICE_CONTRACT_MISMATCH = new ErrorCode(1_031_113_010, "合同({})不存在或不属于该项目");
+    ErrorCode FIN_INVOICE_PERIOD_INVALID = new ErrorCode(1_031_113_011, "发票归属月份({})格式不合法，应为 YYYY-MM");
 
 }

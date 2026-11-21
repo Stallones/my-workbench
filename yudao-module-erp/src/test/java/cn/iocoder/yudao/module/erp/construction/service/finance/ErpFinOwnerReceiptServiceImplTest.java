@@ -4,6 +4,7 @@ import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpAccountDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.customer.ErpCustomerDO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.OwnerReceiptPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.OwnerReceiptRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.OwnerReceiptSaveReqVO;
@@ -106,6 +107,8 @@ class ErpFinOwnerReceiptServiceImplTest {
     private ErpNoRedisDAO noRedisDAO;
     @Mock
     private ErpFinReceivableService receivableService;
+    @Mock
+    private ErpProjectCostService projectCostService;
 
     @InjectMocks
     private ErpFinOwnerReceiptServiceImpl ownerReceiptService;
@@ -551,6 +554,104 @@ class ErpFinOwnerReceiptServiceImplTest {
                 null, null, null);
     }
 
+    // ========== 资质扣点净额 ==========
+
+    @Test
+    void createOwnerReceipt_qualDeduct_savesNetAndDeductionFields() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(customerContract());
+        when(noRedisDAO.generate(ErpNoRedisDAO.OWNER_RECEIPT_NO_PREFIX))
+                .thenReturn("SK20261118000002");
+        OwnerReceiptSaveReqVO reqVO = saveReq(SettlementTypeEnum.CASH.getSettlementType(), "100000");
+        reqVO.setNetCashAmount(new BigDecimal("95000"));
+        reqVO.setQualTaxDeductAmount(new BigDecimal("3000"));
+        reqVO.setQualMgmtFeeAmount(new BigDecimal("2000"));
+
+        ownerReceiptService.createOwnerReceipt(reqVO);
+
+        ArgumentCaptor<ErpFinOwnerReceiptDO> captor =
+                ArgumentCaptor.forClass(ErpFinOwnerReceiptDO.class);
+        verify(ownerReceiptMapper).insert(captor.capture());
+        assertThat(captor.getValue().getAmount()).isEqualByComparingTo("100000.000000");
+        assertThat(captor.getValue().getNetCashAmount()).isEqualByComparingTo("95000.000000");
+        assertThat(captor.getValue().getQualTaxDeductAmount()).isEqualByComparingTo("3000.000000");
+        assertThat(captor.getValue().getQualMgmtFeeAmount()).isEqualByComparingTo("2000.000000");
+    }
+
+    @Test
+    void createOwnerReceipt_qualDeductSumMismatch_throws() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(customerContract());
+        OwnerReceiptSaveReqVO reqVO = saveReq(SettlementTypeEnum.CASH.getSettlementType(), "100000");
+        reqVO.setNetCashAmount(new BigDecimal("95000"));
+        reqVO.setQualTaxDeductAmount(new BigDecimal("3000"));
+        reqVO.setQualMgmtFeeAmount(new BigDecimal("1000"));
+
+        assertThatThrownBy(() -> ownerReceiptService.createOwnerReceipt(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", OWNER_RECEIPT_QUAL_DEDUCT_INVALID.getCode());
+        verify(ownerReceiptMapper, never()).insert(any(ErpFinOwnerReceiptDO.class));
+    }
+
+    @Test
+    void createOwnerReceipt_zeroNetCash_cashWithoutAccountAllowed() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(customerContract());
+        when(noRedisDAO.generate(ErpNoRedisDAO.OWNER_RECEIPT_NO_PREFIX))
+                .thenReturn("SK20261118000003");
+        OwnerReceiptSaveReqVO reqVO = saveReq(SettlementTypeEnum.CASH.getSettlementType(), "50000");
+        reqVO.setAccountId(null);
+        reqVO.setNetCashAmount(BigDecimal.ZERO);
+        reqVO.setQualTaxDeductAmount(new BigDecimal("50000"));
+
+        ownerReceiptService.createOwnerReceipt(reqVO);
+
+        ArgumentCaptor<ErpFinOwnerReceiptDO> captor =
+                ArgumentCaptor.forClass(ErpFinOwnerReceiptDO.class);
+        verify(ownerReceiptMapper).insert(captor.capture());
+        assertThat(captor.getValue().getNetCashAmount()).isEqualByComparingTo("0");
+        assertThat(captor.getValue().getQualTaxDeductAmount()).isEqualByComparingTo("50000.000000");
+        verify(erpAdapter, never()).validateAccount(any());
+    }
+
+    @Test
+    void createOwnerReceipt_legacyAmountOnly_defaultsNetToAmount() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(customerContract());
+        when(noRedisDAO.generate(ErpNoRedisDAO.OWNER_RECEIPT_NO_PREFIX))
+                .thenReturn("SK20261118000004");
+
+        ownerReceiptService.createOwnerReceipt(
+                saveReq(SettlementTypeEnum.CASH.getSettlementType(), "10000"));
+
+        ArgumentCaptor<ErpFinOwnerReceiptDO> captor =
+                ArgumentCaptor.forClass(ErpFinOwnerReceiptDO.class);
+        verify(ownerReceiptMapper).insert(captor.capture());
+        assertThat(captor.getValue().getNetCashAmount()).isEqualByComparingTo("10000.000000");
+        assertThat(captor.getValue().getQualTaxDeductAmount()).isEqualByComparingTo("0");
+        assertThat(captor.getValue().getQualMgmtFeeAmount()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    void postOwnerReceipt_qualDeduct_postsTaxAndExpenseCosts() {
+        ErpFinOwnerReceiptDO receipt = draftReceipt();
+        receipt.setNetCashAmount(new BigDecimal("95000"));
+        receipt.setQualTaxDeductAmount(new BigDecimal("3000"));
+        receipt.setQualMgmtFeeAmount(new BigDecimal("2000"));
+        when(ownerReceiptMapper.selectByIdForUpdate(RECEIPT_ID)).thenReturn(receipt);
+        when(receiptAllocationMapper.selectListByReceiptId(RECEIPT_ID)).thenReturn(Collections.emptyList());
+
+        ownerReceiptService.postOwnerReceipt(RECEIPT_ID);
+
+        ArgumentCaptor<ProjectCostSaveReqVO> captor =
+                ArgumentCaptor.forClass(ProjectCostSaveReqVO.class);
+        verify(projectCostService, times(2)).addCost(captor.capture());
+        List<ProjectCostSaveReqVO> costs = captor.getAllValues();
+        assertThat(costs.get(0).getCostType()).isEqualTo("TAX");
+        assertThat(costs.get(0).getSourceItemId()).isEqualTo(1L);
+        assertThat(costs.get(0).getAmount()).isEqualByComparingTo("3000.000000");
+        assertThat(costs.get(0).getPostingVersion()).isZero();
+        assertThat(costs.get(1).getCostType()).isEqualTo("EXPENSE");
+        assertThat(costs.get(1).getSourceItemId()).isEqualTo(2L);
+        assertThat(costs.get(1).getAmount()).isEqualByComparingTo("2000.000000");
+    }
+
     @Test
     void postOwnerReceipt_zeroAllocations_allowedAsAdvance() {
         when(ownerReceiptMapper.selectByIdForUpdate(RECEIPT_ID)).thenReturn(draftReceipt());
@@ -722,6 +823,8 @@ class ErpFinOwnerReceiptServiceImplTest {
                 ArgumentCaptor.forClass(ErpFinOwnerReceiptDO.class);
         verify(ownerReceiptMapper).updateById(captor.capture());
         assertThat(captor.getValue().getStatus()).isEqualTo(OwnerReceiptStatusEnum.VOID.getStatus());
+        verify(projectCostService).reverseCost(
+                DocumentBizTypeConstants.OWNER_RECEIPT, RECEIPT_ID);
         verify(documentEventService).record(DocumentBizTypeConstants.OWNER_RECEIPT, RECEIPT_ID, "VOID",
                 OwnerReceiptStatusEnum.POSTED.getStatus(), OwnerReceiptStatusEnum.VOID.getStatus(),
                 null, null, null);

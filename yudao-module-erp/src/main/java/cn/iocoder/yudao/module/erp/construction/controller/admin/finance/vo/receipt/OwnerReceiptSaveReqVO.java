@@ -44,9 +44,17 @@ public class OwnerReceiptSaveReqVO {
     @NotNull(message = "收款日期不能为空")
     private LocalDate receiptDate;
 
-    @Schema(description = "收款金额", requiredMode = Schema.RequiredMode.REQUIRED, example = "100000.000000")
-    @NotNull(message = "收款金额不能为空")
+    @Schema(description = "收款毛额/冲抵应收总额；为空时按 净额+资质扣税+管理费 自动计算", example = "100000.000000")
     private BigDecimal amount;
+
+    @Schema(description = "银行实收净额；历史调用未传时默认等于收款金额", example = "95000.000000")
+    private BigDecimal netCashAmount;
+
+    @Schema(description = "资质公司扣税/税差，过账写入项目成本 TAX", example = "30000.000000")
+    private BigDecimal qualTaxDeductAmount;
+
+    @Schema(description = "资质公司扣管理费/挂靠费，过账写入项目成本 EXPENSE", example = "20000.000000")
+    private BigDecimal qualMgmtFeeAmount;
 
     @Schema(description = "银行流水号", example = "TXN20261118001")
     private String bankTxnNo;

@@ -155,6 +155,10 @@ public class ErpNoRedisDAO {
      * 定额库编号前缀
      */
     public static final String QUOTA_NO_PREFIX = "DE";
+    /**
+     * 发票台账编号前缀
+     */
+    public static final String FIN_INVOICE_NO_PREFIX = "FP";
 
     @Resource
     private StringRedisTemplate stringRedisTemplate;

@@ -2,15 +2,13 @@ package cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.rei
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotEmpty;
-import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
 @Schema(description = "管理后台 - 报销附件新增 Request VO")
 @Data
 public class ReimburseAttachmentSaveReqVO {
 
-    @Schema(description = "报销单编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "1024")
-    @NotNull(message = "报销单编号不能为空")
+    @Schema(description = "报销单编号；随报销单整体提交时可空", example = "1024")
     private Long bizId;
 
     @Schema(description = "文件编号", example = "2048")

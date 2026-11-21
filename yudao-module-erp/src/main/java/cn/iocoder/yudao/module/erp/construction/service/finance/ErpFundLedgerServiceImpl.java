@@ -491,6 +491,12 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
                     openingDateByAccount)) {
                 continue;
             }
+            // 资金流水只认银行实收净额；历史数据未回填时退回毛额，全额扣抵（净额 0）不生成流入行
+            BigDecimal netCashAmount = normalizeAmount(receipt.getNetCashAmount() != null
+                    ? receipt.getNetCashAmount() : receipt.getAmount());
+            if (netCashAmount.signum() <= 0) {
+                continue;
+            }
             lines.add(LedgerLine.builder()
                     .sourceType(SOURCE_PROJECT_RECEIPT)
                     .sourceId(receipt.getId())
@@ -500,7 +506,7 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
                     .occurTime(occurTimeOrStartOfDay(receipt.getPostedTime(), receipt.getReceiptDate()))
                     .accountId(receipt.getAccountId())
                     .direction(DIRECTION_IN)
-                    .amount(normalizeAmount(receipt.getAmount()))
+                    .amount(netCashAmount)
                     .projectId(receipt.getProjectId())
                     .counterpartyType(COUNTERPARTY_CUSTOMER)
                     .counterpartyId(receipt.getCustomerId())
@@ -1467,14 +1473,15 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
     }
 
     /**
-     * 汇总施工业务已过账 CASH 收款；Mapper 已过滤 status=10、settlement_type=CASH。
+     * 汇总施工业务已过账 CASH 收款的银行实收净额；Mapper 已过滤 status=10、settlement_type=CASH。
      */
     private static BigDecimal sumConstructionReceiptAmount(List<ErpFinOwnerReceiptDO> receipts) {
         if (CollUtil.isEmpty(receipts)) {
             return zero();
         }
         return receipts.stream()
-                .map(receipt -> nullToZero(receipt.getAmount()))
+                .map(receipt -> nullToZero(receipt.getNetCashAmount() != null
+                        ? receipt.getNetCashAmount() : receipt.getAmount()))
                 .reduce(BigDecimal.ZERO, BigDecimal::add)
                 .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
     }
