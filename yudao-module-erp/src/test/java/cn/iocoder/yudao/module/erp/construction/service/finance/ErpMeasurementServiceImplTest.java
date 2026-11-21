@@ -925,6 +925,68 @@ class ErpMeasurementServiceImplTest {
     }
 
     @Test
+    void updateMeasurement_preservesSourceDocConsumptions() {
+        when(measurementMapper.selectByIdForUpdate(MEASUREMENT_ID))
+                .thenReturn(measurement(MeasurementStatusEnum.DRAFT.getStatus()));
+        when(measurementMapper.selectByContractAndPeriod(CONTRACT_ID, PERIOD_YM)).thenReturn(null);
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(ownerContract());
+        when(boqItemService.validateBoqItemMeasurable(BOQ_ITEM_ID, CONTRACT_ID, PROJECT_ID))
+                .thenReturn(boqItem("100", "500", "0", "0"));
+        ErpEngChangeOrderDO changeOrder = ErpEngChangeOrderDO.builder()
+                .id(11L).no("BG20261121000001").projectId(PROJECT_ID).contractId(CONTRACT_ID)
+                .status(10).totalAmount(new BigDecimal("12000"))
+                .build();
+        when(engChangeOrderService.getChangeOrder(11L)).thenReturn(changeOrder);
+        when(engChangeOrderService.getChangeOrderItems(11L)).thenReturn(List.of(
+                changeOrderItem(31L, 11L, 1, "10", "1200", "12000")));
+        when(engChangeOrderService.claimForMeasurement(11L, MEASUREMENT_ID, CONTRACT_ID, PROJECT_ID))
+                .thenReturn(changeOrder);
+        // 旧草稿：来源单行 id=77 下挂了通过独立接口录入的消耗行
+        ErpFinMeasurementItemDO oldSourceItem = ErpFinMeasurementItemDO.builder()
+                .id(77L).measurementId(MEASUREMENT_ID).projectId(PROJECT_ID)
+                .workCategory("CHANGE_VISA").pricingSource("BOQ").boqItemId(BOQ_ITEM_ID)
+                .itemCode("0101").itemName("土方开挖").unit("m3")
+                .declaredQuantity(new BigDecimal("10")).unitPrice(new BigDecimal("1200"))
+                .declaredAmount(new BigDecimal("12000"))
+                .sourceDocType("CHANGE_ORDER").sourceDocId(11L)
+                .sourceDocNo("BG20261121000001").sourceDocItemId(31L)
+                .isActive(1)
+                .build();
+        when(measurementItemMapper.selectListByMeasurementId(MEASUREMENT_ID))
+                .thenReturn(List.of(oldSourceItem));
+        ErpEngineeringConsumptionDO oldConsumption = ErpEngineeringConsumptionDO.builder()
+                .id(66L).sourceType("MEASUREMENT").sourceId(MEASUREMENT_ID).sourceItemId(77L)
+                .projectId(PROJECT_ID).boqItemId(55L).itemCode("M-001").itemName("水泥")
+                .ownerType("A").warehouseId(WAREHOUSE_ID).quantity(new BigDecimal("2.5"))
+                .unit("t").status(0).postingVersion(0).build();
+        when(consumptionMapper.selectListBySource("MEASUREMENT", MEASUREMENT_ID))
+                .thenReturn(List.of(oldConsumption));
+        when(measurementMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
+        java.util.concurrent.atomic.AtomicLong nextItemId =
+                new java.util.concurrent.atomic.AtomicLong(88L);
+        when(measurementItemMapper.insert(any(ErpFinMeasurementItemDO.class))).thenAnswer(invocation -> {
+            ErpFinMeasurementItemDO item = invocation.getArgument(0);
+            item.setId(nextItemId.getAndIncrement());
+            return 1;
+        });
+
+        MeasurementSaveReqVO reqVO = buildSaveReqVO("HANDMADE001", "100");
+        reqVO.setChangeOrderIds(List.of(11L));
+        measurementService.updateMeasurement(reqVO);
+
+        ArgumentCaptor<ErpEngineeringConsumptionDO> consumptionCaptor =
+                ArgumentCaptor.forClass(ErpEngineeringConsumptionDO.class);
+        verify(consumptionMapper).insert(consumptionCaptor.capture());
+        ErpEngineeringConsumptionDO restored = consumptionCaptor.getValue();
+        // 手工行先插入 id=88，来源单行插入 id=89；消耗必须回挂到新的来源单行
+        assertThat(restored.getSourceItemId()).isEqualTo(89L);
+        assertThat(restored.getBoqItemId()).isEqualTo(55L);
+        assertThat(restored.getOwnerType()).isEqualTo("A");
+        assertThat(restored.getQuantity()).isEqualByComparingTo("2.5");
+        assertThat(restored.getStatus()).isZero();
+    }
+
+    @Test
     void approveMeasurement_negativeChangeRowAndApprovedUnitPrice() {
         ErpFinMeasurementDO measurement = approvedCandidate();
         measurement.setMonthlyRetentionRate(new BigDecimal("0.03"));

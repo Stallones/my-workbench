@@ -30,8 +30,7 @@ public class ErpOwnerSuppliedInSaveReqVO {
     @NotNull(message = "现场仓编号不能为空")
     private Long warehouseId;
 
-    @Schema(description = "甲方（客户）编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "2048")
-    @NotNull(message = "甲方编号不能为空")
+    @Schema(description = "甲方（客户）编号；可为空", example = "2048")
     private Long customerId;
 
     @Schema(description = "入库时间", requiredMode = Schema.RequiredMode.REQUIRED)

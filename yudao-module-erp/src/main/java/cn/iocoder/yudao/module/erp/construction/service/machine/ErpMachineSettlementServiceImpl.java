@@ -66,6 +66,7 @@ import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertMap;
+import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertSet;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.*;
 
 /**
@@ -107,6 +108,7 @@ public class ErpMachineSettlementServiceImpl implements ErpMachineSettlementServ
         validateSettlementFields(createReqVO);
         List<ErpMachineSettlementItemDO> items = buildSettlementItems(createReqVO, null);
         HeaderAmounts amounts = calculateHeaderAmounts(items);
+        validateDraftPayableAmount(amounts);
         ErpMachineSettlementDO settlement = ErpMachineSettlementDO.builder()
                 .no(noRedisDAO.generate(ErpNoRedisDAO.MACHINE_SETTLEMENT_NO_PREFIX))
                 .supplierId(createReqVO.getSupplierId())
@@ -122,8 +124,9 @@ public class ErpMachineSettlementServiceImpl implements ErpMachineSettlementServ
                 .remark(StrUtil.blankToDefault(createReqVO.getRemark(), ""))
                 .build();
         settlementMapper.insert(settlement);
-        insertItems(settlement.getId(), items);
+        // 先按 shift_id 升序占用台班，再写明细：避免先插明细撞唯一索引，以及并发倒序抢锁死锁
         lockAndAssignShifts(settlement.getId(), createReqVO.getSupplierId(), items);
+        insertItems(settlement.getId(), items);
         return settlement.getId();
     }
 
@@ -137,11 +140,38 @@ public class ErpMachineSettlementServiceImpl implements ErpMachineSettlementServ
         validateSettlementFields(updateReqVO);
         List<ErpMachineSettlementItemDO> items = buildSettlementItems(updateReqVO, settlement.getId());
         HeaderAmounts amounts = calculateHeaderAmounts(items);
-        // 先释放旧台班、删旧明细，再按新明细重新抢占；整个过程在结算单行锁内完成。
-        shiftMapper.releaseBySettlementId(settlement.getId());
+        validateDraftPayableAmount(amounts);
+        // 先按 shift_id 升序统一锁定新旧台班并集，再计算释放/新增差异集。
+        // 这样与并发新建/修改月结保持同一锁序，避免 AB-BA 死锁。
+        Set<Long> oldShiftIds = convertSet(shiftMapper.selectListBySettlementId(settlement.getId()),
+                ErpMachineShiftDO::getId);
+        Set<Long> newShiftIds = items.stream()
+                .filter(item -> MachineSettlementItemTypeEnum.SHIFT.getType().equals(item.getItemType()))
+                .map(ErpMachineSettlementItemDO::getShiftId)
+                .filter(Objects::nonNull)
+                .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+        Set<Long> allShiftIds = new java.util.TreeSet<>(oldShiftIds);
+        allShiftIds.addAll(newShiftIds);
+        if (!allShiftIds.isEmpty()) {
+            shiftMapper.selectListByIdsForUpdate(allShiftIds);
+        }
+        // 释放被移除的台班
+        for (Long shiftId : oldShiftIds) {
+            if (!newShiftIds.contains(shiftId)
+                    && shiftMapper.releaseSettlement(shiftId, settlement.getId()) == 0) {
+                throw exception(MACHINE_SETTLEMENT_SHIFT_ALREADY_SETTLED, shiftId);
+            }
+        }
+        // 明细整体替换后，再绑定新增台班（保留台班不重复加锁/改写）
         settlementItemMapper.deleteBySettlementId(settlement.getId());
         insertItems(settlement.getId(), items);
-        lockAndAssignShifts(settlement.getId(), updateReqVO.getSupplierId(), items);
+        for (Long shiftId : newShiftIds) {
+            if (!oldShiftIds.contains(shiftId)
+                    && shiftMapper.lockForSettlement(shiftId, settlement.getId(),
+                    updateReqVO.getSupplierId()) == 0) {
+                throwShiftNotAcquirable(shiftId, updateReqVO.getSupplierId());
+            }
+        }
         int updated = settlementMapper.update(null,
                 new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ErpMachineSettlementDO>()
                         .eq(ErpMachineSettlementDO::getId, settlement.getId())
@@ -537,16 +567,33 @@ public class ErpMachineSettlementServiceImpl implements ErpMachineSettlementServ
         for (Long shiftId : shiftIds) {
             int locked = shiftMapper.lockForSettlement(shiftId, settlementId, supplierId);
             if (locked == 0) {
-                ErpMachineShiftDO shift = shiftMapper.selectById(shiftId);
-                if (shift == null
-                        || !Objects.equals(shift.getStatus(), MachineShiftStatusEnum.CONFIRMED.getStatus())) {
-                    throw exception(MACHINE_SETTLEMENT_SHIFT_NOT_SETTLEABLE, shiftId);
-                }
-                if (!Objects.equals(shift.getSupplierId(), supplierId)) {
-                    throw exception(MACHINE_SETTLEMENT_SHIFT_SUPPLIER_MISMATCH, shiftId);
-                }
-                throw exception(MACHINE_SETTLEMENT_SHIFT_ALREADY_SETTLED, shiftId);
+                throwShiftNotAcquirable(shiftId, supplierId);
             }
+        }
+    }
+
+    /**
+     * 抢占台班失败时按实际状态抛出可定位的业务异常，避免裸 DuplicateKeyException。
+     */
+    private void throwShiftNotAcquirable(Long shiftId, Long supplierId) {
+        ErpMachineShiftDO shift = shiftMapper.selectById(shiftId);
+        if (shift == null
+                || !Objects.equals(shift.getStatus(), MachineShiftStatusEnum.CONFIRMED.getStatus())) {
+            throw exception(MACHINE_SETTLEMENT_SHIFT_NOT_SETTLEABLE, shiftId);
+        }
+        if (!Objects.equals(shift.getSupplierId(), supplierId)) {
+            throw exception(MACHINE_SETTLEMENT_SHIFT_SUPPLIER_MISMATCH, shiftId);
+        }
+        throw exception(MACHINE_SETTLEMENT_SHIFT_ALREADY_SETTLED, shiftId);
+    }
+
+    /**
+     * 草稿保存即校验应付金额非负，避免落库触发 chk_erp_machine_settlement_amounts 裸 500。
+     */
+    private static void validateDraftPayableAmount(HeaderAmounts amounts) {
+        if (amounts.payableAmount().signum() < 0) {
+            throw exception(MACHINE_SETTLEMENT_PAYABLE_NEGATIVE,
+                    amounts.payableAmount().toPlainString());
         }
     }
 

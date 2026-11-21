@@ -17,6 +17,10 @@ import cn.iocoder.yudao.module.erp.construction.service.labor.ErpTeamService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpWorkerService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -28,12 +32,15 @@ import java.time.LocalDate;
 import java.util.List;
 
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_DEDUCT_EXCEED_TOTAL;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_DEDUCT_SOURCE_MANUAL_FORBIDDEN;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_HAS_DEDUCT_CANNOT_CHANGE;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_NOT_OWNER_LIABILITY;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_SUPPLIER_REQUIRED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -50,6 +57,12 @@ class ErpEngReworkServiceImplTest {
     private static final Long PROJECT_ID = 100L;
     private static final Long CONTRACT_ID = 200L;
     private static final Long REWORK_ID = 500L;
+
+    @BeforeAll
+    static void initTableInfo() {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""),
+                ErpEngReworkDO.class);
+    }
 
     @Mock
     private ErpEngReworkMapper reworkMapper;
@@ -118,6 +131,76 @@ class ErpEngReworkServiceImplTest {
         verify(reworkMapper, never()).update(any(), any());
     }
 
+    @Test
+    void linkDeduct_otherEntryManually_throws() {
+        when(reworkMapper.selectByIdForUpdate(REWORK_ID)).thenReturn(reworkDO(
+                "100.00", "0.00"));
+        EngReworkLinkDeductReqVO reqVO = linkDeductReq("10.00");
+        reqVO.setSourceType("OTHER_ENTRY");
+
+        assertThatThrownBy(() -> reworkService.linkDeduct(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        REWORK_DEDUCT_SOURCE_MANUAL_FORBIDDEN.getCode());
+        verify(reworkMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void unconfirmRework_withDeduct_throws() {
+        when(reworkMapper.selectByIdForUpdate(REWORK_ID)).thenReturn(ErpEngReworkDO.builder()
+                .id(REWORK_ID)
+                .liabilityType(EngReworkLiabilityEnum.SUPPLIER.getType())
+                .status(10)
+                .totalAmount(new BigDecimal("100.00"))
+                .deductAmount(new BigDecimal("30.00"))
+                .build());
+
+        assertThatThrownBy(() -> reworkService.unconfirmRework(REWORK_ID))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", REWORK_HAS_DEDUCT_CANNOT_CHANGE.getCode());
+        verify(reworkMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void deleteRework_withDeduct_throws() {
+        when(reworkMapper.selectByIdForUpdate(REWORK_ID)).thenReturn(ErpEngReworkDO.builder()
+                .id(REWORK_ID)
+                .liabilityType(EngReworkLiabilityEnum.SUPPLIER.getType())
+                .status(0)
+                .totalAmount(new BigDecimal("100.00"))
+                .deductAmount(new BigDecimal("30.00"))
+                .build());
+
+        assertThatThrownBy(() -> reworkService.deleteRework(REWORK_ID))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", REWORK_HAS_DEDUCT_CANNOT_CHANGE.getCode());
+        verify(reworkMapper, never()).deleteById(anyLong());
+    }
+
+    @Test
+    void addDeductClaim_secondOtherEntry_keepsTypeAndAllowsDifferentSourceId() {
+        ErpEngReworkDO rework = reworkDO("100.00", "40.00");
+        rework.setDeductSourceType("OTHER_ENTRY");
+        rework.setDeductSourceId(910L);
+        when(reworkMapper.selectByIdForUpdate(REWORK_ID)).thenReturn(rework);
+
+        reworkService.addDeductClaim(REWORK_ID, "OTHER_ENTRY", 911L, new BigDecimal("10.00"));
+
+        verify(reworkMapper).update(isNull(), any());
+    }
+
+    @Test
+    void reverseDeductClaim_secondOtherEntry_allowsDifferentSourceId() {
+        ErpEngReworkDO rework = reworkDO("100.00", "40.00");
+        rework.setDeductSourceType("OTHER_ENTRY");
+        rework.setDeductSourceId(911L);
+        when(reworkMapper.selectByIdForUpdate(REWORK_ID)).thenReturn(rework);
+
+        reworkService.reverseDeductClaim(REWORK_ID, "OTHER_ENTRY", 910L, new BigDecimal("10.00"));
+
+        verify(reworkMapper).update(isNull(), any());
+    }
+
     private static ErpEngReworkDO reworkDO(String totalAmount, String deductAmount) {
         return ErpEngReworkDO.builder()
                 .id(REWORK_ID)
@@ -148,10 +231,10 @@ class ErpEngReworkServiceImplTest {
     private static EngReworkLinkDeductReqVO linkDeductReq(String amount) {
         EngReworkLinkDeductReqVO reqVO = new EngReworkLinkDeductReqVO();
         reqVO.setReworkId(REWORK_ID);
-        reqVO.setSourceType("OTHER_ENTRY");
+        reqVO.setSourceType("PAYROLL");
         reqVO.setSourceId(910L);
         reqVO.setAmount(new BigDecimal(amount));
-        reqVO.setNote("供应商现金赔付");
+        reqVO.setNote("工资扣款");
         return reqVO;
     }
 

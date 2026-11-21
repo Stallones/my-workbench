@@ -469,6 +469,7 @@ public interface ErrorCodeConstants {
     ErrorCode MACHINE_SETTLEMENT_SHIFT_SUPPLIER_MISMATCH = new ErrorCode(1_031_102_022, "台班({})的供应商与月结单不一致");
     ErrorCode MACHINE_SETTLEMENT_SETTLE_DATE_REQUIRED = new ErrorCode(1_031_102_023, "机械月结结算日期不能为空");
     ErrorCode MACHINE_SETTLEMENT_PROJECT_MISMATCH = new ErrorCode(1_031_102_024, "机械月结明细项目({})与台班({})归属项目不一致");
+    ErrorCode MACHINE_SETTLEMENT_PAYABLE_NEGATIVE = new ErrorCode(1_031_102_025, "机械月结应付金额不能为负数({})");
 
     // ========== 变更签证（1-031-110-000） ==========
     ErrorCode CHANGE_ORDER_NOT_EXISTS = new ErrorCode(1_031_110_000, "变更签证单不存在");
@@ -507,6 +508,8 @@ public interface ErrorCodeConstants {
     ErrorCode REWORK_DEDUCT_EXCEED_TOTAL = new ErrorCode(1_031_111_016, "返工累计扣款/追偿({})超过返工核算金额({})");
     ErrorCode REWORK_DEDUCT_SOURCE_INVALID = new ErrorCode(1_031_111_017, "返工扣款来源({}/{})不合法");
     ErrorCode REWORK_DEDUCT_SOURCE_MISMATCH = new ErrorCode(1_031_111_018, "返工扣款来源({}/{})与已登记来源不一致");
+    ErrorCode REWORK_HAS_DEDUCT_CANNOT_CHANGE = new ErrorCode(1_031_111_019, "返工单({})已登记赔款/扣款，请先作废关联收支单");
+    ErrorCode REWORK_DEDUCT_SOURCE_MANUAL_FORBIDDEN = new ErrorCode(1_031_111_020, "返工扣款来源 OTHER_ENTRY 只能由其他收支单登记，禁止手工关联");
 
     // ========== 定额库（1-031-112-000） ==========
     ErrorCode QUOTA_NOT_EXISTS = new ErrorCode(1_031_112_000, "定额不存在");

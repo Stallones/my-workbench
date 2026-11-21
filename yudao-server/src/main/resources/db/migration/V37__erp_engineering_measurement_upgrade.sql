@@ -41,9 +41,11 @@ CREATE TABLE IF NOT EXISTS erp_eng_quota (
   update_time timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   deleted int2 NOT NULL DEFAULT 0
 );
+ALTER TABLE erp_eng_quota DROP CONSTRAINT IF EXISTS pk_erp_eng_quota;
 ALTER TABLE erp_eng_quota ADD CONSTRAINT pk_erp_eng_quota PRIMARY KEY (id);
 CREATE UNIQUE INDEX IF NOT EXISTS uk_erp_eng_quota_code_spec ON erp_eng_quota (code, spec) WHERE deleted = 0;
 CREATE INDEX IF NOT EXISTS idx_erp_eng_quota_category ON erp_eng_quota (category, status) WHERE deleted = 0;
+ALTER TABLE erp_eng_quota DROP CONSTRAINT IF EXISTS chk_erp_eng_quota_price;
 ALTER TABLE erp_eng_quota ADD CONSTRAINT chk_erp_eng_quota_price CHECK (unit_price >= 0);
 COMMENT ON TABLE erp_eng_quota IS '企业/清单外定额参考库（清单外计量与变更签证 QUOTA 价）';
 
@@ -73,6 +75,7 @@ CREATE TABLE IF NOT EXISTS erp_eng_change_order (
   update_time timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   deleted int2 NOT NULL DEFAULT 0
 );
+ALTER TABLE erp_eng_change_order DROP CONSTRAINT IF EXISTS pk_erp_eng_change_order;
 ALTER TABLE erp_eng_change_order ADD CONSTRAINT pk_erp_eng_change_order PRIMARY KEY (id);
 CREATE UNIQUE INDEX IF NOT EXISTS uk_erp_eng_change_order_no ON erp_eng_change_order (no) WHERE deleted = 0;
 CREATE INDEX IF NOT EXISTS idx_erp_eng_change_order_pool
@@ -105,9 +108,11 @@ CREATE TABLE IF NOT EXISTS erp_eng_change_order_item (
   update_time timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   deleted int2 NOT NULL DEFAULT 0
 );
+ALTER TABLE erp_eng_change_order_item DROP CONSTRAINT IF EXISTS pk_erp_eng_change_order_item;
 ALTER TABLE erp_eng_change_order_item ADD CONSTRAINT pk_erp_eng_change_order_item PRIMARY KEY (id);
 CREATE INDEX IF NOT EXISTS idx_erp_eng_change_order_item_cid
   ON erp_eng_change_order_item (change_order_id) WHERE deleted = 0;
+ALTER TABLE erp_eng_change_order_item DROP CONSTRAINT IF EXISTS chk_erp_eng_change_order_item_vals;
 ALTER TABLE erp_eng_change_order_item ADD CONSTRAINT chk_erp_eng_change_order_item_vals
   CHECK (direction IN (1, -1) AND quantity > 0 AND unit_price >= 0);
 COMMENT ON TABLE erp_eng_change_order_item IS '变更签证明细（带符号金额 = direction × 数量 × 单价）';
@@ -146,14 +151,17 @@ CREATE TABLE IF NOT EXISTS erp_eng_rework (
   update_time timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   deleted int2 NOT NULL DEFAULT 0
 );
+ALTER TABLE erp_eng_rework DROP CONSTRAINT IF EXISTS pk_erp_eng_rework;
 ALTER TABLE erp_eng_rework ADD CONSTRAINT pk_erp_eng_rework PRIMARY KEY (id);
 CREATE UNIQUE INDEX IF NOT EXISTS uk_erp_eng_rework_no ON erp_eng_rework (no) WHERE deleted = 0;
 CREATE INDEX IF NOT EXISTS idx_erp_eng_rework_pool
   ON erp_eng_rework (contract_id, liability_type, status, measurement_id) WHERE deleted = 0;
 CREATE INDEX IF NOT EXISTS idx_erp_eng_rework_project
   ON erp_eng_rework (project_id, liability_type, status) WHERE deleted = 0;
+ALTER TABLE erp_eng_rework DROP CONSTRAINT IF EXISTS chk_erp_eng_rework_owner;
 ALTER TABLE erp_eng_rework ADD CONSTRAINT chk_erp_eng_rework_owner
   CHECK (liability_type = 'OWNER' OR measurement_id IS NULL);
+ALTER TABLE erp_eng_rework DROP CONSTRAINT IF EXISTS chk_erp_eng_rework_supplier;
 ALTER TABLE erp_eng_rework ADD CONSTRAINT chk_erp_eng_rework_supplier
   CHECK (liability_type <> 'SUPPLIER' OR supplier_id IS NOT NULL);
 COMMENT ON TABLE erp_eng_rework IS '返工单头（OWNER 可计量；SELF/SUPPLIER 只做质量台账与追偿，不写成本）';
@@ -181,9 +189,11 @@ CREATE TABLE IF NOT EXISTS erp_eng_rework_item (
   update_time timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   deleted int2 NOT NULL DEFAULT 0
 );
+ALTER TABLE erp_eng_rework_item DROP CONSTRAINT IF EXISTS pk_erp_eng_rework_item;
 ALTER TABLE erp_eng_rework_item ADD CONSTRAINT pk_erp_eng_rework_item PRIMARY KEY (id);
 CREATE INDEX IF NOT EXISTS idx_erp_eng_rework_item_rid
   ON erp_eng_rework_item (rework_id) WHERE deleted = 0;
+ALTER TABLE erp_eng_rework_item DROP CONSTRAINT IF EXISTS chk_erp_eng_rework_item_vals;
 ALTER TABLE erp_eng_rework_item ADD CONSTRAINT chk_erp_eng_rework_item_vals
   CHECK (quantity > 0 AND unit_price >= 0);
 COMMENT ON TABLE erp_eng_rework_item IS '返工明细（正数量，金额 = 数量 × 单价）';
@@ -200,12 +210,11 @@ ALTER TABLE erp_fin_measurement ADD COLUMN IF NOT EXISTS change_visa_approved_am
 ALTER TABLE erp_fin_measurement ADD COLUMN IF NOT EXISTS rework_declared_amount numeric(24,6) NOT NULL DEFAULT 0;
 ALTER TABLE erp_fin_measurement ADD COLUMN IF NOT EXISTS rework_approved_amount numeric(24,6) NOT NULL DEFAULT 0;
 
--- 回填历史行（仅历史测试数据；Flyway 单次执行，先回填后加约束）
+-- 回填历史行（含逻辑删除行）：表级 CHECK 会校验全表，漏掉 deleted = 1 会让存量库迁移中断
 UPDATE erp_fin_measurement
 SET new_install_declared_amount = declared_amount,
     new_install_approved_amount = approved_amount
-WHERE deleted = 0
-  AND new_install_declared_amount = 0
+WHERE new_install_declared_amount = 0
   AND new_install_approved_amount = 0
   AND demolition_declared_amount = 0
   AND demolition_approved_amount = 0
@@ -358,6 +367,30 @@ BEGIN
   );
   IF missing IS NOT NULL THEN
     RAISE EXCEPTION 'V37 索引缺失: %', missing;
+  END IF;
+END $$;
+
+DO $$
+DECLARE
+  missing text;
+BEGIN
+  SELECT string_agg(v.id::text, ', ') INTO missing
+  FROM (VALUES (755), (756), (757), (758), (759), (760)) AS v(id)
+  WHERE NOT EXISTS (
+    SELECT 1 FROM system_dict_type t WHERE t.id = v.id AND t.deleted = 0
+  );
+  IF missing IS NOT NULL THEN
+    RAISE EXCEPTION 'V37 字典类型缺失: %', missing;
+  END IF;
+  SELECT string_agg(v.id::text, ', ') INTO missing
+  FROM (VALUES (3450), (3451), (3452), (3453), (3454), (3455), (3456), (3457),
+               (3458), (3459), (3460), (3461), (3462), (3463), (3464), (3465),
+               (3466), (3467)) AS v(id)
+  WHERE NOT EXISTS (
+    SELECT 1 FROM system_dict_data d WHERE d.id = v.id AND d.deleted = 0
+  );
+  IF missing IS NOT NULL THEN
+    RAISE EXCEPTION 'V37 字典数据缺失: %', missing;
   END IF;
 END $$;
 

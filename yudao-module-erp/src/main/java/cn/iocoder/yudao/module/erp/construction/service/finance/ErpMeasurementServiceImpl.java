@@ -252,7 +252,9 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
         if (!Objects.equals(oldMeasurement.getStatus(), MeasurementStatusEnum.DRAFT.getStatus())) {
             throw exception(MEASUREMENT_UPDATE_FAIL_NOT_DRAFT, updateReqVO.getId());
         }
-        // 2. 校验期间、明细、合同，并预检同合同+期间唯一（排除自身）
+        // 2. 快照独立接口维护的草稿消耗行：重建明细后按来源身份回挂，避免保存草稿时被静默清空
+        DraftConsumptionSnapshot consumptionSnapshot = captureDraftConsumptions(updateReqVO.getId());
+        // 3. 校验期间、明细、合同，并预检同合同+期间唯一（排除自身）
         validatePeriodYm(updateReqVO.getPeriodYm());
         validateContract(updateReqVO.getProjectId(), updateReqVO.getContractId());
         validatePeriodAvailable(updateReqVO.getContractId(), updateReqVO.getPeriodYm(), updateReqVO.getId());
@@ -310,11 +312,21 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
             ErpFinMeasurementItemDO item = manualItems.get(i);
             item.setMeasurementId(updateReqVO.getId());
             measurementItemMapper.insert(item);
-            insertConsumptionRows(updateReqVO.getId(), item.getId(), consumptions.get(i));
+            List<ErpEngineeringConsumptionDO> builtRows = consumptions.get(i);
+            if (CollUtil.isNotEmpty(builtRows)) {
+                insertConsumptionRows(updateReqVO.getId(), item.getId(), builtRows);
+            } else if (isConsumptionsFieldAbsent(updateReqVO.getItems(), i)) {
+                // 请求未显式携带消耗字段：保留通过独立接口维护的草稿消耗行
+                restoreConsumptionRows(updateReqVO.getId(), item.getId(),
+                        consumptionSnapshot.byManualKey().get(manualConsumptionKey(item)));
+            }
         }
         for (ErpFinMeasurementItemDO item : sourceDocs.items()) {
             item.setMeasurementId(updateReqVO.getId());
             measurementItemMapper.insert(item);
+            // 来源单行不在表单请求中，其材料消耗必须按来源明细身份原样保留
+            restoreConsumptionRows(updateReqVO.getId(), item.getId(),
+                    consumptionSnapshot.bySourceDocKey().get(sourceDocConsumptionKey(item)));
         }
         // 6. 记录单据事件
         documentEventService.record(DocumentBizTypeConstants.MEASUREMENT, updateReqVO.getId(), "UPDATE",
@@ -1296,6 +1308,101 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
             }
         }
         consumptionMapper.deleteBySource(CONSUMPTION_SOURCE_TYPE, measurementId);
+    }
+
+    /**
+     * 快照草稿计量单现有的材料消耗行，按「手工行业务键」或「来源单明细键」分组。
+     *
+     * 更新草稿会删除并重建全部计量明细，明细 id 随之变化；因此重建后必须按业务身份
+     * 把独立入口（update-consumptions）维护的消耗行重新挂到新明细上，不能静默清空。
+     */
+    private DraftConsumptionSnapshot captureDraftConsumptions(Long measurementId) {
+        List<ErpFinMeasurementItemDO> oldItems = measurementItemMapper
+                .selectListByMeasurementId(measurementId);
+        if (CollUtil.isEmpty(oldItems)) {
+            return DraftConsumptionSnapshot.empty();
+        }
+        List<ErpEngineeringConsumptionDO> rows = consumptionMapper.selectListBySource(
+                CONSUMPTION_SOURCE_TYPE, measurementId);
+        if (CollUtil.isEmpty(rows)) {
+            return DraftConsumptionSnapshot.empty();
+        }
+        Map<Long, ErpFinMeasurementItemDO> itemMap = convertMap(oldItems, ErpFinMeasurementItemDO::getId);
+        Map<String, List<ErpEngineeringConsumptionDO>> byManualKey = new LinkedHashMap<>();
+        Map<String, List<ErpEngineeringConsumptionDO>> bySourceDocKey = new LinkedHashMap<>();
+        for (ErpEngineeringConsumptionDO row : rows) {
+            // 非草稿行不允许重建，deleteDraftConsumptionRows 会明确拒绝
+            if (!Objects.equals(row.getStatus(), CONSUMPTION_STATUS_DRAFT)) {
+                continue;
+            }
+            ErpFinMeasurementItemDO item = itemMap.get(row.getSourceItemId());
+            if (item == null) {
+                continue;
+            }
+            if (item.getSourceDocId() != null) {
+                bySourceDocKey.computeIfAbsent(sourceDocConsumptionKey(item), key -> new ArrayList<>())
+                        .add(row);
+            } else {
+                byManualKey.computeIfAbsent(manualConsumptionKey(item), key -> new ArrayList<>())
+                        .add(row);
+            }
+        }
+        return new DraftConsumptionSnapshot(byManualKey, bySourceDocKey);
+    }
+
+    /**
+     * 将旧草稿消耗行复制到重建后的计量明细下，保持材料/货主/仓库/数量与备注不变。
+     */
+    private void restoreConsumptionRows(Long measurementId, Long sourceItemId,
+                                        List<ErpEngineeringConsumptionDO> rows) {
+        if (CollUtil.isEmpty(rows)) {
+            return;
+        }
+        for (ErpEngineeringConsumptionDO old : rows) {
+            consumptionMapper.insert(ErpEngineeringConsumptionDO.builder()
+                    .sourceType(CONSUMPTION_SOURCE_TYPE)
+                    .sourceId(measurementId)
+                    .sourceItemId(sourceItemId)
+                    .projectId(old.getProjectId())
+                    .boqItemId(old.getBoqItemId())
+                    .itemCode(old.getItemCode())
+                    .itemName(old.getItemName())
+                    .ownerType(old.getOwnerType())
+                    .warehouseId(old.getWarehouseId())
+                    .quantity(old.getQuantity())
+                    .unit(old.getUnit())
+                    .status(CONSUMPTION_STATUS_DRAFT)
+                    .postingVersion(0)
+                    .remark(old.getRemark())
+                    .build());
+        }
+    }
+
+    private static boolean isConsumptionsFieldAbsent(List<MeasurementItemSaveReqVO> items, int index) {
+        return items == null || index >= items.size()
+                || items.get(index).getConsumptions() == null;
+    }
+
+    private static String manualConsumptionKey(ErpFinMeasurementItemDO item) {
+        String category = item.getWorkCategory() != null
+                ? item.getWorkCategory() : MeasurementWorkCategoryEnum.NEW_INSTALL.getCategory();
+        String pricing = item.getPricingSource() != null
+                ? item.getPricingSource() : MeasurementPricingSourceEnum.BOQ.getSource();
+        Long refId = item.getBoqItemId() != null ? item.getBoqItemId() : item.getQuotaId();
+        return category + "|" + pricing + "|" + refId;
+    }
+
+    private static String sourceDocConsumptionKey(ErpFinMeasurementItemDO item) {
+        return item.getSourceDocType() + "|" + item.getSourceDocId() + "|" + item.getSourceDocItemId();
+    }
+
+    private record DraftConsumptionSnapshot(
+            Map<String, List<ErpEngineeringConsumptionDO>> byManualKey,
+            Map<String, List<ErpEngineeringConsumptionDO>> bySourceDocKey) {
+
+        private static DraftConsumptionSnapshot empty() {
+            return new DraftConsumptionSnapshot(Collections.emptyMap(), Collections.emptyMap());
+        }
     }
 
     private void markConsumptionsReversed(Long measurementId) {

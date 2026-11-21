@@ -22,6 +22,14 @@ import java.util.List;
 @Mapper
 public interface ErpProjectCostMapper extends BaseMapperX<ErpProjectCostDO> {
 
+    /**
+     * 已被有效反向分录指向的原分录编号子查询
+     *
+     * 子查询必须显式排除逻辑删除的反向分录，否则重新激活后原分录仍会被误判为已反冲。
+     */
+    String ACTIVE_REVERSAL_OF_SQL =
+            "SELECT reversal_of FROM erp_project_cost WHERE reversal_of IS NOT NULL AND deleted = 0";
+
     default PageResult<ErpProjectCostDO> selectPage(ProjectCostPageReqVO reqVO) {
         return selectPage(reqVO, new LambdaQueryWrapperX<ErpProjectCostDO>()
                 .eqIfPresent(ErpProjectCostDO::getProjectId, reqVO.getProjectId())
@@ -98,7 +106,8 @@ public interface ErpProjectCostMapper extends BaseMapperX<ErpProjectCostDO> {
         return selectList(new LambdaQueryWrapperX<ErpProjectCostDO>()
                 .eq(ErpProjectCostDO::getSourceType, sourceType)
                 .eq(ErpProjectCostDO::getSourceId, sourceId)
-                .isNull(ErpProjectCostDO::getReversalOf));
+                .isNull(ErpProjectCostDO::getReversalOf)
+                .notInSql(ErpProjectCostDO::getId, ACTIVE_REVERSAL_OF_SQL));
     }
 
     /**
@@ -117,7 +126,8 @@ public interface ErpProjectCostMapper extends BaseMapperX<ErpProjectCostDO> {
                 .eq(ErpProjectCostDO::getSourceType, sourceType)
                 .eq(ErpProjectCostDO::getSourceId, sourceId)
                 .eq(ErpProjectCostDO::getPostingVersion, postingVersion)
-                .isNull(ErpProjectCostDO::getReversalOf));
+                .isNull(ErpProjectCostDO::getReversalOf)
+                .notInSql(ErpProjectCostDO::getId, ACTIVE_REVERSAL_OF_SQL));
     }
 
     /**
@@ -134,7 +144,8 @@ public interface ErpProjectCostMapper extends BaseMapperX<ErpProjectCostDO> {
                 .eq(ErpProjectCostDO::getSourceType, sourceType)
                 .eq(ErpProjectCostDO::getSourceId, sourceId)
                 .eq(ErpProjectCostDO::getSourceItemId, sourceItemId)
-                .isNull(ErpProjectCostDO::getReversalOf));
+                .isNull(ErpProjectCostDO::getReversalOf)
+                .notInSql(ErpProjectCostDO::getId, ACTIVE_REVERSAL_OF_SQL));
     }
 
     /**

@@ -29,16 +29,19 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SETTLEMENT_ALREADY_PAID_CANNOT_VOID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SETTLEMENT_OVER_PAID;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SETTLEMENT_PAYABLE_NEGATIVE;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SETTLEMENT_SHIFT_ALREADY_SETTLED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -48,6 +51,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -144,6 +148,58 @@ class ErpMachineSettlementServiceImplTest {
                 .hasFieldOrPropertyWithValue("code", MACHINE_SETTLEMENT_SHIFT_ALREADY_SETTLED.getCode());
         verify(settlementMapper, never()).insert(any(ErpMachineSettlementDO.class));
         verify(shiftMapper, never()).lockForSettlement(anyLong(), anyLong(), anyLong());
+    }
+
+    @Test
+    void createSettlement_negativePayable_throwsBeforeInsert() {
+        when(shiftMapper.selectById(SHIFT_ID)).thenReturn(shift(SHIFT_ID, "1.000000", "1200.00"));
+        MachineSettlementItemSaveReqVO adjust = new MachineSettlementItemSaveReqVO();
+        adjust.setItemType(MachineSettlementItemTypeEnum.ADJUST.getType());
+        adjust.setProjectId(PROJECT_ID);
+        adjust.setAmount(new BigDecimal("-1500.00"));
+        adjust.setDescription("扣款");
+
+        assertThatThrownBy(() -> settlementService.createSettlement(
+                settlementReq(shiftItem(SHIFT_ID, "0"), adjust)))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        MACHINE_SETTLEMENT_PAYABLE_NEGATIVE.getCode());
+        verify(settlementMapper, never()).insert(any(ErpMachineSettlementDO.class));
+        verify(shiftMapper, never()).lockForSettlement(anyLong(), anyLong(), anyLong());
+    }
+
+    @Test
+    void updateSettlement_locksUnionAscending_releasesRemovedAndAcquiresAdded() {
+        when(settlementMapper.selectByIdForUpdate(SETTLEMENT_ID)).thenReturn(
+                settlement(MachineSettlementStatusEnum.DRAFT.getStatus(),
+                        "1200.000000", "0.000000"));
+        ErpMachineShiftDO retained = shift(SHIFT_ID, "1.000000", "1200.00");
+        retained.setSettlementId(SETTLEMENT_ID);
+        ErpMachineShiftDO removed = shift(1301L, "1.000000", "1200.00");
+        removed.setSettlementId(SETTLEMENT_ID);
+        ErpMachineShiftDO added = shift(1302L, "1.000000", "1200.00");
+        when(shiftMapper.selectListBySettlementId(SETTLEMENT_ID))
+                .thenReturn(List.of(retained, removed));
+        when(shiftMapper.selectById(SHIFT_ID)).thenReturn(retained);
+        when(shiftMapper.selectById(1302L)).thenReturn(added);
+        when(shiftMapper.selectListByIdsForUpdate(any()))
+                .thenReturn(List.of(retained, removed, added));
+        when(shiftMapper.releaseSettlement(1301L, SETTLEMENT_ID)).thenReturn(1);
+        when(shiftMapper.lockForSettlement(1302L, SETTLEMENT_ID, SUPPLIER_ID)).thenReturn(1);
+        when(settlementMapper.update(isNull(), any())).thenReturn(1);
+
+        MachineSettlementSaveReqVO reqVO = settlementReq(
+                shiftItem(SHIFT_ID, "0"), shiftItem(1302L, "0"));
+        reqVO.setId(SETTLEMENT_ID);
+        settlementService.updateSettlement(reqVO);
+
+        ArgumentCaptor<Collection<Long>> idsCaptor = ArgumentCaptor.forClass(Collection.class);
+        verify(shiftMapper).selectListByIdsForUpdate(idsCaptor.capture());
+        assertThat(idsCaptor.getValue()).containsExactly(SHIFT_ID, 1301L, 1302L);
+        InOrder inOrder = inOrder(shiftMapper, settlementItemMapper);
+        inOrder.verify(shiftMapper).releaseSettlement(1301L, SETTLEMENT_ID);
+        inOrder.verify(settlementItemMapper).deleteBySettlementId(SETTLEMENT_ID);
+        inOrder.verify(shiftMapper).lockForSettlement(1302L, SETTLEMENT_ID, SUPPLIER_ID);
     }
 
     @Test

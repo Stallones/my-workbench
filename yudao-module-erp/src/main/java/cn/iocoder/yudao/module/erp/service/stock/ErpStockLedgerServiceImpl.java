@@ -324,11 +324,11 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
                 batchIdToClose = record.getBatchId();
             }
         }
-        // 入库反审核：批次全部回补后置作废
+        // 入库反审核：入库数量全部回补（remain_count 归零）后置作废，释放来源唯一索引
         if (batchIdToClose != null) {
             List<ErpStockBatchItemDO> batchItems = batchItemMapper.selectListByBatchId(batchIdToClose);
             boolean allRestored = batchItems.stream().allMatch(item ->
-                    nullToZero(item.getRemainCount()).compareTo(nullToZero(item.getInCount())) == 0);
+                    nullToZero(item.getRemainCount()).signum() == 0);
             if (allRestored) {
                 batchMapper.updateById(new ErpStockBatchDO().setId(batchIdToClose).setStatus(40));
             }

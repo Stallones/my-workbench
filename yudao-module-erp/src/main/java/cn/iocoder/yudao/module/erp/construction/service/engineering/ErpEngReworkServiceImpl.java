@@ -68,8 +68,10 @@ import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_DEDUCT_AMOUNT_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_DEDUCT_EXCEED_TOTAL;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_DEDUCT_SOURCE_INVALID;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_DEDUCT_SOURCE_MANUAL_FORBIDDEN;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_DEDUCT_SOURCE_MISMATCH;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_DELETE_FAIL_STATUS;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_HAS_DEDUCT_CANNOT_CHANGE;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_ITEM_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_ITEMS_EMPTY;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_LIABILITY_INVALID;
@@ -163,6 +165,11 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
         updateObj.setId(updateReqVO.getId());
         updateObj.setNo(null);
         updateObj.setTotalAmount(sumItemAmounts(items));
+        // deductAmount / deductSource* / linkedDeductNote 属于系统联动字段，更新时一律保留原值
+        updateObj.setDeductAmount(null);
+        updateObj.setDeductSourceType(null);
+        updateObj.setDeductSourceId(null);
+        updateObj.setLinkedDeductNote(null);
         // 3. 更新单头，整体替换明细与附件
         reworkMapper.updateById(updateObj);
         reworkItemMapper.deleteByReworkId(updateReqVO.getId());
@@ -179,6 +186,10 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
         }
         if (!EngReworkStatusEnum.DRAFT.getStatus().equals(rework.getStatus())) {
             throw exception(REWORK_DELETE_FAIL_STATUS, id);
+        }
+        // 已登记赔款/扣款时禁止删除，避免关联收支单后续作废永久卡死
+        if (normalizeAmount(rework.getDeductAmount()).signum() > 0) {
+            throw exception(REWORK_HAS_DEDUCT_CANNOT_CHANGE, id);
         }
         reworkMapper.deleteById(id);
         reworkItemMapper.deleteByReworkId(id);
@@ -224,6 +235,10 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
         }
         if (!EngReworkStatusEnum.CONFIRMED.getStatus().equals(rework.getStatus())) {
             throw exception(REWORK_UNCONFIRM_FAIL_STATUS, id);
+        }
+        // 已登记赔款/扣款时禁止反确认，避免后续无法修改/删除也永远挂不回草稿
+        if (normalizeAmount(rework.getDeductAmount()).signum() > 0) {
+            throw exception(REWORK_HAS_DEDUCT_CANNOT_CHANGE, id);
         }
         int updated = reworkMapper.update(null, new LambdaUpdateWrapper<ErpEngReworkDO>()
                 .eq(ErpEngReworkDO::getId, id)
@@ -275,7 +290,11 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
         if (rework == null) {
             throw exception(REWORK_NOT_EXISTS);
         }
-        // 2. 金额 > 0，累计不超 total_amount，来源类型不可变更
+        // 2. OTHER_ENTRY 赔款必须由其他收支单系统联动登记，禁止手工伪造
+        if (DocumentBizTypeConstants.OTHER_ENTRY.equals(StrUtil.trimToNull(reqVO.getSourceType()))) {
+            throw exception(REWORK_DEDUCT_SOURCE_MANUAL_FORBIDDEN);
+        }
+        // 3. 金额 > 0，累计不超 total_amount，来源类型不可变更
         doLinkDeduct(rework, reqVO.getSourceType(), reqVO.getSourceId(), reqVO.getAmount(), reqVO.getNote());
     }
 
@@ -670,7 +689,9 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
                 .set(ErpEngReworkDO::getDeductSourceType, trimmedSourceType)
                 .set(ErpEngReworkDO::getLinkedDeductNote,
                         StrUtil.blankToDefault(note, StrUtil.blankToDefault(rework.getLinkedDeductNote(), "")));
-        if (sourceId != null) {
+        // 保留首个来源编号用于审计；同一返工单允许关联多笔 OTHER_ENTRY 赔款，
+        // 后续反冲不再依赖 deduct_source_id 精确匹配。
+        if (sourceId != null && rework.getDeductSourceId() == null) {
             wrapper.set(ErpEngReworkDO::getDeductSourceId, sourceId);
         }
         reworkMapper.update(null, wrapper);
@@ -689,7 +710,10 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
             throw exception(REWORK_DEDUCT_SOURCE_MISMATCH, trimmedSourceType,
                     rework.getDeductSourceType());
         }
-        if (rework.getDeductSourceId() != null && sourceId != null
+        // OTHER_ENTRY 允许同一返工单分期登记多笔其他收支单，只校验来源类型一致；
+        // 其他来源仍锁定单一来源编号，防止跨单据串用。
+        if (!DocumentBizTypeConstants.OTHER_ENTRY.equals(trimmedSourceType)
+                && rework.getDeductSourceId() != null && sourceId != null
                 && !Objects.equals(rework.getDeductSourceId(), sourceId)) {
             throw exception(REWORK_DEDUCT_SOURCE_MISMATCH, sourceId, rework.getDeductSourceId());
         }

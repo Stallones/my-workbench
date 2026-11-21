@@ -4,6 +4,7 @@ import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
+import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.machine.MachineCostSummaryReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.machine.MachineCostSummaryRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.machine.MachinePageReqVO;
@@ -38,6 +39,7 @@ import org.springframework.validation.annotation.Validated;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
@@ -119,16 +121,25 @@ public class ErpMachineServiceImpl implements ErpMachineService {
                 && shiftMapper.selectCountByMachineId(updateReqVO.getId()) > 0) {
             throw exception(MACHINE_UPDATE_OWNERSHIP_HAS_SHIFT, updateReqVO.getId());
         }
-        // 3. 更新（编号不允许修改）
-        updateObj.setId(updateReqVO.getId());
-        updateObj.setNo(null);
-        machineMapper.updateById(updateObj);
-        // 4. 自有机械必须显式清空供应商：updateById 默认忽略 null 字段
-        if (MachineOwnershipTypeEnum.OWNED.getType().equals(updateObj.getOwnershipType())) {
-            machineMapper.update(null, new LambdaUpdateWrapper<ErpMachineDO>()
-                    .eq(ErpMachineDO::getId, updateReqVO.getId())
-                    .set(ErpMachineDO::getSupplierId, null));
-        }
+        // 3. 单条 UPDATE 原子更新全部可变字段（含 supplier_id = null）
+        // updateById 默认 NOT_NULL 策略会跳过 null 字段，导致 LEASED -> OWNED 时
+        // ownership_type 已改而 supplier_id 未清空，直接触发 chk_erp_machine_ownership。
+        machineMapper.update(null, new LambdaUpdateWrapper<ErpMachineDO>()
+                .eq(ErpMachineDO::getId, updateReqVO.getId())
+                .set(ErpMachineDO::getName, updateObj.getName())
+                .set(ErpMachineDO::getModel, updateObj.getModel())
+                .set(ErpMachineDO::getPlateOrSerial, updateObj.getPlateOrSerial())
+                .set(ErpMachineDO::getOwnershipType, updateObj.getOwnershipType())
+                .set(ErpMachineDO::getSupplierId, updateObj.getSupplierId())
+                .set(ErpMachineDO::getBillingUnit, updateObj.getBillingUnit())
+                .set(ErpMachineDO::getDefaultDailyRate, updateObj.getDefaultDailyRate())
+                .set(ErpMachineDO::getFuelIncluded, updateObj.getFuelIncluded())
+                .set(ErpMachineDO::getRepairIncluded, updateObj.getRepairIncluded())
+                .set(ErpMachineDO::getStatus, updateObj.getStatus())
+                .set(ErpMachineDO::getRemark, updateObj.getRemark())
+                .set(ErpMachineDO::getUpdater,
+                        StrUtil.blankToDefault(SecurityFrameworkUtils.getLoginUserNickname(), ""))
+                .set(ErpMachineDO::getUpdateTime, LocalDateTime.now()));
     }
 
     @Override
