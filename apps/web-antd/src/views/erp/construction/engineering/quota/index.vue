@@ -23,7 +23,7 @@ import {
 import Form from './modules/form.vue';
 
 /** 定额参考库 */
-defineOptions({ name: 'ErpConstructionEngineeringQuota' });
+defineOptions({ name: 'ErpConstructionEngQuota' });
 
 const [FormModal, formModalApi] = useVbenModal({
   connectedComponent: Form,

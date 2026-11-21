@@ -165,15 +165,17 @@ const [Grid, gridApi] = useVbenVxeGrid({
     proxyConfig: {
       ajax: {
         query: async ({ page }, formValues) => {
+          // 刷新/查询后清空旧勾选，避免对已不在结果集中的单据发起付款
+          selectedRows.value = [];
+          await gridApi.grid?.clearCheckboxRow();
           const result = await getPayablePage({
             pageNo: page.currentPage,
             pageSize: page.pageSize,
             ...formValues,
           });
           try {
-            summary.value = await getPayableSummary({
-              projectId: formValues.projectId,
-            });
+            // 汇总与列表使用同一组筛选条件（项目/来源/供应商/状态）
+            summary.value = await getPayableSummary({ ...formValues });
           } catch {
             summary.value = [];
           }

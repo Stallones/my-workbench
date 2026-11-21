@@ -49,23 +49,29 @@ function isOwnerPartyContract(contract: Record<string, any>) {
   );
 }
 
-/** 对方类型展示：业主/补充 → 甲方，采购 → 供应商，其余 → - */
+/** 对方类型展示：业主/补充 → 甲方，采购/租赁 → 供应商，其余 → - */
 function getPartyTypeName(contract: Record<string, any>) {
   if (isOwnerPartyContract(contract)) {
     return '甲方';
   }
-  if (contract.contractType === 'SUPPLIER') {
+  if (
+    contract.contractType === 'SUPPLIER' ||
+    contract.contractType === 'LEASE'
+  ) {
     return '供应商';
   }
   return '-';
 }
 
-/** 合同对方展示：业主/补充显示甲方（本项目），采购显示供应商名称，其余不显示 */
+/** 合同对方展示：业主/补充显示甲方（本项目），采购/租赁显示供应商名称，其余不显示 */
 function getPartyName(contract: Record<string, any>) {
   if (isOwnerPartyContract(contract)) {
     return '甲方（本项目）';
   }
-  if (contract.contractType === 'SUPPLIER') {
+  if (
+    contract.contractType === 'SUPPLIER' ||
+    contract.contractType === 'LEASE'
+  ) {
     return contract.partyName || '-';
   }
   return '-';

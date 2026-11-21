@@ -115,6 +115,9 @@ const [Modal, modalApi] = useVbenModal({
         <Descriptions.Item label="返工损失备忘（非成本）">
           {{ money(record.reworkMemoAmount) }}
         </Descriptions.Item>
+        <Descriptions.Item label="返工追偿/扣款（附列）">
+          {{ money(record.reworkClaimAmount) }}
+        </Descriptions.Item>
       </Descriptions>
       <Descriptions
         class="mt-3"
@@ -148,6 +151,9 @@ const [Modal, modalApi] = useVbenModal({
         </Descriptions.Item>
         <Descriptions.Item label="乙方应付余额">
           {{ money(record.payableBalance) }}
+          <Tag v-if="record.payableAllocationEstimated" color="orange">
+            含跨项目估算
+          </Tag>
         </Descriptions.Item>
         <Descriptions.Item label="净现金流">
           {{ money(record.netCashFlow) }}

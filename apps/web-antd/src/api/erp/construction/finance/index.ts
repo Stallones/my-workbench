@@ -376,7 +376,9 @@ export namespace ErpConstructionFinanceApi {
     costCodeName?: string; // 成本科目名称
     sourceType: string; // 来源类型
     sourceId: number; // 来源单据编号
+    sourceNo?: string; // 来源单据号
     sourceItemId?: number; // 来源单据明细编号
+    postingVersion?: number; // 过账版本
     amount: number; // 金额
     businessDate: string; // 业务日期
     direction?: number; // 方向：1 正向，-1 反向

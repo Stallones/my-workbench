@@ -24,13 +24,16 @@ export namespace ErpConstructionReportApi {
     investedGrossProfitRate?: number; // 投入口径毛利率（小数比率）
     endingStockValuation?: number; // 期末在库 B 料估值
     referenceGrossProfitWithStock?: number; // 含期末库存参考毛利
+    leftoverStockWarning?: boolean; // 完工项目仍有期末余料预警
     reworkMemoAmount?: number; // 返工损失备忘额（非成本）
+    reworkClaimAmount?: number; // 返工追偿/扣款额（附列）
     receivableBalance?: number; // 甲方应收余额
     payableBalance?: number; // 乙方应付余额
     receivedAmount?: number; // 项目实收
     paidAmount?: number; // 项目实付
     netCashFlow?: number; // 净现金流
     crossProjectEstimated?: boolean; // 含跨项目按比例估算归属
+    payableAllocationEstimated?: boolean; // 应付余额含跨项目比例估算
   }
 
   /** 项目毛利报表分页查询参数 */
@@ -48,6 +51,8 @@ export namespace ErpConstructionReportApi {
     totalApprovedOutputAmount?: number; // 累计审定产值合计
     totalDeductionAndRetentionAmount?: number; // 累计扣款与质保金余额合计
     totalCost?: number; // 项目总成本合计
+    totalReworkMemoAmount?: number; // 返工损失备忘额合计
+    totalReworkClaimAmount?: number; // 返工追偿/扣款额合计
     totalInvestedGrossProfit?: number; // 投入口径毛利合计
     totalReferenceGrossProfitWithStock?: number; // 含期末库存参考毛利合计
     totalReceivableBalance?: number; // 甲方应收余额合计

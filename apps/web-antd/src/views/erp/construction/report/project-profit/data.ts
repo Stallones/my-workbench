@@ -53,8 +53,11 @@ export function formatProfitRate(value?: null | number | string) {
   return `${(rate * 100).toFixed(2)}%`;
 }
 
-/** 是否完工/结案后仍有期末余料（黄色预警） */
+/** 是否完工/结案后仍有期末余料（黄色预警）；优先使用后端标记 */
 export function hasResidualStock(row: ErpConstructionReportApi.ProjectProfit) {
+  if (row.leftoverStockWarning !== undefined) {
+    return row.leftoverStockWarning;
+  }
   return (row.projectStatus ?? 0) >= 20 && (row.endingStockValuation ?? 0) > 0;
 }
 
@@ -213,6 +216,13 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionReportApi.P
     {
       field: 'reworkMemoAmount',
       title: '返工损失备忘',
+      minWidth: 130,
+      align: 'right',
+      formatter: ({ cellValue }) => formatMoneyOrDash(cellValue),
+    },
+    {
+      field: 'reworkClaimAmount',
+      title: '返工追偿/扣款',
       minWidth: 130,
       align: 'right',
       formatter: ({ cellValue }) => formatMoneyOrDash(cellValue),

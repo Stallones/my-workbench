@@ -29,7 +29,7 @@ import {
 import Form from './modules/form.vue';
 
 /** 签证变更 */
-defineOptions({ name: 'ErpConstructionEngineeringChangeOrder' });
+defineOptions({ name: 'ErpConstructionEngChangeOrder' });
 
 const [FormModal, formModalApi] = useVbenModal({
   connectedComponent: Form,

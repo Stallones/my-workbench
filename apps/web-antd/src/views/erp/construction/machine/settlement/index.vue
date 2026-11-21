@@ -34,6 +34,17 @@ import Form from './modules/form.vue';
 /** 机械月结 */
 defineOptions({ name: 'ErpConstructionMachineSettlement' });
 
+/** 付款明细状态颜色：成功绿 / 失败红 / 其余默认 */
+function getPaymentStatusColor(itemStatus?: number) {
+  if (itemStatus === 10) {
+    return 'green';
+  }
+  if (itemStatus === 20) {
+    return 'red';
+  }
+  return 'default';
+}
+
 const { hasAccessByCodes } = useAccess();
 const crossProjectCounts = ref<Record<number, number>>({});
 const crossProjectHydrating = new Set<number>();
@@ -399,6 +410,36 @@ const [Grid, gridApi] = useVbenVxeGrid({
             <span>{{ item.projectName || `项目 #${item.projectId}` }}</span>
             <span :class="Number(item.amount ?? 0) < 0 ? 'text-red-500' : ''">
               {{ formatMoney(item.amount) }}
+            </span>
+          </div>
+        </div>
+        <div class="rounded-md border border-gray-200 p-3">
+          <div class="mb-2 font-semibold">付款记录</div>
+          <div
+            v-if="!detail.payments || detail.payments.length === 0"
+            class="text-xs text-gray-500"
+          >
+            暂无付款记录
+          </div>
+          <div
+            v-for="payment in detail.payments"
+            :key="payment.paymentId"
+            class="flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-gray-100 py-1 text-sm last:border-0"
+          >
+            <span>
+              {{ payment.paymentNo || `付款 #${payment.paymentId}` }}
+              <span class="ml-2 text-xs text-gray-500">
+                {{ toDateString(payment.paymentDate) ?? '-' }}
+              </span>
+            </span>
+            <span class="flex items-center gap-3">
+              <span>{{ formatMoney(payment.amount) }}</span>
+              <Tag :color="getPaymentStatusColor(payment.itemStatus)">
+                {{ payment.statusName || '-' }}
+              </Tag>
+              <span v-if="payment.failReason" class="text-xs text-red-500">
+                {{ payment.failReason }}
+              </span>
             </span>
           </div>
         </div>

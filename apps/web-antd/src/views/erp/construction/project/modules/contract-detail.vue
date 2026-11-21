@@ -33,7 +33,7 @@ function getPartyTypeName(data: ErpConstructionProjectApi.Contract) {
   if (isOwnerPartyContract(data)) {
     return '甲方';
   }
-  if (data.contractType === 'SUPPLIER') {
+  if (data.contractType === 'SUPPLIER' || data.contractType === 'LEASE') {
     return '供应商';
   }
   return '-';
@@ -43,7 +43,7 @@ function getPartyName(data: ErpConstructionProjectApi.Contract) {
   if (isOwnerPartyContract(data)) {
     return '甲方（本项目）';
   }
-  if (data.contractType === 'SUPPLIER') {
+  if (data.contractType === 'SUPPLIER' || data.contractType === 'LEASE') {
     return data.partyName || '-';
   }
   return '-';

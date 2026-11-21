@@ -37,7 +37,10 @@ export function useContractFormSchema(
       label: '合同类型',
       component: 'Select',
       componentProps: {
-        options: getDictOptions(ERP_PROJECT_DICT.CONTRACT_TYPE),
+        // 分包合同已退出新建流程（历史 SUBCONTRACT 数据仍只读展示）
+        options: getDictOptions(ERP_PROJECT_DICT.CONTRACT_TYPE).filter(
+          (option) => option.value !== 'SUBCONTRACT',
+        ),
         placeholder: '请选择合同类型',
       },
       defaultValue: 'OWNER',

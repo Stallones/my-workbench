@@ -190,6 +190,18 @@ export namespace ErpConstructionMachineApi {
     amount?: number;
   }
 
+  /** 机械月结关联付款记录 */
+  export interface MachineSettlementPayment {
+    paymentId?: number;
+    paymentNo?: string;
+    paymentDate?: number[] | string;
+    amount?: number;
+    status?: number; // 付款单状态
+    statusName?: string;
+    itemStatus?: number; // 付款明细状态：0 待处理 / 10 成功 / 20 失败
+    failReason?: string;
+  }
+
   /** 机械月结 */
   export interface MachineSettlement {
     id?: number;
@@ -215,6 +227,7 @@ export namespace ErpConstructionMachineApi {
     createTime?: string;
     items?: MachineSettlementItem[];
     projectAmounts?: MachineSettlementProjectAmount[];
+    payments?: MachineSettlementPayment[];
   }
 
   /** 机械月结分页查询参数 */

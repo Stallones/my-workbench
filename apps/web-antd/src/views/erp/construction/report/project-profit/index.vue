@@ -30,6 +30,7 @@ defineOptions({ name: 'ErpConstructionReportProjectProfit' });
 
 const { hasAccessByCodes } = useAccess();
 const unattributedHistoricalPaymentAmount = ref<number>();
+const summary = ref<ErpConstructionReportApi.ProjectProfitSummary>();
 
 const [DetailModal, detailModalApi] = useVbenModal({
   connectedComponent: Detail,
@@ -76,11 +77,13 @@ const [Grid, gridApi] = useVbenVxeGrid({
           };
           const result = await getProjectProfitPage(params);
           try {
-            const summary = await getProjectProfitSummary(params);
+            const summaryResult = await getProjectProfitSummary(params);
+            summary.value = summaryResult;
             unattributedHistoricalPaymentAmount.value =
-              summary.unattributedHistoricalPaymentAmount ??
+              summaryResult.unattributedHistoricalPaymentAmount ??
               result.unattributedHistoricalPaymentAmount;
           } catch {
+            summary.value = result.summary;
             unattributedHistoricalPaymentAmount.value =
               result.unattributedHistoricalPaymentAmount ??
               result.summary?.unattributedHistoricalPaymentAmount;
@@ -171,6 +174,13 @@ const [Grid, gridApi] = useVbenVxeGrid({
             >
               {{ formatMoneyOrDash(row.payableBalance) }}
             </span>
+            <Tag
+              v-if="row.payableAllocationEstimated"
+              class="ml-1"
+              color="orange"
+            >
+              估算
+            </Tag>
           </template>
           <template #netCashFlow="{ row }">
             <span
@@ -206,6 +216,14 @@ const [Grid, gridApi] = useVbenVxeGrid({
               ? '-'
               : formatMoneyOrDash(unattributedHistoricalPaymentAmount)
           }}
+        </span>
+        <span class="ml-4 text-gray-500">返工损失备忘合计：</span>
+        <span class="ml-1 font-semibold">
+          {{ formatMoneyOrDash(summary?.totalReworkMemoAmount) }}
+        </span>
+        <span class="ml-4 text-gray-500">返工追偿/扣款合计：</span>
+        <span class="ml-1 font-semibold">
+          {{ formatMoneyOrDash(summary?.totalReworkClaimAmount) }}
         </span>
         <span
           v-if="unattributedHistoricalPaymentAmount === undefined"

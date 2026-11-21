@@ -33,7 +33,7 @@ import Form from './modules/form.vue';
 import LinkDeduct from './modules/link-deduct.vue';
 
 /** 返工管理 */
-defineOptions({ name: 'ErpConstructionEngineeringRework' });
+defineOptions({ name: 'ErpConstructionEngRework' });
 
 /** 责任归属快捷筛选（ALL = 全部） */
 const activeLiability = ref('ALL');

@@ -8,6 +8,7 @@ import { useVbenModal } from '@vben/common-ui';
 
 import {
   Button,
+  Checkbox,
   Descriptions,
   Input,
   InputNumber,
@@ -73,8 +74,11 @@ const getTitle = computed(() =>
     : $t('ui.actionTitle.create', ['机械月结']),
 );
 
+const includeCrossPeriod = ref(false); // 勾选后不再按账期过滤，可并入跨月未结台班
 const poolReady = computed(
-  () => Boolean(headerSupplierId.value) && Boolean(headerPeriodYm.value),
+  () =>
+    Boolean(headerSupplierId.value) &&
+    (Boolean(headerPeriodYm.value) || includeCrossPeriod.value),
 );
 
 const selectedIds = computed(
@@ -302,7 +306,7 @@ async function syncPoolGrid() {
 async function loadPool() {
   const supplierId = headerSupplierId.value;
   const periodYm = headerPeriodYm.value;
-  if (!supplierId || !periodYm) {
+  if (!supplierId || (!periodYm && !includeCrossPeriod.value)) {
     poolShifts.value = [];
     await syncPoolGrid();
     return;
@@ -313,7 +317,8 @@ async function loadPool() {
     const rows = await getMachineShiftUnsettleList({
       supplierId,
       projectId: poolProjectId.value,
-      periodYm,
+      // 勾选合并跨期时传空账期，后端按供应商/项目返回全部未结台班
+      periodYm: includeCrossPeriod.value ? undefined : periodYm,
     });
     if (requestSeq !== poolRequestSeq) {
       return;
@@ -643,6 +648,7 @@ const [Modal, modalApi] = useVbenModal({
       poolProjectId.value = undefined;
       headerSupplierId.value = undefined;
       headerPeriodYm.value = undefined;
+      includeCrossPeriod.value = false;
       return;
     }
     const data =
@@ -657,6 +663,7 @@ const [Modal, modalApi] = useVbenModal({
       poolProjectId.value = undefined;
       headerSupplierId.value = undefined;
       headerPeriodYm.value = undefined;
+      includeCrossPeriod.value = false;
       await formApi.reset();
       await loadProjectOptions();
       if (data?.id) {
@@ -728,6 +735,9 @@ const [Modal, modalApi] = useVbenModal({
               placeholder="按项目筛选"
               @change="loadPool"
             />
+            <Checkbox v-model:checked="includeCrossPeriod" @change="loadPool">
+              含跨期未结
+            </Checkbox>
             <Button :disabled="!poolReady" @click="loadPool">刷新</Button>
           </div>
         </div>

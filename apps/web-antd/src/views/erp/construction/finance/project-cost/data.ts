@@ -181,7 +181,19 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionFinanceApi.
       minWidth: 120,
       formatter: ({ cellValue }) => getCostSourceTypeLabel(cellValue),
     },
+    {
+      field: 'sourceNo',
+      title: '来源单据号',
+      minWidth: 160,
+      formatter: ({ cellValue }) => cellValue || '-',
+    },
     { field: 'sourceId', title: '来源单据编号', minWidth: 120 },
+    {
+      field: 'postingVersion',
+      title: '过账版本',
+      minWidth: 90,
+      align: 'center',
+    },
     {
       field: 'businessDate',
       title: '业务日期',
