@@ -478,7 +478,8 @@ export function usePaymentFormSchema(): VbenFormSchema[] {
         triggerFields: ['paymentType'],
         componentProps: (values) => ({
           options:
-            values.paymentType === 'PURCHASE'
+            values.paymentType === 'PURCHASE' ||
+            values.paymentType === 'MACHINE'
               ? PAYEE_TYPE_OPTIONS.filter(
                   (option) => option.value === 'SUPPLIER',
                 )
@@ -486,7 +487,9 @@ export function usePaymentFormSchema(): VbenFormSchema[] {
           placeholder: '请选择收款类型',
         }),
         rules: (values) =>
-          values.paymentType === 'PURCHASE' ? 'selectRequired' : null,
+          values.paymentType === 'PURCHASE' || values.paymentType === 'MACHINE'
+            ? 'selectRequired'
+            : null,
       },
       componentProps: {
         options: PAYEE_TYPE_OPTIONS,
@@ -503,7 +506,9 @@ export function usePaymentFormSchema(): VbenFormSchema[] {
         triggerFields: ['payeeType', 'paymentType'],
         show: (values) => values.payeeType !== 'OTHER',
         rules: (values) =>
-          values.paymentType === 'PURCHASE' ? 'selectRequired' : null,
+          values.paymentType === 'PURCHASE' || values.paymentType === 'MACHINE'
+            ? 'selectRequired'
+            : null,
         componentProps: (values) => getPayeeOptions(values.payeeType),
       },
       componentProps: {

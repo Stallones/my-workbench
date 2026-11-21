@@ -35,6 +35,10 @@ const payeeType = ref<string | undefined>();
 const payeeId = ref<number | undefined>();
 const projectId = ref<number | undefined>();
 
+function isSupplierPaymentType(type?: string) {
+  return type === 'PURCHASE' || type === 'MACHINE';
+}
+
 const getTitle = computed(() => {
   if (config.value.title) {
     return config.value.title;
@@ -63,7 +67,7 @@ const [Form, formApi] = useVbenForm({
     if (
       changedFields.includes('paymentType') &&
       !initializing.value &&
-      values.paymentType === 'PURCHASE'
+      isSupplierPaymentType(values.paymentType)
     ) {
       formApi.setValues({ payeeId: undefined, payeeType: 'SUPPLIER' });
       payeeType.value = 'SUPPLIER';
@@ -93,9 +97,13 @@ const [Modal, modalApi] = useVbenModal({
     }
     const values = await formApi.getValues();
     const items = itemGridRef.value?.getItems() ?? [];
-    if (values.paymentType === 'PURCHASE') {
+    if (isSupplierPaymentType(values.paymentType)) {
       if (values.payeeType !== 'SUPPLIER' || !values.payeeId) {
-        message.error('采购付款的收款类型必须为供应商，并选择具体供应商');
+        message.error(
+          values.paymentType === 'PURCHASE'
+            ? '采购付款的收款类型必须为供应商，并选择具体供应商'
+            : '机械付款的收款类型必须为供应商，并选择具体供应商',
+        );
         return;
       }
       const netAmount = items.reduce(
@@ -103,7 +111,7 @@ const [Modal, modalApi] = useVbenModal({
         0,
       );
       if (netAmount <= 0) {
-        message.error('采购付款单头净实付必须大于 0');
+        message.error('付款单头净实付必须大于 0');
         return;
       }
     }
@@ -184,10 +192,9 @@ const [Modal, modalApi] = useVbenModal({
     }
     const preset = data.preset ?? {};
     const presetPaymentType = preset.paymentType ?? 'OTHER';
-    const presetPayeeType =
-      presetPaymentType === 'PURCHASE'
-        ? 'SUPPLIER'
-        : (preset.payeeType ?? 'OTHER');
+    const presetPayeeType = isSupplierPaymentType(presetPaymentType)
+      ? 'SUPPLIER'
+      : (preset.payeeType ?? 'OTHER');
     let accountId = preset.accountId;
     if (!accountId) {
       const accountList = await getAccountSimpleList();

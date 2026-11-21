@@ -65,12 +65,14 @@ export function useContractFormSchema(
     },
     {
       fieldName: 'partyId',
-      label: '供应商',
+      label: '供应商（采购/租赁）',
       component: 'ApiSelect',
       dependencies: {
         triggerFields: ['contractType'],
-        // 仅采购合同选择供应商；业主/补充合同的甲方为项目主体，分包无相对方
-        show: (formValues) => formValues.contractType === 'SUPPLIER',
+        // 仅采购/机械租赁合同选择供应商；业主/补充合同的甲方为项目主体，分包无相对方
+        show: (formValues) =>
+          formValues.contractType === 'SUPPLIER' ||
+          formValues.contractType === 'LEASE',
       },
       componentProps: {
         api: getSupplierSimpleList,

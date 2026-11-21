@@ -402,6 +402,18 @@ export function useReimburseItemColumns(): VxeTableGridOptions<ErpConstructionFi
       slots: { default: 'expenseCategory' },
     },
     {
+      field: 'machineId',
+      title: '关联机械',
+      minWidth: 180,
+      slots: { default: 'machineId' },
+    },
+    {
+      field: 'overrideReason',
+      title: '覆盖原因',
+      minWidth: 200,
+      slots: { default: 'overrideReason' },
+    },
+    {
       field: 'amount',
       title: '金额',
       minWidth: 120,

@@ -49,10 +49,11 @@ const [Form, formApi] = useVbenForm({
     if (initializing.value) {
       return;
     }
-    // 仅采购合同保留供应商，切换合同类型时清空旧的相对方
+    // 仅采购/机械租赁合同保留供应商，切换合同类型时清空旧的相对方
     if (
       changedFields.includes('contractType') &&
-      values.contractType !== 'SUPPLIER'
+      values.contractType !== 'SUPPLIER' &&
+      values.contractType !== 'LEASE'
     ) {
       formApi.setValues({ partyId: undefined });
     }
@@ -77,8 +78,11 @@ const [Modal, modalApi] = useVbenModal({
         invoiceRequired: Boolean(values.invoiceRequired),
       };
       // 相对方由合同类型决定：
-      // 业主/补充合同甲方即本项目主体，分包无相对方；仅采购合同携带供应商
-      if (values.contractType === 'SUPPLIER') {
+      // 业主/补充合同甲方即本项目主体，分包无相对方；采购/机械租赁合同携带供应商
+      if (
+        values.contractType === 'SUPPLIER' ||
+        values.contractType === 'LEASE'
+      ) {
         data.partyType = 'SUPPLIER';
         data.partyId = values.partyId;
       } else if (values.contractType === 'SUBCONTRACT') {

@@ -4,7 +4,7 @@ import type { ErpConstructionFinanceApi } from '#/api/erp/construction/finance';
 
 import { nextTick, onMounted, ref, watch } from 'vue';
 
-import { Input, InputNumber, Select } from 'ant-design-vue';
+import { Input, InputNumber, Select, Tag } from 'ant-design-vue';
 
 import { TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import { getCostCodeSimpleList } from '#/api/erp/construction/finance';
@@ -12,13 +12,23 @@ import {
   getTeamSimpleList,
   getWorkerSimpleList,
 } from '#/api/erp/construction/labor';
+import { getMachineSimpleList } from '#/api/erp/construction/machine';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 
 import { getExpenseCategoryOptions, useReimburseItemColumns } from '../data';
 
+interface MachineOption {
+  fuelIncluded?: boolean;
+  id?: number;
+  name?: string;
+  repairIncluded?: boolean;
+}
+
 interface EditableReimburseItem
   extends ErpConstructionFinanceApi.ReimburseItem {
   _rowKey: number;
+  /** 覆盖原因（仅机械含油/含修冲突行使用，提交时写入 remark） */
+  overrideReason?: string;
 }
 
 const props = withDefaults(
@@ -40,6 +50,7 @@ const workerOptions = ref<ErpConstructionFinanceApi.ReimburseItem[]>([]);
 const teamOptions = ref<ErpConstructionFinanceApi.ReimburseItem[]>([]);
 const projectOptions = ref<ErpConstructionFinanceApi.ReimburseItem[]>([]);
 const costCodeOptions = ref<ErpConstructionFinanceApi.ReimburseItem[]>([]);
+const machineOptions = ref<MachineOption[]>([]);
 const expenseCategoryOptions = ref(getExpenseCategoryOptions());
 let rowKeySeed = 0;
 
@@ -62,10 +73,35 @@ const [Grid, gridApi] = useVbenVxeGrid({
   } as VxeTableGridOptions<EditableReimburseItem>,
 });
 
+/** 机械油料/维修费用类型 */
+function isMachineExpenseCategory(category?: string) {
+  return category === 'MACHINE_FUEL' || category === 'MACHINE_REPAIR';
+}
+
+/** 当前行选中的机械 */
+function getSelectedMachine(row: EditableReimburseItem) {
+  return machineOptions.value.find((machine) => machine.id === row.machineId);
+}
+
+/** 机械租金已含油/含修，与当前费用类型构成重复计费冲突 */
+function isIncludedConflict(row: EditableReimburseItem) {
+  if (!row.machineId || !isMachineExpenseCategory(row.expenseCategory)) {
+    return false;
+  }
+  const machine = getSelectedMachine(row);
+  if (!machine) {
+    return false;
+  }
+  return row.expenseCategory === 'MACHINE_FUEL'
+    ? machine.fuelIncluded === true
+    : machine.repairIncluded === true;
+}
+
 /** 转换成后端保存格式 */
 function toPayload(
   row: EditableReimburseItem,
 ): ErpConstructionFinanceApi.ReimburseItem {
+  const conflict = isIncludedConflict(row);
   return {
     projectId: row.projectId,
     costCodeId: row.costCodeId ?? 0,
@@ -75,8 +111,12 @@ function toPayload(
     invoiceNo: row.invoiceNo,
     workerId: row.workerId,
     teamId: row.teamId,
+    machineId: isMachineExpenseCategory(row.expenseCategory)
+      ? row.machineId
+      : undefined,
+    allowIncludedOverride: conflict,
     description: row.description,
-    remark: row.remark,
+    remark: conflict ? row.overrideReason?.trim() : row.remark,
   };
 }
 
@@ -100,11 +140,19 @@ async function syncGrid() {
 watch(
   () => props.items,
   async (items) => {
-    rows.value = (items ?? []).map((item) => ({
-      ...item,
-      expenseCategory: props.fixedExpenseCategory ?? item.expenseCategory,
-      _rowKey: ++rowKeySeed,
-    }));
+    rows.value = (items ?? []).map((item) => {
+      const expenseCategory =
+        props.fixedExpenseCategory ?? item.expenseCategory;
+      return {
+        ...item,
+        expenseCategory,
+        // 机械油修行的原备注可能即为覆盖原因，回显到覆盖原因输入框
+        overrideReason: isMachineExpenseCategory(expenseCategory)
+          ? item.remark
+          : undefined,
+        _rowKey: ++rowKeySeed,
+      };
+    });
     await syncGrid();
   },
   {
@@ -141,6 +189,23 @@ function handleRowChange() {
   emitItems();
 }
 
+/** 费用类型切换：切离机械油修时清空关联机械与覆盖原因 */
+function handleExpenseCategoryChange(row: EditableReimburseItem) {
+  if (!isMachineExpenseCategory(row.expenseCategory)) {
+    row.machineId = undefined;
+    row.overrideReason = undefined;
+  }
+  handleRowChange();
+}
+
+/** 关联机械切换：新机械不再冲突时清空旧的覆盖原因 */
+function handleMachineChange(row: EditableReimburseItem) {
+  if (!isIncludedConflict(row)) {
+    row.overrideReason = undefined;
+  }
+  handleRowChange();
+}
+
 /** 校验明细 */
 function validate() {
   if (rows.value.length === 0) {
@@ -166,6 +231,9 @@ function validate() {
         }`,
       );
     }
+    if (isIncludedConflict(row) && !row.overrideReason?.trim()) {
+      throw new Error(`${prefix}机械租金已含油/含修，请填写覆盖原因`);
+    }
   });
 }
 
@@ -177,11 +245,12 @@ function getItems() {
 defineExpose({ getItems, validate });
 
 onMounted(async () => {
-  const [workers, teams, projects, costCodes] = await Promise.all([
+  const [workers, teams, projects, costCodes, machines] = await Promise.all([
     getWorkerSimpleList(),
     getTeamSimpleList(),
     getProjectSimpleList(),
     getCostCodeSimpleList(),
+    getMachineSimpleList({ status: 0 }),
   ]);
   workerOptions.value =
     workers as unknown as ErpConstructionFinanceApi.ReimburseItem[];
@@ -191,6 +260,12 @@ onMounted(async () => {
     projects as unknown as ErpConstructionFinanceApi.ReimburseItem[];
   costCodeOptions.value =
     costCodes as unknown as ErpConstructionFinanceApi.ReimburseItem[];
+  machineOptions.value = machines.map((machine: MachineOption) => ({
+    id: machine.id,
+    name: machine.name,
+    fuelIncluded: machine.fuelIncluded,
+    repairIncluded: machine.repairIncluded,
+  }));
 });
 </script>
 
@@ -203,8 +278,39 @@ onMounted(async () => {
         :disabled="Boolean(fixedExpenseCategory)"
         class="w-full"
         placeholder="请选择费用类型"
+        @change="handleExpenseCategoryChange(row)"
+      />
+    </template>
+    <template #machineId="{ row }">
+      <template v-if="isMachineExpenseCategory(row.expenseCategory)">
+        <Select
+          v-model:value="row.machineId"
+          :options="machineOptions"
+          :field-names="{ label: 'name', value: 'id' }"
+          class="w-full"
+          allow-clear
+          show-search
+          placeholder="公共/未指定机械"
+          @change="handleMachineChange(row)"
+        />
+        <Tag v-if="isIncludedConflict(row)" color="red" class="mt-1">
+          租金含油/含修，需填写覆盖原因
+        </Tag>
+      </template>
+      <span v-else>-</span>
+    </template>
+    <template #overrideReason="{ row }">
+      <Input
+        v-if="
+          isMachineExpenseCategory(row.expenseCategory) &&
+          isIncludedConflict(row)
+        "
+        v-model:value="row.overrideReason"
+        class="w-full"
+        placeholder="必填：为何仍需报销"
         @change="handleRowChange"
       />
+      <span v-else>-</span>
     </template>
     <template #amount="{ row }">
       <InputNumber

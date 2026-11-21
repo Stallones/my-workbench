@@ -21,8 +21,11 @@ export namespace ErpConstructionFinanceApi {
     workerName?: string; // 工人姓名
     teamId?: number; // 班组编号
     teamName?: string; // 班组名称
+    machineId?: number; // 关联机械编号（油料/维修报销可选，空表示公共/未指定机械）
+    machineName?: string; // 关联机械名称
+    allowIncludedOverride?: boolean; // 机械租金已含油/含修时是否显式覆盖
     description?: string; // 费用说明
-    remark?: string; // 备注
+    remark?: string; // 备注（机械含油/含修覆盖时作为覆盖原因）
   }
 
   /** 报销单 */
