@@ -54,4 +54,17 @@ public interface ErpStockBatchItemMapper extends BaseMapperX<ErpStockBatchItemDO
                                     @Param("ownerType") String ownerType,
                                     @Param("boqItemId") Long boqItemId);
 
+    /**
+     * 当前有效批次剩余估值 = Σ(remain_count × unit_cost_tax_incl)；A 料成本恒 0。
+     */
+    @Select("SELECT COALESCE(SUM(i.remain_count * i.unit_cost_tax_incl), 0) FROM erp_stock_batch_item i "
+            + "JOIN erp_stock_batch b ON b.id = i.batch_id "
+            + "WHERE i.deleted = 0 AND b.deleted = 0 AND b.status = 20 "
+            + "AND b.project_id = #{projectId} AND b.warehouse_id = #{warehouseId} "
+            + "AND b.owner_type = #{ownerType} AND i.boq_item_id = #{boqItemId}")
+    BigDecimal selectSumRemainValuation(@Param("projectId") Long projectId,
+                                        @Param("warehouseId") Long warehouseId,
+                                        @Param("ownerType") String ownerType,
+                                        @Param("boqItemId") Long boqItemId);
+
 }

@@ -29,6 +29,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngQuot
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
 import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngChangeOrderService;
+import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngQuotaService;
 import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngReworkService;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.service.stock.ErpStockLedgerService;
@@ -140,6 +141,8 @@ class ErpMeasurementServiceImplTest {
     private ErpEngChangeOrderService engChangeOrderService;
     @Mock
     private ErpEngReworkService engReworkService;
+    @Mock
+    private ErpEngQuotaService engQuotaService;
 
     @InjectMocks
     private ErpMeasurementServiceImpl measurementService;
@@ -990,21 +993,17 @@ class ErpMeasurementServiceImplTest {
     }
 
     @Test
-    void approveMeasurement_approvedUnitPriceExceedBoq_throws() {
+    void approveMeasurement_approvedUnitPriceDifferentFromBoq_throws() {
         when(measurementMapper.selectByIdForUpdate(MEASUREMENT_ID)).thenReturn(approvedCandidate());
         when(measurementItemMapper.selectListByMeasurementIdForUpdate(MEASUREMENT_ID))
                 .thenReturn(List.of(measurementItem(ITEM_ID, BOQ_ITEM_ID, "100", "500")));
-        when(boqItemService.getBoqItemListForUpdate(any()))
-                .thenReturn(List.of(boqItem("100", "500", "0", "0")));
-        when(measurementItemMapper.sumApprovedQuantityByBoqItemId(BOQ_ITEM_ID))
-                .thenReturn(BigDecimal.ZERO);
         MeasurementApproveReqVO reqVO = buildApproveReqVO("100", "0", "0", "0", "0");
         reqVO.getItems().get(0).setApprovedUnitPrice(new BigDecimal("600"));
 
         assertThatThrownBy(() -> measurementService.approveMeasurement(reqVO))
                 .isInstanceOf(ServiceException.class)
                 .hasFieldOrPropertyWithValue("code",
-                        MEASUREMENT_APPROVED_PRICE_EXCEED_BOQ.getCode());
+                        MEASUREMENT_APPROVED_PRICE_LOCKED.getCode());
     }
 
     @Test
@@ -1087,15 +1086,14 @@ class ErpMeasurementServiceImplTest {
     }
 
     @Test
-    void approveMeasurement_zeroApprovedUnitPrice_skipsZeroReceivable() {
+    void approveMeasurement_zeroApprovedUnitPriceQuota_skipsZeroReceivable() {
         ErpFinMeasurementDO measurement = approvedCandidate();
         when(measurementMapper.selectByIdForUpdate(MEASUREMENT_ID)).thenReturn(measurement);
-        ErpFinMeasurementItemDO item = measurementItem(ITEM_ID, BOQ_ITEM_ID, "100", "500");
+        ErpFinMeasurementItemDO item = measurementItem(ITEM_ID, null, "100", "500");
+        item.setPricingSource("QUOTA");
+        item.setQuotaId(999L);
         when(measurementItemMapper.selectListByMeasurementIdForUpdate(MEASUREMENT_ID))
                 .thenReturn(List.of(item));
-        when(boqItemService.getBoqItemListForUpdate(any()))
-                .thenReturn(List.of(boqItem("100", "500", "0", "0")));
-        when(measurementItemMapper.sumApprovedQuantityByBoqItemId(BOQ_ITEM_ID)).thenReturn(new BigDecimal("0"));
         when(paymentPlanMapper.selectListPendingByContractAndStage(CONTRACT_ID, "PROGRESS", MEASURE_DATE))
                 .thenReturn(Collections.emptyList());
         MeasurementApproveReqVO reqVO = buildApproveReqVO("100", "0", "0", "0", "0");
@@ -1109,6 +1107,8 @@ class ErpMeasurementServiceImplTest {
         assertThat(measurement.getApprovedAmount()).isEqualByComparingTo("0.000000");
         assertThat(measurement.getNetAmount()).isEqualByComparingTo("0.000000");
         assertThat(measurement.getReceivableId()).isNull();
+        verify(engQuotaService).accumulateMeasured(999L,
+                new BigDecimal("100.000000"), new BigDecimal("0.000000"));
         verify(receivableService, never()).createAutoReceivable(any(), any(), any(), any(), any(), any(), any(),
                 any(), any(), any(), any());
     }

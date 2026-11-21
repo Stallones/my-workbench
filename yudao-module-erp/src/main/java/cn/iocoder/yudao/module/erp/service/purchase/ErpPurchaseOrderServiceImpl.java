@@ -10,6 +10,7 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.boq.
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpBoqItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
+import cn.iocoder.yudao.module.erp.construction.enums.BoqMaterialSourceEnum;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.order.ErpPurchaseOrderItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.order.ErpPurchaseOrderPageReqVO;
@@ -350,6 +351,10 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
                     price, catalog != null ? catalog.getDefaultInvoiceType() : order.getInvoiceType(), tax);
             catalogId = target.getId();
         }
+        // 5.1 采购辅材追溯采购清单来源
+        if (BoqMaterialSourceEnum.PURCHASE.getSource().equals(boqItem.getMaterialSource())) {
+            boqItemMapper.updateById(new ErpBoqItemDO().setId(boqItem.getId()).setCatalogId(catalogId));
+        }
         // 6. 组装明细
         ErpPurchaseOrderItemDO item = new ErpPurchaseOrderItemDO()
                 .setCatalogId(catalogId)
@@ -384,6 +389,7 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
         createReqVO.setSpec(spec);
         createReqVO.setUnit(unit);
         createReqVO.setCategory(category);
+        createReqVO.setMaterialSource(BoqMaterialSourceEnum.PURCHASE.getSource());
         createReqVO.setParentId(0L);
         createReqVO.setStockUnit(unit);
         createReqVO.setQuantity(BigDecimal.ZERO);

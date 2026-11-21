@@ -78,6 +78,9 @@ public class ErpOwnerSuppliedInRespVO {
         @Schema(description = "材料名称快照")
         private String itemName;
 
+        @Schema(description = "规格型号快照")
+        private String spec;
+
         @Schema(description = "单位快照")
         private String unit;
 

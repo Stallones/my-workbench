@@ -57,6 +57,16 @@ public class ErpBoqItemDO extends BaseDO {
      */
     private String stockUnit;
     /**
+     * 物料来源
+     *
+     * 枚举 {@link cn.iocoder.yudao.module.erp.construction.enums.BoqMaterialSourceEnum}
+     */
+    private String materialSource;
+    /**
+     * 可选：来源采购清单编号
+     */
+    private Long catalogId;
+    /**
      * 合同清单分类
      *
      * 枚举 {@link cn.iocoder.yudao.module.erp.construction.enums.BoqCategoryEnum}

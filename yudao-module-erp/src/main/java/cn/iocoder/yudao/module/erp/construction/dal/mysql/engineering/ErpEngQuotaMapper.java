@@ -17,30 +17,54 @@ import java.util.List;
 public interface ErpEngQuotaMapper extends BaseMapperX<ErpEngQuotaDO> {
 
     default PageResult<ErpEngQuotaDO> selectPage(EngQuotaPageReqVO reqVO) {
+        String keyword = reqVO.getKeyword() != null ? reqVO.getKeyword().trim() : null;
         return selectPage(reqVO, new LambdaQueryWrapperX<ErpEngQuotaDO>()
+                .eqIfPresent(ErpEngQuotaDO::getProjectId, reqVO.getProjectId())
+                .eqIfPresent(ErpEngQuotaDO::getContractId, reqVO.getContractId())
+                .likeIfPresent(ErpEngQuotaDO::getGroupName, reqVO.getGroupName())
                 .likeIfPresent(ErpEngQuotaDO::getCode, reqVO.getCode())
                 .likeIfPresent(ErpEngQuotaDO::getName, reqVO.getName())
                 .likeIfPresent(ErpEngQuotaDO::getCategory, reqVO.getCategory())
                 .likeIfPresent(ErpEngQuotaDO::getSpec, reqVO.getSpec())
                 .likeIfPresent(ErpEngQuotaDO::getMaterial, reqVO.getMaterial())
+                .and(keyword != null && !keyword.isEmpty(),
+                        w -> w.like(ErpEngQuotaDO::getCode, keyword)
+                                .or().like(ErpEngQuotaDO::getName, keyword)
+                                .or().like(ErpEngQuotaDO::getSpec, keyword))
                 .eqIfPresent(ErpEngQuotaDO::getStatus, reqVO.getStatus())
+                .orderByAsc(ErpEngQuotaDO::getSort)
                 .orderByAsc(ErpEngQuotaDO::getCode)
                 .orderByDesc(ErpEngQuotaDO::getId));
     }
 
-    default ErpEngQuotaDO selectByCodeAndSpec(String code, String spec) {
+    /**
+     * 同一合同内 (code, spec) 唯一；历史通用定额 contractId = 0。
+     */
+    default ErpEngQuotaDO selectByContractCodeSpec(Long contractId, String code, String spec) {
         return selectOne(new LambdaQueryWrapperX<ErpEngQuotaDO>()
+                .eq(ErpEngQuotaDO::getContractId, contractId)
                 .eq(ErpEngQuotaDO::getCode, code)
-                .eq(ErpEngQuotaDO::getSpec, spec));
+                .apply("COALESCE(spec, '') = {0}", spec));
     }
 
     /**
-     * 启用状态的定额精简列表，供变更/返工选价弹窗检索
+     * 启用状态的定额精简列表，供变更/返工/计量选价弹窗检索。
+     * 优先返回当前项目+合同的定额；含历史通用定额（contract_id = 0）。
      */
-    default List<ErpEngQuotaDO> selectSimpleList() {
+    default List<ErpEngQuotaDO> selectSimpleList(Long projectId, Long contractId, String keyword) {
+        String trimmed = keyword != null ? keyword.trim() : null;
         return selectList(new LambdaQueryWrapperX<ErpEngQuotaDO>()
                 .eq(ErpEngQuotaDO::getStatus, CommonStatusEnum.ENABLE.getStatus())
-                .orderByAsc(ErpEngQuotaDO::getCategory)
+                .and(contractId != null && contractId > 0,
+                        w -> w.eq(ErpEngQuotaDO::getContractId, contractId)
+                                .or().eq(ErpEngQuotaDO::getContractId, 0L))
+                .eq(projectId != null && projectId > 0, ErpEngQuotaDO::getProjectId, projectId)
+                .and(trimmed != null && !trimmed.isEmpty(),
+                        w -> w.like(ErpEngQuotaDO::getCode, trimmed)
+                                .or().like(ErpEngQuotaDO::getName, trimmed)
+                                .or().like(ErpEngQuotaDO::getSpec, trimmed))
+                .orderByAsc(ErpEngQuotaDO::getGroupName)
+                .orderByAsc(ErpEngQuotaDO::getSort)
                 .orderByAsc(ErpEngQuotaDO::getCode)
                 .orderByAsc(ErpEngQuotaDO::getId));
     }
@@ -54,6 +78,18 @@ public interface ErpEngQuotaMapper extends BaseMapperX<ErpEngQuotaDO> {
             return List.of();
         }
         return selectBatchIds(ids);
+    }
+
+    /**
+     * 按 id 升序锁定定额行，供计量审定/作废累计 measured_* 使用，避免死锁。
+     */
+    default List<ErpEngQuotaDO> selectListByIdsForUpdate(java.util.Collection<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        return selectListForUpdate(new LambdaQueryWrapperX<ErpEngQuotaDO>()
+                .in(ErpEngQuotaDO::getId, ids)
+                .orderByAsc(ErpEngQuotaDO::getId));
     }
 
 }

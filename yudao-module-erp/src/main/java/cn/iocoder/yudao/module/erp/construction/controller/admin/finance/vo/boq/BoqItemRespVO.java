@@ -34,6 +34,12 @@ public class BoqItemRespVO {
     @Schema(description = "材料项库存单位", example = "m3")
     private String stockUnit;
 
+    @Schema(description = "物料来源：CONTRACT/PURCHASE/OWNER_EXTRA", example = "OWNER_EXTRA")
+    private String materialSource;
+
+    @Schema(description = "可选：来源采购清单编号", example = "1024")
+    private Long catalogId;
+
     @Schema(description = "合同清单分类", example = "LOW_PRESSURE")
     private String category;
 

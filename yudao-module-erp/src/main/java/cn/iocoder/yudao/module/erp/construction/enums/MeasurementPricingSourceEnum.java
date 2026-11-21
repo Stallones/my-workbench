@@ -11,7 +11,8 @@ import lombok.Getter;
 public enum MeasurementPricingSourceEnum {
 
     BOQ("BOQ", "合同清单价"),
-    QUOTA("QUOTA", "定额价");
+    QUOTA("QUOTA", "定额价"),
+    NEGOTIATED("NEGOTIATED", "协商定价");
 
     private final String source;
     private final String name;

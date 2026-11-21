@@ -69,6 +69,17 @@ public class ErpMaterialItemController {
         return success(true);
     }
 
+    @PutMapping("/update-status")
+    @Operation(summary = "启用/停用材料清单项", description = "采购辅材仅允许该操作")
+    @Parameter(name = "id", description = "编号", required = true, example = "1024")
+    @Parameter(name = "status", description = "状态：0 启用，20 停用", required = true, example = "20")
+    @PreAuthorize("@ss.hasPermission('erp:material-item:update')")
+    public CommonResult<Boolean> updateMaterialItemStatus(@RequestParam("id") Long id,
+                                                          @RequestParam("status") Integer status) {
+        boqItemService.updateMaterialItemStatus(id, status);
+        return success(true);
+    }
+
     @DeleteMapping("/delete")
     @Operation(summary = "删除材料清单项")
     @Parameter(name = "id", description = "编号", required = true, example = "1024")

@@ -5,6 +5,7 @@ import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseIn
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInRegisterInvoiceReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInSaveReqVO;
+import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.auxconsume.ErpPreviousBStockRespVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInItemDO;
 import jakarta.validation.Valid;
@@ -42,6 +43,23 @@ public interface ErpPurchaseInService {
      * @param status 状态
      */
     void updatePurchaseInStatus(Long id, Integer status);
+
+    /**
+     * 更新采购入库的状态；审核时可顺手核销当前现场仓的前批 B 料结存。
+     *
+     * @param id                        编号
+     * @param status                    状态
+     * @param clearPreviousBoqItemIds   需在本次入库前按 FIFO 清零的 B 料 BOQ 编号，可为空
+     */
+    void updatePurchaseInStatus(Long id, Integer status, List<Long> clearPreviousBoqItemIds);
+
+    /**
+     * 获得本次采购入库涉及的当前现场仓 B 料旧结存。
+     *
+     * @param id 采购入库编号
+     * @return 旧结存清单
+     */
+    List<ErpPreviousBStockRespVO> getPreviousBStock(Long id);
 
     /**
      * 更新采购入库的付款金额

@@ -4,19 +4,26 @@ import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
+import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpConsumptionPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpConsumptionRespVO;
+import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpProjectStockMetricsRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpProjectStockPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpProjectStockRespVO;
+import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpStockSummaryRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpStockBatchPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpStockBatchRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpStockLedgerRecordPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpStockLedgerRecordRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpStockReconciliationRespVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockBatchDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpWarehouseDO;
+import cn.iocoder.yudao.module.erp.construction.enums.BoqMaterialSourceEnum;
 import cn.iocoder.yudao.module.erp.service.stock.ErpStockLedgerService;
 import cn.iocoder.yudao.module.erp.service.stock.ErpStockReconciliationService;
+import cn.iocoder.yudao.module.erp.service.stock.ErpWarehouseService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -49,6 +56,10 @@ public class ErpStockLedgerController {
     private ErpStockReconciliationService reconciliationService;
     @Resource
     private ErpBoqItemService boqItemService;
+    @Resource
+    private ErpProjectService projectService;
+    @Resource
+    private ErpWarehouseService warehouseService;
 
     @GetMapping("/stock-page")
     @Operation(summary = "获得项目库存分页")
@@ -57,19 +68,56 @@ public class ErpStockLedgerController {
             @Valid ErpProjectStockPageReqVO pageReqVO) {
         PageResult<ErpProjectStockRespVO> pageResult = BeanUtils.toBean(
                 stockLedgerService.getProjectStockPage(pageReqVO), ErpProjectStockRespVO.class);
+        if (pageResult.getList().isEmpty()) {
+            return success(pageResult);
+        }
         Map<Long, ErpBoqItemDO> boqItemMap = convertMap(
                 boqItemService.getBoqItemList(convertSet(pageResult.getList(),
                         ErpProjectStockRespVO::getBoqItemId)),
                 ErpBoqItemDO::getId);
+        Map<Long, ErpProjectDO> projectMap = convertMap(
+                projectService.getProjectList(convertSet(pageResult.getList(),
+                        ErpProjectStockRespVO::getProjectId)),
+                ErpProjectDO::getId);
+        Map<Long, ErpWarehouseDO> warehouseMap = warehouseService.getWarehouseMap(
+                convertSet(pageResult.getList(), ErpProjectStockRespVO::getWarehouseId));
         pageResult.getList().forEach(stock -> {
             ErpBoqItemDO boqItem = boqItemMap.get(stock.getBoqItemId());
             if (boqItem != null) {
                 stock.setItemCode(boqItem.getItemCode());
                 stock.setItemName(boqItem.getItemName());
                 stock.setUnit(boqItem.getStockUnit() != null ? boqItem.getStockUnit() : boqItem.getUnit());
+                stock.setSpec(boqItem.getSpec());
+                stock.setMaterialSource(boqItem.getMaterialSource());
+                if (BoqMaterialSourceEnum.CONTRACT.getSource().equals(boqItem.getMaterialSource())) {
+                    stock.setContractQuantity(boqItem.getQuantity());
+                }
             }
+            ErpProjectDO project = projectMap.get(stock.getProjectId());
+            if (project != null) {
+                stock.setProjectName(project.getName());
+            }
+            ErpWarehouseDO warehouse = warehouseMap.get(stock.getWarehouseId());
+            if (warehouse != null) {
+                stock.setWarehouseName(warehouse.getName());
+            }
+            ErpProjectStockMetricsRespVO metrics = stockLedgerService.getProjectStockMetrics(
+                    stock.getProjectId(), stock.getWarehouseId(), stock.getOwnerType(),
+                    stock.getBoqItemId());
+            stock.setTotalInCount(metrics.getTotalInCount());
+            stock.setTotalReturnCount(metrics.getTotalReturnCount());
+            stock.setTotalConsumeCount(metrics.getTotalConsumeCount());
+            stock.setValuationAmount(metrics.getValuationAmount());
         });
         return success(pageResult);
+    }
+
+    @GetMapping("/stock-summary")
+    @Operation(summary = "获得项目库存汇总（A/B 在库品种数、B 料结存估值）")
+    @PreAuthorize("@ss.hasPermission('erp:stock:query')")
+    public CommonResult<ErpStockSummaryRespVO> getStockSummary(
+            @Valid ErpProjectStockPageReqVO pageReqVO) {
+        return success(stockLedgerService.getStockSummary(pageReqVO));
     }
 
     @GetMapping("/batch-page")

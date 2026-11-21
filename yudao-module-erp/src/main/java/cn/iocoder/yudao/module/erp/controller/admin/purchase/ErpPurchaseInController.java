@@ -13,6 +13,7 @@ import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseIn
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInRegisterInvoiceReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInSaveReqVO;
+import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.auxconsume.ErpPreviousBStockRespVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInItemDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
@@ -69,12 +70,22 @@ public class ErpPurchaseInController {
     }
 
     @PutMapping("/update-status")
-    @Operation(summary = "更新采购入库的状态")
+    @Operation(summary = "更新采购入库的状态", description = "审核时可顺手核销当前现场仓前批 B 料结存")
     @PreAuthorize("@ss.hasPermission('erp:purchase-in:update-status')")
-    public CommonResult<Boolean> updatePurchaseInStatus(@RequestParam("id") Long id,
-                                                      @RequestParam("status") Integer status) {
-        purchaseInService.updatePurchaseInStatus(id, status);
+    public CommonResult<Boolean> updatePurchaseInStatus(
+            @RequestParam("id") Long id,
+            @RequestParam("status") Integer status,
+            @RequestParam(value = "clearPreviousBoqItemIds", required = false) List<Long> clearPreviousBoqItemIds) {
+        purchaseInService.updatePurchaseInStatus(id, status, clearPreviousBoqItemIds);
         return success(true);
+    }
+
+    @GetMapping("/previous-b-stock")
+    @Operation(summary = "获得本次采购入库涉及的 B 料旧结存")
+    @Parameter(name = "id", description = "采购入库编号", required = true, example = "1024")
+    @PreAuthorize("@ss.hasPermission('erp:purchase-in:update-status')")
+    public CommonResult<List<ErpPreviousBStockRespVO>> getPreviousBStock(@RequestParam("id") Long id) {
+        return success(purchaseInService.getPreviousBStock(id));
     }
 
     @DeleteMapping("/delete")

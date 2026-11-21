@@ -73,6 +73,7 @@ import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.CHANGE_ORDER_UPDATE_FAIL_STATUS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.CHANGE_ORDER_VOID_FAIL_STATUS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.QUOTA_DISABLED;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.QUOTA_NOT_BELONG_CONTRACT;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.QUOTA_NOT_EXISTS;
 
 /**
@@ -505,6 +506,12 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
                     if (!CommonStatusEnum.isEnable(quota.getStatus())) {
                         throw exception(QUOTA_DISABLED, quota.getId());
                     }
+                    // 定额归属当前项目/合同（兼容历史 contractId = 0 公共定额）
+                    if (quota.getContractId() != null && quota.getContractId() != 0
+                            && (!Objects.equals(quota.getProjectId(), projectId)
+                            || !Objects.equals(quota.getContractId(), contractId))) {
+                        throw exception(QUOTA_NOT_BELONG_CONTRACT, quota.getId());
+                    }
                     quotaId = quota.getId();
                     itemCode = quota.getCode();
                     itemName = quota.getName();
@@ -513,6 +520,14 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
                     unit = quota.getUnit();
                     unitPrice = itemReqVO.getUnitPrice() == null ? quota.getUnitPrice() : itemReqVO.getUnitPrice();
                 }
+            } else if (MeasurementPricingSourceEnum.NEGOTIATED.getSource().equals(pricingSource)) {
+                // 协商定价：不关联清单/定额，直接按工作内容 + 协商单价录入
+                itemCode = itemReqVO.getItemCode();
+                itemName = itemReqVO.getItemName();
+                spec = itemReqVO.getSpec();
+                material = itemReqVO.getMaterial();
+                unit = itemReqVO.getUnit();
+                unitPrice = itemReqVO.getUnitPrice();
             } else {
                 throw exception(CHANGE_ORDER_ITEM_INVALID, index);
             }

@@ -116,6 +116,8 @@ class ErpBoqItemServiceImplTest {
         assertThat(item.getCategory()).isEqualTo(BoqCategoryEnum.OTHER.getCategory());
         assertThat(item.getAmount()).isEqualByComparingTo("50000.000000");
         assertThat(item.getMeasuredQuantity()).isEqualByComparingTo("0.000000");
+        // WORK 行强制 CONTRACT 来源
+        assertThat(item.getMaterialSource()).isEqualTo("CONTRACT");
         verify(documentEventService).record(eq("BOQ_ITEM"), eq(item.getId()), eq("CREATE"),
                 isNull(), eq(BoqItemStatusEnum.ENABLED.getStatus()), isNull(), isNull(), isNull());
     }
@@ -649,6 +651,62 @@ class ErpBoqItemServiceImplTest {
         assertThat(item.getQuantity()).isEqualByComparingTo(BigDecimal.ZERO);
         assertThat(item.getUnitPrice()).isEqualByComparingTo(BigDecimal.ZERO);
         assertThat(item.getAmount()).isEqualByComparingTo(BigDecimal.ZERO);
+        // 未指定来源时项目手工辅材默认 OWNER_EXTRA
+        assertThat(item.getMaterialSource()).isEqualTo("OWNER_EXTRA");
+    }
+
+    @Test
+    void createMaterialItem_contractSource_throws() {
+        MaterialItemSaveReqVO reqVO = buildMaterialItemReqVO();
+        reqVO.setMaterialSource("CONTRACT");
+
+        assertThatThrownBy(() -> boqItemService.createMaterialItem(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_CONTRACT_READONLY.getCode());
+        verify(boqItemMapper, never()).insert(any(ErpBoqItemDO.class));
+    }
+
+    @Test
+    void updateMaterialItem_purchaseSourceChangeBusinessField_throws() {
+        ErpBoqItemDO purchaseItem = materialItem("m3", "m3");
+        purchaseItem.setMaterialSource("PURCHASE");
+        purchaseItem.setCatalogId(88L);
+        when(boqItemMapper.selectByIdForUpdate(ITEM_ID)).thenReturn(purchaseItem);
+        MaterialItemSaveReqVO reqVO = buildMaterialItemReqVO();
+        reqVO.setId(ITEM_ID);
+        reqVO.setItemName("改名后的混凝土");
+        reqVO.setMaterialSource("PURCHASE");
+
+        assertThatThrownBy(() -> boqItemService.updateMaterialItem(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_PURCHASE_STATUS_ONLY.getCode());
+        verify(boqItemMapper, never()).updateById(any(ErpBoqItemDO.class));
+    }
+
+    @Test
+    void updateMaterialItem_contractSource_throws() {
+        ErpBoqItemDO contractItem = materialItem("m3", "m3");
+        contractItem.setMaterialSource("CONTRACT");
+        when(boqItemMapper.selectByIdForUpdate(ITEM_ID)).thenReturn(contractItem);
+        MaterialItemSaveReqVO reqVO = buildMaterialItemReqVO();
+        reqVO.setId(ITEM_ID);
+
+        assertThatThrownBy(() -> boqItemService.updateMaterialItem(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_CONTRACT_READONLY.getCode());
+    }
+
+    @Test
+    void updateMaterialItemStatus_contractSource_throws() {
+        ErpBoqItemDO contractItem = materialItem("m3", "m3");
+        contractItem.setMaterialSource("CONTRACT");
+        when(boqItemMapper.selectById(ITEM_ID)).thenReturn(contractItem);
+
+        assertThatThrownBy(() -> boqItemService.updateMaterialItemStatus(
+                ITEM_ID, BoqItemStatusEnum.DISABLED.getStatus()))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_CONTRACT_READONLY.getCode());
+        verify(boqItemMapper, never()).updateById(any(ErpBoqItemDO.class));
     }
 
     @Test

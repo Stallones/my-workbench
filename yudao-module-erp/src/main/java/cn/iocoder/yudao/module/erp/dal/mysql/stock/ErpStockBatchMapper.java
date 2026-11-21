@@ -14,15 +14,21 @@ import org.apache.ibatis.annotations.Mapper;
 public interface ErpStockBatchMapper extends BaseMapperX<ErpStockBatchDO> {
 
     default PageResult<ErpStockBatchDO> selectPage(ErpStockBatchPageReqVO reqVO) {
-        return selectPage(reqVO, new LambdaQueryWrapperX<ErpStockBatchDO>()
+        LambdaQueryWrapperX<ErpStockBatchDO> query = new LambdaQueryWrapperX<ErpStockBatchDO>()
                 .likeIfPresent(ErpStockBatchDO::getBatchNo, reqVO.getBatchNo())
                 .eqIfPresent(ErpStockBatchDO::getProjectId, reqVO.getProjectId())
                 .eqIfPresent(ErpStockBatchDO::getWarehouseId, reqVO.getWarehouseId())
                 .eqIfPresent(ErpStockBatchDO::getOwnerType, reqVO.getOwnerType())
                 .eqIfPresent(ErpStockBatchDO::getSourceType, reqVO.getSourceType())
                 .eqIfPresent(ErpStockBatchDO::getStatus, reqVO.getStatus())
-                .betweenIfPresent(ErpStockBatchDO::getArrivalDate, reqVO.getArrivalDate())
-                .orderByDesc(ErpStockBatchDO::getId));
+                .betweenIfPresent(ErpStockBatchDO::getArrivalDate, reqVO.getArrivalDate());
+        if (reqVO.getBoqItemId() != null) {
+            query.exists("SELECT 1 FROM erp_stock_batch_item i "
+                    + "WHERE i.batch_id = erp_stock_batch.id AND i.deleted = 0 AND i.boq_item_id = {0}",
+                    reqVO.getBoqItemId());
+        }
+        query.orderByDesc(ErpStockBatchDO::getId);
+        return selectPage(reqVO, query);
     }
 
     default ErpStockBatchDO selectByBatchNo(String batchNo) {

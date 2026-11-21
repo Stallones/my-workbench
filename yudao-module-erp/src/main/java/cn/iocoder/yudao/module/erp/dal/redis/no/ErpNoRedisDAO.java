@@ -24,6 +24,11 @@ public class ErpNoRedisDAO {
      */
     public static final String STOCK_IN_NO_PREFIX = "QTRK";
     public static final String OWNER_SUPPLIED_NO_PREFIX = "JG";
+
+    /**
+     * 乙供辅材核销单号前缀
+     */
+    public static final String STOCK_AUX_CONSUME_NO_PREFIX = "FLHX";
     public static final String OWNER_RETURN_NO_PREFIX = "JT";
     /**
      * 其它出库 {@link cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockOutDO}

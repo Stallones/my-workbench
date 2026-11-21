@@ -21,14 +21,28 @@ import java.math.BigDecimal;
 public interface ErpStockMapper extends BaseMapperX<ErpStockDO> {
 
     default PageResult<ErpStockDO> selectProjectPage(ErpProjectStockPageReqVO reqVO) {
-        return selectPage(reqVO, new LambdaQueryWrapperX<ErpStockDO>()
+        return selectPage(reqVO, buildProjectQuery(reqVO));
+    }
+
+    default java.util.List<ErpStockDO> selectProjectList(ErpProjectStockPageReqVO reqVO) {
+        return selectList(buildProjectQuery(reqVO));
+    }
+
+    private static LambdaQueryWrapperX<ErpStockDO> buildProjectQuery(ErpProjectStockPageReqVO reqVO) {
+        boolean onlyPositive = reqVO.getOnlyPositive() == null || reqVO.getOnlyPositive();
+        LambdaQueryWrapperX<ErpStockDO> query = new LambdaQueryWrapperX<ErpStockDO>()
                 .eqIfPresent(ErpStockDO::getProjectId, reqVO.getProjectId())
                 .eqIfPresent(ErpStockDO::getWarehouseId, reqVO.getWarehouseId())
                 .eqIfPresent(ErpStockDO::getBoqItemId, reqVO.getBoqItemId())
-                .eqIfPresent(ErpStockDO::getOwnerType, reqVO.getOwnerType())
-                .isNotNull(ErpStockDO::getBoqItemId)
-                .gt(ErpStockDO::getCount, BigDecimal.ZERO)
-                .orderByDesc(ErpStockDO::getId));
+                .eqIfPresent(ErpStockDO::getOwnerType, reqVO.getOwnerType());
+        query.in(reqVO.getBoqItemIds() != null && !reqVO.getBoqItemIds().isEmpty(),
+                ErpStockDO::getBoqItemId, reqVO.getBoqItemIds());
+        query.isNotNull(ErpStockDO::getBoqItemId);
+        if (onlyPositive) {
+            query.gt(ErpStockDO::getCount, BigDecimal.ZERO);
+        }
+        query.orderByDesc(ErpStockDO::getId);
+        return query;
     }
 
     default ErpStockDO selectByBoqItemIdAndWarehouseIdAndOwnerType(Long boqItemId, Long warehouseId,

@@ -17,6 +17,8 @@ import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseIn
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInRegisterInvoiceReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInSaveReqVO;
+import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.auxconsume.ErpPreviousBStockRespVO;
+import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.auxconsume.ErpStockAuxConsumeSaveReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInItemDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseOrderDO;
@@ -27,9 +29,11 @@ import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
 import cn.iocoder.yudao.module.erp.enums.purchase.ErpInvoiceStatusEnum;
 import cn.iocoder.yudao.module.erp.enums.purchase.ErpInvoiceTypeEnum;
+import cn.iocoder.yudao.module.erp.enums.stock.ErpStockAuxConsumeOpTypeEnum;
 import cn.iocoder.yudao.module.erp.enums.stock.ErpStockRecordBizTypeEnum;
 import cn.iocoder.yudao.module.erp.enums.stock.ErpStockSourceTypeEnum;
 import cn.iocoder.yudao.module.erp.service.finance.ErpAccountService;
+import cn.iocoder.yudao.module.erp.service.stock.ErpStockAuxConsumeService;
 import cn.iocoder.yudao.module.erp.service.stock.ErpStockLedgerService;
 import cn.iocoder.yudao.module.erp.service.stock.bo.ErpStockPostCmd;
 import cn.iocoder.yudao.module.erp.service.stock.bo.ErpStockPostItem;
@@ -91,6 +95,8 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
     private ErpAccountService accountService;
     @Resource
     private ErpStockLedgerService stockLedgerService;
+    @Resource
+    private ErpStockAuxConsumeService stockAuxConsumeService;
     @Resource
     private ErpBoqItemService boqItemService;
     @Resource
@@ -239,6 +245,12 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updatePurchaseInStatus(Long id, Integer status) {
+        updatePurchaseInStatus(id, status, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updatePurchaseInStatus(Long id, Integer status, List<Long> clearPreviousBoqItemIds) {
         boolean approve = ErpAuditStatus.APPROVE.getStatus().equals(status);
         // 1.1 行锁校验存在：防止与统一付款回写 payment_price / 其他审核并发产生 TOCTOU
         ErpPurchaseInDO purchaseIn = purchaseInMapper.selectByIdForUpdate(id);
@@ -268,6 +280,8 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
 
         // 3. 库存过账 / 反冲
         if (approve) {
+            // 3.1 同一事务内先核销前批 B 料（130），再入新批次（70），严格保证 FIFO 时间顺序
+            clearPreviousBStock(purchaseIn, purchaseInItems, clearPreviousBoqItemIds);
             postPurchaseIn(purchaseIn, purchaseInItems, nextVersion);
             // 成本过账：批次成本 == totalPrice，同一事务写 MATERIAL 成本（v 为本次审核版本）
             postPurchaseInCost(purchaseIn, nextVersion);
@@ -280,6 +294,71 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
 
         // 4. 更新采购订单的入库数量
         updatePurchaseOrderInCount(purchaseIn.getOrderId());
+    }
+
+    /**
+     * 采购入库审核前批 B 料核销：仅处理本次入库物料在当前现场仓的旧结存。
+     *
+     * 必须先于新批次入库执行，避免新批次被 FIFO 当成旧料扣掉。
+     */
+    private void clearPreviousBStock(ErpPurchaseInDO purchaseIn,
+                                     List<ErpPurchaseInItemDO> purchaseInItems,
+                                     List<Long> clearPreviousBoqItemIds) {
+        if (CollUtil.isEmpty(clearPreviousBoqItemIds)) {
+            return;
+        }
+        Set<Long> purchaseBoqIds = new HashSet<>();
+        purchaseInItems.forEach(item -> purchaseBoqIds.add(item.getBoqItemId()));
+        Set<Long> clearIds = new HashSet<>(clearPreviousBoqItemIds);
+        for (Long boqItemId : clearIds) {
+            if (!purchaseBoqIds.contains(boqItemId)) {
+                throw exception(STOCK_AUX_CONSUME_ITEM_INVALID, boqItemId);
+            }
+        }
+        ErpStockAuxConsumeSaveReqVO clearReqVO = new ErpStockAuxConsumeSaveReqVO();
+        clearReqVO.setProjectId(purchaseIn.getProjectId());
+        clearReqVO.setWarehouseId(purchaseIn.getWarehouseId());
+        clearReqVO.setBizDate(resolveBusinessDate(purchaseIn));
+        clearReqVO.setOpType(ErpStockAuxConsumeOpTypeEnum.RESTOCK_CLEAR.getType());
+        clearReqVO.setSourcePurchaseInId(purchaseIn.getId());
+        clearReqVO.setRemark("采购入库 " + purchaseIn.getNo() + " 顺手核销前批");
+        clearReqVO.setItems(new ArrayList<>());
+        for (Long boqItemId : clearIds) {
+            ErpStockAuxConsumeSaveReqVO.Item item = new ErpStockAuxConsumeSaveReqVO.Item();
+            item.setBoqItemId(boqItemId);
+            item.setActualRemainCount(BigDecimal.ZERO);
+            clearReqVO.getItems().add(item);
+        }
+        stockAuxConsumeService.createAuxConsume(clearReqVO);
+    }
+
+    @Override
+    public List<ErpPreviousBStockRespVO> getPreviousBStock(Long id) {
+        ErpPurchaseInDO purchaseIn = validatePurchaseInExists(id);
+        List<ErpPurchaseInItemDO> items = purchaseInItemMapper.selectListByInId(id);
+        List<ErpPreviousBStockRespVO> result = new ArrayList<>();
+        for (ErpPurchaseInItemDO item : items) {
+            BigDecimal remainCount = nullToZero(stockLedgerService.getAvailable(
+                    purchaseIn.getProjectId(), purchaseIn.getWarehouseId(),
+                    OWNER_TYPE_B, item.getBoqItemId()));
+            if (remainCount.signum() <= 0) {
+                continue;
+            }
+            ErpPreviousBStockRespVO vo = new ErpPreviousBStockRespVO();
+            vo.setBoqItemId(item.getBoqItemId());
+            vo.setItemCode(item.getItemCode());
+            vo.setItemName(item.getItemName());
+            vo.setSpec("");
+            vo.setUnit(item.getUnit());
+            vo.setRemainCount(remainCount);
+            ErpBoqItemDO boqItem = boqItemService.getBoqItemList(
+                    Collections.singletonList(item.getBoqItemId())).stream().findFirst().orElse(null);
+            if (boqItem != null) {
+                vo.setSpec(boqItem.getSpec() != null ? boqItem.getSpec() : "");
+            }
+            result.add(vo);
+        }
+        return result;
     }
 
     /**

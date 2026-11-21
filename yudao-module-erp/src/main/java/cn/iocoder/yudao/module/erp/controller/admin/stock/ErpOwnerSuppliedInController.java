@@ -6,6 +6,8 @@ import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.owner.ErpOwnerSuppliedInPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.owner.ErpOwnerSuppliedInRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.owner.ErpOwnerSuppliedInSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
 import cn.iocoder.yudao.module.erp.dal.dataobject.customer.ErpCustomerDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockInDO;
 import cn.iocoder.yudao.module.erp.service.customer.ErpCustomerService;
@@ -42,6 +44,8 @@ public class ErpOwnerSuppliedInController {
     private ErpOwnerSuppliedInService ownerSuppliedInService;
     @Resource
     private ErpCustomerService customerService;
+    @Resource
+    private ErpBoqItemService boqItemService;
 
     @PostMapping("/create")
     @Operation(summary = "创建甲供入库单")
@@ -92,9 +96,19 @@ public class ErpOwnerSuppliedInController {
         if (customer != null) {
             respVO.setCustomerName(customer.getName());
         }
-        respVO.setItems(BeanUtils.toBean(
+        List<ErpOwnerSuppliedInRespVO.Item> items = BeanUtils.toBean(
                 ownerSuppliedInService.getOwnerSuppliedInItemListByInId(id),
-                ErpOwnerSuppliedInRespVO.Item.class));
+                ErpOwnerSuppliedInRespVO.Item.class);
+        Map<Long, ErpBoqItemDO> boqItemMap = cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertMap(
+                boqItemService.getBoqItemList(convertSet(items, ErpOwnerSuppliedInRespVO.Item::getBoqItemId)),
+                ErpBoqItemDO::getId);
+        items.forEach(item -> {
+            ErpBoqItemDO boqItem = boqItemMap.get(item.getBoqItemId());
+            if (boqItem != null) {
+                item.setSpec(boqItem.getSpec());
+            }
+        });
+        respVO.setItems(items);
         return success(respVO);
     }
 

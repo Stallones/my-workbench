@@ -4,8 +4,11 @@ import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpStockLedgerRecordPageReqVO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockRecordAggregateDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockRecordDO;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 import java.util.List;
 
@@ -56,5 +59,20 @@ public interface ErpStockRecordMapper extends BaseMapperX<ErpStockRecordDO> {
                 .eq(ErpStockRecordDO::getBatchItemId, batchItemId)
                 .eq(ErpStockRecordDO::getPostingVersion, postingVersion));
     }
+
+    /**
+     * 单物料对账聚合：入库净额 70/90/71/91、退库净额 80/110/81/111、消耗净额 100/104/130 与反向。
+     */
+    @Select("SELECT "
+            + "COALESCE(SUM(CASE WHEN biz_type IN (70, 90, 71, 91) THEN count ELSE 0 END), 0) AS total_in_count, "
+            + "COALESCE(-SUM(CASE WHEN biz_type IN (80, 110, 81, 111) THEN count ELSE 0 END), 0) AS total_return_count, "
+            + "COALESCE(-SUM(CASE WHEN biz_type IN (100, 104, 130, 101, 105, 131) THEN count ELSE 0 END), 0) AS total_consume_count "
+            + "FROM erp_stock_record WHERE deleted = 0 "
+            + "AND project_id = #{projectId} AND warehouse_id = #{warehouseId} "
+            + "AND owner_type = #{ownerType} AND boq_item_id = #{boqItemId}")
+    ErpStockRecordAggregateDO selectAggregate(@Param("projectId") Long projectId,
+                                              @Param("warehouseId") Long warehouseId,
+                                              @Param("ownerType") String ownerType,
+                                              @Param("boqItemId") Long boqItemId);
 
 }

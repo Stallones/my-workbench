@@ -58,6 +58,9 @@ public enum ErpStockRecordBizTypeEnum implements ArrayValuable<Integer> {
 
     OPENING(120, "期初入库"),
     OPENING_CANCEL(121, "期初入库（作废）"),
+
+    AUX_CONSUME(130, "乙供辅材核销"),
+    AUX_CONSUME_CANCEL(131, "乙供辅材核销（作废）"),
     ;
 
     public static final Integer[] ARRAYS = Arrays.stream(values()).map(ErpStockRecordBizTypeEnum::getType).toArray(Integer[]::new);

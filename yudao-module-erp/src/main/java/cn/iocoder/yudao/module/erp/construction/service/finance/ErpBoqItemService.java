@@ -192,6 +192,27 @@ public interface ErpBoqItemService {
     void updateMaterialItem(@Valid MaterialItemSaveReqVO updateReqVO);
 
     /**
+     * 启用/停用材料清单项（采购辅材仅允许该操作）
+     *
+     * @param id     编号
+     * @param status 状态
+     */
+    void updateMaterialItemStatus(Long id, Integer status);
+
+    /**
+     * 查找或创建合同外甲供材料（OWNER_EXTRA），用于甲供入库手填物料。
+     *
+     * @param projectId    项目编号
+     * @param materialName 材料名称
+     * @param spec         规格
+     * @param unit         单位
+     * @param category     分类，缺省 OTHER
+     * @return 清单项
+     */
+    ErpBoqItemDO findOrCreateOwnerExtraMaterial(Long projectId, String materialName, String spec,
+                                                String unit, String category);
+
+    /**
      * 删除材料清单项（仅 MATERIAL）
      *
      * @param id 编号

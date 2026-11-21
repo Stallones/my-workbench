@@ -5,7 +5,9 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpEngine
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpConsumptionPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpProjectStockPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpStockBatchPageReqVO;
+import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpProjectStockMetricsRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpStockLedgerRecordPageReqVO;
+import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpStockSummaryRespVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockBatchDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockBatchItemDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockDO;
@@ -49,6 +51,17 @@ public interface ErpStockLedgerService {
     // ==================== 查询 ====================
 
     PageResult<ErpStockDO> getProjectStockPage(ErpProjectStockPageReqVO reqVO);
+
+    /**
+     * 项目库存顶部汇总：A/B 在库品种数与 B 料结存估值。
+     */
+    ErpStockSummaryRespVO getStockSummary(ErpProjectStockPageReqVO reqVO);
+
+    /**
+     * 单行物料对账指标：累计入库/退库/消耗与结存估值。
+     */
+    ErpProjectStockMetricsRespVO getProjectStockMetrics(Long projectId, Long warehouseId,
+                                                        String ownerType, Long boqItemId);
 
     PageResult<ErpStockBatchDO> getBatchPage(ErpStockBatchPageReqVO reqVO);
 

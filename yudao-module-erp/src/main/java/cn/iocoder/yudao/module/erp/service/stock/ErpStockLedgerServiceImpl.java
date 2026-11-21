@@ -5,16 +5,20 @@ import cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpEngineeringConsumptionDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpBoqItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpEngineeringConsumptionMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpConsumptionPageReqVO;
+import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpProjectStockMetricsRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpProjectStockPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpStockBatchPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpStockLedgerRecordPageReqVO;
+import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpStockSummaryRespVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockBatchDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockBatchItemDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockRecordAggregateDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockRecordDO;
 import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockBatchItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockBatchMapper;
@@ -81,6 +85,8 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
     private ErpBoqItemService boqItemService;
     @Resource
     private ErpProjectWarehouseMapper projectWarehouseMapper;
+    @Resource
+    private ErpBoqItemMapper boqItemMapper;
     @Resource
     private ErpNoRedisDAO noRedisDAO;
 
@@ -511,7 +517,76 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
 
     @Override
     public PageResult<ErpStockDO> getProjectStockPage(ErpProjectStockPageReqVO reqVO) {
+        applyBoqItemFilter(reqVO);
         return stockMapper.selectProjectPage(reqVO);
+    }
+
+    @Override
+    public ErpStockSummaryRespVO getStockSummary(ErpProjectStockPageReqVO reqVO) {
+        applyBoqItemFilter(reqVO);
+        ErpStockSummaryRespVO summary = new ErpStockSummaryRespVO();
+        if (reqVO.getProjectId() == null) {
+            return summary;
+        }
+        reqVO.setOnlyPositive(true);
+        List<ErpStockDO> rows = stockMapper.selectProjectList(reqVO);
+        Set<Long> aMaterialIds = new java.util.HashSet<>();
+        Set<Long> bMaterialIds = new java.util.HashSet<>();
+        BigDecimal bValuation = BigDecimal.ZERO;
+        for (ErpStockDO row : rows) {
+            if (row.getBoqItemId() == null || row.getCount() == null
+                    || row.getCount().signum() <= 0) {
+                continue;
+            }
+            if (OWNER_TYPE_A.equals(row.getOwnerType())) {
+                aMaterialIds.add(row.getBoqItemId());
+            } else if ("B".equals(row.getOwnerType())) {
+                bMaterialIds.add(row.getBoqItemId());
+                bValuation = bValuation.add(nullToZero(batchItemMapper.selectSumRemainValuation(
+                        row.getProjectId(), row.getWarehouseId(), row.getOwnerType(),
+                        row.getBoqItemId())));
+            }
+        }
+        summary.setAMaterialCount((long) aMaterialIds.size());
+        summary.setBMaterialCount((long) bMaterialIds.size());
+        summary.setBValuationAmount(normalizeAmount(bValuation));
+        return summary;
+    }
+
+    @Override
+    public ErpProjectStockMetricsRespVO getProjectStockMetrics(Long projectId, Long warehouseId,
+                                                               String ownerType, Long boqItemId) {
+        ErpProjectStockMetricsRespVO metrics = new ErpProjectStockMetricsRespVO();
+        ErpStockRecordAggregateDO aggregate = stockRecordMapper.selectAggregate(
+                projectId, warehouseId, ownerType, boqItemId);
+        if (aggregate != null) {
+            metrics.setTotalInCount(normalizeQuantity(aggregate.getTotalInCount()));
+            metrics.setTotalReturnCount(normalizeQuantity(aggregate.getTotalReturnCount()));
+            metrics.setTotalConsumeCount(normalizeQuantity(aggregate.getTotalConsumeCount()));
+        }
+        if ("B".equals(ownerType)) {
+            metrics.setValuationAmount(normalizeAmount(batchItemMapper.selectSumRemainValuation(
+                    projectId, warehouseId, ownerType, boqItemId)));
+        }
+        return metrics;
+    }
+
+    /**
+     * 关键字/物料来源转为 BOQ 编号集；无筛选条件时不限制。
+     */
+    private void applyBoqItemFilter(ErpProjectStockPageReqVO reqVO) {
+        boolean hasKeyword = reqVO.getKeyword() != null && !reqVO.getKeyword().isBlank();
+        if (reqVO.getMaterialSource() == null && !hasKeyword) {
+            reqVO.setBoqItemIds(null);
+            return;
+        }
+        List<ErpBoqItemDO> boqItems = boqItemMapper.selectListByMaterialFilter(
+                reqVO.getProjectId(), reqVO.getMaterialSource(), reqVO.getKeyword());
+        reqVO.setBoqItemIds(boqItems.stream().map(ErpBoqItemDO::getId).toList());
+        if (reqVO.getBoqItemIds().isEmpty()) {
+            // 空集合不能生成合法 IN，用不可能命中的哨兵
+            reqVO.setBoqItemIds(List.of(-1L));
+        }
     }
 
     @Override

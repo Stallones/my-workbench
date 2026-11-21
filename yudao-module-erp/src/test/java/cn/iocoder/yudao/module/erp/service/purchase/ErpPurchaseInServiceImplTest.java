@@ -24,7 +24,10 @@ import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
 import cn.iocoder.yudao.module.erp.enums.purchase.ErpInvoiceStatusEnum;
 import cn.iocoder.yudao.module.erp.enums.purchase.ErpInvoiceTypeEnum;
 import cn.iocoder.yudao.module.erp.service.finance.ErpAccountService;
+import cn.iocoder.yudao.module.erp.service.stock.ErpStockAuxConsumeService;
 import cn.iocoder.yudao.module.erp.service.stock.ErpStockLedgerService;
+import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.auxconsume.ErpStockAuxConsumeSaveReqVO;
+import cn.iocoder.yudao.module.erp.enums.stock.ErpStockAuxConsumeOpTypeEnum;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -80,6 +83,8 @@ class ErpPurchaseInServiceImplTest {
     private ErpBoqItemService boqItemService;
     @Mock
     private ErpProjectWarehouseMapper projectWarehouseMapper;
+    @Mock
+    private ErpStockAuxConsumeService stockAuxConsumeService;
 
     @InjectMocks
     private ErpPurchaseInServiceImpl purchaseInService;
@@ -106,6 +111,52 @@ class ErpPurchaseInServiceImplTest {
         assertThat(cost.getBusinessDate()).isEqualTo(ARRIVAL_DATE);
         assertThat(cost.getRemark()).isEqualTo("采购入库 CGRK001");
         verify(stockLedgerService).post(any());
+    }
+
+    @Test
+    void approve_clearPreviousBStockBeforeNewBatchPosting() {
+        ErpPurchaseInDO purchaseIn = buildPurchaseIn(ErpAuditStatus.PROCESS.getStatus(), 0,
+                new BigDecimal("1000.00"));
+        stubApprove(purchaseIn);
+
+        purchaseInService.updatePurchaseInStatus(IN_ID, ErpAuditStatus.APPROVE.getStatus(),
+                List.of(1L));
+
+        ArgumentCaptor<ErpStockAuxConsumeSaveReqVO> captor =
+                ArgumentCaptor.forClass(ErpStockAuxConsumeSaveReqVO.class);
+        verify(stockAuxConsumeService).createAuxConsume(captor.capture());
+        ErpStockAuxConsumeSaveReqVO reqVO = captor.getValue();
+        assertThat(reqVO.getProjectId()).isEqualTo(PROJECT_ID);
+        assertThat(reqVO.getWarehouseId()).isEqualTo(3L);
+        assertThat(reqVO.getOpType()).isEqualTo(ErpStockAuxConsumeOpTypeEnum.RESTOCK_CLEAR.getType());
+        assertThat(reqVO.getSourcePurchaseInId()).isEqualTo(IN_ID);
+        assertThat(reqVO.getItems()).hasSize(1);
+        assertThat(reqVO.getItems().get(0).getBoqItemId()).isEqualTo(1L);
+        assertThat(reqVO.getItems().get(0).getActualRemainCount()).isEqualByComparingTo("0");
+        // 必须先核销旧结存，再让新批次入库
+        org.mockito.InOrder inOrder = org.mockito.Mockito.inOrder(
+                stockAuxConsumeService, stockLedgerService);
+        inOrder.verify(stockAuxConsumeService).createAuxConsume(any());
+        inOrder.verify(stockLedgerService).post(any());
+    }
+
+    @Test
+    void approve_clearBoqNotInPurchaseIn_throws() {
+        ErpPurchaseInDO purchaseIn = buildPurchaseIn(ErpAuditStatus.PROCESS.getStatus(), 0,
+                new BigDecimal("1000.00"));
+        when(purchaseInMapper.selectByIdForUpdate(IN_ID)).thenReturn(purchaseIn);
+        when(purchaseInItemMapper.selectListByInId(IN_ID)).thenReturn(List.of(buildItem()));
+        when(purchaseInMapper.updateByIdAndStatus(eq(IN_ID),
+                eq(ErpAuditStatus.PROCESS.getStatus()), any())).thenReturn(1);
+
+        assertThatThrownBy(() -> purchaseInService.updatePurchaseInStatus(
+                IN_ID, ErpAuditStatus.APPROVE.getStatus(), List.of(999L)))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants
+                                .STOCK_AUX_CONSUME_ITEM_INVALID.getCode());
+        verify(stockLedgerService, never()).post(any());
+        verify(stockAuxConsumeService, never()).createAuxConsume(any());
     }
 
     @Test

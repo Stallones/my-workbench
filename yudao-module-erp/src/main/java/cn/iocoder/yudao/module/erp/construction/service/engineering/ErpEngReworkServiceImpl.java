@@ -65,6 +65,7 @@ import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.
 import static cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils.getLoginUserNickname;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.CHANGE_ORDER_CONTRACT_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.QUOTA_DISABLED;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.QUOTA_NOT_BELONG_CONTRACT;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.QUOTA_NOT_EXISTS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_ALREADY_MEASURED;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_CONFIRM_FAIL_STATUS;
@@ -677,6 +678,12 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
                     if (!CommonStatusEnum.isEnable(quota.getStatus())) {
                         throw exception(QUOTA_DISABLED, quota.getId());
                     }
+                    // 定额归属当前项目/合同（兼容历史 contractId = 0 公共定额）
+                    if (quota.getContractId() != null && quota.getContractId() != 0
+                            && (!Objects.equals(quota.getProjectId(), projectId)
+                            || !Objects.equals(quota.getContractId(), contractId))) {
+                        throw exception(QUOTA_NOT_BELONG_CONTRACT, quota.getId());
+                    }
                     quotaId = quota.getId();
                     itemCode = quota.getCode();
                     itemName = quota.getName();
@@ -685,6 +692,14 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
                     unit = quota.getUnit();
                     unitPrice = itemReqVO.getUnitPrice() == null ? quota.getUnitPrice() : itemReqVO.getUnitPrice();
                 }
+            } else if (MeasurementPricingSourceEnum.NEGOTIATED.getSource().equals(pricingSource)) {
+                // 协商定价：不关联清单/定额，直接按工作内容 + 协商单价录入
+                itemCode = itemReqVO.getItemCode();
+                itemName = itemReqVO.getItemName();
+                spec = itemReqVO.getSpec();
+                material = itemReqVO.getMaterial();
+                unit = itemReqVO.getUnit();
+                unitPrice = itemReqVO.getUnitPrice();
             } else {
                 throw exception(REWORK_ITEM_INVALID, index);
             }

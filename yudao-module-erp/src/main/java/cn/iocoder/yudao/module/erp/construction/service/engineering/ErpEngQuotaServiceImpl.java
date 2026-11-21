@@ -11,10 +11,17 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.quota.EngQuotaSimpleRespVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngQuotaDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinMeasurementItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngQuotaMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngReworkItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinMeasurementItemMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
+import cn.iocoder.yudao.module.erp.construction.enums.ContractStatusEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.ContractTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.service.project.ErpContractService;
+import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
@@ -32,10 +39,13 @@ import java.util.Objects;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertMap;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.QUOTA_CODE_SPEC_DUPLICATE;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.QUOTA_CONTRACT_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.QUOTA_DISABLED;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.QUOTA_IN_USE;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.QUOTA_NOT_EXISTS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.QUOTA_PRICE_INVALID;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.QUOTA_PROJECT_CONTRACT_LOCKED;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.QUOTA_PROJECT_CONTRACT_REQUIRED;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.QUOTA_STATUS_INVALID;
 
 /**
@@ -57,6 +67,12 @@ public class ErpEngQuotaServiceImpl implements ErpEngQuotaService {
     private ErpEngReworkItemMapper reworkItemMapper;
     @Resource
     private ErpNoRedisDAO noRedisDAO;
+    @Resource
+    private ErpContractMapper contractMapper;
+    @Resource
+    private ErpContractService contractService;
+    @Resource
+    private ErpProjectService projectService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -67,25 +83,38 @@ public class ErpEngQuotaServiceImpl implements ErpEngQuotaService {
             code = noRedisDAO.generate(ErpNoRedisDAO.QUOTA_NO_PREFIX);
         }
         String spec = StrUtil.blankToDefault(createReqVO.getSpec(), "");
-        // 2. 同一 (code, spec) 未删除数据唯一
-        validateCodeSpecUnique(code, spec, null);
-        // 3. 单价与状态
+        // 2. 项目 + 业主合同必填且有效
+        Long projectId = createReqVO.getProjectId();
+        Long contractId = createReqVO.getContractId();
+        validateProjectContract(projectId, contractId, false);
+        // 3. 同一合同内 (code, spec) 未删除数据唯一
+        validateCodeSpecUnique(contractId, code, spec, null);
+        // 4. 单价、工程量、金额与状态
         BigDecimal unitPrice = normalizeAmount(createReqVO.getUnitPrice());
         if (unitPrice.signum() < 0) {
             throw exception(QUOTA_PRICE_INVALID);
         }
+        BigDecimal quantity = normalizeAmount(createReqVO.getQuantity());
         Integer status = createReqVO.getStatus() != null
                 ? createReqVO.getStatus() : CommonStatusEnum.ENABLE.getStatus();
         validateStatus(status);
-        // 4. 插入
+        // 5. 插入
         ErpEngQuotaDO quota = ErpEngQuotaDO.builder()
+                .projectId(projectId)
+                .contractId(contractId)
+                .groupName(StrUtil.blankToDefault(createReqVO.getGroupName(), ""))
                 .code(code)
                 .name(StrUtil.blankToDefault(createReqVO.getName(), ""))
-                .category(StrUtil.blankToDefault(createReqVO.getCategory(), ""))
+                .category(StrUtil.blankToDefault(createReqVO.getCategory(), "OTHER"))
                 .spec(spec)
                 .material(StrUtil.blankToDefault(createReqVO.getMaterial(), ""))
                 .unit(StrUtil.blankToDefault(createReqVO.getUnit(), ""))
                 .unitPrice(unitPrice)
+                .quantity(quantity)
+                .amount(normalizeAmount(quantity.multiply(unitPrice)))
+                .measuredQuantity(BigDecimal.ZERO)
+                .measuredAmount(BigDecimal.ZERO)
+                .sort(createReqVO.getSort() != null ? createReqVO.getSort() : 0)
                 .sourceDesc(StrUtil.blankToDefault(createReqVO.getSourceDesc(), ""))
                 .status(status)
                 .remark(StrUtil.blankToDefault(createReqVO.getRemark(), ""))
@@ -99,30 +128,53 @@ public class ErpEngQuotaServiceImpl implements ErpEngQuotaService {
     public void updateQuota(EngQuotaSaveReqVO updateReqVO) {
         // 1. 校验存在
         ErpEngQuotaDO oldQuota = validateQuotaExists(updateReqVO.getId());
-        // 2. 编码留空时保留原编码；同 (code, spec) 排除自身唯一
+        // 2. 项目/合同：历史 contract_id = 0 的记录允许保持，其余必须有效
+        Long projectId = updateReqVO.getProjectId() != null
+                ? updateReqVO.getProjectId() : oldQuota.getProjectId();
+        Long contractId = updateReqVO.getContractId() != null
+                ? updateReqVO.getContractId() : oldQuota.getContractId();
+        boolean legacy = oldQuota.getContractId() == null || oldQuota.getContractId() == 0;
+        if (!legacy || updateReqVO.getProjectId() != null || updateReqVO.getContractId() != null) {
+            validateProjectContract(projectId, contractId, false);
+        }
+        if (isLocked(oldQuota)
+                && (!Objects.equals(projectId, oldQuota.getProjectId())
+                || !Objects.equals(contractId, oldQuota.getContractId()))) {
+            throw exception(QUOTA_PROJECT_CONTRACT_LOCKED, oldQuota.getId());
+        }
+        // 3. 编码留空时保留原编码；同合同 (code, spec) 排除自身唯一
         String code = StrUtil.trimToNull(updateReqVO.getCode());
         if (code == null) {
             code = oldQuota.getCode();
         }
         String spec = StrUtil.blankToDefault(updateReqVO.getSpec(), "");
-        validateCodeSpecUnique(code, spec, updateReqVO.getId());
-        // 3. 单价与状态
-        BigDecimal unitPrice = normalizeAmount(updateReqVO.getUnitPrice());
+        validateCodeSpecUnique(contractId, code, spec, updateReqVO.getId());
+        // 4. 单价、工程量、金额与状态
+        BigDecimal unitPrice = updateReqVO.getUnitPrice() != null
+                ? normalizeAmount(updateReqVO.getUnitPrice()) : nullToZero(oldQuota.getUnitPrice());
         if (unitPrice.signum() < 0) {
             throw exception(QUOTA_PRICE_INVALID);
         }
+        BigDecimal quantity = updateReqVO.getQuantity() != null
+                ? normalizeAmount(updateReqVO.getQuantity()) : nullToZero(oldQuota.getQuantity());
         Integer status = updateReqVO.getStatus() != null ? updateReqVO.getStatus() : oldQuota.getStatus();
         validateStatus(status);
-        // 4. 更新
+        // 5. 更新
         ErpEngQuotaDO updateObj = ErpEngQuotaDO.builder()
                 .id(updateReqVO.getId())
+                .projectId(projectId)
+                .contractId(contractId)
+                .groupName(StrUtil.blankToDefault(updateReqVO.getGroupName(), ""))
                 .code(code)
                 .name(StrUtil.blankToDefault(updateReqVO.getName(), ""))
-                .category(StrUtil.blankToDefault(updateReqVO.getCategory(), ""))
+                .category(StrUtil.blankToDefault(updateReqVO.getCategory(), "OTHER"))
                 .spec(spec)
                 .material(StrUtil.blankToDefault(updateReqVO.getMaterial(), ""))
                 .unit(StrUtil.blankToDefault(updateReqVO.getUnit(), ""))
                 .unitPrice(unitPrice)
+                .quantity(quantity)
+                .amount(normalizeAmount(quantity.multiply(unitPrice)))
+                .sort(updateReqVO.getSort() != null ? updateReqVO.getSort() : oldQuota.getSort())
                 .sourceDesc(StrUtil.blankToDefault(updateReqVO.getSourceDesc(), ""))
                 .status(status)
                 .remark(StrUtil.blankToDefault(updateReqVO.getRemark(), ""))
@@ -142,13 +194,9 @@ public class ErpEngQuotaServiceImpl implements ErpEngQuotaService {
     @Transactional(rollbackFor = Exception.class)
     public void deleteQuota(Long id) {
         // 1. 校验存在
-        validateQuotaExists(id);
-        // 2. 已被计量明细 / 变更签证明细 / 返工明细引用时禁止删除，提示改为停用
-        boolean inUse = isPositive(measurementItemMapper.selectCount(
-                ErpFinMeasurementItemDO::getQuotaId, id))
-                || isPositive(changeOrderItemMapper.selectCountByQuotaId(id))
-                || isPositive(reworkItemMapper.selectCountByQuotaId(id));
-        if (inUse) {
+        ErpEngQuotaDO quota = validateQuotaExists(id);
+        // 2. 已被引用或已有累计计量时禁止删除，提示改为停用
+        if (isLocked(quota)) {
             throw exception(QUOTA_IN_USE, id);
         }
         // 3. 逻辑删除
@@ -201,20 +249,99 @@ public class ErpEngQuotaServiceImpl implements ErpEngQuotaService {
     public PageResult<EngQuotaRespVO> getQuotaPage(EngQuotaPageReqVO pageReqVO) {
         PageResult<ErpEngQuotaDO> pageResult = quotaMapper.selectPage(pageReqVO);
         List<EngQuotaRespVO> list = BeanUtils.toBean(pageResult.getList(), EngQuotaRespVO.class);
-        list.forEach(this::fillStatusName);
+        if (list.isEmpty()) {
+            return new PageResult<>(list, pageResult.getTotal());
+        }
+        Map<Long, ErpProjectDO> projectMap = convertMap(projectService.getProjectList(
+                        list.stream().map(EngQuotaRespVO::getProjectId)
+                                .filter(id -> id != null && id > 0).collect(java.util.stream.Collectors.toSet())),
+                ErpProjectDO::getId);
+        java.util.Set<Long> contractIds = list.stream().map(EngQuotaRespVO::getContractId)
+                .filter(id -> id != null && id > 0).collect(java.util.stream.Collectors.toSet());
+        Map<Long, ErpContractDO> contractMap = contractIds.isEmpty() ? Collections.emptyMap()
+                : convertMap(contractMapper.selectBatchIds(contractIds), ErpContractDO::getId);
+        list.forEach(vo -> {
+            fillStatusName(vo);
+            ErpProjectDO project = projectMap.get(vo.getProjectId());
+            if (project != null) {
+                vo.setProjectName(project.getName());
+            }
+            ErpContractDO contract = contractMap.get(vo.getContractId());
+            if (contract != null) {
+                vo.setContractName(contract.getName());
+            }
+        });
         return new PageResult<>(list, pageResult.getTotal());
     }
 
     @Override
     public List<EngQuotaSimpleRespVO> getQuotaSimpleList() {
-        return BeanUtils.toBean(quotaMapper.selectSimpleList(), EngQuotaSimpleRespVO.class);
+        return getQuotaSimpleList(null, null, null);
     }
 
-    private void validateCodeSpecUnique(String code, String spec, Long excludeId) {
-        ErpEngQuotaDO existing = quotaMapper.selectByCodeAndSpec(code, spec);
+    @Override
+    public List<EngQuotaSimpleRespVO> getQuotaSimpleList(Long projectId, Long contractId, String keyword) {
+        return BeanUtils.toBean(quotaMapper.selectSimpleList(projectId, contractId, keyword),
+                EngQuotaSimpleRespVO.class);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void accumulateMeasured(Long quotaId, BigDecimal quantityDelta, BigDecimal amountDelta) {
+        ErpEngQuotaDO quota = quotaMapper.selectByIdForUpdate(quotaId);
+        if (quota == null) {
+            throw exception(QUOTA_NOT_EXISTS);
+        }
+        BigDecimal newQuantity = nullToZero(quota.getMeasuredQuantity()).add(nullToZero(quantityDelta));
+        BigDecimal newAmount = nullToZero(quota.getMeasuredAmount()).add(nullToZero(amountDelta));
+        if (newQuantity.signum() < 0) {
+            newQuantity = BigDecimal.ZERO;
+        }
+        if (newAmount.signum() < 0) {
+            newAmount = BigDecimal.ZERO;
+        }
+        quotaMapper.updateById(ErpEngQuotaDO.builder()
+                .id(quotaId)
+                .measuredQuantity(normalizeAmount(newQuantity))
+                .measuredAmount(normalizeAmount(newAmount))
+                .build());
+    }
+
+    private void validateCodeSpecUnique(Long contractId, String code, String spec, Long excludeId) {
+        ErpEngQuotaDO existing = quotaMapper.selectByContractCodeSpec(contractId, code, spec);
         if (existing != null && !Objects.equals(existing.getId(), excludeId)) {
             throw exception(QUOTA_CODE_SPEC_DUPLICATE, code, spec);
         }
+    }
+
+    /**
+     * 新录入要求项目 + 有效业主/补充合同；历史通用定额（contractId = 0）编辑时兼容。
+     */
+    private void validateProjectContract(Long projectId, Long contractId, boolean allowLegacy) {
+        if (allowLegacy && (contractId == null || contractId == 0)) {
+            return;
+        }
+        if (projectId == null || projectId <= 0 || contractId == null || contractId <= 0) {
+            throw exception(QUOTA_PROJECT_CONTRACT_REQUIRED);
+        }
+        projectService.validateProjectExists(projectId);
+        ErpContractDO contract = contractService.validateContractExists(contractId);
+        if (!Objects.equals(contract.getProjectId(), projectId)
+                || (!ContractTypeEnum.OWNER.getType().equals(contract.getContractType())
+                && !ContractTypeEnum.SUPPLEMENT.getType().equals(contract.getContractType()))
+                || !ContractStatusEnum.EFFECTIVE.getStatus().equals(contract.getStatus())) {
+            throw exception(QUOTA_CONTRACT_INVALID, contractId);
+        }
+    }
+
+    /**
+     * 已被任意计量/变更/返工明细引用，或已有累计审定量的定额不可删除、不可变更项目/合同。
+     */
+    private boolean isLocked(ErpEngQuotaDO quota) {
+        return nullToZero(quota.getMeasuredQuantity()).signum() > 0
+                || isPositive(measurementItemMapper.selectCount(ErpFinMeasurementItemDO::getQuotaId, quota.getId()))
+                || isPositive(changeOrderItemMapper.selectCountByQuotaId(quota.getId()))
+                || isPositive(reworkItemMapper.selectCountByQuotaId(quota.getId()));
     }
 
     private static void validateStatus(Integer status) {

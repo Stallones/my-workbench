@@ -31,6 +31,7 @@ import java.time.LocalDate;
 import java.util.List;
 
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.CHANGE_ORDER_ALREADY_MEASURED;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.CHANGE_ORDER_ITEM_INVALID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -163,6 +164,109 @@ class ErpEngChangeOrderServiceImplTest {
         assertThat(items.get(1).getQuotaId()).isNull();
         assertThat(items.get(1).getItemName()).isEqualTo("现场清理");
         assertThat(items.get(1).getAmount()).isEqualByComparingTo("-120.00");
+    }
+
+    @Test
+    void createChangeOrder_negotiatedLineWithoutBoqOrQuota() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(ErpContractDO.builder()
+                .id(CONTRACT_ID)
+                .projectId(PROJECT_ID)
+                .contractType(ContractTypeEnum.OWNER.getType())
+                .status(ContractStatusEnum.EFFECTIVE.getStatus())
+                .build());
+        when(noRedisDAO.generate(ErpNoRedisDAO.CHANGE_ORDER_NO_PREFIX)).thenReturn("BG20261121000003");
+        doAnswer(invocation -> {
+            ErpEngChangeOrderDO order = invocation.getArgument(0);
+            order.setId(CHANGE_ORDER_ID);
+            return 1;
+        }).when(changeOrderMapper).insert(any(ErpEngChangeOrderDO.class));
+
+        EngChangeOrderItemSaveReqVO negotiated = new EngChangeOrderItemSaveReqVO();
+        negotiated.setDirection(1);
+        negotiated.setPricingSource("NEGOTIATED");
+        negotiated.setQuantity(new BigDecimal("1"));
+        negotiated.setItemName("管道穿墙洞口封堵");
+        negotiated.setUnit("项");
+        negotiated.setUnitPrice(new BigDecimal("3000"));
+        EngChangeOrderSaveReqVO reqVO = changeOrderReq();
+        reqVO.setItems(List.of(negotiated));
+
+        changeOrderService.createChangeOrder(reqVO);
+
+        ArgumentCaptor<ErpEngChangeOrderDO> orderCaptor =
+                ArgumentCaptor.forClass(ErpEngChangeOrderDO.class);
+        verify(changeOrderMapper).insert(orderCaptor.capture());
+        assertThat(orderCaptor.getValue().getTotalAmount()).isEqualByComparingTo("3000.00");
+        ArgumentCaptor<ErpEngChangeOrderItemDO> itemCaptor =
+                ArgumentCaptor.forClass(ErpEngChangeOrderItemDO.class);
+        verify(changeOrderItemMapper).insert(itemCaptor.capture());
+        ErpEngChangeOrderItemDO item = itemCaptor.getValue();
+        assertThat(item.getPricingSource()).isEqualTo("NEGOTIATED");
+        assertThat(item.getBoqItemId()).isNull();
+        assertThat(item.getQuotaId()).isNull();
+        assertThat(item.getItemCode()).isEmpty();
+        assertThat(item.getItemName()).isEqualTo("管道穿墙洞口封堵");
+        assertThat(item.getUnit()).isEqualTo("项");
+        assertThat(item.getAmount()).isEqualByComparingTo("3000.00");
+    }
+
+    @Test
+    void createChangeOrder_negotiatedWithBoqItemId_ignoresReference() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(ErpContractDO.builder()
+                .id(CONTRACT_ID)
+                .projectId(PROJECT_ID)
+                .contractType(ContractTypeEnum.OWNER.getType())
+                .status(ContractStatusEnum.EFFECTIVE.getStatus())
+                .build());
+        when(noRedisDAO.generate(ErpNoRedisDAO.CHANGE_ORDER_NO_PREFIX)).thenReturn("BG20261121000004");
+        doAnswer(invocation -> {
+            ErpEngChangeOrderDO order = invocation.getArgument(0);
+            order.setId(CHANGE_ORDER_ID);
+            return 1;
+        }).when(changeOrderMapper).insert(any(ErpEngChangeOrderDO.class));
+
+        EngChangeOrderItemSaveReqVO negotiated = new EngChangeOrderItemSaveReqVO();
+        negotiated.setDirection(1);
+        negotiated.setPricingSource("NEGOTIATED");
+        negotiated.setBoqItemId(BOQ_ITEM_ID_ADD);
+        negotiated.setQuotaId(77L);
+        negotiated.setQuantity(new BigDecimal("1"));
+        negotiated.setItemName("零星抢修包干");
+        negotiated.setUnit("项");
+        negotiated.setUnitPrice(new BigDecimal("5000"));
+        EngChangeOrderSaveReqVO reqVO = changeOrderReq();
+        reqVO.setItems(List.of(negotiated));
+
+        changeOrderService.createChangeOrder(reqVO);
+
+        ArgumentCaptor<ErpEngChangeOrderItemDO> itemCaptor =
+                ArgumentCaptor.forClass(ErpEngChangeOrderItemDO.class);
+        verify(changeOrderItemMapper).insert(itemCaptor.capture());
+        assertThat(itemCaptor.getValue().getBoqItemId()).isNull();
+        assertThat(itemCaptor.getValue().getQuotaId()).isNull();
+    }
+
+    @Test
+    void createChangeOrder_negotiatedWithoutName_throws() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(ErpContractDO.builder()
+                .id(CONTRACT_ID)
+                .projectId(PROJECT_ID)
+                .contractType(ContractTypeEnum.OWNER.getType())
+                .status(ContractStatusEnum.EFFECTIVE.getStatus())
+                .build());
+        EngChangeOrderItemSaveReqVO negotiated = new EngChangeOrderItemSaveReqVO();
+        negotiated.setDirection(1);
+        negotiated.setPricingSource("NEGOTIATED");
+        negotiated.setQuantity(new BigDecimal("1"));
+        negotiated.setUnitPrice(new BigDecimal("100"));
+        EngChangeOrderSaveReqVO reqVO = changeOrderReq();
+        reqVO.setItems(List.of(negotiated));
+
+        assertThatThrownBy(() -> changeOrderService.createChangeOrder(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        CHANGE_ORDER_ITEM_INVALID.getCode());
+        verify(changeOrderMapper, never()).insert(any(ErpEngChangeOrderDO.class));
     }
 
     @Test

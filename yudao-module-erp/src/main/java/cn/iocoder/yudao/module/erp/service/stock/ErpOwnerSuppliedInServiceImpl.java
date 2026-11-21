@@ -207,12 +207,21 @@ public class ErpOwnerSuppliedInServiceImpl implements ErpOwnerSuppliedInService 
         Set<Long> boqItemIds = new HashSet<>();
         List<ErpStockInItemDO> result = new ArrayList<>(list.size());
         for (ErpOwnerSuppliedInSaveReqVO.Item reqItem : list) {
-            if (!boqItemIds.add(reqItem.getBoqItemId())) {
-                throw exception(OWNER_STOCK_ITEM_DUPLICATE, reqItem.getBoqItemId());
+            ErpBoqItemDO boqItem;
+            if (reqItem.getBoqItemId() != null) {
+                boqItem = boqItemService.validateStockItemForOwnerA(
+                        reqItem.getBoqItemId(), projectId);
+            } else {
+                // 手填合同外甲供：按 (项目, 名称, 规格, 单位) 复用或自动创建 OWNER_EXTRA 物料
+                boqItem = boqItemService.findOrCreateOwnerExtraMaterial(projectId,
+                        reqItem.getMaterialName(), reqItem.getSpec(), reqItem.getUnit(),
+                        reqItem.getCategory());
             }
-            ErpBoqItemDO boqItem = boqItemService.validateStockItemForOwnerA(
-                    reqItem.getBoqItemId(), projectId);
+            if (!boqItemIds.add(boqItem.getId())) {
+                throw exception(OWNER_STOCK_ITEM_DUPLICATE, boqItem.getId());
+            }
             ErpStockInItemDO item = BeanUtils.toBean(reqItem, ErpStockInItemDO.class);
+            item.setBoqItemId(boqItem.getId());
             item.setWarehouseId(warehouseId);
             item.setProductId(null);
             item.setProductUnitId(null);

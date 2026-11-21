@@ -10,6 +10,18 @@ import lombok.EqualsAndHashCode;
 @EqualsAndHashCode(callSuper = true)
 public class EngQuotaPageReqVO extends PageParam {
 
+    @Schema(description = "项目编号", example = "1024")
+    private Long projectId;
+
+    @Schema(description = "业主合同/补充协议编号", example = "2048")
+    private Long contractId;
+
+    @Schema(description = "表内分组", example = "一、拆除项目")
+    private String groupName;
+
+    @Schema(description = "关键字：定额编码/名称/规格模糊匹配", example = "拆除")
+    private String keyword;
+
     @Schema(description = "定额编码", example = "DE20261121000001")
     private String code;
 

@@ -179,6 +179,15 @@ ErrorCode PURCHASE_ORDER_ITEM_RETURN_FAIL_IN_EXCEED = new ErrorCode(1_030_101_00
     ErrorCode OWNER_STOCK_ITEM_EMPTY = new ErrorCode(1_030_404_016, "甲供入库/退回明细不能为空");
     ErrorCode OWNER_STOCK_ITEM_DUPLICATE = new ErrorCode(1_030_404_017, "甲供单据中材料项({})重复");
     ErrorCode OWNER_STOCK_BATCH_INVALID = new ErrorCode(1_030_404_018, "甲供退回批次({})不属于本项目现场仓或货主 A");
+    ErrorCode STOCK_AUX_CONSUME_NOT_EXISTS = new ErrorCode(1_030_404_019, "辅材核销单不存在");
+    ErrorCode STOCK_AUX_CONSUME_OWNER_INVALID = new ErrorCode(1_030_404_020, "材料({})不是乙供（B）辅材，禁止走辅材核销；甲供料只能走计量消耗或甲供退回");
+    ErrorCode STOCK_AUX_CONSUME_QUANTITY_INVALID = new ErrorCode(1_030_404_021, "材料({})实盘余量({})必须大于等于 0 且小于账面结存({})");
+    ErrorCode STOCK_AUX_CONSUME_STATUS_INVALID = new ErrorCode(1_030_404_022, "辅材核销单({})状态({})不允许该操作");
+    ErrorCode STOCK_AUX_CONSUME_BOOK_EMPTY = new ErrorCode(1_030_404_023, "材料({})当前账面结存为 0，无需核销");
+    ErrorCode STOCK_AUX_CONSUME_ITEM_EMPTY = new ErrorCode(1_030_404_024, "辅材核销明细不能为空");
+    ErrorCode STOCK_AUX_CONSUME_ITEM_DUPLICATE = new ErrorCode(1_030_404_025, "辅材核销明细中材料({})重复");
+    ErrorCode STOCK_AUX_CONSUME_ITEM_INVALID = new ErrorCode(1_030_404_026, "辅材核销明细({})不属于本次采购入库的乙供材料");
+    ErrorCode STOCK_AUX_CONSUME_OP_INVALID = new ErrorCode(1_030_404_027, "辅材核销方式({})不合法");
 
     // ========== ERP 产品 1-030-500-000 ==========
     ErrorCode PRODUCT_NOT_EXISTS = new ErrorCode(1_030_500_000, "产品不存在");

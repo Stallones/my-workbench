@@ -16,7 +16,8 @@ public enum ErpStockSourceTypeEnum {
     PROGRESS("PROGRESS", "进度消耗"),
     PURCHASE_RETURN("PURCHASE_RETURN", "采购退货"),
     OWNER_RETURN("OWNER_RETURN", "甲供退回"),
-    OPENING("OPENING", "期初");
+    OPENING("OPENING", "期初"),
+    AUX_CONSUME("AUX_CONSUME", "乙供辅材核销");
 
     private final String type;
     private final String name;

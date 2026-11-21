@@ -27,6 +27,12 @@ public class MaterialItemSaveReqVO {
     @Schema(description = "合同编号；默认 0（项目级），可指定当前项目下的合同", example = "2048")
     private Long contractId;
 
+    @Schema(description = "物料来源：默认 OWNER_EXTRA；采购自动沉淀为 PURCHASE", example = "OWNER_EXTRA")
+    private String materialSource;
+
+    @Schema(description = "可选：来源采购清单编号", example = "1024")
+    private Long catalogId;
+
     @Schema(description = "清单编码，同一项目/合同下唯一", requiredMode = Schema.RequiredMode.REQUIRED, example = "0101")
     @NotEmpty(message = "清单编码不能为空")
     private String itemCode;

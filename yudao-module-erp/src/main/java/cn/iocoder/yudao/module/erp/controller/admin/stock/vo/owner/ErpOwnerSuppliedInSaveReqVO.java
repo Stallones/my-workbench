@@ -60,9 +60,20 @@ public class ErpOwnerSuppliedInSaveReqVO {
         @Schema(description = "入库项编号", example = "11756")
         private Long id;
 
-        @Schema(description = "BOQ 材料项编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "3113")
-        @NotNull(message = "BOQ 材料项编号不能为空")
+        @Schema(description = "BOQ 材料项编号；手填合同外甲供时为空", example = "3113")
         private Long boqItemId;
+
+        @Schema(description = "合同外甲供材料名称；boqItemId 为空时必填", example = "临时镀锌管")
+        private String materialName;
+
+        @Schema(description = "合同外甲供规格型号", example = "DN50")
+        private String spec;
+
+        @Schema(description = "合同外甲供单位；boqItemId 为空时必填", example = "米")
+        private String unit;
+
+        @Schema(description = "合同外甲供分类，缺省 OTHER", example = "OTHER")
+        private String category;
 
         @Schema(description = "数量", requiredMode = Schema.RequiredMode.REQUIRED, example = "100.00")
         @NotNull(message = "数量不能为空")

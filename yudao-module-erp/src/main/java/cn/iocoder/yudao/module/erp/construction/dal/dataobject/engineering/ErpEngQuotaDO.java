@@ -26,6 +26,18 @@ public class ErpEngQuotaDO extends BaseDO {
     @TableId
     private Long id;
     /**
+     * 项目编号；历史通用定额为 0
+     */
+    private Long projectId;
+    /**
+     * 业主合同/补充协议编号；历史通用定额为 0
+     */
+    private Long contractId;
+    /**
+     * 表内分组
+     */
+    private String groupName;
+    /**
      * 定额编码
      */
     private String code;
@@ -53,6 +65,26 @@ public class ErpEngQuotaDO extends BaseDO {
      * 定额参考单价
      */
     private BigDecimal unitPrice;
+    /**
+     * 暂估/参考工程量
+     */
+    private BigDecimal quantity;
+    /**
+     * 金额 = quantity × unit_price
+     */
+    private BigDecimal amount;
+    /**
+     * 累计已审定计量数量
+     */
+    private BigDecimal measuredQuantity;
+    /**
+     * 累计已审定计量金额
+     */
+    private BigDecimal measuredAmount;
+    /**
+     * 排序号
+     */
+    private Integer sort;
     /**
      * 定额来源说明
      */

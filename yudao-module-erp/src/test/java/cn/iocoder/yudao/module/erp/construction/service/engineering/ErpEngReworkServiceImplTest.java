@@ -42,6 +42,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -102,6 +103,54 @@ class ErpEngReworkServiceImplTest {
                 .isInstanceOf(ServiceException.class)
                 .hasFieldOrPropertyWithValue("code", REWORK_SUPPLIER_REQUIRED.getCode());
         verifyNoInteractions(reworkMapper);
+    }
+
+    @Test
+    void createRework_negotiatedLineWithoutBoqOrQuota() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(
+                cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO.builder()
+                        .id(CONTRACT_ID)
+                        .projectId(PROJECT_ID)
+                        .contractType(cn.iocoder.yudao.module.erp.construction.enums.ContractTypeEnum.OWNER.getType())
+                        .status(cn.iocoder.yudao.module.erp.construction.enums.ContractStatusEnum.EFFECTIVE.getStatus())
+                        .build());
+        when(noRedisDAO.generate(ErpNoRedisDAO.REWORK_NO_PREFIX)).thenReturn("FG20261121000001");
+        doAnswer(invocation -> {
+            ErpEngReworkDO rework = invocation.getArgument(0);
+            rework.setId(REWORK_ID);
+            return 1;
+        }).when(reworkMapper).insert(any(ErpEngReworkDO.class));
+
+        EngReworkSaveReqVO reqVO = new EngReworkSaveReqVO();
+        reqVO.setProjectId(PROJECT_ID);
+        reqVO.setContractId(CONTRACT_ID);
+        reqVO.setLiabilityType(EngReworkLiabilityEnum.OWNER.getType());
+        reqVO.setTitle("甲方原因返工");
+        reqVO.setOccurDate(LocalDate.of(2026, 11, 20));
+        reqVO.setPeriodYm("2026-11");
+        EngReworkItemSaveReqVO item = new EngReworkItemSaveReqVO();
+        item.setPricingSource("NEGOTIATED");
+        item.setQuantity(new BigDecimal("1"));
+        item.setItemName("不锈钢法兰更换");
+        item.setUnit("项");
+        item.setUnitPrice(new BigDecimal("800"));
+        reqVO.setItems(List.of(item));
+
+        Long id = reworkService.createRework(reqVO);
+
+        assertThat(id).isEqualTo(REWORK_ID);
+        org.mockito.ArgumentCaptor<ErpEngReworkDO> reworkCaptor =
+                org.mockito.ArgumentCaptor.forClass(ErpEngReworkDO.class);
+        verify(reworkMapper).insert(reworkCaptor.capture());
+        assertThat(reworkCaptor.getValue().getTotalAmount()).isEqualByComparingTo("800.00");
+        org.mockito.ArgumentCaptor<cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngReworkItemDO>
+                itemCaptor = org.mockito.ArgumentCaptor.forClass(
+                cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngReworkItemDO.class);
+        verify(reworkItemMapper).insert(itemCaptor.capture());
+        assertThat(itemCaptor.getValue().getPricingSource()).isEqualTo("NEGOTIATED");
+        assertThat(itemCaptor.getValue().getBoqItemId()).isNull();
+        assertThat(itemCaptor.getValue().getQuotaId()).isNull();
+        assertThat(itemCaptor.getValue().getAmount()).isEqualByComparingTo("800.00");
     }
 
     @Test

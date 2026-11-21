@@ -8,6 +8,7 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngQuotaDO;
 import jakarta.validation.Valid;
 
+import java.math.BigDecimal;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -43,5 +44,15 @@ public interface ErpEngQuotaService {
     PageResult<EngQuotaRespVO> getQuotaPage(EngQuotaPageReqVO pageReqVO);
 
     List<EngQuotaSimpleRespVO> getQuotaSimpleList();
+
+    /**
+     * 按项目 + 合同（含历史通用定额 contractId = 0）查询启用定额。
+     */
+    List<EngQuotaSimpleRespVO> getQuotaSimpleList(Long projectId, Long contractId, String keyword);
+
+    /**
+     * 审定/作废时累计或回扣定额已计量数量与金额；回扣下限为 0。
+     */
+    void accumulateMeasured(Long quotaId, BigDecimal quantityDelta, BigDecimal amountDelta);
 
 }

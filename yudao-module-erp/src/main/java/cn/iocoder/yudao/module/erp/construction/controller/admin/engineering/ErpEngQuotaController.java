@@ -87,10 +87,16 @@ public class ErpEngQuotaController {
     }
 
     @GetMapping("/simple-list")
-    @Operation(summary = "获得启用定额精简列表")
+    @Operation(summary = "获得启用定额精简列表（按项目 + 合同过滤，含历史通用定额）")
+    @Parameter(name = "projectId", description = "项目编号", example = "1024")
+    @Parameter(name = "contractId", description = "业主合同/补充协议编号", example = "2048")
+    @Parameter(name = "keyword", description = "编码/名称/规格模糊匹配", example = "拆除")
     @PreAuthorize("@ss.hasPermission('erp:quota:query')")
-    public CommonResult<List<EngQuotaSimpleRespVO>> getQuotaSimpleList() {
-        return success(quotaService.getQuotaSimpleList());
+    public CommonResult<List<EngQuotaSimpleRespVO>> getQuotaSimpleList(
+            @RequestParam(value = "projectId", required = false) Long projectId,
+            @RequestParam(value = "contractId", required = false) Long contractId,
+            @RequestParam(value = "keyword", required = false) String keyword) {
+        return success(quotaService.getQuotaSimpleList(projectId, contractId, keyword));
     }
 
 }

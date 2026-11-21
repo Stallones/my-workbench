@@ -30,6 +30,7 @@ import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.construction.enums.BoqCategoryEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.BoqItemStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.BoqItemTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.BoqMaterialSourceEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
@@ -123,6 +124,8 @@ public class ErpBoqItemServiceImpl implements ErpBoqItemService {
         item.setNo(noRedisDAO.generate(ErpNoRedisDAO.BOQ_ITEM_NO_PREFIX));
         item.setItemType(itemType);
         item.setContractId(contractId);
+        item.setMaterialSource(normalizeMaterialSource(itemType, createReqVO.getMaterialSource()));
+        item.setCatalogId(createReqVO.getCatalogId());
         item.setCategory(normalizeCategory(createReqVO.getCategory()));
         item.setStockUnit(resolveStockUnit(itemType, createReqVO.getUnit(), createReqVO.getStockUnit()));
         item.setParentId(BoqItemTypeEnum.isMaterial(itemType) ? ROOT_PARENT_ID
@@ -174,6 +177,9 @@ public class ErpBoqItemServiceImpl implements ErpBoqItemService {
         updateObj.setNo(null);
         updateObj.setItemType(itemType);
         updateObj.setContractId(contractId);
+        // 物料来源与采购清单追溯只允许由采购/甲供链路写入，普通更新保持原值
+        updateObj.setMaterialSource(null);
+        updateObj.setCatalogId(null);
         updateObj.setCategory(resolveCategory(updateReqVO.getCategory(), oldItem.getCategory()));
         updateObj.setStockUnit(resolveStockUnit(itemType, updateReqVO.getUnit(), updateReqVO.getStockUnit()));
         updateObj.setParentId(BoqItemTypeEnum.isMaterial(itemType) ? ROOT_PARENT_ID
@@ -462,12 +468,14 @@ public class ErpBoqItemServiceImpl implements ErpBoqItemService {
         query.setPageSize(pageReqVO.getPageSize());
         query.setProjectId(pageReqVO.getProjectId());
         query.setContractId(pageReqVO.getContractId());
+        query.setItemType(pageReqVO.getItemType());
+        query.setMaterialSource(pageReqVO.getMaterialSource());
+        query.setKeyword(pageReqVO.getKeyword());
         query.setCategory(pageReqVO.getCategory());
         query.setItemCode(pageReqVO.getItemCode());
         query.setItemName(pageReqVO.getItemName());
         query.setStatus(pageReqVO.getStatus());
-        // 强制只查 MATERIAL，杜绝越权查看/改写 WORK 清单
-        query.setItemType(BoqItemTypeEnum.MATERIAL.getType());
+        // 项目物料总目录：CONTRACT（合同清单 WORK）+ PURCHASE（采购辅材）+ OWNER_EXTRA（合同外甲供）
         PageResult<ErpBoqItemDO> pageResult = boqItemMapper.selectPage(query);
         return new PageResult<>(buildBoqItemRespVOList(pageResult.getList()), pageResult.getTotal());
     }
@@ -482,7 +490,14 @@ public class ErpBoqItemServiceImpl implements ErpBoqItemService {
     @Transactional(rollbackFor = Exception.class)
     public Long createMaterialItem(MaterialItemSaveReqVO createReqVO) {
         validateMaterialItemFixedFields(createReqVO);
+        String materialSource = normalizeMaterialSource(BoqItemTypeEnum.MATERIAL.getType(),
+                createReqVO.getMaterialSource());
+        if (BoqMaterialSourceEnum.CONTRACT.getSource().equals(materialSource)) {
+            throw exception(BOQ_ITEM_CONTRACT_READONLY, createReqVO.getItemCode());
+        }
         BoqItemSaveReqVO boqItemReqVO = buildMaterialItemSaveReqVO(createReqVO);
+        boqItemReqVO.setMaterialSource(materialSource);
+        boqItemReqVO.setCatalogId(createReqVO.getCatalogId());
         boqItemReqVO.setId(null);
         return createBoqItem(boqItemReqVO);
     }
@@ -493,7 +508,31 @@ public class ErpBoqItemServiceImpl implements ErpBoqItemService {
         if (updateReqVO.getId() == null) {
             throw exception(BOQ_ITEM_NOT_EXISTS);
         }
-        validateMaterialItem(updateReqVO.getId());
+        ErpBoqItemDO oldItem = boqItemMapper.selectByIdForUpdate(updateReqVO.getId());
+        if (oldItem == null) {
+            throw exception(BOQ_ITEM_NOT_EXISTS);
+        }
+        if (!BoqItemTypeEnum.isMaterial(oldItem.getItemType())) {
+            throw exception(BOQ_ITEM_MATERIAL_ITEM_ONLY, updateReqVO.getId(), oldItem.getItemType());
+        }
+        String materialSource = normalizeMaterialSource(BoqItemTypeEnum.MATERIAL.getType(),
+                oldItem.getMaterialSource());
+        if (BoqMaterialSourceEnum.CONTRACT.getSource().equals(materialSource)) {
+            throw exception(BOQ_ITEM_CONTRACT_READONLY, updateReqVO.getId());
+        }
+        if (BoqMaterialSourceEnum.PURCHASE.getSource().equals(materialSource)) {
+            // 采购辅材只允许启停，业务字段由采购订单维护
+            boolean changed = !Objects.equals(oldItem.getItemCode(), updateReqVO.getItemCode())
+                    || !Objects.equals(oldItem.getItemName(), updateReqVO.getItemName())
+                    || !Objects.equals(nullToEmpty(oldItem.getSpec()), nullToEmpty(updateReqVO.getSpec()))
+                    || !Objects.equals(oldItem.getUnit(), updateReqVO.getUnit())
+                    || !Objects.equals(oldItem.getCategory(), updateReqVO.getCategory())
+                    || !Objects.equals(oldItem.getContractId(),
+                    updateReqVO.getContractId() != null ? updateReqVO.getContractId() : 0L);
+            if (changed) {
+                throw exception(BOQ_ITEM_PURCHASE_STATUS_ONLY, updateReqVO.getId());
+            }
+        }
         validateMaterialItemFixedFields(updateReqVO);
         BoqItemSaveReqVO boqItemReqVO = buildMaterialItemSaveReqVO(updateReqVO);
         boqItemReqVO.setId(updateReqVO.getId());
@@ -502,9 +541,67 @@ public class ErpBoqItemServiceImpl implements ErpBoqItemService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public void updateMaterialItemStatus(Long id, Integer status) {
+        ErpBoqItemDO item = validateMaterialItem(id);
+        if (!BoqItemStatusEnum.isValid(status)) {
+            throw exception(BOQ_ITEM_STATUS_INVALID, status);
+        }
+        if (BoqMaterialSourceEnum.CONTRACT.getSource().equals(item.getMaterialSource())) {
+            throw exception(BOQ_ITEM_CONTRACT_READONLY, id);
+        }
+        boqItemMapper.updateById(new ErpBoqItemDO().setId(id).setStatus(status));
+        documentEventService.record(DocumentBizTypeConstants.BOQ_ITEM, id, "UPDATE",
+                item.getStatus(), status, null, null, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public void deleteMaterialItem(Long id) {
-        validateMaterialItem(id);
+        ErpBoqItemDO item = validateMaterialItem(id);
+        if (BoqMaterialSourceEnum.CONTRACT.getSource().equals(item.getMaterialSource())) {
+            throw exception(BOQ_ITEM_CONTRACT_READONLY, id);
+        }
+        if (BoqMaterialSourceEnum.PURCHASE.getSource().equals(item.getMaterialSource())) {
+            // 采购辅材由采购链路沉淀，只允许启停，不允许删除
+            throw exception(BOQ_ITEM_PURCHASE_STATUS_ONLY, id);
+        }
         deleteBoqItem(id);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ErpBoqItemDO findOrCreateOwnerExtraMaterial(Long projectId, String materialName,
+                                                       String spec, String unit, String category) {
+        String name = StrUtil.trimToEmpty(materialName);
+        String normalizedSpec = StrUtil.trimToEmpty(spec);
+        String normalizedUnit = StrUtil.trimToEmpty(unit);
+        if (name.isEmpty() || normalizedUnit.isEmpty()) {
+            throw exception(BOQ_ITEM_MATERIAL_ITEM_CREATE_LOCKED);
+        }
+        ErpBoqItemDO existing = boqItemMapper.selectProjectMaterialItem(
+                projectId, name, normalizedSpec, normalizedUnit);
+        if (existing != null) {
+            return existing;
+        }
+        BoqItemSaveReqVO createReqVO = new BoqItemSaveReqVO();
+        createReqVO.setProjectId(projectId);
+        createReqVO.setContractId(0L);
+        createReqVO.setItemType(BoqItemTypeEnum.MATERIAL.getType());
+        createReqVO.setItemCode(noRedisDAO.generate(ErpNoRedisDAO.BOQ_ITEM_NO_PREFIX));
+        createReqVO.setItemName(name);
+        createReqVO.setSpec(normalizedSpec);
+        createReqVO.setUnit(normalizedUnit);
+        createReqVO.setStockUnit(normalizedUnit);
+        createReqVO.setCategory(category);
+        createReqVO.setMaterialSource(BoqMaterialSourceEnum.OWNER_EXTRA.getSource());
+        createReqVO.setParentId(ROOT_PARENT_ID);
+        createReqVO.setQuantity(zero());
+        createReqVO.setUnitPrice(zero());
+        createReqVO.setStatus(BoqItemStatusEnum.ENABLED.getStatus());
+        createReqVO.setSort(0);
+        createReqVO.setRemark("甲供入库自动创建");
+        Long id = createBoqItem(createReqVO);
+        return boqItemMapper.selectById(id);
     }
 
     private ErpBoqItemDO validateMaterialItem(Long id) {
@@ -719,6 +816,25 @@ public class ErpBoqItemServiceImpl implements ErpBoqItemService {
 
     private static String normalizeItemType(String itemType) {
         return itemType == null || itemType.isBlank() ? BoqItemTypeEnum.WORK.getType() : itemType.trim();
+    }
+
+    /**
+     * WORK 固定 CONTRACT；MATERIAL 缺省 OWNER_EXTRA，采购链路显式传 PURCHASE。
+     */
+    private static String normalizeMaterialSource(String itemType, String materialSource) {
+        if (BoqItemTypeEnum.isWork(itemType)) {
+            return BoqMaterialSourceEnum.CONTRACT.getSource();
+        }
+        String source = materialSource == null || materialSource.isBlank()
+                ? BoqMaterialSourceEnum.OWNER_EXTRA.getSource() : materialSource.trim();
+        if (!BoqMaterialSourceEnum.isValid(source)) {
+            throw exception(BOQ_ITEM_MATERIAL_SOURCE_INVALID, materialSource);
+        }
+        return source;
+    }
+
+    private static String nullToEmpty(String value) {
+        return value != null ? value : "";
     }
 
     private static Long normalizeContractId(Long contractId) {

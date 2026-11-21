@@ -24,10 +24,15 @@ public interface ErpBoqItemMapper extends BaseMapperX<ErpBoqItemDO> {
                 .eqIfPresent(ErpBoqItemDO::getProjectId, reqVO.getProjectId())
                 .eqIfPresent(ErpBoqItemDO::getContractId, reqVO.getContractId())
                 .eqIfPresent(ErpBoqItemDO::getItemType, reqVO.getItemType())
+                .eqIfPresent(ErpBoqItemDO::getMaterialSource, reqVO.getMaterialSource())
                 .eqIfPresent(ErpBoqItemDO::getCategory, reqVO.getCategory())
                 .likeIfPresent(ErpBoqItemDO::getItemCode, reqVO.getItemCode())
                 .likeIfPresent(ErpBoqItemDO::getItemName, reqVO.getItemName())
                 .likeIfPresent(ErpBoqItemDO::getMaterial, reqVO.getMaterial())
+                .and(reqVO.getKeyword() != null && !reqVO.getKeyword().isBlank(),
+                        w -> w.like(ErpBoqItemDO::getItemCode, reqVO.getKeyword().trim())
+                                .or().like(ErpBoqItemDO::getItemName, reqVO.getKeyword().trim())
+                                .or().like(ErpBoqItemDO::getSpec, reqVO.getKeyword().trim()))
                 .eqIfPresent(ErpBoqItemDO::getStatus, reqVO.getStatus())
                 // 分类按字典顺序（低压→中压→非金属→电气仪表→其他→设备），再按导入行序、编号升序；
                 // 分页必须由数据库排序，才能保证跨页顺序与 Excel 一致。SQL 为静态常量，无注入风险。
@@ -90,6 +95,20 @@ public interface ErpBoqItemMapper extends BaseMapperX<ErpBoqItemDO> {
                 .eq(ErpBoqItemDO::getContractId, contractId)
                 .eq(ErpBoqItemDO::getItemCode, itemCode)
                 .ne(excludeId != null, ErpBoqItemDO::getId, excludeId));
+    }
+
+    /**
+     * 按项目 + 物料来源 + 关键字筛选 BOQ 编号，供项目库存分页/汇总使用。
+     */
+    default List<ErpBoqItemDO> selectListByMaterialFilter(Long projectId, String materialSource, String keyword) {
+        String trimmed = keyword != null ? keyword.trim() : null;
+        return selectList(new LambdaQueryWrapperX<ErpBoqItemDO>()
+                .eq(ErpBoqItemDO::getProjectId, projectId)
+                .eqIfPresent(ErpBoqItemDO::getMaterialSource, materialSource)
+                .and(trimmed != null && !trimmed.isEmpty(),
+                        w -> w.like(ErpBoqItemDO::getItemCode, trimmed)
+                                .or().like(ErpBoqItemDO::getItemName, trimmed)
+                                .or().like(ErpBoqItemDO::getSpec, trimmed)));
     }
 
     /**

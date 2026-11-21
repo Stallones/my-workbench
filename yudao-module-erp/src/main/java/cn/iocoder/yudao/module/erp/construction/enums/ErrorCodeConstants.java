@@ -263,6 +263,9 @@ public interface ErrorCodeConstants {
     // 阶段一：材料清单维护
     ErrorCode BOQ_ITEM_MATERIAL_ITEM_ONLY = new ErrorCode(1_031_090_024, "材料清单仅维护 MATERIAL 类型清单项，清单项({})类型为({})");
     ErrorCode BOQ_ITEM_MATERIAL_ITEM_CREATE_LOCKED = new ErrorCode(1_031_090_025, "材料清单固定项目级：parent_id=0、contract_id 只能为 0 或当前项目合同");
+    ErrorCode BOQ_ITEM_MATERIAL_SOURCE_INVALID = new ErrorCode(1_031_090_026, "物料来源({})不合法");
+    ErrorCode BOQ_ITEM_CONTRACT_READONLY = new ErrorCode(1_031_090_027, "合同清单物料({})只能只读展示，维护入口在项目管理 → 合同清单");
+    ErrorCode BOQ_ITEM_PURCHASE_STATUS_ONLY = new ErrorCode(1_031_090_028, "采购辅材({})仅允许启用/停用，编码/名称/规格/单位由采购订单维护");
 
     // ========== 月度计量（1-031-091-000） ==========
     ErrorCode MEASUREMENT_NOT_EXISTS = new ErrorCode(1_031_091_000, "月度计量单不存在");
@@ -302,6 +305,7 @@ public interface ErrorCodeConstants {
     ErrorCode MEASUREMENT_ITEM_PRICING_SOURCE_INVALID = new ErrorCode(1_031_091_034, "计量明细计价来源({})不合法");
     ErrorCode MEASUREMENT_ITEM_BOQ_OR_QUOTA_REQUIRED = new ErrorCode(1_031_091_035, "计量明细({})必须选择合同清单项或定额");
     ErrorCode MEASUREMENT_QUOTA_NOT_EXISTS = new ErrorCode(1_031_091_036, "定额({})不存在或已停用");
+    ErrorCode MEASUREMENT_APPROVED_PRICE_LOCKED = new ErrorCode(1_031_091_037, "合同清单内装新行审定单价必须等于合同单价，不允许改价");
     ErrorCode MEASUREMENT_ITEM_PRICE_NEGATIVE = new ErrorCode(1_031_091_037, "审定单价不能为负");
     ErrorCode MEASUREMENT_ITEM_QUANTITY_INVALID = new ErrorCode(1_031_091_038, "计量明细({})数量({})不合法");
     ErrorCode MEASUREMENT_APPROVED_SIGN_INVALID = new ErrorCode(1_031_091_039, "审定数量({})与申报数量({})正负方向不一致");
@@ -531,5 +535,9 @@ public interface ErrorCodeConstants {
     ErrorCode QUOTA_IN_USE = new ErrorCode(1_031_112_003, "定额({})已被计量或变更单引用，请改为停用");
     ErrorCode QUOTA_STATUS_INVALID = new ErrorCode(1_031_112_004, "定额状态({})不合法");
     ErrorCode QUOTA_PRICE_INVALID = new ErrorCode(1_031_112_005, "定额单价不能为负");
+    ErrorCode QUOTA_PROJECT_CONTRACT_REQUIRED = new ErrorCode(1_031_112_006, "定额必须选择项目和业主合同");
+    ErrorCode QUOTA_CONTRACT_INVALID = new ErrorCode(1_031_112_007, "合同({})不是该项目的有效业主合同或补充协议");
+    ErrorCode QUOTA_PROJECT_CONTRACT_LOCKED = new ErrorCode(1_031_112_008, "定额({})已被计量引用或已有审定量，不能变更项目/合同");
+    ErrorCode QUOTA_NOT_BELONG_CONTRACT = new ErrorCode(1_031_112_009, "定额({})不属于当前项目/合同");
 
 }

@@ -29,6 +29,9 @@ public class ErpStockBatchPageReqVO extends PageParam {
     @Schema(description = "货主：A 甲供 / B 乙自购", example = "B")
     private String ownerType;
 
+    @Schema(description = "BOQ 材料项编号（筛选包含该物料明细的批次）", example = "3113")
+    private Long boqItemId;
+
     @Schema(description = "来源类型", example = "PURCHASE_IN")
     private String sourceType;
 

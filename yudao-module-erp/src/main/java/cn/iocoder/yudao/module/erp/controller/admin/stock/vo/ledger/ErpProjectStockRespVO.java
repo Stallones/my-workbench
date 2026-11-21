@@ -16,6 +16,9 @@ public class ErpProjectStockRespVO {
     @Schema(description = "项目编号", example = "1024")
     private Long projectId;
 
+    @Schema(description = "项目名称")
+    private String projectName;
+
     @Schema(description = "BOQ 材料项编号", example = "4096")
     private Long boqItemId;
 
@@ -25,11 +28,35 @@ public class ErpProjectStockRespVO {
     @Schema(description = "材料名称")
     private String itemName;
 
+    @Schema(description = "规格型号")
+    private String spec;
+
     @Schema(description = "单位")
     private String unit;
 
+    @Schema(description = "物料来源：CONTRACT/PURCHASE/OWNER_EXTRA")
+    private String materialSource;
+
+    @Schema(description = "合同清单量（仅 CONTRACT 来源）")
+    private BigDecimal contractQuantity;
+
+    @Schema(description = "累计入库")
+    private BigDecimal totalInCount;
+
+    @Schema(description = "累计退货/退甲")
+    private BigDecimal totalReturnCount;
+
+    @Schema(description = "累计消耗")
+    private BigDecimal totalConsumeCount;
+
+    @Schema(description = "当前结存估值")
+    private BigDecimal valuationAmount;
+
     @Schema(description = "现场仓编号", example = "2048")
     private Long warehouseId;
+
+    @Schema(description = "现场仓名称")
+    private String warehouseName;
 
     @Schema(description = "货主类型：A 甲供 / B 乙自购", example = "B")
     private String ownerType;

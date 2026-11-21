@@ -51,6 +51,7 @@ import cn.iocoder.yudao.module.erp.construction.enums.MeasurementWorkCategoryEnu
 import cn.iocoder.yudao.module.erp.construction.enums.ReceivableSourceTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ReceivableStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngChangeOrderService;
+import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngQuotaService;
 import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngReworkService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpDocumentEventService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
@@ -85,6 +86,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -161,6 +163,8 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
     private ErpEngChangeOrderService engChangeOrderService;
     @Resource
     private ErpEngReworkService engReworkService;
+    @Resource
+    private ErpEngQuotaService engQuotaService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -439,13 +443,9 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
             if (cumulative.compareTo(nullToZero(boqItem.getQuantity())) > 0) {
                 throw exception(BOQ_ITEM_OVER_MEASURE, boqItem.getId());
             }
-            // 装新+清单价：审定单价不得高于合同清单单价，防止通过抬价突破合同产值
-            BigDecimal approvedUnitPrice = approvedMap.get(item.getId()).unitPrice();
+            // 装新+清单价：审定单价锁定合同清单现价，不接受审定弹窗篡改
             BigDecimal contractUnitPrice = normalizeAmount(boqItem.getUnitPrice());
-            if (approvedUnitPrice.compareTo(contractUnitPrice) > 0) {
-                throw exception(MEASUREMENT_APPROVED_PRICE_EXCEED_BOQ,
-                        approvedUnitPrice.toPlainString(), contractUnitPrice.toPlainString());
-            }
+            approvedMap.put(item.getId(), new ApprovedItem(approvedQuantity, contractUnitPrice));
         }
         // 4. 计算行审定金额（审定单价留空沿用申报价，0 为零价），先确认审定净额非负，
         //    再扣减材料消耗，避免负审定单产生库存扣减后才发现净额为负。
@@ -492,6 +492,8 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
                     .add(item.getApprovedAmount())));
             boqItemMapper.updateById(boqItem);
         }
+        // 6.1 清单外/拆除定额行累计已审定计量（不占合同清单量）
+        accumulateQuotaMeasured(items, false);
         for (ErpFinMeasurementItemDO item : items) {
             measurementItemMapper.updateById(item);
         }
@@ -622,6 +624,8 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
             boqItem.setMeasuredAmount(measuredAmount);
             boqItemMapper.updateById(boqItem);
         }
+        // 4.1 反扣定额已审定计量；回扣下限为 0
+        accumulateQuotaMeasured(items, true);
         // 4.5 反冲材料消耗：按原批次精确回补，写 101 流水
         reverseMeasurementConsumptions(measurement);
         // 5. 反向扣减质保金，余额不得为负
@@ -811,7 +815,9 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
             }
             String pricing = defaultString(item.getPricingSource(),
                     MeasurementPricingSourceEnum.BOQ.getSource());
-            if (!MeasurementPricingSourceEnum.isValid(pricing)) {
+            if (!MeasurementPricingSourceEnum.isValid(pricing)
+                    || MeasurementPricingSourceEnum.NEGOTIATED.getSource().equals(pricing)) {
+                // 手工行只允许 BOQ / QUOTA；协商定价仅来自已确认的变更/返工单
                 throw exception(MEASUREMENT_ITEM_PRICING_SOURCE_INVALID, pricing);
             }
             BigDecimal quantity = normalizeQuantity(item.getDeclaredQuantity());
@@ -855,7 +861,13 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
                 if (!keys.add(key)) {
                     throw exception(MEASUREMENT_ITEM_DUPLICATE, item.getQuotaId());
                 }
-                ErpEngQuotaDO quota = validateQuota(item.getQuotaId());
+                ErpEngQuotaDO quota = validateQuota(item.getQuotaId(), projectId, contractId);
+                // 申报时可微调定额价；未填则带出定额单价，负数拒绝
+                if (item.getUnitPrice() != null && normalizeAmount(item.getUnitPrice()).signum() < 0) {
+                    throw exception(MEASUREMENT_ITEM_PRICE_NEGATIVE);
+                }
+                BigDecimal unitPrice = item.getUnitPrice() != null
+                        ? normalizeAmount(item.getUnitPrice()) : normalizeAmount(quota.getUnitPrice());
                 result.add(ErpFinMeasurementItemDO.builder()
                         .projectId(projectId)
                         .workCategory(category)
@@ -869,8 +881,8 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
                         .unit(quota.getUnit())
                         .declaredQuantity(quantity)
                         .approvedQuantity(zero())
-                        .unitPrice(normalizeAmount(quota.getUnitPrice()))
-                        .declaredAmount(roundMoney(quantity.multiply(nullToZero(quota.getUnitPrice()))))
+                        .unitPrice(unitPrice)
+                        .declaredAmount(roundMoney(quantity.multiply(unitPrice)))
                         .approvedAmount(zero())
                         .isActive(ACTIVE)
                         .remark(item.getRemark())
@@ -934,7 +946,28 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
                 lockedReworks.add(id);
             }
         }
+        // 来源单行补全定额编码快照
+        fillQuotaCodes(items);
         return new SourceDocBundle(lockedChangeOrders, lockedReworks, items, contractId, projectId);
+    }
+
+    private void fillQuotaCodes(List<ErpFinMeasurementItemDO> items) {
+        Set<Long> quotaIds = new HashSet<>();
+        for (ErpFinMeasurementItemDO item : items) {
+            if (item.getQuotaId() != null) {
+                quotaIds.add(item.getQuotaId());
+            }
+        }
+        if (quotaIds.isEmpty()) {
+            return;
+        }
+        Map<Long, ErpEngQuotaDO> quotaMap = engQuotaService.getQuotaMap(quotaIds);
+        for (ErpFinMeasurementItemDO item : items) {
+            ErpEngQuotaDO quota = quotaMap.get(item.getQuotaId());
+            if (quota != null) {
+                item.setQuotaCode(quota.getCode());
+            }
+        }
     }
 
     private ErpFinMeasurementItemDO buildChangeOrderMeasurementItem(ErpEngChangeOrderDO order,
@@ -1055,14 +1088,18 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
             return;
         }
         if (MeasurementPricingSourceEnum.QUOTA.getSource().equals(item.getPricingSource())) {
-            ErpEngQuotaDO quota = validateQuota(item.getQuotaId());
+            ErpEngQuotaDO quota = validateQuota(item.getQuotaId(),
+                    measurement.getProjectId(), measurement.getContractId());
             item.setQuotaCode(quota.getCode());
             item.setItemCode(quota.getCode());
             item.setItemName(quota.getName());
             item.setSpec(quota.getSpec());
             item.setMaterial(quota.getMaterial());
             item.setUnit(quota.getUnit());
-            item.setUnitPrice(normalizeAmount(quota.getUnitPrice()));
+            // 申报时微调过的定额单价保留；为空才回退定额单价
+            if (item.getUnitPrice() == null) {
+                item.setUnitPrice(normalizeAmount(quota.getUnitPrice()));
+            }
         } else {
             ErpBoqItemDO boqItem = validateMeasurableBoqItem(item.getBoqItemId(),
                     measurement.getContractId(), measurement.getProjectId());
@@ -1083,6 +1120,19 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
         ErpEngQuotaDO quota = quotaId != null ? engQuotaMapper.selectById(quotaId) : null;
         if (quota == null || !Objects.equals(quota.getStatus(), CommonStatusEnum.ENABLE.getStatus())) {
             throw exception(MEASUREMENT_QUOTA_NOT_EXISTS, quotaId);
+        }
+        return quota;
+    }
+
+    /**
+     * 定额行校验：存在、启用，且归属当前计量单项目/合同（兼容历史 contractId = 0 公共定额）。
+     */
+    private ErpEngQuotaDO validateQuota(Long quotaId, Long projectId, Long contractId) {
+        ErpEngQuotaDO quota = validateQuota(quotaId);
+        if (quota.getContractId() != null && quota.getContractId() != 0
+                && (!Objects.equals(quota.getProjectId(), projectId)
+                || !Objects.equals(quota.getContractId(), contractId))) {
+            throw exception(MEASUREMENT_ITEM_INVALID, quotaId);
         }
         return quota;
     }
@@ -1108,6 +1158,31 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
             return Collections.emptyMap();
         }
         return convertMap(boqItemService.getBoqItemListForUpdate(boqItemIds), ErpBoqItemDO::getId);
+    }
+
+    /**
+     * 审定/作废时按定额编号升序累计或回扣 measured_*；同一定额多行合并后一次写入。
+     */
+    private void accumulateQuotaMeasured(List<ErpFinMeasurementItemDO> items, boolean reverse) {
+        Map<Long, BigDecimal[]> deltas = new TreeMap<>();
+        for (ErpFinMeasurementItemDO item : items) {
+            if (!MeasurementPricingSourceEnum.QUOTA.getSource().equals(item.getPricingSource())
+                    || item.getQuotaId() == null) {
+                continue;
+            }
+            BigDecimal quantityDelta = nullToZero(item.getApprovedQuantity());
+            BigDecimal amountDelta = nullToZero(item.getApprovedAmount());
+            if (reverse) {
+                quantityDelta = quantityDelta.negate();
+                amountDelta = amountDelta.negate();
+            }
+            BigDecimal[] delta = deltas.computeIfAbsent(item.getQuotaId(),
+                    key -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO});
+            delta[0] = delta[0].add(quantityDelta);
+            delta[1] = delta[1].add(amountDelta);
+        }
+        deltas.forEach((quotaId, delta) -> engQuotaService.accumulateMeasured(
+                quotaId, normalizeQuantity(delta[0]), normalizeAmount(delta[1])));
     }
 
     private static boolean isNewInstallBoq(ErpFinMeasurementItemDO item) {
@@ -1683,6 +1758,15 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
                     : normalizeAmount(item.getUnitPrice());
             if (unitPrice.signum() < 0) {
                 throw exception(MEASUREMENT_ITEM_PRICE_NEGATIVE);
+            }
+            // 装新 + 合同清单价：审定单价锁定合同单价；显式传入不同价格直接拒绝
+            if (isNewInstallBoq(item)) {
+                BigDecimal contractUnitPrice = normalizeAmount(item.getUnitPrice());
+                if (reqItem.getApprovedUnitPrice() != null
+                        && normalizeAmount(reqItem.getApprovedUnitPrice()).compareTo(contractUnitPrice) != 0) {
+                    throw exception(MEASUREMENT_APPROVED_PRICE_LOCKED);
+                }
+                unitPrice = contractUnitPrice;
             }
             // 负数行（拆除/核减）除数量方向外，审定金额绝对值也不得超过申报金额绝对值，
             // 防止通过抬价放大核减额度。
