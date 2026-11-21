@@ -6,6 +6,7 @@ import { getDictOptions } from '@vben/hooks';
 import { erpPriceInputFormatter } from '@vben/utils';
 
 import { z } from '#/adapter/form';
+import { getOwnerContractsByProjectId } from '#/api/erp/construction/owner-finance';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 import { getAccountSimpleList } from '#/api/erp/finance/account';
 import { getSupplierSimpleList } from '#/api/erp/purchase/supplier';
@@ -15,6 +16,26 @@ import { getRangePickerDefaultProps } from '#/utils';
 
 /** 表单类型 */
 export type FormType = 'create' | 'detail' | 'edit';
+
+/** 项目合同下拉（仅业主/补充且生效，含项目级 0 选项） */
+function getContractSelectProps(projectId?: number) {
+  return {
+    api: async () => {
+      if (!projectId) {
+        return [];
+      }
+      const contracts = await getOwnerContractsByProjectId(projectId);
+      return [{ id: 0, name: '项目级（无合同）' }, ...contracts];
+    },
+    immediate: false,
+    alwaysLoad: true,
+    labelField: 'name',
+    valueField: 'id',
+    allowClear: true,
+    showSearch: true,
+    placeholder: '请选择合同（可选）',
+  };
+}
 
 /** 表单的配置项 */
 export function useFormSchema(formType: FormType): VbenFormSchema[] {
@@ -64,6 +85,16 @@ export function useFormSchema(formType: FormType): VbenFormSchema[] {
         valueField: 'id',
       },
       rules: 'required',
+    },
+    {
+      fieldName: 'contractId',
+      label: '合同',
+      component: 'ApiSelect',
+      dependencies: {
+        triggerFields: ['projectId'],
+        componentProps: (values) => getContractSelectProps(values.projectId),
+      },
+      componentProps: getContractSelectProps(),
     },
     {
       fieldName: 'warehouseId',

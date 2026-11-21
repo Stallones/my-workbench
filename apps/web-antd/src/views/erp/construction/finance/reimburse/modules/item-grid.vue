@@ -4,8 +4,6 @@ import type { ErpConstructionFinanceApi } from '#/api/erp/construction/finance';
 
 import { nextTick, onMounted, ref, watch } from 'vue';
 
-import { getDictOptions } from '@vben/hooks';
-
 import { Input, InputNumber, Select } from 'ant-design-vue';
 
 import { TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
@@ -16,8 +14,7 @@ import {
 } from '#/api/erp/construction/labor';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 
-import { ERP_FINANCE_DICT } from '../../constants';
-import { useReimburseItemColumns } from '../data';
+import { getExpenseCategoryOptions, useReimburseItemColumns } from '../data';
 
 interface EditableReimburseItem
   extends ErpConstructionFinanceApi.ReimburseItem {
@@ -43,9 +40,7 @@ const workerOptions = ref<ErpConstructionFinanceApi.ReimburseItem[]>([]);
 const teamOptions = ref<ErpConstructionFinanceApi.ReimburseItem[]>([]);
 const projectOptions = ref<ErpConstructionFinanceApi.ReimburseItem[]>([]);
 const costCodeOptions = ref<ErpConstructionFinanceApi.ReimburseItem[]>([]);
-const expenseCategoryOptions = ref(
-  getDictOptions(ERP_FINANCE_DICT.EXPENSE_CATEGORY, 'string'),
-);
+const expenseCategoryOptions = ref(getExpenseCategoryOptions());
 let rowKeySeed = 0;
 
 const [Grid, gridApi] = useVbenVxeGrid({

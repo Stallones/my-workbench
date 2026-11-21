@@ -14,12 +14,12 @@ import { DictTag } from '#/components/dict-tag';
 
 import {
   ERP_FINANCE_DICT,
-  EXPENSE_CATEGORY_OPTIONS,
   formatMoney,
   getOptionLabel,
   REIMBURSE_APPLICANT_TYPE_OPTIONS,
 } from '../../constants';
 import { toDateString } from '../../owner-constants';
+import { getExpenseCategoryLabel } from '../data';
 import Attachment from './attachment.vue';
 
 const reimburse = ref<ErpConstructionFinanceApi.Reimburse>();
@@ -32,8 +32,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
         field: 'expenseCategory',
         title: '费用类型',
         minWidth: 160,
-        formatter: ({ cellValue }) =>
-          getOptionLabel(EXPENSE_CATEGORY_OPTIONS, cellValue),
+        formatter: ({ cellValue }) => getExpenseCategoryLabel(cellValue),
       },
       {
         field: 'amount',

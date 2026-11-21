@@ -42,16 +42,22 @@ function handleRefresh() {
 
 const { hasAccessByCodes } = useAccess();
 
-/** 新增付款单：保存即过账，需要同时具备创建与过账权限 */
-function handleCreate() {
-  if (
-    !hasAccessByCodes(['erp:payment:create']) ||
-    !hasAccessByCodes(['erp:payment:post'])
-  ) {
-    message.warning('新增付款保存即入账，需要「付款新增」与「付款过账」权限');
+/** 新增付款单：可保存草稿，也可保存即过账 */
+function handleCreate(postImmediately = false) {
+  if (!hasAccessByCodes(['erp:payment:create'])) {
+    message.warning('新增付款单需要「付款新增」权限');
     return;
   }
-  formModalApi.setData({ title: '新增付款单', postImmediately: true }).open();
+  if (postImmediately && !hasAccessByCodes(['erp:payment:post'])) {
+    message.warning('保存即过账需要「付款过账」权限');
+    return;
+  }
+  formModalApi
+    .setData({
+      title: postImmediately ? '新增付款单（保存并过账）' : '新增付款单',
+      postImmediately,
+    })
+    .open();
 }
 
 /** 编辑付款单 */
@@ -159,7 +165,14 @@ const [Grid, gridApi] = useVbenVxeGrid({
               type: 'primary',
               icon: ACTION_ICON.ADD,
               auth: ['erp:payment:create'],
-              onClick: handleCreate,
+              onClick: handleCreate.bind(null, false),
+            },
+            {
+              label: '新增并过账',
+              type: 'primary',
+              icon: ACTION_ICON.AUDIT,
+              auth: ['erp:payment:create'],
+              onClick: handleCreate.bind(null, true),
             },
           ]"
         />

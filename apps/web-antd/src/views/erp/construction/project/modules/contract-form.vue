@@ -26,7 +26,6 @@ interface ContractFormData {
 const emit = defineEmits(['success']);
 const formData = ref<ErpConstructionProjectApi.Contract>();
 const projectId = ref<number>();
-const partyType = ref('CUSTOMER');
 const initializing = ref(false);
 
 const getTitle = computed(() => {
@@ -44,14 +43,17 @@ const [Form, formApi] = useVbenForm({
   },
   wrapperClass: 'grid-cols-2',
   layout: 'horizontal',
-  schema: useContractFormSchema(projectId, partyType),
+  schema: useContractFormSchema(projectId),
   showDefaultActions: false,
   handleValuesChange: (values, changedFields) => {
     if (initializing.value) {
       return;
     }
-    if (changedFields.includes('partyType')) {
-      partyType.value = values.partyType ?? 'CUSTOMER';
+    // 仅采购合同保留供应商，切换合同类型时清空旧的相对方
+    if (
+      changedFields.includes('contractType') &&
+      values.contractType !== 'SUPPLIER'
+    ) {
       formApi.setValues({ partyId: undefined });
     }
   },
@@ -74,6 +76,18 @@ const [Modal, modalApi] = useVbenModal({
         advanceRate: fromPercentValue(values.advanceRate),
         invoiceRequired: Boolean(values.invoiceRequired),
       };
+      // 相对方由合同类型决定：
+      // 业主/补充合同甲方即本项目主体，分包无相对方；仅采购合同携带供应商
+      if (values.contractType === 'SUPPLIER') {
+        data.partyType = 'SUPPLIER';
+        data.partyId = values.partyId;
+      } else if (values.contractType === 'SUBCONTRACT') {
+        data.partyType = 'OTHER';
+        data.partyId = undefined;
+      } else {
+        data.partyType = undefined;
+        data.partyId = undefined;
+      }
       await (formData.value?.id ? updateContract(data) : createContract(data));
       await modalApi.close();
       emit('success');
@@ -86,12 +100,10 @@ const [Modal, modalApi] = useVbenModal({
     if (!isOpen) {
       formData.value = undefined;
       projectId.value = undefined;
-      partyType.value = 'CUSTOMER';
       return;
     }
     const data = modalApi.getData() as ContractFormData;
     projectId.value = data?.projectId;
-    partyType.value = data?.contract?.partyType ?? 'CUSTOMER';
     if (!data?.contract?.id) {
       await formApi.reset();
       return;
@@ -109,7 +121,6 @@ const [Modal, modalApi] = useVbenModal({
         startDate: toDateString(formData.value.startDate),
         endDate: toDateString(formData.value.endDate),
       });
-      partyType.value = formData.value.partyType;
     } finally {
       initializing.value = false;
       modalApi.unlock();

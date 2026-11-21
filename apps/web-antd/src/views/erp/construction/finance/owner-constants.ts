@@ -3,6 +3,7 @@ import { getDictOptions } from '@vben/hooks';
 /** P2a/P2b 甲方财务字典类型（V18 迁移写入 system_dict_type） */
 export const ERP_OWNER_DICT = {
   BOQ_ITEM_STATUS: 'erp_boq_item_status',
+  BOQ_CATEGORY: 'erp_boq_category',
   MEASUREMENT_STATUS: 'erp_measurement_status',
   RECEIVABLE_SOURCE_TYPE: 'erp_receivable_source_type',
   RECEIVABLE_STATUS: 'erp_receivable_status',

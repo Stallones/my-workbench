@@ -1,6 +1,6 @@
 <script lang="ts" setup>
-import type { ErpConstructionOwnerFinanceApi } from '#/api/erp/construction/owner-finance';
 import type { ErpPurchaseOrderApi } from '#/api/erp/purchase/order';
+import type { ErpStockMaterialItemApi } from '#/api/erp/stock/material-item';
 
 import { computed, nextTick, ref, watch } from 'vue';
 
@@ -10,15 +10,16 @@ import {
   erpPriceMultiply,
 } from '@vben/utils';
 
-import { Input, InputNumber, Select } from 'ant-design-vue';
+import { Checkbox, Input, InputNumber } from 'ant-design-vue';
 
 import { TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
-import { getBoqMaterialList } from '#/api/erp/construction/owner-finance';
 
+import StockItemSelect from '../../../stock/shared/stock-item-select.vue';
 import { useFormItemColumns } from '../data';
 
 interface Props {
   items?: ErpPurchaseOrderApi.PurchaseOrderItem[];
+  contractId?: number;
   disabled?: boolean;
   discountPercent?: number;
   projectId?: number;
@@ -26,6 +27,7 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   items: () => [],
+  contractId: undefined,
   disabled: false,
   discountPercent: 0,
   projectId: undefined,
@@ -38,28 +40,7 @@ const emit = defineEmits([
 ]);
 
 const tableData = ref<ErpPurchaseOrderApi.PurchaseOrderItem[]>([]); // 表格数据
-const materialOptions = ref<ErpConstructionOwnerFinanceApi.BoqItemSimple[]>([]); // 材料下拉选项
-
-/** 加载项目的 BOQ 材料项 */
-async function loadMaterialOptions(projectId?: number) {
-  if (!projectId) {
-    materialOptions.value = [];
-    return;
-  }
-  materialOptions.value = await getBoqMaterialList({
-    projectId,
-    status: 0,
-  });
-}
-
-watch(
-  () => props.projectId,
-  async (projectId) => {
-    await loadMaterialOptions(projectId);
-  },
-  { immediate: true },
-);
-
+const includeWork = ref(false); // 是否含合同主材（WORK 叶子项）
 /** 获取表格合计数据 */
 const summaries = computed(() => {
   return {
@@ -168,16 +149,23 @@ function handleDelete(row: ErpPurchaseOrderApi.PurchaseOrderItem) {
   emit('update:items', [...tableData.value]);
 }
 
-/** 处理材料变更 */
-function handleMaterialChange(boqItemId: any, row: any) {
-  const material = materialOptions.value.find((m) => m.id === boqItemId);
-  if (!material) {
+/** 处理材料变更（B 料默认 MATERIAL，勾选后可含 WORK 叶子项） */
+function handleMaterialChange(
+  item: ErpStockMaterialItemApi.StockSelectableItem | undefined,
+  row: any,
+) {
+  if (!item?.id) {
+    row.boqItemId = undefined;
+    row.itemCode = undefined;
+    row.itemName = undefined;
+    row.unit = undefined;
+    handleRowChange(row);
     return;
   }
-  row.boqItemId = boqItemId;
-  row.itemCode = material.itemCode;
-  row.itemName = material.itemName;
-  row.unit = material.stockUnit || material.unit;
+  row.boqItemId = item.id;
+  row.itemCode = item.itemCode;
+  row.itemName = item.itemName;
+  row.unit = item.stockUnit || item.unit;
   row.count = row.count || 1;
   initRow(row);
   handleRowChange(row);
@@ -238,103 +226,112 @@ defineExpose({
 </script>
 
 <template>
-  <Grid class="w-full">
-    <template #boqItemId="{ row }">
-      <Select
-        v-model:value="row.boqItemId"
-        :options="materialOptions"
-        :field-names="{ label: 'itemName', value: 'id' }"
-        :disabled="disabled"
-        class="w-full"
-        placeholder="请选择材料"
-        show-search
-        :filter-option="
-          (input: string, option: any) =>
-            `${option.itemName ?? ''}${option.itemCode ?? ''}`
-              .toLowerCase()
-              .includes(input.toLowerCase())
-        "
-        @change="handleMaterialChange($event, row)"
-      />
-    </template>
-    <template #count="{ row }">
-      <InputNumber
-        v-if="!disabled"
-        v-model:value="row.count"
-        :min="0"
-        :precision="3"
-        @change="handleRowChange(row)"
-      />
-      <span v-else>{{ erpCountInputFormatter(row.count) || '-' }}</span>
-    </template>
-    <template #purchasePrice="{ row }">
-      <InputNumber
-        v-if="!disabled"
-        v-model:value="row.purchasePrice"
-        :min="0"
-        :precision="2"
-        @change="handleRowChange(row)"
-      />
-      <span v-else>{{ erpPriceInputFormatter(row.purchasePrice) || '-' }}</span>
-    </template>
-    <template #remark="{ row }">
-      <Input v-if="!disabled" v-model:value="row.remark" class="w-full" />
-      <span v-else>{{ row.remark || '-' }}</span>
-    </template>
-    <template #taxPercent="{ row }">
-      <InputNumber
-        v-if="!disabled"
-        v-model:value="row.taxPercent"
-        :min="0"
-        :max="100"
-        :precision="2"
-        @change="handleRowChange(row)"
-      />
-      <span v-else>{{ row.taxPercent || '-' }}</span>
-    </template>
-    <template #actions="{ row }">
-      <TableAction
-        :actions="[
-          {
-            label: '删除',
-            type: 'link',
-            danger: true,
-            popConfirm: {
-              title: '确认删除该材料吗？',
-              confirm: handleDelete.bind(null, row),
+  <div class="w-full">
+    <div class="mb-2 flex items-center space-x-2">
+      <Checkbox v-if="!disabled" v-model:checked="includeWork">
+        含合同主材(WORK)
+      </Checkbox>
+      <span class="text-muted-foreground text-xs">
+        乙供 B 料默认仅材料清单项；勾选后可选择合同清单 WORK
+        叶子项（合同主材转乙购）
+      </span>
+    </div>
+    <Grid class="w-full">
+      <template #boqItemId="{ row }">
+        <StockItemSelect
+          v-model:value="row.boqItemId"
+          :project-id="projectId"
+          :contract-id="contractId"
+          owner-type="B"
+          :include-work="includeWork"
+          :disabled="disabled"
+          placeholder="请选择材料"
+          @change="handleMaterialChange($event, row)"
+        />
+      </template>
+      <template #count="{ row }">
+        <InputNumber
+          v-if="!disabled"
+          v-model:value="row.count"
+          :min="0"
+          :precision="3"
+          @change="handleRowChange(row)"
+        />
+        <span v-else>{{ erpCountInputFormatter(row.count) || '-' }}</span>
+      </template>
+      <template #purchasePrice="{ row }">
+        <InputNumber
+          v-if="!disabled"
+          v-model:value="row.purchasePrice"
+          :min="0"
+          :precision="2"
+          @change="handleRowChange(row)"
+        />
+        <span v-else>{{
+          erpPriceInputFormatter(row.purchasePrice) || '-'
+        }}</span>
+      </template>
+      <template #remark="{ row }">
+        <Input v-if="!disabled" v-model:value="row.remark" class="w-full" />
+        <span v-else>{{ row.remark || '-' }}</span>
+      </template>
+      <template #taxPercent="{ row }">
+        <InputNumber
+          v-if="!disabled"
+          v-model:value="row.taxPercent"
+          :min="0"
+          :max="100"
+          :precision="2"
+          @change="handleRowChange(row)"
+        />
+        <span v-else>{{ row.taxPercent || '-' }}</span>
+      </template>
+      <template #actions="{ row }">
+        <TableAction
+          :actions="[
+            {
+              label: '删除',
+              type: 'link',
+              danger: true,
+              popConfirm: {
+                title: '确认删除该材料吗？',
+                confirm: handleDelete.bind(null, row),
+              },
             },
-          },
-        ]"
-      />
-    </template>
+          ]"
+        />
+      </template>
 
-    <template #bottom>
-      <div class="mt-2 rounded border border-border bg-muted p-2">
-        <div class="flex justify-between text-sm text-muted-foreground">
-          <span class="font-medium text-foreground">合计：</span>
-          <div class="flex space-x-4">
-            <span>数量：{{ erpCountInputFormatter(summaries.count) }}</span>
-            <span>
-              金额：{{ erpPriceInputFormatter(summaries.totalProductPrice) }}
-            </span>
-            <span>税额：{{ erpPriceInputFormatter(summaries.taxPrice) }}</span>
-            <span>
-              含税合计：{{ erpPriceInputFormatter(summaries.totalPrice) }}
-            </span>
+      <template #bottom>
+        <div class="mt-2 rounded border border-border bg-muted p-2">
+          <div class="flex justify-between text-sm text-muted-foreground">
+            <span class="font-medium text-foreground">合计：</span>
+            <div class="flex space-x-4">
+              <span>数量：{{ erpCountInputFormatter(summaries.count) }}</span>
+              <span>
+                金额：{{ erpPriceInputFormatter(summaries.totalProductPrice) }}
+              </span>
+              <span>
+                税额：{{ erpPriceInputFormatter(summaries.taxPrice) }}
+              </span>
+              <span>
+                含税合计：{{ erpPriceInputFormatter(summaries.totalPrice) }}
+              </span>
+            </div>
           </div>
         </div>
-      </div>
-      <TableAction
-        v-if="!disabled"
-        class="mt-2 flex justify-center"
-        :actions="[
-          {
-            label: '添加采购材料',
-            type: 'default',
-            onClick: handleAdd,
-          },
-        ]"
-      />
-    </template>
-  </Grid>
+        <TableAction
+          v-if="!disabled"
+          class="mt-2 flex justify-center"
+          :actions="[
+            {
+              label: '添加采购材料',
+              type: 'default',
+              onClick: handleAdd,
+            },
+          ]"
+        />
+      </template>
+    </Grid>
+  </div>
 </template>

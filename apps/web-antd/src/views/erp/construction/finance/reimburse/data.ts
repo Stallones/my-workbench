@@ -20,6 +20,51 @@ import {
 } from '../constants';
 import { toDateString } from '../owner-constants';
 
+/** 报销费用分类兜底（V33 字典 erp_expense_category 新增机械油料/维修） */
+export const EXPENSE_CATEGORY_FALLBACK_OPTIONS = [
+  { label: '工人往返/调遣车船费', value: 'WORKER_TRAVEL' },
+  { label: '差旅', value: 'TRAVEL' },
+  { label: '餐费', value: 'MEAL' },
+  { label: '住宿', value: 'HOTEL' },
+  { label: '材料杂费', value: 'MATERIAL_MISC' },
+  { label: '机械油料', value: 'MACHINE_FUEL' },
+  { label: '机械维修', value: 'MACHINE_REPAIR' },
+  { label: '其他', value: 'MISC' },
+];
+
+/** 费用分类下拉：字典驱动，缺少 V33 新分类时本地兜底补齐 */
+export function getExpenseCategoryOptions() {
+  const dictOptions = getDictOptions(
+    ERP_FINANCE_DICT.EXPENSE_CATEGORY,
+    'string',
+  ).map((option) => ({
+    label: option.label,
+    value: option.value,
+  }));
+  const exists = new Set(dictOptions.map((option) => option.value));
+  return [
+    ...dictOptions,
+    ...EXPENSE_CATEGORY_FALLBACK_OPTIONS.filter(
+      (option) => !exists.has(option.value),
+    ),
+  ];
+}
+
+/** 费用分类展示 */
+export function getExpenseCategoryLabel(value?: null | string) {
+  if (!value) {
+    return '';
+  }
+  return (
+    getDictOptions(ERP_FINANCE_DICT.EXPENSE_CATEGORY, 'string').find(
+      (option) => option.value === value,
+    )?.label ??
+    EXPENSE_CATEGORY_FALLBACK_OPTIONS.find((option) => option.value === value)
+      ?.label ??
+    value
+  );
+}
+
 /** 按申请人类型返回下拉数据源 */
 export function getApplicantOptions(applicantType?: string) {
   switch (applicantType) {
@@ -148,7 +193,7 @@ export function useGridFormSchema(options?: {
       label: '费用类型',
       component: 'Select',
       componentProps: {
-        options: getDictOptions(ERP_FINANCE_DICT.EXPENSE_CATEGORY, 'string'),
+        options: getExpenseCategoryOptions(),
         allowClear: true,
         placeholder: '请选择费用类型',
       },

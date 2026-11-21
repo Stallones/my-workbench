@@ -4,7 +4,6 @@ import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import { getDictOptions } from '@vben/hooks';
 
 import { z } from '#/adapter/form';
-import { getCustomerSimpleList } from '#/api/erp/customer';
 import { getSimpleUserList } from '#/api/system/user';
 
 import { ERP_PROJECT_DICT, formatMoney, toDateString } from './constants';
@@ -27,19 +26,6 @@ export function useFormSchema(): VbenFormSchema[] {
       rules: 'required',
       componentProps: {
         placeholder: '请输入项目名称',
-      },
-    },
-    {
-      fieldName: 'customerId',
-      label: '客户',
-      component: 'ApiSelect',
-      componentProps: {
-        api: getCustomerSimpleList,
-        labelField: 'name',
-        valueField: 'id',
-        allowClear: true,
-        showSearch: true,
-        placeholder: '请选择客户',
       },
     },
     {
@@ -141,19 +127,6 @@ export function useGridFormSchema(): VbenFormSchema[] {
       },
     },
     {
-      fieldName: 'customerId',
-      label: '客户',
-      component: 'ApiSelect',
-      componentProps: {
-        api: getCustomerSimpleList,
-        labelField: 'name',
-        valueField: 'id',
-        allowClear: true,
-        showSearch: true,
-        placeholder: '请选择客户',
-      },
-    },
-    {
       fieldName: 'status',
       label: '项目状态',
       component: 'Select',
@@ -178,11 +151,6 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
       field: 'name',
       title: '项目名称',
       minWidth: 200,
-    },
-    {
-      field: 'customerName',
-      title: '客户',
-      minWidth: 160,
     },
     {
       field: 'status',

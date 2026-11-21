@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import type { ErpConstructionOwnerFinanceApi } from '#/api/erp/construction/owner-finance';
+import type { ErpStockMaterialItemApi } from '#/api/erp/stock/material-item';
 
 import { computed, ref } from 'vue';
 
@@ -9,26 +9,22 @@ import { message } from 'ant-design-vue';
 
 import { useVbenForm } from '#/adapter/form';
 import {
-  createBoqItem,
-  getBoqItem,
-  updateBoqItem,
-} from '#/api/erp/construction/owner-finance';
+  createMaterialItem,
+  getMaterialItem,
+  updateMaterialItem,
+} from '#/api/erp/stock/material-item';
 import { $t } from '#/locales';
 
-import { useBoqFormSchema } from '../data';
-
-interface BoqFormData {
-  id?: number;
-}
+import { useFormSchema } from '../data';
 
 const emit = defineEmits(['success']);
-const boqItem = ref<ErpConstructionOwnerFinanceApi.BoqItem>();
+const formData = ref<ErpStockMaterialItemApi.MaterialItem>();
 const initializing = ref(false);
 
 const getTitle = computed(() => {
-  return boqItem.value?.id
-    ? $t('ui.actionTitle.edit', ['BOQ 清单项'])
-    : $t('ui.actionTitle.create', ['BOQ 清单项']);
+  return formData.value?.id
+    ? $t('ui.actionTitle.edit', ['材料清单'])
+    : $t('ui.actionTitle.create', ['材料清单']);
 });
 
 const [Form, formApi] = useVbenForm({
@@ -40,17 +36,15 @@ const [Form, formApi] = useVbenForm({
   },
   wrapperClass: 'grid-cols-2',
   layout: 'horizontal',
-  schema: useBoqFormSchema(),
+  schema: useFormSchema(),
   showDefaultActions: false,
   handleValuesChange: (_values, changedFields) => {
     if (initializing.value) {
       return;
     }
+    // 项目变更后，合同回到项目级（0）
     if (changedFields.includes('projectId')) {
-      formApi.setValues({ contractId: undefined, parentId: undefined });
-    }
-    if (changedFields.includes('contractId')) {
-      formApi.setValues({ parentId: undefined });
+      void formApi.setValues({ contractId: 0 });
     }
   },
 });
@@ -63,26 +57,25 @@ const [Modal, modalApi] = useVbenModal({
     }
     modalApi.lock();
     try {
-      const values = await formApi.getValues();
-      const data: ErpConstructionOwnerFinanceApi.BoqItemSaveReq = {
+      const values =
+        (await formApi.getValues()) as ErpStockMaterialItemApi.MaterialItemSaveReq;
+      const data: ErpStockMaterialItemApi.MaterialItemSaveReq = {
+        id: formData.value?.id,
         projectId: values.projectId,
-        contractId: values.contractId,
-        parentId: values.parentId ?? 0,
+        contractId: values.contractId ?? 0,
         itemCode: values.itemCode,
         itemName: values.itemName,
-        wbsCode: values.wbsCode,
+        spec: values.spec,
+        material: values.material,
         unit: values.unit,
-        quantity: Number(values.quantity ?? 0),
-        unitPrice: Number(values.unitPrice ?? 0),
         status: values.status ?? 0,
-        sort: values.sort ?? 0,
         remark: values.remark,
       };
-      if (boqItem.value?.id) {
-        data.id = boqItem.value.id;
-        await updateBoqItem(data);
+      if (formData.value?.id) {
+        await updateMaterialItem(data);
       } else {
-        await createBoqItem(data);
+        delete data.id;
+        await createMaterialItem(data);
       }
       await modalApi.close();
       emit('success');
@@ -93,13 +86,12 @@ const [Modal, modalApi] = useVbenModal({
   },
   async onOpenChange(isOpen: boolean) {
     if (!isOpen) {
-      boqItem.value = undefined;
-      initializing.value = false;
+      formData.value = undefined;
       return;
     }
-    const data = (modalApi.getData() as BoqFormData) ?? {};
-    if (!data.id) {
-      boqItem.value = undefined;
+    const data = modalApi.getData() as { id?: number };
+    if (!data?.id) {
+      formData.value = undefined;
       initializing.value = true;
       try {
         await formApi.reset();
@@ -110,14 +102,15 @@ const [Modal, modalApi] = useVbenModal({
     }
     modalApi.lock();
     try {
-      boqItem.value = await getBoqItem(data.id);
+      formData.value = await getMaterialItem(data.id);
       initializing.value = true;
-      await formApi.setValues({
-        ...boqItem.value,
-        parentId: boqItem.value.parentId || undefined,
-      });
+      try {
+        await formApi.reset();
+        await formApi.setValues(formData.value, false);
+      } finally {
+        initializing.value = false;
+      }
     } finally {
-      initializing.value = false;
       modalApi.unlock();
     }
   },
@@ -125,7 +118,7 @@ const [Modal, modalApi] = useVbenModal({
 </script>
 
 <template>
-  <Modal :title="getTitle" class="w-2/3">
+  <Modal :title="getTitle" class="w-1/2">
     <Form class="mx-4" />
   </Modal>
 </template>

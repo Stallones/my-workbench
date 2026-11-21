@@ -20,9 +20,8 @@ import {
 import { getAccountSimpleList } from '#/api/erp/finance/account';
 import { $t } from '#/locales';
 
-import { PAYMENT_TYPE_TO_BIZ_TYPE } from '../../constants';
 import { toDateString } from '../../owner-constants';
-import { usePaymentFormSchema } from '../data';
+import { PAYMENT_TYPE_TO_BIZ_TYPE, usePaymentFormSchema } from '../data';
 import ItemGrid from './item-grid.vue';
 
 const emit = defineEmits(['success']);
@@ -31,6 +30,10 @@ const config = ref<PaymentFormData>({});
 const initializing = ref(false);
 const initialItems = ref<ErpConstructionFinanceApi.PaymentItem[]>([]);
 const itemGridRef = ref<InstanceType<typeof ItemGrid>>();
+const paymentType = ref<string>('OTHER');
+const payeeType = ref<string | undefined>();
+const payeeId = ref<number | undefined>();
+const projectId = ref<number | undefined>();
 
 const getTitle = computed(() => {
   if (config.value.title) {
@@ -52,12 +55,26 @@ const [Form, formApi] = useVbenForm({
   layout: 'horizontal',
   schema: usePaymentFormSchema(),
   showDefaultActions: false,
-  handleValuesChange: (_values, changedFields) => {
+  handleValuesChange: (values, changedFields) => {
+    paymentType.value = values.paymentType;
+    payeeType.value = values.payeeType;
+    payeeId.value = values.payeeId;
+    projectId.value = values.projectId;
+    if (
+      changedFields.includes('paymentType') &&
+      !initializing.value &&
+      values.paymentType === 'PURCHASE'
+    ) {
+      formApi.setValues({ payeeId: undefined, payeeType: 'SUPPLIER' });
+      payeeType.value = 'SUPPLIER';
+      payeeId.value = undefined;
+    }
     if (initializing.value) {
       return;
     }
     if (changedFields.includes('payeeType')) {
       formApi.setValues({ payeeId: undefined });
+      payeeId.value = undefined;
     }
   },
 });
@@ -74,9 +91,24 @@ const [Modal, modalApi] = useVbenModal({
       message.error(error.message || '付款明细校验失败');
       return;
     }
+    const values = await formApi.getValues();
+    const items = itemGridRef.value?.getItems() ?? [];
+    if (values.paymentType === 'PURCHASE') {
+      if (values.payeeType !== 'SUPPLIER' || !values.payeeId) {
+        message.error('采购付款的收款类型必须为供应商，并选择具体供应商');
+        return;
+      }
+      const netAmount = items.reduce(
+        (sum, item) => sum + Number(item.amount ?? 0),
+        0,
+      );
+      if (netAmount <= 0) {
+        message.error('采购付款单头净实付必须大于 0');
+        return;
+      }
+    }
     modalApi.lock();
     try {
-      const values = await formApi.getValues();
       const data: ErpConstructionFinanceApi.PaymentSaveReq = {
         paymentType: values.paymentType,
         payeeType: values.payeeType,
@@ -87,7 +119,7 @@ const [Modal, modalApi] = useVbenModal({
         projectId: values.projectId,
         batchNo: values.batchNo,
         remark: values.remark,
-        items: itemGridRef.value?.getItems() ?? [],
+        items,
       };
       if (payment.value?.id) {
         data.id = payment.value.id;
@@ -112,6 +144,10 @@ const [Modal, modalApi] = useVbenModal({
       payment.value = undefined;
       config.value = {};
       initialItems.value = [];
+      paymentType.value = 'OTHER';
+      payeeType.value = undefined;
+      payeeId.value = undefined;
+      projectId.value = undefined;
       return;
     }
     const data = (modalApi.getData() as PaymentFormData) ?? {};
@@ -135,6 +171,10 @@ const [Modal, modalApi] = useVbenModal({
           batchNo: payment.value.batchNo,
           remark: payment.value.remark,
         });
+        paymentType.value = payment.value.paymentType;
+        payeeType.value = payment.value.payeeType;
+        payeeId.value = payment.value.payeeId;
+        projectId.value = payment.value.projectId;
         initialItems.value = payment.value.items ?? [];
       } finally {
         initializing.value = false;
@@ -143,7 +183,11 @@ const [Modal, modalApi] = useVbenModal({
       return;
     }
     const preset = data.preset ?? {};
-    const paymentType = preset.paymentType ?? 'OTHER';
+    const presetPaymentType = preset.paymentType ?? 'OTHER';
+    const presetPayeeType =
+      presetPaymentType === 'PURCHASE'
+        ? 'SUPPLIER'
+        : (preset.payeeType ?? 'OTHER');
     let accountId = preset.accountId;
     if (!accountId) {
       const accountList = await getAccountSimpleList();
@@ -153,8 +197,8 @@ const [Modal, modalApi] = useVbenModal({
     try {
       await formApi.reset();
       await formApi.setValues({
-        paymentType,
-        payeeType: preset.payeeType ?? 'OTHER',
+        paymentType: presetPaymentType,
+        payeeType: presetPayeeType,
         payeeId: preset.payeeId,
         accountId,
         paymentMethod: preset.paymentMethod ?? 'BANK',
@@ -163,6 +207,10 @@ const [Modal, modalApi] = useVbenModal({
         batchNo: preset.batchNo,
         remark: preset.remark,
       });
+      paymentType.value = presetPaymentType;
+      payeeType.value = presetPayeeType;
+      payeeId.value = preset.payeeId;
+      projectId.value = preset.projectId;
     } finally {
       initializing.value = false;
     }
@@ -171,7 +219,7 @@ const [Modal, modalApi] = useVbenModal({
         ? preset.items
         : [
             {
-              bizType: PAYMENT_TYPE_TO_BIZ_TYPE[paymentType] ?? 'OTHER',
+              bizType: PAYMENT_TYPE_TO_BIZ_TYPE[presetPaymentType] ?? 'OTHER',
               bizId: 0,
               amount: 0,
             },
@@ -184,7 +232,14 @@ const [Modal, modalApi] = useVbenModal({
   <Modal :title="getTitle" class="w-3/4">
     <Form class="mx-3">
       <template #items>
-        <ItemGrid ref="itemGridRef" :items="initialItems" />
+        <ItemGrid
+          ref="itemGridRef"
+          :items="initialItems"
+          :payee-id="payeeId"
+          :payee-type="payeeType"
+          :payment-type="paymentType"
+          :project-id="projectId"
+        />
       </template>
     </Form>
   </Modal>

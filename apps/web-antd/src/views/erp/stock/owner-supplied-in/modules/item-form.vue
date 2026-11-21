@@ -1,16 +1,16 @@
 <script lang="ts" setup>
-import type { ErpConstructionOwnerFinanceApi } from '#/api/erp/construction/owner-finance';
+import type { ErpStockMaterialItemApi } from '#/api/erp/stock/material-item';
 import type { ErpOwnerSuppliedInApi } from '#/api/erp/stock/owner-supplied-in';
 
 import { computed, nextTick, ref, watch } from 'vue';
 
 import { erpCountInputFormatter } from '@vben/utils';
 
-import { Input, InputNumber, Select } from 'ant-design-vue';
+import { Input, InputNumber } from 'ant-design-vue';
 
 import { TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
-import { getBoqMaterialList } from '#/api/erp/construction/owner-finance';
 
+import StockItemSelect from '../../shared/stock-item-select.vue';
 import { useFormItemColumns } from '../data';
 
 interface Props {
@@ -28,27 +28,6 @@ const props = withDefaults(defineProps<Props>(), {
 const emit = defineEmits(['update:items', 'update:totalCount']);
 
 const tableData = ref<ErpOwnerSuppliedInApi.OwnerSuppliedInItem[]>([]);
-const materialOptions = ref<ErpConstructionOwnerFinanceApi.BoqItemSimple[]>([]);
-
-/** 加载项目的 BOQ 材料项 */
-async function loadMaterialOptions(projectId?: number) {
-  if (!projectId) {
-    materialOptions.value = [];
-    return;
-  }
-  materialOptions.value = await getBoqMaterialList({
-    projectId,
-    status: 0,
-  });
-}
-
-watch(
-  () => props.projectId,
-  async (projectId) => {
-    await loadMaterialOptions(projectId);
-  },
-  { immediate: true },
-);
 
 /** 合计数量 */
 const totalCount = computed(() =>
@@ -107,16 +86,23 @@ function handleDelete(row: ErpOwnerSuppliedInApi.OwnerSuppliedInItem) {
   emit('update:totalCount', totalCount.value);
 }
 
-/** 材料变更 */
-function handleMaterialChange(boqItemId: any, row: any) {
-  const material = materialOptions.value.find((m) => m.id === boqItemId);
-  if (!material) {
+/** 材料变更（A 料：WORK 叶子项 + MATERIAL） */
+function handleMaterialChange(
+  item: ErpStockMaterialItemApi.StockSelectableItem | undefined,
+  row: any,
+) {
+  if (!item?.id) {
+    row.boqItemId = undefined;
+    row.itemCode = undefined;
+    row.itemName = undefined;
+    row.unit = undefined;
+    handleRowChange(row);
     return;
   }
-  row.boqItemId = boqItemId;
-  row.itemCode = material.itemCode;
-  row.itemName = material.itemName;
-  row.unit = material.stockUnit || material.unit;
+  row.boqItemId = item.id;
+  row.itemCode = item.itemCode;
+  row.itemName = item.itemName;
+  row.unit = item.stockUnit || item.unit;
   handleRowChange(row);
 }
 
@@ -146,66 +132,70 @@ defineExpose({ validate });
 </script>
 
 <template>
-  <Grid class="w-full">
-    <template #boqItemId="{ row }">
-      <Select
-        v-model:value="row.boqItemId"
-        :options="materialOptions"
-        :field-names="{ label: 'itemName', value: 'id' }"
-        :disabled="disabled"
-        class="w-full"
-        placeholder="请选择材料"
-        show-search
-        @change="handleMaterialChange($event, row)"
-      />
-    </template>
-    <template #remark="{ row }">
-      <Input v-if="!disabled" v-model:value="row.remark" class="w-full" />
-      <span v-else>{{ row.remark || '-' }}</span>
-    </template>
-    <template #count="{ row }">
-      <InputNumber
-        v-if="!disabled"
-        v-model:value="row.count"
-        :min="0"
-        :precision="3"
-        @change="handleRowChange(row)"
-      />
-      <span v-else>{{ erpCountInputFormatter(row.count) || '-' }}</span>
-    </template>
-    <template #actions="{ row }">
-      <TableAction
-        :actions="[
-          {
-            label: '删除',
-            type: 'link',
-            danger: true,
-            popConfirm: {
-              title: '确认删除该材料吗？',
-              confirm: handleDelete.bind(null, row),
+  <div class="w-full">
+    <div class="text-muted-foreground mb-2 text-xs">
+      甲供 A 料：可选合同清单 WORK 叶子项（合同主材）及材料清单项
+    </div>
+    <Grid class="w-full">
+      <template #boqItemId="{ row }">
+        <StockItemSelect
+          v-model:value="row.boqItemId"
+          :project-id="projectId"
+          owner-type="A"
+          :include-work="true"
+          :disabled="disabled"
+          placeholder="请选择材料"
+          @change="handleMaterialChange($event, row)"
+        />
+      </template>
+      <template #remark="{ row }">
+        <Input v-if="!disabled" v-model:value="row.remark" class="w-full" />
+        <span v-else>{{ row.remark || '-' }}</span>
+      </template>
+      <template #count="{ row }">
+        <InputNumber
+          v-if="!disabled"
+          v-model:value="row.count"
+          :min="0"
+          :precision="3"
+          @change="handleRowChange(row)"
+        />
+        <span v-else>{{ erpCountInputFormatter(row.count) || '-' }}</span>
+      </template>
+      <template #actions="{ row }">
+        <TableAction
+          :actions="[
+            {
+              label: '删除',
+              type: 'link',
+              danger: true,
+              popConfirm: {
+                title: '确认删除该材料吗？',
+                confirm: handleDelete.bind(null, row),
+              },
             },
-          },
-        ]"
-      />
-    </template>
-    <template #bottom>
-      <div class="mt-2 rounded border border-border bg-muted p-2">
-        <div class="flex justify-between text-sm text-muted-foreground">
-          <span class="font-medium text-foreground">合计：</span>
-          <span>数量：{{ erpCountInputFormatter(totalCount) }}</span>
+          ]"
+        />
+      </template>
+      <template #bottom>
+        <div class="mt-2 rounded border border-border bg-muted p-2">
+          <div class="flex justify-between text-sm text-muted-foreground">
+            <span class="font-medium text-foreground">合计：</span>
+            <span>数量：{{ erpCountInputFormatter(totalCount) }}</span>
+          </div>
         </div>
-      </div>
-      <TableAction
-        v-if="!disabled"
-        class="mt-2 flex justify-center"
-        :actions="[
-          {
-            label: '添加甲供材料',
-            type: 'default',
-            onClick: handleAdd,
-          },
-        ]"
-      />
-    </template>
-  </Grid>
+        <TableAction
+          v-if="!disabled"
+          class="mt-2 flex justify-center"
+          :actions="[
+            {
+              label: '添加甲供材料',
+              type: 'default',
+              onClick: handleAdd,
+            },
+          ]"
+        />
+      </template>
+    </Grid>
+  </div>
 </template>

@@ -1,6 +1,7 @@
 <script lang="ts" setup>
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionOwnerFinanceApi } from '#/api/erp/construction/owner-finance';
+import type { ErpStockMaterialItemApi } from '#/api/erp/stock/material-item';
 
 import { computed, nextTick, ref } from 'vue';
 
@@ -14,12 +15,12 @@ import { TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
   createMeasurement,
   getBoqItemListByContract,
-  getBoqMaterialList,
   getMeasurement,
   updateMeasurement,
 } from '#/api/erp/construction/owner-finance';
 import { $t } from '#/locales';
 
+import StockItemSelect from '../../../../stock/shared/stock-item-select.vue';
 import { formatMoney, toDateString } from '../../owner-constants';
 import { useMeasurementFormSchema } from '../data';
 
@@ -39,7 +40,8 @@ const initializing = ref(false);
 const rows = ref<MeasurementRow[]>([]);
 const boqOptions = ref<ErpConstructionOwnerFinanceApi.BoqItemSimple[]>([]);
 const boqToAdd = ref<number>();
-const materialOptions = ref<ErpConstructionOwnerFinanceApi.BoqItemSimple[]>([]);
+const currentProjectId = ref<number>(); // 当前表单项目（消耗选品用）
+const currentContractId = ref<number>(); // 当前表单合同（消耗选品用）
 const activeRow = ref<MeasurementRow>();
 const activeConsumptions = ref<
   ErpConstructionOwnerFinanceApi.MeasurementConsumptionSaveReq[]
@@ -202,15 +204,6 @@ const [ConsumptionGrid, consumptionGridApi] = useVbenVxeGrid({
   } as VxeTableGridOptions,
 });
 
-/** 加载项目材料项（消耗选择器） */
-async function loadMaterialOptions(projectId?: number) {
-  if (!projectId) {
-    materialOptions.value = [];
-    return;
-  }
-  materialOptions.value = await getBoqMaterialList({ projectId, status: 0 });
-}
-
 /** 同步消耗表格 */
 async function syncConsumptions() {
   await nextTick();
@@ -252,16 +245,22 @@ async function handleDeleteConsumption(row: any) {
   await syncConsumptions();
 }
 
-/** 消耗材料变更 */
-function handleConsumptionMaterialChange(boqItemId: any, row: any) {
-  const material = materialOptions.value.find((m) => m.id === boqItemId);
-  if (!material) {
+/** 消耗材料变更（A 含 WORK，B 默认仅 MATERIAL） */
+function handleConsumptionMaterialChange(
+  item: ErpStockMaterialItemApi.StockSelectableItem | undefined,
+  row: any,
+) {
+  if (!item?.id) {
+    row.boqItemId = undefined;
+    row.itemCode = undefined;
+    row.itemName = undefined;
+    row.unit = undefined;
     return;
   }
-  row.boqItemId = boqItemId;
-  row.itemCode = material.itemCode;
-  row.itemName = material.itemName;
-  row.unit = material.stockUnit || material.unit;
+  row.boqItemId = item.id;
+  row.itemCode = item.itemCode;
+  row.itemName = item.itemName;
+  row.unit = item.stockUnit || item.unit;
 }
 
 async function loadBoqOptions(contractId?: number) {
@@ -399,16 +398,18 @@ const [Form, formApi] = useVbenForm({
     }
     if (changedFields.includes('projectId')) {
       formApi.setValues({ contractId: undefined });
+      currentProjectId.value = values.projectId;
+      currentContractId.value = undefined;
       rows.value = [];
       boqOptions.value = [];
       boqToAdd.value = undefined;
       activeRow.value = undefined;
       activeConsumptions.value = [];
-      void loadMaterialOptions(values.projectId);
       void syncConsumptions();
       void syncGrid();
     }
     if (changedFields.includes('contractId')) {
+      currentContractId.value = values.contractId;
       rows.value = [];
       boqToAdd.value = undefined;
       void loadBoqOptions(values.contractId).then(syncGrid);
@@ -477,7 +478,8 @@ const [Modal, modalApi] = useVbenModal({
       boqToAdd.value = undefined;
       activeRow.value = undefined;
       activeConsumptions.value = [];
-      materialOptions.value = [];
+      currentProjectId.value = undefined;
+      currentContractId.value = undefined;
       return;
     }
     const data = (modalApi.getData() as MeasurementFormData) ?? {};
@@ -498,7 +500,8 @@ const [Modal, modalApi] = useVbenModal({
       boqToAdd.value = undefined;
       activeRow.value = undefined;
       activeConsumptions.value = [];
-      materialOptions.value = [];
+      currentProjectId.value = undefined;
+      currentContractId.value = undefined;
       await syncGrid();
       await syncConsumptions();
       return;
@@ -517,8 +520,9 @@ const [Modal, modalApi] = useVbenModal({
         remark: measurement.value.remark,
       });
       initializing.value = false;
+      currentProjectId.value = measurement.value.projectId;
+      currentContractId.value = measurement.value.contractId;
       await loadBoqOptions(measurement.value.contractId);
-      await loadMaterialOptions(measurement.value.projectId);
       rows.value = (measurement.value.items ?? []).map((item) => ({
         ...item,
         _rowKey: ++rowKeySeed,
@@ -643,13 +647,12 @@ const [Modal, modalApi] = useVbenModal({
           </div>
           <ConsumptionGrid class="w-full">
             <template #boqItemId="{ row }">
-              <Select
+              <StockItemSelect
                 v-model:value="row.boqItemId"
-                :options="materialOptions"
-                :field-names="{ label: 'itemName', value: 'id' }"
-                show-search
-                allow-clear
-                class="w-full"
+                :project-id="currentProjectId"
+                :contract-id="currentContractId"
+                :owner-type="row.ownerType || 'B'"
+                :include-work="row.ownerType === 'A'"
                 placeholder="请选择材料"
                 @change="handleConsumptionMaterialChange($event, row)"
               />

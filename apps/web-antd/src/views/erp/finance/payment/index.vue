@@ -1,35 +1,25 @@
 <script lang="ts" setup>
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpFinancePaymentApi } from '#/api/erp/finance/payment';
-import type { ErpPurchaseInApi } from '#/api/erp/purchase/in';
-
-import { nextTick, ref } from 'vue';
 
 import { DocAlert, Page, useVbenModal } from '@vben/common-ui';
-import { ErpBizType } from '@vben/constants';
-import { downloadFileFromBlobPart, isEmpty } from '@vben/utils';
-
-import { message, Modal } from 'ant-design-vue';
+import { downloadFileFromBlobPart } from '@vben/utils';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
-  deleteFinancePayment,
   exportFinancePayment,
   getFinancePaymentPage,
-  updateFinancePaymentStatus,
 } from '#/api/erp/finance/payment';
-import { getPurchaseInPage } from '#/api/erp/purchase/in';
 import { $t } from '#/locales';
 
-import {
-  useGridColumns,
-  useGridFormSchema,
-  usePendingPaymentGridColumns,
-  usePendingPaymentGridFormSchema,
-} from './data';
+import { useGridColumns, useGridFormSchema } from './data';
 import Form from './modules/form.vue';
 
-/** ERP 付款单列表 */
+/**
+ * ERP 历史采购付款列表（只读归档）
+ *
+ * 新付款统一走「付款管理」（/erp/payment，带跨项目分摊）；本页仅保留查询/详情/导出。
+ */
 defineOptions({ name: 'ErpFinancePayment' });
 
 const [FormModal, formModalApi] = useVbenModal({
@@ -37,73 +27,10 @@ const [FormModal, formModalApi] = useVbenModal({
   destroyOnClose: true,
 });
 
-/** 待付款弹窗是否打开 */
-const pendingOpen = ref(false);
-
-/** 刷新表格 */
-function handleRefresh() {
-  gridApi.query();
-  if (pendingOpen.value) {
-    pendingGridApi.query();
-  }
-}
-
 /** 导出表格 */
 async function handleExport() {
   const data = await exportFinancePayment(await gridApi.formApi.getValues());
   downloadFileFromBlobPart({ fileName: '付款单.xls', source: data });
-}
-
-/** 新增付款单 */
-function handleCreate() {
-  formModalApi.setData({ formType: 'create' }).open();
-}
-
-/** 编辑付款单 */
-function handleEdit(row: ErpFinancePaymentApi.FinancePayment) {
-  formModalApi.setData({ formType: 'edit', id: row.id }).open();
-}
-
-/** 删除付款单 */
-async function handleDelete(ids: number[]) {
-  const hideLoading = message.loading({
-    content: $t('ui.actionMessage.deleting'),
-    duration: 0,
-  });
-  try {
-    await deleteFinancePayment(ids);
-    message.success($t('ui.actionMessage.deleteSuccess'));
-    handleRefresh();
-  } finally {
-    hideLoading();
-  }
-}
-
-/** 审批/反审批操作 */
-async function handleUpdateStatus(
-  row: ErpFinancePaymentApi.FinancePayment,
-  status: number,
-) {
-  const hideLoading = message.loading({
-    content: `${status === 20 ? '审批' : '反审批'}中...`,
-    duration: 0,
-  });
-  try {
-    await updateFinancePaymentStatus(row.id!, status);
-    message.success(`${status === 20 ? '审批' : '反审批'}成功`);
-    handleRefresh();
-  } finally {
-    hideLoading();
-  }
-}
-
-const checkedIds = ref<number[]>([]);
-function handleRowCheckboxChange({
-  records,
-}: {
-  records: ErpFinancePaymentApi.FinancePayment[];
-}) {
-  checkedIds.value = records.map((item) => item.id!);
 }
 
 /** 查看详情 */
@@ -139,85 +66,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
       search: true,
     },
   } as VxeTableGridOptions<ErpFinancePaymentApi.FinancePayment>,
-  gridEvents: {
-    checkboxAll: handleRowCheckboxChange,
-    checkboxChange: handleRowCheckboxChange,
-  },
 });
-
-/** 待付款采购入库单表格 */
-const [PendingGrid, pendingGridApi] = useVbenVxeGrid({
-  formOptions: {
-    schema: usePendingPaymentGridFormSchema(),
-  },
-  gridOptions: {
-    columns: usePendingPaymentGridColumns(),
-    height: 520,
-    keepSource: true,
-    proxyConfig: {
-      autoLoad: false,
-      ajax: {
-        query: async ({ page }, formValues) => {
-          return await getPurchaseInPage({
-            pageNo: page.currentPage,
-            pageSize: page.pageSize,
-            paymentEnable: true, // 仅查询可付款（已审批且未付清）的入库单
-            ...formValues,
-          });
-        },
-      },
-    },
-    rowConfig: {
-      keyField: 'id',
-      isHover: true,
-    },
-    toolbarConfig: {
-      refresh: true,
-      search: true,
-    },
-  } as VxeTableGridOptions<ErpPurchaseInApi.PurchaseIn>,
-});
-
-/** 打开待付款列表 */
-async function handleOpenPending() {
-  pendingOpen.value = true;
-  await nextTick();
-  await pendingGridApi.formApi.reset();
-  await nextTick();
-  await pendingGridApi.formApi.submit();
-}
-
-/** 对待付款入库单发起付款 */
-function handlePendingPay(row: ErpPurchaseInApi.PurchaseIn) {
-  const totalPrice = Number(row.totalPrice ?? 0);
-  const paidPrice = Number(row.paymentPrice ?? 0);
-  const unPaymentPrice = totalPrice - paidPrice;
-  if (unPaymentPrice <= 0) {
-    message.warning('该入库单已无未付金额');
-    return;
-  }
-  pendingOpen.value = false;
-  formModalApi
-    .setData({
-      formType: 'create',
-      preset: {
-        supplierId: row.supplierId,
-        paymentTime: Date.now(),
-        discountPrice: 0,
-        items: [
-          {
-            bizId: row.id!,
-            bizType: ErpBizType.PURCHASE_IN,
-            bizNo: row.no ?? '',
-            totalPrice,
-            paidPrice,
-            paymentPrice: unPaymentPrice,
-          },
-        ],
-      },
-    })
-    .open();
-}
 </script>
 
 <template>
@@ -229,42 +78,17 @@ function handlePendingPay(row: ErpPurchaseInApi.PurchaseIn) {
       />
     </template>
 
-    <FormModal @success="handleRefresh" />
-    <Grid table-title="采购付款">
+    <FormModal />
+    <Grid table-title="采购付款（历史只读归档）">
       <template #toolbar-tools>
         <TableAction
           :actions="[
-            {
-              label: $t('ui.actionTitle.create', ['付款单']),
-              type: 'primary',
-              icon: ACTION_ICON.ADD,
-              auth: ['erp:finance-payment:create'],
-              onClick: handleCreate,
-            },
-            {
-              label: '待付款',
-              type: 'primary',
-              auth: ['erp:finance-payment:create'],
-              onClick: handleOpenPending,
-            },
             {
               label: $t('ui.actionTitle.export'),
               type: 'primary',
               icon: ACTION_ICON.DOWNLOAD,
               auth: ['erp:finance-payment:export'],
               onClick: handleExport,
-            },
-            {
-              label: '批量删除',
-              type: 'primary',
-              danger: true,
-              disabled: isEmpty(checkedIds),
-              icon: ACTION_ICON.DELETE,
-              auth: ['erp:finance-payment:delete'],
-              popConfirm: {
-                title: `是否删除所选中数据？`,
-                confirm: handleDelete.bind(null, checkedIds),
-              },
             },
           ]"
         />
@@ -279,59 +103,9 @@ function handlePendingPay(row: ErpPurchaseInApi.PurchaseIn) {
               auth: ['erp:finance-payment:query'],
               onClick: handleDetail.bind(null, row),
             },
-            {
-              label: $t('common.edit'),
-              type: 'link',
-              icon: ACTION_ICON.EDIT,
-              auth: ['erp:finance-payment:update'],
-              ifShow: () => row.status !== 20,
-              onClick: handleEdit.bind(null, row),
-            },
-            {
-              label: row.status === 10 ? '审批' : '反审批',
-              type: 'link',
-              icon: ACTION_ICON.AUDIT,
-              auth: ['erp:finance-payment:update-status'],
-              popConfirm: {
-                title: `确认${row.status === 10 ? '审批' : '反审批'}${row.no}吗？`,
-                confirm: handleUpdateStatus.bind(
-                  null,
-                  row,
-                  row.status === 10 ? 20 : 10,
-                ),
-              },
-            },
-            {
-              label: $t('common.delete'),
-              type: 'link',
-              danger: true,
-              icon: ACTION_ICON.DELETE,
-              auth: ['erp:finance-payment:delete'],
-              popConfirm: {
-                title: $t('ui.actionMessage.deleteConfirm', [row.no]),
-                confirm: handleDelete.bind(null, [row.id!]),
-              },
-            },
           ]"
         />
       </template>
     </Grid>
-
-    <Modal v-model:open="pendingOpen" title="待付款" width="80%" :footer="null">
-      <PendingGrid table-title="待付款采购入库单">
-        <template #actions="{ row }">
-          <TableAction
-            :actions="[
-              {
-                label: '付款',
-                type: 'link',
-                auth: ['erp:finance-payment:create'],
-                onClick: handlePendingPay.bind(null, row),
-              },
-            ]"
-          />
-        </template>
-      </PendingGrid>
-    </Modal>
   </Page>
 </template>

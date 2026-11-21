@@ -10,7 +10,9 @@ import { useVbenForm, z } from '#/adapter/form';
 import { createOtherEntry } from '#/api/erp/construction/finance';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 import { getAccountSimpleList } from '#/api/erp/finance/account';
+import { getPurchaseReturnPage } from '#/api/erp/purchase/return';
 
+import { formatMoney } from '../../constants';
 import { toDateString } from '../../owner-constants';
 
 interface OtherEntryFormData {
@@ -21,6 +23,7 @@ interface OtherEntryFormData {
 const emit = defineEmits(['success']);
 
 const direction = ref<'IN' | 'OUT'>('IN');
+const initializing = ref(false);
 
 const getTitle = computed(() =>
   direction.value === 'IN' ? '登记其他收入' : '登记其他支出',
@@ -30,6 +33,21 @@ const getTitle = computed(() =>
 const DIRECTION_OPTIONS = [
   { label: '其他收入', value: 'IN' },
   { label: '其他支出', value: 'OUT' },
+];
+
+/** 6 类有效成本（禁用分包/返工） */
+const COST_TYPE_OPTIONS = [
+  { label: '人工', value: 'LABOR' },
+  { label: '材料', value: 'MATERIAL' },
+  { label: '机械', value: 'MACHINE' },
+  { label: '费用', value: 'EXPENSE' },
+  { label: '税金', value: 'TAX' },
+  { label: '其他', value: 'OTHER' },
+];
+
+/** 收入关联业务（采购退货现金退款） */
+const BIZ_TYPE_OPTIONS = [
+  { label: '采购退货现金退款', value: 'PURCHASE_RETURN' },
 ];
 
 /** 常用类别（可输入自定义类别） */
@@ -45,6 +63,29 @@ const CATEGORY_OPTIONS = [
   { label: '手续费', value: '手续费' },
   { label: '其他', value: '其他' },
 ];
+
+/** 已审核且仍有待退金额的采购退货单 */
+async function getApprovedPurchaseReturnOptions() {
+  const result = await getPurchaseReturnPage({
+    pageNo: 1,
+    pageSize: 200,
+    status: 20,
+    refundEnable: true,
+  });
+  return (result.list ?? [])
+    .map((row) => {
+      const refundable =
+        Number(row.totalPrice ?? 0) - Number(row.refundPrice ?? 0);
+      return {
+        label: `${row.no ?? row.id}（${
+          row.supplierName ?? '供应商'
+        }，可退 ${formatMoney(refundable)}）`,
+        refundable,
+        value: row.id as number,
+      };
+    })
+    .filter((option) => option.refundable > 0);
+}
 
 const [Form, formApi] = useVbenForm({
   commonConfig: {
@@ -119,13 +160,88 @@ const [Form, formApi] = useVbenForm({
       fieldName: 'projectId',
       label: '项目',
       component: 'ApiSelect',
+      dependencies: {
+        triggerFields: ['includeInCost'],
+        rules: (values) =>
+          values.direction === 'OUT' && values.includeInCost
+            ? 'selectRequired'
+            : null,
+      },
       componentProps: {
         api: getProjectSimpleList,
         labelField: 'name',
         valueField: 'id',
         allowClear: true,
         showSearch: true,
-        placeholder: '请选择项目（可空）',
+        placeholder: '请选择项目（计入成本时必填）',
+      },
+    },
+    {
+      fieldName: 'includeInCost',
+      label: '计入项目成本',
+      component: 'Switch',
+      dependencies: {
+        triggerFields: ['direction'],
+        show: (values) => values.direction === 'OUT',
+      },
+      defaultValue: false,
+      componentProps: {
+        checkedChildren: '计入',
+        unCheckedChildren: '不计入',
+      },
+    },
+    {
+      fieldName: 'costType',
+      label: '成本类型',
+      component: 'Select',
+      dependencies: {
+        triggerFields: ['direction', 'includeInCost'],
+        show: (values) => values.direction === 'OUT' && values.includeInCost,
+        rules: (values) =>
+          values.direction === 'OUT' && values.includeInCost
+            ? 'selectRequired'
+            : null,
+      },
+      componentProps: {
+        options: COST_TYPE_OPTIONS,
+        allowClear: true,
+        placeholder: '请选择 6 类有效成本之一',
+      },
+    },
+    {
+      fieldName: 'bizType',
+      label: '关联业务',
+      component: 'Select',
+      dependencies: {
+        triggerFields: ['direction'],
+        show: (values) => values.direction === 'IN',
+      },
+      componentProps: {
+        options: BIZ_TYPE_OPTIONS,
+        allowClear: true,
+        placeholder: '可选：采购退货现金退款',
+      },
+    },
+    {
+      fieldName: 'bizId',
+      label: '退货单',
+      component: 'ApiSelect',
+      dependencies: {
+        triggerFields: ['direction', 'bizType'],
+        show: (values) =>
+          values.direction === 'IN' && values.bizType === 'PURCHASE_RETURN',
+        rules: (values) =>
+          values.direction === 'IN' && values.bizType === 'PURCHASE_RETURN'
+            ? 'selectRequired'
+            : null,
+      },
+      componentProps: {
+        api: getApprovedPurchaseReturnOptions,
+        labelField: 'label',
+        valueField: 'value',
+        allowClear: true,
+        showSearch: true,
+        placeholder: '请选择已审核采购退货单',
       },
     },
     {
@@ -150,8 +266,19 @@ const [Form, formApi] = useVbenForm({
   ],
   showDefaultActions: false,
   handleValuesChange: (values, changedFields) => {
-    if (changedFields.includes('direction') && values.direction) {
+    if (values.direction) {
       direction.value = values.direction;
+    }
+    if (initializing.value) {
+      return;
+    }
+    if (changedFields.includes('direction')) {
+      formApi.setValues({
+        bizId: undefined,
+        bizType: undefined,
+        costType: undefined,
+        includeInCost: false,
+      });
     }
   },
 });
@@ -162,9 +289,29 @@ const [Modal, modalApi] = useVbenModal({
     if (!valid) {
       return;
     }
+    const values = await formApi.getValues();
+    if (values.direction === 'OUT' && values.includeInCost) {
+      if (!values.projectId) {
+        message.error('计入项目成本时必须选择项目');
+        return;
+      }
+      if (!values.costType) {
+        message.error('计入项目成本时必须选择成本类型');
+        return;
+      }
+    }
+    if (
+      values.direction === 'IN' &&
+      values.bizType === 'PURCHASE_RETURN' &&
+      !values.bizId
+    ) {
+      message.error('采购退货现金退款必须选择已审核退货单');
+      return;
+    }
     modalApi.lock();
     try {
-      const values = await formApi.getValues();
+      const includeInCost =
+        values.direction === 'OUT' && Boolean(values.includeInCost);
       await createOtherEntry({
         direction: values.direction,
         accountId: values.accountId,
@@ -172,6 +319,14 @@ const [Modal, modalApi] = useVbenModal({
         category: values.category,
         amount: Number(values.amount ?? 0),
         projectId: values.projectId || undefined,
+        includeInCost,
+        costType: includeInCost ? values.costType : undefined,
+        bizType:
+          values.direction === 'IN' ? values.bizType || undefined : undefined,
+        bizId:
+          values.direction === 'IN' && values.bizType === 'PURCHASE_RETURN'
+            ? values.bizId
+            : undefined,
         counterparty: values.counterparty || undefined,
         remark: values.remark || undefined,
       });
@@ -185,16 +340,23 @@ const [Modal, modalApi] = useVbenModal({
   async onOpenChange(isOpen: boolean) {
     if (!isOpen) {
       direction.value = 'IN';
+      initializing.value = false;
       return;
     }
     const data = (modalApi.getData() as OtherEntryFormData) ?? {};
     const presetDirection = data.direction === 'OUT' ? 'OUT' : 'IN';
     direction.value = presetDirection;
-    await formApi.reset();
-    await formApi.setValues({
-      direction: presetDirection,
-      entryDate: dayjs().format('YYYY-MM-DD'),
-    });
+    initializing.value = true;
+    try {
+      await formApi.reset();
+      await formApi.setValues({
+        direction: presetDirection,
+        entryDate: dayjs().format('YYYY-MM-DD'),
+        includeInCost: false,
+      });
+    } finally {
+      initializing.value = false;
+    }
   },
 });
 </script>

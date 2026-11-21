@@ -7,7 +7,7 @@ import { computed, ref } from 'vue';
 
 import { Page, useVbenModal } from '@vben/common-ui';
 
-import { Descriptions, message } from 'ant-design-vue';
+import { Descriptions, message, Tag } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -35,6 +35,7 @@ const DIRECTION_OPTIONS = [
 const SOURCE_TYPE_OPTIONS = [
   { label: '销售收款', value: 'SALES_RECEIPT' },
   { label: '采购付款', value: 'PURCHASE_PAYMENT' },
+  { label: '机械付款', value: 'MACHINE_PAYMENT' },
   { label: '项目收款', value: 'PROJECT_RECEIPT' },
   { label: '工资付款', value: 'SALARY' },
   { label: '报销付款', value: 'REIMBURSE' },
@@ -50,6 +51,7 @@ const SOURCE_TYPE_LABEL_MAP: Record<string, string> = {
   OPENING: '期初',
   SALES_RECEIPT: '销售收款',
   PURCHASE_PAYMENT: '采购付款',
+  MACHINE_PAYMENT: '机械付款',
   PROJECT_RECEIPT: '项目收款',
   SALARY: '工资付款',
   REIMBURSE: '报销付款',
@@ -59,6 +61,41 @@ const SOURCE_TYPE_LABEL_MAP: Record<string, string> = {
   OTHER_INCOME: '其他收入',
   OTHER_EXPENSE: '其他支出',
 };
+
+/** 成本类型展示（含历史返工/分包） */
+const COST_TYPE_LABEL_MAP: Record<string, string> = {
+  LABOR: '人工',
+  MATERIAL: '材料',
+  MACHINE: '机械',
+  EXPENSE: '费用',
+  TAX: '税金',
+  OTHER: '其他',
+  REWORK: '返工（历史）',
+  SUBCONTRACT: '分包（历史）',
+};
+
+/** 关联业务展示 */
+const BIZ_TYPE_LABEL_MAP: Record<string, string> = {
+  PURCHASE_RETURN: '采购退货退款',
+  REWORK_CLAIM: '返工赔款',
+};
+
+/** 分摊标签文案 */
+function getAllocationLabel(row: ErpConstructionFinanceApi.FundLedgerLine) {
+  const labels: string[] = [];
+  if (row.allocationBasis === 'PROPORTIONAL') {
+    labels.push('按比例分摊');
+  }
+  if (row.projectAllocationEstimated) {
+    labels.push('估算');
+  }
+  return labels.join('/');
+}
+
+/** 项目筛选时优先展示后端返回的本项目分摊金额 */
+function getDisplayAmount(row: ErpConstructionFinanceApi.FundLedgerLine) {
+  return row.projectAmount ?? row.amount;
+}
 
 const summary = ref<ErpConstructionFinanceApi.FundLedgerPage>();
 
@@ -177,7 +214,24 @@ const columns: VxeTableGridOptions<ErpConstructionFinanceApi.FundLedgerLine>['co
       formatter: ({ row }) => getSourceLabel(row),
     },
     { field: 'bizNo', title: '单据号', minWidth: 160 },
-    { field: 'projectName', title: '项目', minWidth: 150 },
+    {
+      field: 'projectName',
+      title: '项目',
+      minWidth: 180,
+      slots: { default: 'project' },
+    },
+    {
+      field: 'includeInCost',
+      title: '计入成本',
+      minWidth: 120,
+      slots: { default: 'includeInCost' },
+    },
+    {
+      field: 'bizType',
+      title: '关联业务',
+      minWidth: 130,
+      slots: { default: 'bizType' },
+    },
     { field: 'counterpartyName', title: '对方', minWidth: 130 },
     {
       title: '收入',
@@ -350,11 +404,37 @@ async function handleVoidOtherEntry(
               ]"
             />
           </template>
+          <template #project="{ row }">
+            <span>{{ row.projectName || '-' }}</span>
+            <Tag v-if="getAllocationLabel(row)" class="ml-1" color="orange">
+              {{ getAllocationLabel(row) }}
+            </Tag>
+          </template>
+          <template #includeInCost="{ row }">
+            <Tag v-if="row.includeInCost" color="blue">
+              {{
+                COST_TYPE_LABEL_MAP[row.costType ?? ''] ??
+                row.costType ??
+                '成本'
+              }}
+            </Tag>
+            <span v-else>-</span>
+          </template>
+          <template #bizType="{ row }">
+            <span v-if="row.bizType">
+              {{ BIZ_TYPE_LABEL_MAP[row.bizType ?? ''] ?? row.bizType }}
+            </span>
+            <span v-else>-</span>
+          </template>
           <template #income="{ row }">
-            {{ row.direction === 'IN' ? formatMoney(row.amount) : '' }}
+            {{
+              row.direction === 'IN' ? formatMoney(getDisplayAmount(row)) : ''
+            }}
           </template>
           <template #expense="{ row }">
-            {{ row.direction === 'OUT' ? formatMoney(row.amount) : '' }}
+            {{
+              row.direction === 'OUT' ? formatMoney(getDisplayAmount(row)) : ''
+            }}
           </template>
           <template #actions="{ row }">
             <TableAction

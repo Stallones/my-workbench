@@ -25,6 +25,7 @@ const emit = defineEmits(['success']);
 const formData = ref<Partial<ErpPurchaseOrderApi.PurchaseOrder>>();
 const formType = ref<FormType>('create'); // 表单类型：'create' | 'edit' | 'detail'
 const itemFormRef = ref<InstanceType<typeof PurchaseOrderItemForm>>();
+const initializing = ref(false); // 回显时避免联动清空合同
 
 const getTitle = computed(() => {
   if (formType.value === 'create') {
@@ -50,13 +51,21 @@ const [Form, formApi] = useVbenForm({
   handleValuesChange: (values, changedFields) => {
     // 目的：同步到 item-form 组件，触发整体的价格计算 / 材料列表加载
     if (!formData.value) {
-      return;
+      formData.value = {};
     }
     if (changedFields.includes('discountPercent')) {
       formData.value.discountPercent = values.discountPercent;
     }
     if (changedFields.includes('projectId')) {
       formData.value.projectId = values.projectId;
+      if (!initializing.value) {
+        // 项目变更后合同需重新选择，避免沿用其它项目的合同
+        formData.value.contractId = undefined;
+        void formApi.setValues({ contractId: undefined });
+      }
+    }
+    if (changedFields.includes('contractId')) {
+      formData.value.contractId = values.contractId;
     }
   },
 });
@@ -147,7 +156,12 @@ const [Modal, modalApi] = useVbenModal({
     try {
       formData.value = await getPurchaseOrder(data.id);
       // 设置到 values
-      await formApi.setValues(formData.value);
+      initializing.value = true;
+      try {
+        await formApi.setValues(formData.value);
+      } finally {
+        initializing.value = false;
+      }
     } finally {
       modalApi.unlock();
     }
@@ -166,6 +180,7 @@ const [Modal, modalApi] = useVbenModal({
         <PurchaseOrderItemForm
           ref="itemFormRef"
           :items="formData?.items"
+          :contract-id="formData?.contractId"
           :disabled="formType === 'detail'"
           :discount-percent="formData?.discountPercent ?? 0"
           :project-id="formData?.projectId"

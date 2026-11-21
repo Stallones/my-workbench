@@ -66,18 +66,17 @@ export function useFormSchema(formType: FormType): VbenFormSchema[] {
     },
     {
       fieldName: 'customerId',
-      label: '甲方',
+      label: '甲方（可选）',
       component: 'ApiSelect',
       componentProps: {
         disabled,
-        placeholder: '请选择甲方',
+        placeholder: '请选择甲方（可选，兼容历史数据）',
         allowClear: true,
         showSearch: true,
         api: getCustomerSimpleList,
         labelField: 'name',
         valueField: 'id',
       },
-      rules: 'required',
     },
     {
       fieldName: 'outTime',

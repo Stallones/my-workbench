@@ -8,8 +8,6 @@ export namespace ErpConstructionProjectApi {
     id?: number; // 项目编号
     no: string; // 项目编号
     name: string; // 项目名称
-    customerId?: number; // 客户编号
-    customerName?: string; // 客户名称
     status: number; // 项目状态
     managerUserId?: number; // 项目经理用户编号
     managerUserName?: string; // 项目经理名称
@@ -30,8 +28,8 @@ export namespace ErpConstructionProjectApi {
     parentContractId?: number; // 父合同编号
     parentContractNo?: string; // 父合同编号
     contractType: string; // 合同类型
-    partyType: string; // 合同对方类型
-    partyId?: number; // 合同对方编号
+    partyType?: string; // 合同对方类型（采购=SUPPLIER，分包=OTHER，业主/补充不传）
+    partyId?: number; // 合同对方编号（仅采购合同传供应商）
     partyName?: string; // 合同对方名称
     name: string; // 合同名称
     contractAmount: number; // 合同金额
@@ -149,6 +147,20 @@ export function getContract(id: number) {
   return requestClient.get<ErpConstructionProjectApi.Contract>(
     `/erp/contract/get?id=${id}`,
   );
+}
+
+/** 查询合同附件预览页数 */
+export function getContractPreviewMeta(id: number) {
+  return requestClient.get<number>('/erp/contract/preview-meta', {
+    params: { id },
+  });
+}
+
+/** 查询合同附件指定页 PNG */
+export function getContractPreviewPage(id: number, page: number) {
+  return requestClient.download('/erp/contract/preview-page', {
+    params: { id, page },
+  });
 }
 
 /** 新增合同 */

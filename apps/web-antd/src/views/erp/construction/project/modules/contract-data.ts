@@ -6,7 +6,6 @@ import { getDictOptions } from '@vben/hooks';
 
 import { z } from '#/adapter/form';
 import { getContractListByProjectId } from '#/api/erp/construction/project';
-import { getCustomerSimpleList } from '#/api/erp/customer';
 import { getSupplierSimpleList } from '#/api/erp/purchase/supplier';
 
 import { ERP_PROJECT_DICT } from '../constants';
@@ -14,7 +13,6 @@ import { ERP_PROJECT_DICT } from '../constants';
 /** 新增/修改合同的表单 */
 export function useContractFormSchema(
   projectId: Ref<number | undefined>,
-  partyType: Ref<string>,
 ): VbenFormSchema[] {
   return [
     {
@@ -66,41 +64,25 @@ export function useContractFormSchema(
       },
     },
     {
-      fieldName: 'partyType',
-      label: '对方类型',
-      component: 'Select',
-      componentProps: {
-        options: getDictOptions(ERP_PROJECT_DICT.CONTRACT_PARTY_TYPE),
-        placeholder: '请选择对方类型',
-      },
-      defaultValue: 'CUSTOMER',
-      rules: 'required',
-    },
-    {
       fieldName: 'partyId',
-      label: '合同对方',
+      label: '供应商',
       component: 'ApiSelect',
       dependencies: {
-        triggerFields: ['partyType'],
-        show: (formValues) =>
-          formValues.partyType === 'CUSTOMER' ||
-          formValues.partyType === 'SUPPLIER',
+        triggerFields: ['contractType'],
+        // 仅采购合同选择供应商；业主/补充合同的甲方为项目主体，分包无相对方
+        show: (formValues) => formValues.contractType === 'SUPPLIER',
       },
       componentProps: {
-        api: async () => {
-          if (partyType.value === 'SUPPLIER') {
-            return await getSupplierSimpleList();
-          }
-          return await getCustomerSimpleList();
-        },
+        api: getSupplierSimpleList,
         immediate: false,
         alwaysLoad: true,
         labelField: 'name',
         valueField: 'id',
         allowClear: true,
         showSearch: true,
-        placeholder: '请选择合同对方',
+        placeholder: '请选择供应商',
       },
+      rules: 'required',
     },
     {
       fieldName: 'contractAmount',
@@ -246,18 +228,8 @@ export function useContractFormSchema(
       component: 'FileUpload',
       componentProps: {
         maxNumber: 1,
-        maxSize: 10,
-        accept: [
-          'pdf',
-          'doc',
-          'docx',
-          'xls',
-          'xlsx',
-          'txt',
-          'jpg',
-          'jpeg',
-          'png',
-        ],
+        maxSize: 64,
+        accept: ['pdf'],
       },
     },
     {

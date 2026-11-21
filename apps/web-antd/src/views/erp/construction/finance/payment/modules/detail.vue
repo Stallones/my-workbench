@@ -10,24 +10,29 @@ import { Descriptions, Tag } from 'ant-design-vue';
 
 import { TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import { getPayment } from '#/api/erp/construction/finance';
+import { getProjectSimpleList } from '#/api/erp/construction/project';
 import { DictTag } from '#/components/dict-tag';
 
 import {
   ERP_FINANCE_DICT,
-  formatMoney,
   getOptionLabel,
   PAYEE_TYPE_OPTIONS,
-  PAYMENT_ITEM_BIZ_TYPE_OPTIONS,
   PAYMENT_ITEM_STATUS,
   PAYMENT_METHOD_OPTIONS,
   PAYMENT_STATUS,
-  PAYMENT_TYPE_OPTIONS,
 } from '../../constants';
 import { toDateString } from '../../owner-constants';
+import {
+  ALLOCATION_BASIS_LABELS,
+  formatMoneyOrDash,
+  getPaymentItemBizTypeLabel,
+  getPaymentTypeLabel,
+} from '../data';
 import FailForm from './fail-form.vue';
 
 const emit = defineEmits(['success']);
 const payment = ref<ErpConstructionFinanceApi.Payment>();
+const projectNameMap = ref<Record<number, string>>({});
 
 const ITEM_STATUS_MAP: Record<number, { color: string; label: string }> = {
   [PAYMENT_ITEM_STATUS.PENDING]: { color: 'default', label: '待处理' },
@@ -42,10 +47,54 @@ const [FailModal, failModalApi] = useVbenModal({
 
 async function loadPayment(id: number) {
   payment.value = await getPayment(id);
+  if (Object.keys(projectNameMap.value).length === 0) {
+    const projects = await getProjectSimpleList();
+    projectNameMap.value = Object.fromEntries(
+      projects.map((project) => [project.id as number, project.name]),
+    );
+  }
   await nextTick();
   if (gridApi.grid) {
     await gridApi.grid.reloadData(payment.value.items ?? []);
   }
+}
+
+/** 项目展示 */
+function getProjectName(row: ErpConstructionFinanceApi.PaymentItem) {
+  if (row.projectName) {
+    return row.projectName;
+  }
+  if (row.projectId) {
+    return projectNameMap.value[row.projectId] ?? `项目 ${row.projectId}`;
+  }
+  return '-';
+}
+
+/** 明细项目分摊行：优先用后端固化分摊，旧数据回退单项目精确归属 */
+function getItemAllocations(row: ErpConstructionFinanceApi.PaymentItem) {
+  if (row.allocations && row.allocations.length > 0) {
+    return row.allocations.map((allocation) => ({
+      ...allocation,
+      projectName:
+        allocation.projectName ??
+        projectNameMap.value[allocation.projectId] ??
+        `项目 ${allocation.projectId}`,
+    }));
+  }
+  if (
+    payment.value?.status === PAYMENT_STATUS.POSTED &&
+    (row.projectId || row.projectName)
+  ) {
+    return [
+      {
+        allocationBasis: row.allocationBasis ?? 'EXACT',
+        amount: Number(row.amount ?? 0),
+        projectId: row.projectId,
+        projectName: getProjectName(row),
+      },
+    ];
+  }
+  return [];
 }
 
 /** 标记明细失败 */
@@ -82,31 +131,42 @@ const [Grid, gridApi] = useVbenVxeGrid({
       {
         field: 'bizType',
         title: '业务类型',
-        minWidth: 130,
-        formatter: ({ cellValue }) =>
-          getOptionLabel(PAYMENT_ITEM_BIZ_TYPE_OPTIONS, cellValue),
+        minWidth: 120,
+        formatter: ({ cellValue }) => getPaymentItemBizTypeLabel(cellValue),
       },
-      { field: 'bizId', title: '业务单据编号', minWidth: 120 },
+      { field: 'bizNo', title: '业务单据号', minWidth: 150 },
+      { field: 'bizId', title: '单据编号', minWidth: 110 },
+      {
+        field: 'projectName',
+        title: '项目',
+        minWidth: 150,
+        slots: { default: 'project' },
+      },
+      {
+        title: '项目分摊',
+        minWidth: 220,
+        slots: { default: 'allocation' },
+      },
       {
         field: 'payableAmount',
         title: '应付金额',
         minWidth: 110,
         align: 'right',
-        formatter: ({ cellValue }) => formatMoney(cellValue),
+        formatter: ({ cellValue }) => formatMoneyOrDash(cellValue),
       },
       {
         field: 'paidAmount',
         title: '付款前已付',
         minWidth: 110,
         align: 'right',
-        formatter: ({ cellValue }) => formatMoney(cellValue),
+        formatter: ({ cellValue }) => formatMoneyOrDash(cellValue),
       },
       {
         field: 'amount',
         title: '本次付款',
         minWidth: 110,
         align: 'right',
-        formatter: ({ cellValue }) => formatMoney(cellValue),
+        slots: { default: 'amount' },
       },
       {
         field: 'status',
@@ -174,7 +234,7 @@ const [Modal, modalApi] = useVbenModal({
           {{ payment.no }}
         </Descriptions.Item>
         <Descriptions.Item label="付款类型">
-          {{ getOptionLabel(PAYMENT_TYPE_OPTIONS, payment.paymentType) }}
+          {{ getPaymentTypeLabel(payment.paymentType) }}
         </Descriptions.Item>
         <Descriptions.Item label="状态">
           <DictTag
@@ -198,7 +258,7 @@ const [Modal, modalApi] = useVbenModal({
           {{ toDateString(payment.paymentDate) || '-' }}
         </Descriptions.Item>
         <Descriptions.Item label="付款金额">
-          {{ formatMoney(payment.totalAmount) }}
+          {{ formatMoneyOrDash(payment.totalAmount) }}
         </Descriptions.Item>
         <Descriptions.Item label="项目">
           {{ payment.projectName || '-' }}
@@ -215,6 +275,39 @@ const [Modal, modalApi] = useVbenModal({
       </Descriptions>
 
       <Grid table-title="付款明细">
+        <template #project="{ row }">
+          {{ getProjectName(row) }}
+        </template>
+        <template #allocation="{ row }">
+          <div
+            v-if="getItemAllocations(row).length > 0"
+            class="flex flex-wrap gap-1"
+          >
+            <Tag
+              v-for="(allocation, index) in getItemAllocations(row)"
+              :key="index"
+              :color="
+                allocation.allocationBasis === 'PROPORTIONAL'
+                  ? 'orange'
+                  : 'blue'
+              "
+            >
+              {{ allocation.projectName }}：{{
+                formatMoneyOrDash(allocation.amount)
+              }}
+              （{{
+                ALLOCATION_BASIS_LABELS[allocation.allocationBasis] ??
+                allocation.allocationBasis
+              }}）
+            </Tag>
+          </div>
+          <span v-else>-</span>
+        </template>
+        <template #amount="{ row }">
+          <span :class="Number(row.amount ?? 0) < 0 ? 'text-red-500' : ''">
+            {{ formatMoneyOrDash(row.amount) }}
+          </span>
+        </template>
         <template #status="{ row }">
           <Tag :color="getItemStatus(row.status).color">
             {{ getItemStatus(row.status).label }}

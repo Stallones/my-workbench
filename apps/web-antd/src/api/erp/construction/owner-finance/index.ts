@@ -33,6 +33,17 @@ export namespace ErpConstructionOwnerFinanceApi {
     projectName?: string; // 项目名称
     contractId: number; // 合同编号
     contractName?: string; // 合同名称
+    itemType?: string; // 清单项类型：WORK/MATERIAL
+    stockUnit?: string; // 材料项库存单位
+    category?: string; // 合同清单分类
+    groupName?: string; // 表内分组
+    spec?: string; // 配件规格
+    material?: string; // 材质
+    ext1?: string; // 备用字段1（设备类=单重(t)）
+    ext2?: string; // 备用字段2（设备类=楼层）
+    ext3?: string; // 备用字段3
+    ext4?: string; // 备用字段4
+    ext5?: string; // 备用字段5
     parentId?: number; // 父项编号，0 表示根
     itemCode: string; // 清单编码
     itemName: string; // 清单名称
@@ -59,6 +70,21 @@ export namespace ErpConstructionOwnerFinanceApi {
     unit?: string; // 单位
     itemType?: string; // 清单项类型：WORK/MATERIAL
     stockUnit?: string; // 材料项库存单位
+    category?: string; // 合同清单分类
+    groupName?: string; // 表内分组
+    spec?: string; // 配件规格
+    material?: string; // 材质
+    ext1?: string; // 备用字段1（设备类=单重(t)）
+    ext2?: string; // 备用字段2（设备类=楼层）
+    ext3?: string; // 备用字段3
+    ext4?: string; // 备用字段4
+    ext5?: string; // 备用字段5
+    parentId?: number; // 父项编号，0 表示根
+    wbsCode?: string; // WBS 编码
+    amount?: number; // 清单金额
+    status?: number; // 状态
+    sort?: number; // 排序
+    remark?: string; // 备注
     quantity?: number; // 清单数量
     measuredQuantity?: number; // 累计计量数量
     remainingQuantity?: number; // 剩余数量
@@ -85,8 +111,11 @@ export namespace ErpConstructionOwnerFinanceApi {
   export interface BoqItemPageParam extends PageParam {
     projectId?: number;
     contractId?: number;
+    itemType?: string;
+    category?: string;
     itemCode?: string;
     itemName?: string;
+    material?: string;
     status?: number;
   }
 
@@ -95,6 +124,17 @@ export namespace ErpConstructionOwnerFinanceApi {
     id?: number;
     projectId: number;
     contractId: number;
+    itemType?: string;
+    stockUnit?: string;
+    category?: string;
+    groupName?: string;
+    spec?: string;
+    material?: string;
+    ext1?: string;
+    ext2?: string;
+    ext3?: string;
+    ext4?: string;
+    ext5?: string;
     parentId?: number;
     itemCode: string;
     itemName: string;

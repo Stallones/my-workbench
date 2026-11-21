@@ -18,9 +18,206 @@ import {
   formatMoney,
   getOptionLabel,
   PAYEE_TYPE_OPTIONS,
-  PAYMENT_TYPE_OPTIONS,
 } from '../constants';
 import { toDateString } from '../owner-constants';
+
+/** 金额空值显示 '-'（负值红色由单元格插槽处理） */
+export function formatMoneyOrDash(value?: null | number | string) {
+  if (value === null || value === undefined || value === '') {
+    return '-';
+  }
+  return formatMoney(value);
+}
+
+/** 新建付款单可选付款类型（隐藏分包/借支/预付） */
+export const ACTIVE_PAYMENT_TYPES = [
+  'PURCHASE',
+  'MACHINE',
+  'SALARY',
+  'REIMBURSE',
+  'TAX',
+  'OTHER',
+] as const;
+
+/** 付款类型展示标签（含历史类型，避免旧单回显为英文码） */
+const PAYMENT_TYPE_LABELS: Record<string, string> = {
+  PURCHASE: '采购付款',
+  MACHINE: '机械付款',
+  SALARY: '工资',
+  REIMBURSE: '报销',
+  SUBCONTRACT: '分包',
+  PREPAY: '预付',
+  TAX: '税金',
+  OTHER: '其他',
+  LOAN: '借支',
+};
+
+/** 付款明细业务类型展示标签（含历史类型） */
+const PAYMENT_ITEM_BIZ_TYPE_LABELS: Record<string, string> = {
+  PURCHASE_IN: '采购入库',
+  PURCHASE_RETURN: '采购退货',
+  MACHINE_SETTLEMENT: '机械月结',
+  PAYROLL: '工资',
+  REIMBURSE: '报销',
+  SUBCONTRACT_SETTLEMENT: '分包结算',
+  PREPAY: '预付',
+  TAX: '税金',
+  OTHER: '其他',
+  LOAN: '借支',
+};
+
+/** 付款类型 -> 可选付款明细业务类型 */
+export const PAYMENT_TYPE_BIZ_TYPES: Record<string, string[]> = {
+  PURCHASE: ['PURCHASE_IN', 'PURCHASE_RETURN'],
+  MACHINE: ['MACHINE_SETTLEMENT'],
+  SALARY: ['PAYROLL'],
+  REIMBURSE: ['REIMBURSE'],
+  TAX: ['TAX'],
+  OTHER: ['OTHER'],
+  SUBCONTRACT: ['SUBCONTRACT_SETTLEMENT'],
+  PREPAY: ['PREPAY'],
+  LOAN: ['LOAN'],
+};
+
+/** 付款类型 -> 应付台账来源类型（用于选源单） */
+export const PAYMENT_TYPE_SOURCE_TYPES: Record<string, string[]> = {
+  PURCHASE: ['PURCHASE_IN', 'PURCHASE_RETURN'],
+  MACHINE: ['MACHINE_SETTLEMENT'],
+  SALARY: ['PAYROLL'],
+  REIMBURSE: ['REIMBURSE'],
+};
+
+/** 应付来源类型 -> 默认付款类型 */
+export const PAYABLE_SOURCE_TO_PAYMENT_TYPE: Record<string, string> = {
+  PURCHASE_IN: 'PURCHASE',
+  PURCHASE_RETURN: 'PURCHASE',
+  MACHINE_SETTLEMENT: 'MACHINE',
+  PAYROLL: 'SALARY',
+  REIMBURSE: 'REIMBURSE',
+};
+
+/** 应付台账来源类型筛选/展示 */
+export const PAYABLE_SOURCE_TYPE_OPTIONS = [
+  { label: '采购入库', value: 'PURCHASE_IN' },
+  { label: '采购退货', value: 'PURCHASE_RETURN' },
+  { label: '工资单', value: 'PAYROLL' },
+  { label: '报销单', value: 'REIMBURSE' },
+  { label: '机械月结', value: 'MACHINE_SETTLEMENT' },
+];
+
+/** 应付台账状态筛选/展示 */
+export const PAYABLE_STATUS_OPTIONS = [
+  { label: '未付', value: 0 },
+  { label: '部分付款', value: 10 },
+  { label: '已付清', value: 20 },
+];
+
+/** 项目分摊依据展示 */
+export const ALLOCATION_BASIS_LABELS: Record<string, string> = {
+  EXACT: '精确归属',
+  PROPORTIONAL: '按比例分摊',
+};
+
+/** 应付来源类型展示 */
+export function getPayableSourceTypeLabel(value?: null | string) {
+  return (
+    PAYABLE_SOURCE_TYPE_OPTIONS.find((option) => option.value === value)
+      ?.label ??
+    value ??
+    ''
+  );
+}
+
+/** 应付状态展示 */
+export function getPayableStatusLabel(value?: null | number) {
+  if (value === null || value === undefined) {
+    return '';
+  }
+  return (
+    PAYABLE_STATUS_OPTIONS.find((option) => option.value === value)?.label ??
+    `${value}`
+  );
+}
+
+/** 付款类型 -> 默认付款明细业务类型 */
+export const PAYMENT_TYPE_TO_BIZ_TYPE: Record<string, string> = {
+  PURCHASE: 'PURCHASE_IN',
+  MACHINE: 'MACHINE_SETTLEMENT',
+  SALARY: 'PAYROLL',
+  REIMBURSE: 'REIMBURSE',
+  SUBCONTRACT: 'SUBCONTRACT_SETTLEMENT',
+  PREPAY: 'PREPAY',
+  TAX: 'TAX',
+  OTHER: 'OTHER',
+  LOAN: 'LOAN',
+};
+
+/** 合并字典选项与本地兜底选项（本地仅补充缺失值） */
+function mergeOptions(
+  primary: Array<{ label: string; value: any }>,
+  fallback: Array<{ label: string; value: any }>,
+) {
+  const exists = new Set(primary.map((option) => String(option.value)));
+  return [
+    ...primary,
+    ...fallback.filter((option) => !exists.has(String(option.value))),
+  ];
+}
+
+/** 新建付款单付款类型下拉（字典驱动 + 新增类型兜底） */
+export function getPaymentTypeOptions() {
+  const dictOptions = getDictOptions(
+    ERP_FINANCE_DICT.PAYMENT_TYPE,
+    'string',
+  ).filter((option) =>
+    (ACTIVE_PAYMENT_TYPES as readonly string[]).includes(option.value),
+  );
+  return mergeOptions(
+    dictOptions.map((option) => ({
+      label: option.label,
+      value: option.value,
+    })),
+    ACTIVE_PAYMENT_TYPES.map((value) => ({
+      label: PAYMENT_TYPE_LABELS[value] ?? value,
+      value,
+    })),
+  );
+}
+
+/** 付款类型展示 */
+export function getPaymentTypeLabel(value?: null | string) {
+  if (!value) {
+    return '';
+  }
+  const dictOption = getDictOptions(
+    ERP_FINANCE_DICT.PAYMENT_TYPE,
+    'string',
+  ).find((option) => option.value === value);
+  return dictOption?.label ?? PAYMENT_TYPE_LABELS[value] ?? value;
+}
+
+/** 付款明细业务类型展示 */
+export function getPaymentItemBizTypeLabel(value?: null | string) {
+  if (!value) {
+    return '';
+  }
+  const dictOption = getDictOptions(
+    ERP_FINANCE_DICT.PAYMENT_ITEM_BIZ_TYPE,
+    'string',
+  ).find((option) => option.value === value);
+  return dictOption?.label ?? PAYMENT_ITEM_BIZ_TYPE_LABELS[value] ?? value;
+}
+
+/** 按付款类型返回可选付款明细业务类型 */
+export function getPaymentItemBizTypeOptions(paymentType?: string) {
+  const bizTypes =
+    (paymentType && PAYMENT_TYPE_BIZ_TYPES[paymentType]) ??
+    ACTIVE_PAYMENT_TYPES.flatMap((type) => PAYMENT_TYPE_BIZ_TYPES[type] ?? []);
+  return [...new Set(bizTypes)].map((value) => ({
+    label: getPaymentItemBizTypeLabel(value),
+    value,
+  }));
+}
 
 /** 付款表单弹窗数据 */
 export interface PaymentFormData {
@@ -100,9 +297,7 @@ export function useGridFormSchema(): VbenFormSchema[] {
       label: '付款类型',
       component: 'Select',
       componentProps: {
-        options: getDictOptions(ERP_FINANCE_DICT.PAYMENT_TYPE, 'string').filter(
-          (option) => option.value !== 'LOAN',
-        ),
+        options: getPaymentTypeOptions(),
         allowClear: true,
         placeholder: '请选择付款类型',
       },
@@ -193,8 +388,7 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionFinanceApi.
       field: 'paymentType',
       title: '付款类型',
       minWidth: 100,
-      formatter: ({ cellValue }) =>
-        getOptionLabel(PAYMENT_TYPE_OPTIONS, cellValue),
+      formatter: ({ cellValue }) => getPaymentTypeLabel(cellValue),
     },
     {
       field: 'payeeType',
@@ -270,9 +464,7 @@ export function usePaymentFormSchema(): VbenFormSchema[] {
       label: '付款类型',
       component: 'Select',
       componentProps: {
-        options: getDictOptions(ERP_FINANCE_DICT.PAYMENT_TYPE, 'string').filter(
-          (option) => option.value !== 'LOAN',
-        ),
+        options: getPaymentTypeOptions(),
         placeholder: '请选择付款类型',
       },
       defaultValue: 'OTHER',
@@ -282,6 +474,20 @@ export function usePaymentFormSchema(): VbenFormSchema[] {
       fieldName: 'payeeType',
       label: '收款类型',
       component: 'Select',
+      dependencies: {
+        triggerFields: ['paymentType'],
+        componentProps: (values) => ({
+          options:
+            values.paymentType === 'PURCHASE'
+              ? PAYEE_TYPE_OPTIONS.filter(
+                  (option) => option.value === 'SUPPLIER',
+                )
+              : PAYEE_TYPE_OPTIONS,
+          placeholder: '请选择收款类型',
+        }),
+        rules: (values) =>
+          values.paymentType === 'PURCHASE' ? 'selectRequired' : null,
+      },
       componentProps: {
         options: PAYEE_TYPE_OPTIONS,
         placeholder: '请选择收款类型',
@@ -294,8 +500,10 @@ export function usePaymentFormSchema(): VbenFormSchema[] {
       label: '收款对象',
       component: 'ApiSelect',
       dependencies: {
-        triggerFields: ['payeeType'],
+        triggerFields: ['payeeType', 'paymentType'],
         show: (values) => values.payeeType !== 'OTHER',
+        rules: (values) =>
+          values.paymentType === 'PURCHASE' ? 'selectRequired' : null,
         componentProps: (values) => getPayeeOptions(values.payeeType),
       },
       componentProps: {
@@ -391,14 +599,26 @@ export function usePaymentItemColumns(): VxeTableGridOptions<ErpConstructionFina
     {
       field: 'bizType',
       title: '业务类型',
-      minWidth: 150,
+      minWidth: 140,
       slots: { default: 'bizType' },
     },
     {
+      field: 'bizNo',
+      title: '业务单据号',
+      minWidth: 150,
+      slots: { default: 'bizNo' },
+    },
+    {
       field: 'bizId',
-      title: '业务单据编号',
-      minWidth: 130,
+      title: '单据编号',
+      minWidth: 120,
       slots: { default: 'bizId' },
+    },
+    {
+      field: 'projectName',
+      title: '项目',
+      minWidth: 160,
+      slots: { default: 'projectName' },
     },
     {
       field: 'amount',

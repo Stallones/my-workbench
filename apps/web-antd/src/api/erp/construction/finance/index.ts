@@ -106,15 +106,30 @@ export namespace ErpConstructionFinanceApi {
 
   // ==================== 付款 ====================
 
+  /** 付款明细项目分摊行（过账后由后端固化） */
+  export interface PaymentItemProjectAllocation {
+    id?: number; // 分摊行编号
+    paymentItemId?: number; // 付款明细编号
+    projectId: number; // 项目编号
+    projectName?: string; // 项目名称
+    amount: number; // 本项目分摊金额
+    allocationBasis: string; // 分摊依据：EXACT 精确归属 / PROPORTIONAL 按比例固化
+  }
+
   /** 付款明细 */
   export interface PaymentItem {
     id?: number; // 明细编号
     paymentId?: number; // 付款单编号
-    bizType: string; // 业务类型：PAYROLL/REIMBURSE/LOAN/...
+    bizType: string; // 业务类型：PURCHASE_IN/PURCHASE_RETURN/PAYROLL/REIMBURSE/...
     bizId: number; // 业务单据编号
+    bizNo?: string; // 业务单据号
+    projectId?: number; // 项目编号（源单归属项目）
+    projectName?: string; // 项目名称
+    allocationBasis?: string; // 分摊依据：EXACT/PROPORTIONAL
+    allocations?: PaymentItemProjectAllocation[]; // 跨项目分摊明细（后端字段名）
     payableAmount?: number; // 应付金额
     paidAmount?: number; // 本次付款前的已付金额
-    amount: number; // 本次付款金额
+    amount: number; // 本次付款金额（采购退货为负数）
     status?: number; // 状态：0 待处理，10 成功，20 失败
     bankTxnNo?: string; // 银行流水号
     failReason?: string; // 失败原因
@@ -238,6 +253,12 @@ export namespace ErpConstructionFinanceApi {
     balance?: number; // 账户余额（Running Balance）
     projectId?: number; // 项目编号
     projectName?: string; // 项目名称
+    projectAmount?: number; // 按项目分摊后的本项目金额（项目筛选时后端返回）
+    allocationBasis?: string; // 付款项目分摊依据：EXACT/PROPORTIONAL
+    projectAllocationEstimated?: boolean; // 是否跨项目估算归属
+    includeInCost?: boolean; // 其他收支是否计入项目成本
+    costType?: string; // 计入的成本类型
+    bizType?: string; // 关联业务类型（如 PURCHASE_RETURN）
     counterpartyName?: string; // 对方名称
     remark?: string; // 备注
     internal?: boolean; // 是否内部流水（期初/转账，不计本期收支）
@@ -278,6 +299,11 @@ export namespace ErpConstructionFinanceApi {
     amount?: number; // 金额
     projectId?: number; // 项目编号
     projectName?: string; // 项目名称
+    includeInCost?: boolean; // 是否计入项目成本（仅支出）
+    costType?: string; // 计入的成本类型（6 类有效成本）
+    bizType?: string; // 关联业务类型（如 PURCHASE_RETURN）
+    bizId?: number; // 关联业务单据编号
+    bizNo?: string; // 关联业务单据号
     counterparty?: string; // 对方
     status?: number; // 状态：10 已生效，40 已作废
     remark?: string; // 备注
@@ -303,6 +329,10 @@ export namespace ErpConstructionFinanceApi {
     category: string; // 类别
     amount: number; // 金额
     projectId?: number; // 项目编号
+    includeInCost?: boolean; // 支出是否计入项目成本
+    costType?: string; // 计入的成本类型（6 类有效成本）
+    bizType?: string; // 收入关联业务类型（PURCHASE_RETURN 采购退货现金退款）
+    bizId?: number; // 关联业务单据编号（已审核采购退货单）
     counterparty?: string; // 对方
     remark?: string; // 备注
   }
@@ -362,6 +392,56 @@ export namespace ErpConstructionFinanceApi {
     sourceItemId?: number;
     direction?: number;
     businessDate?: string[];
+  }
+
+  // ==================== 统一应付台账 ====================
+
+  /** 应付台账行（只读聚合） */
+  export interface Payable {
+    id?: number; // 行编号（聚合行可能没有物理主键）
+    sourceType: string; // 来源类型：PURCHASE_IN/PURCHASE_RETURN/PAYROLL/REIMBURSE/MACHINE_SETTLEMENT
+    sourceId: number; // 来源单据编号
+    sourceNo?: string; // 来源单据号
+    sourceDate?: number[] | string; // 应付基准日
+    projectId?: number; // 项目编号
+    projectName?: string; // 项目名称
+    payeeType?: string; // 收款方类型
+    payeeId?: number; // 收款方编号
+    payeeName?: string; // 收款方名称
+    totalAmount?: number; // 应付总额（采购退货为负数）
+    paidAmount?: number; // 已付/已退金额
+    unpaidAmount?: number; // 未付余额（采购退货为负数）
+    status?: number; // 状态：0 未付，10 部分付款，20 已付清
+    projectAllocationEstimated?: boolean; // 跨项目工资/报销按占比估算归属
+  }
+
+  /** 应付台账分页查询参数 */
+  export interface PayablePageParam extends PageParam {
+    projectId?: number;
+    sourceType?: string;
+    supplierId?: number;
+    status?: number;
+  }
+
+  /** 应付待付清单查询参数 */
+  export interface PayableUnpaidListParam {
+    projectId?: number;
+    sourceType?: string;
+  }
+
+  /** 应付台账汇总 */
+  export interface PayableSummary {
+    projectId?: number; // 项目编号
+    projectName?: string; // 项目名称
+    sourceType?: string; // 应付来源类型
+    sourceTypeName?: string; // 应付来源类型名
+    count?: number; // 单据数
+    totalAmount?: number; // 应付总额
+    paidAmount?: number; // 已付金额
+    unpaidAmount?: number; // 未付金额
+    totalPayableAmount?: number; // 应付总额（字段别名兜底）
+    totalPaidAmount?: number; // 已付金额（字段别名兜底）
+    totalUnpaidAmount?: number; // 未付金额（字段别名兜底）
   }
 }
 
@@ -623,6 +703,38 @@ export function getProjectCostPage(
 ) {
   return requestClient.get<PageResult<ErpConstructionFinanceApi.ProjectCost>>(
     '/erp/project-cost/page',
+    { params },
+  );
+}
+
+// ==================== 统一应付台账 ====================
+
+/** 查询统一应付台账分页 */
+export function getPayablePage(
+  params: ErpConstructionFinanceApi.PayablePageParam,
+) {
+  return requestClient.get<PageResult<ErpConstructionFinanceApi.Payable>>(
+    '/erp/payable/page',
+    { params },
+  );
+}
+
+/** 查询待付清单（供付款选源单） */
+export function getPayableUnpaidList(
+  params: ErpConstructionFinanceApi.PayableUnpaidListParam,
+) {
+  return requestClient.get<ErpConstructionFinanceApi.Payable[]>(
+    '/erp/payable/unpaid-list',
+    { params },
+  );
+}
+
+/** 查询应付台账汇总 */
+export function getPayableSummary(
+  params: ErpConstructionFinanceApi.PayableUnpaidListParam,
+) {
+  return requestClient.get<ErpConstructionFinanceApi.PayableSummary[]>(
+    '/erp/payable/summary',
     { params },
   );
 }
