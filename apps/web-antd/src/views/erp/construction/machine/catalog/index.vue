@@ -265,7 +265,8 @@ const [Grid, gridApi] = useVbenVxeGrid({
             @change="loadCostSummary"
           />
           <span class="text-xs text-gray-500">
-            公共行为未指定机械的油修报销：Σ单机 + 公共 = 项目机械总成本
+            公共行为未指定机械的调整/油修/其他成本：Σ单机 + 公共 =
+            项目机械总成本
           </span>
         </div>
         <CostGrid>
@@ -274,7 +275,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
               v-if="row.publicExpense"
               class="font-semibold text-orange-600"
             >
-              <Tag color="orange">公共</Tag>未指定机械公共油修
+              <Tag color="orange">公共</Tag>未指定机械公共成本
             </span>
             <span v-else> {{ row.machineNo }} {{ row.machineName }} </span>
           </template>
@@ -291,7 +292,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
           </Descriptions.Item>
         </Descriptions>
         <div class="text-xs text-gray-500">
-          橙色行为「未指定机械公共油修」兜底行，蓝色行为当前点击的机械。
+          橙色行为「未指定机械公共成本」兜底行，蓝色行为当前点击的机械。
         </div>
       </div>
     </CostModal>

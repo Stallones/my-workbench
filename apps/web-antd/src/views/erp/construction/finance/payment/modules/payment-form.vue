@@ -76,6 +76,10 @@ const [Form, formApi] = useVbenForm({
     if (initializing.value) {
       return;
     }
+    if (changedFields.includes('paymentType')) {
+      // 切换付款类型后旧的空占位行不再适用，清掉避免 0 元明细提交
+      itemGridRef.value?.clearEmptyRows().catch(() => undefined);
+    }
     if (changedFields.includes('payeeType')) {
       formApi.setValues({ payeeId: undefined });
       payeeId.value = undefined;

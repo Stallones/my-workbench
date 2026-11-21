@@ -66,8 +66,17 @@ function formatFileSize(size?: number) {
   return `${(size / 1024 / 1024).toFixed(1)} MB`;
 }
 
-/** 是否可维护附件 */
-function canManage() {
+/** 是否可上传附件：后端附件新增接口要求 create 权限 */
+function canUpload() {
+  return (
+    !props.readonly &&
+    Boolean(props.permissionPrefix) &&
+    hasAccessByCodes([`${props.permissionPrefix}:create`])
+  );
+}
+
+/** 是否可删除附件：后端附件删除接口要求 update 权限 */
+function canDelete() {
   return (
     !props.readonly &&
     Boolean(props.permissionPrefix) &&
@@ -148,7 +157,7 @@ onMounted(loadAttachments);
 
 <template>
   <div>
-    <div v-if="canManage()" class="mb-2 flex justify-end">
+    <div v-if="canUpload()" class="mb-2 flex justify-end">
       <Upload
         :custom-request="customRequest"
         :disabled="uploading || !bizId"
@@ -182,7 +191,7 @@ onMounted(loadAttachments);
         </template>
         <template v-else-if="column.key === 'actions'">
           <Popconfirm
-            v-if="canManage()"
+            v-if="canDelete()"
             title="确认删除该附件吗？"
             @confirm="handleDelete(record)"
           >

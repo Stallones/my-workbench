@@ -2,7 +2,7 @@
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionMachineApi } from '#/api/erp/construction/machine';
 
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 
 import { useVbenDrawer } from '@vben/common-ui';
 
@@ -78,20 +78,6 @@ const overtimeKeys = computed(() => {
 });
 
 const hasOvertime = computed(() => overtimeKeys.value.size > 0);
-
-watch(hasOvertime, (value) => {
-  if (!value) {
-    overtimeConfirmed.value = false;
-    overtimeReason.value = '';
-  }
-});
-
-function getOvertimeKey(row: BatchShiftRow) {
-  if (!row.machineId || !row.workDate) {
-    return undefined;
-  }
-  return `${row.machineId}|${row.workDate}`;
-}
 
 /** 加载项目与外租机械下拉 */
 async function loadOptions() {
@@ -269,12 +255,15 @@ function buildItems(): ErpConstructionMachineApi.MachineShiftSaveReq[] {
   if (rows.value.length === 0) {
     throw new Error('请至少录入一行台班');
   }
-  if (
-    hasOvertime.value &&
-    (!overtimeConfirmed.value || !overtimeReason.value.trim())
-  ) {
+  if (hasOvertime.value && !overtimeConfirmed.value) {
     throw new Error('同机同日累计超过 1 天，请勾选加班确认并填写原因');
   }
+  if (overtimeConfirmed.value && !overtimeReason.value.trim()) {
+    throw new Error('已勾选加班/换班确认，请填写原因');
+  }
+  // 库中已有当日台班也可能导致超标，前端无法预知；一旦用户勾选确认，整批行均留痕
+  const confirmedOvertime =
+    overtimeConfirmed.value && !!overtimeReason.value.trim();
   return rows.value.map((row, index) => {
     const prefix = `第 ${index + 1} 行：`;
     if (!row.projectId) {
@@ -291,11 +280,9 @@ function buildItems(): ErpConstructionMachineApi.MachineShiftSaveReq[] {
       throw new Error(`${prefix}台班天数必须大于 0`);
     }
     const dailyRate = Number(row.dailyRate ?? 0);
-    if (!Number.isFinite(dailyRate) || dailyRate < 0) {
-      throw new Error(`${prefix}日租单价不能为负`);
+    if (!Number.isFinite(dailyRate) || dailyRate <= 0) {
+      throw new Error(`${prefix}日租单价必须大于 0`);
     }
-    const overtimeKey = getOvertimeKey(row);
-    const overtime = overtimeKey ? overtimeKeys.value.has(overtimeKey) : false;
     return {
       projectId: row.projectId,
       machineId: row.machineId,
@@ -303,8 +290,10 @@ function buildItems(): ErpConstructionMachineApi.MachineShiftSaveReq[] {
       workDate: row.workDate,
       shiftDays,
       dailyRate,
-      overtimeConfirmed: overtime,
-      overtimeReason: overtime ? overtimeReason.value.trim() : undefined,
+      overtimeConfirmed: confirmedOvertime,
+      overtimeReason: confirmedOvertime
+        ? overtimeReason.value.trim()
+        : undefined,
       operatorName: row.operatorName || undefined,
       workContent: row.workContent || undefined,
       remark: row.remark || undefined,
@@ -369,17 +358,17 @@ const [Drawer, drawerApi] = useVbenDrawer({
         message="检测到同机同日累计超过 1 天"
         description="请勾选加班确认并填写原因，否则后端会以 MACHINE_SHIFT_DAILY_EXCEED_ONE_DAY 拒绝提交。确认后将对该机该日的全部行留痕。"
       />
-      <div
-        v-if="hasOvertime"
-        class="flex flex-wrap items-center gap-3 rounded-md bg-amber-50 p-3"
-      >
+      <div class="flex flex-wrap items-center gap-3 rounded-md bg-amber-50 p-3">
         <Checkbox v-model:checked="overtimeConfirmed"> 加班/换班确认 </Checkbox>
         <Input
           v-model:value="overtimeReason"
           :disabled="!overtimeConfirmed"
           class="w-96"
-          placeholder="请输入夜间加班/换班等原因（必填）"
+          placeholder="请输入夜间加班/换班等原因（勾选后必填）"
         />
+        <span class="text-xs text-gray-500">
+          库中已有同机同日台班也可能累计超标，届时需勾选此项并填写原因
+        </span>
       </div>
       <div class="flex items-center justify-between">
         <div class="text-xs text-gray-500">
@@ -445,7 +434,7 @@ const [Drawer, drawerApi] = useVbenDrawer({
           <template #dailyRate="{ row }">
             <InputNumber
               v-model:value="row.dailyRate"
-              :min="0"
+              :min="0.01"
               :precision="2"
               :step="10"
               class="w-full"

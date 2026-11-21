@@ -245,27 +245,39 @@ function getItems() {
 defineExpose({ getItems, validate });
 
 onMounted(async () => {
-  const [workers, teams, projects, costCodes, machines] = await Promise.all([
-    getWorkerSimpleList(),
-    getTeamSimpleList(),
-    getProjectSimpleList(),
-    getCostCodeSimpleList(),
-    getMachineSimpleList({ status: 0 }),
-  ]);
-  workerOptions.value =
-    workers as unknown as ErpConstructionFinanceApi.ReimburseItem[];
-  teamOptions.value =
-    teams as unknown as ErpConstructionFinanceApi.ReimburseItem[];
-  projectOptions.value =
-    projects as unknown as ErpConstructionFinanceApi.ReimburseItem[];
-  costCodeOptions.value =
-    costCodes as unknown as ErpConstructionFinanceApi.ReimburseItem[];
-  machineOptions.value = machines.map((machine: MachineOption) => ({
-    id: machine.id,
-    name: machine.name,
-    fuelIncluded: machine.fuelIncluded,
-    repairIncluded: machine.repairIncluded,
-  }));
+  // 任一字典接口 403/异常时不应清空其他下拉选项
+  const [workers, teams, projects, costCodes, machines] =
+    await Promise.allSettled([
+      getWorkerSimpleList(),
+      getTeamSimpleList(),
+      getProjectSimpleList(),
+      getCostCodeSimpleList(),
+      getMachineSimpleList({ status: 0 }),
+    ]);
+  if (workers.status === 'fulfilled') {
+    workerOptions.value =
+      workers.value as unknown as ErpConstructionFinanceApi.ReimburseItem[];
+  }
+  if (teams.status === 'fulfilled') {
+    teamOptions.value =
+      teams.value as unknown as ErpConstructionFinanceApi.ReimburseItem[];
+  }
+  if (projects.status === 'fulfilled') {
+    projectOptions.value =
+      projects.value as unknown as ErpConstructionFinanceApi.ReimburseItem[];
+  }
+  if (costCodes.status === 'fulfilled') {
+    costCodeOptions.value =
+      costCodes.value as unknown as ErpConstructionFinanceApi.ReimburseItem[];
+  }
+  if (machines.status === 'fulfilled') {
+    machineOptions.value = machines.value.map((machine: MachineOption) => ({
+      id: machine.id,
+      name: machine.name,
+      fuelIncluded: machine.fuelIncluded,
+      repairIncluded: machine.repairIncluded,
+    }));
+  }
 });
 </script>
 

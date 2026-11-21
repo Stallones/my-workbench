@@ -51,6 +51,11 @@ function handleEdit(row: ErpConstructionEngineeringApi.ChangeOrder) {
   formModalApi.setData({ id: row.id }).open();
 }
 
+/** 查看签证变更详情（只读） */
+function handleDetail(row: ErpConstructionEngineeringApi.ChangeOrder) {
+  formModalApi.setData({ id: row.id, readonly: true }).open();
+}
+
 /** 确认签证变更（进入待计量池） */
 async function handleConfirm(row: ErpConstructionEngineeringApi.ChangeOrder) {
   if (!row.id) {
@@ -207,6 +212,13 @@ const [Grid, gridApi] = useVbenVxeGrid({
       <template #actions="{ row }">
         <TableAction
           :actions="[
+            {
+              label: '详情',
+              type: 'link',
+              icon: ACTION_ICON.VIEW,
+              auth: ['erp:change-order:query'],
+              onClick: handleDetail.bind(null, row),
+            },
             {
               label: $t('common.edit'),
               type: 'link',

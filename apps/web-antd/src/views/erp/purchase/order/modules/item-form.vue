@@ -13,6 +13,7 @@ import {
 import { Checkbox, Input, InputNumber } from 'ant-design-vue';
 
 import { TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
+import { getStockSelectableList } from '#/api/erp/stock/material-item';
 
 import StockItemSelect from '../../../stock/shared/stock-item-select.vue';
 import { useFormItemColumns } from '../data';
@@ -41,6 +42,7 @@ const emit = defineEmits([
 
 const tableData = ref<ErpPurchaseOrderApi.PurchaseOrderItem[]>([]); // 表格数据
 const includeWork = ref(false); // 是否含合同主材（WORK 叶子项）
+let workChecked = false; // 编辑回显时是否已探测过 WORK 行
 /** 获取表格合计数据 */
 const summaries = computed(() => {
   return {
@@ -81,6 +83,35 @@ const [Grid, gridApi] = useVbenVxeGrid({
   },
 });
 
+/**
+ * 编辑回显时探测订单行是否含合同主材（WORK）。
+ * WORK 项不在默认选品范围内，必须展开 includeWork 才能正确显示名称、避免误清空。
+ */
+async function detectWorkItems(items: ErpPurchaseOrderApi.PurchaseOrderItem[]) {
+  if (workChecked || !props.projectId || items.length === 0) {
+    return;
+  }
+  workChecked = true;
+  try {
+    const options = await getStockSelectableList({
+      projectId: props.projectId,
+      contractId: props.contractId,
+      ownerType: 'B',
+      includeWork: true,
+    });
+    const workIds = new Set(
+      options
+        .filter((item) => item.itemType === 'WORK' && item.id !== undefined)
+        .map((item) => item.id),
+    );
+    if (items.some((item) => item.boqItemId && workIds.has(item.boqItemId))) {
+      includeWork.value = true;
+    }
+  } catch {
+    // 探测失败不阻断编辑，最坏情况为 WORK 行显示编号
+  }
+}
+
 /** 监听外部传入的列数据 */
 watch(
   () => props.items,
@@ -88,7 +119,13 @@ watch(
     if (!items) {
       return;
     }
-    items.forEach((item) => initRow(item));
+    await detectWorkItems(items);
+    items.forEach((item, index) => {
+      if (item.seq === undefined || item.seq === null) {
+        item.seq = index + 1;
+      }
+      initRow(item);
+    });
     tableData.value = [...items];
     await nextTick(); // 特殊：保证 gridApi 已经初始化
     await gridApi.grid.reloadData(tableData.value);
@@ -121,6 +158,9 @@ watch(
 /** 处理新增 */
 function handleAdd() {
   const newRow: ErpPurchaseOrderApi.PurchaseOrderItem = {
+    // 行键使用 seq，新增行必须编号，否则删除按 seq 定位会失效
+    seq:
+      Math.max(0, ...tableData.value.map((item) => Number(item.seq ?? 0))) + 1,
     id: undefined,
     boqItemId: undefined,
     itemCode: undefined,

@@ -54,13 +54,17 @@ const currentProjectId = ref<number>();
 const currentContractId = ref<number>();
 const initializing = ref(false);
 const savingAndConfirm = ref(false);
+const readonly = ref(false);
 let rowKeySeed = 0;
 
-const getTitle = computed(() =>
-  changeOrder.value?.id
+const getTitle = computed(() => {
+  if (readonly.value && changeOrder.value?.id) {
+    return `签证变更详情 - ${changeOrder.value.no ?? ''}`;
+  }
+  return changeOrder.value?.id
     ? $t('ui.actionTitle.edit', ['变更签证'])
-    : $t('ui.actionTitle.create', ['变更签证']),
-);
+    : $t('ui.actionTitle.create', ['变更签证']);
+});
 
 const boqSelectOptions = computed(() =>
   boqOptions.value
@@ -405,9 +409,17 @@ const [Modal, modalApi] = useVbenModal({
       quotaOptions.value = [];
       currentProjectId.value = undefined;
       currentContractId.value = undefined;
+      readonly.value = false;
       return;
     }
-    const data = (modalApi.getData() as undefined | { id?: number }) ?? {};
+    const data =
+      (modalApi.getData() as undefined | { id?: number; readonly?: boolean }) ??
+      {};
+    readonly.value = Boolean(data.readonly);
+    modalApi.setState({
+      showConfirmButton: !readonly.value,
+      cancelText: readonly.value ? '关闭' : '取消',
+    });
     initializing.value = true;
     modalApi.lock();
     try {
@@ -417,6 +429,7 @@ const [Modal, modalApi] = useVbenModal({
       currentProjectId.value = undefined;
       currentContractId.value = undefined;
       await formApi.reset();
+      formApi.setDisabled(readonly.value);
       await loadQuotaOptions();
       if (data.id) {
         changeOrder.value = await getEngChangeOrder(data.id);
@@ -467,12 +480,13 @@ const [Modal, modalApi] = useVbenModal({
               每行可切换增项/核减与 BOQ 清单价/定额价，净额允许为负
             </span>
           </div>
-          <Button @click="handleAddRow">新增明细</Button>
+          <Button v-if="!readonly" @click="handleAddRow">新增明细</Button>
         </div>
         <ItemGrid>
           <template #direction="{ row }">
             <Select
               v-model:value="row.direction"
+              :disabled="readonly"
               :options="DIRECTION_OPTIONS"
               class="w-full"
             />
@@ -480,6 +494,7 @@ const [Modal, modalApi] = useVbenModal({
           <template #pricingSource="{ row }">
             <Select
               v-model:value="row.pricingSource"
+              :disabled="readonly"
               :options="getPricingSourceOptions()"
               class="w-full"
               @change="() => handlePricingSourceChange(row)"
@@ -489,7 +504,7 @@ const [Modal, modalApi] = useVbenModal({
             <Select
               v-if="row.pricingSource === 'BOQ'"
               v-model:value="row.boqItemId"
-              :disabled="!currentContractId"
+              :disabled="readonly || !currentContractId"
               :options="boqSelectOptions"
               allow-clear
               show-search
@@ -503,6 +518,7 @@ const [Modal, modalApi] = useVbenModal({
             <Select
               v-else
               v-model:value="row.quotaId"
+              :disabled="readonly"
               :options="quotaSelectOptions"
               allow-clear
               show-search
@@ -515,6 +531,7 @@ const [Modal, modalApi] = useVbenModal({
           <template #quantity="{ row }">
             <InputNumber
               v-model:value="row.quantity"
+              :disabled="readonly"
               :min="0"
               :step="0.01"
               class="w-full"
@@ -524,6 +541,7 @@ const [Modal, modalApi] = useVbenModal({
           <template #unitPrice="{ row }">
             <InputNumber
               v-model:value="row.unitPrice"
+              :disabled="readonly"
               :min="0"
               :step="0.01"
               class="w-full"
@@ -536,10 +554,16 @@ const [Modal, modalApi] = useVbenModal({
             </span>
           </template>
           <template #remark="{ row }">
-            <Input v-model:value="row.remark" placeholder="备注" />
+            <Input
+              v-model:value="row.remark"
+              :disabled="readonly"
+              placeholder="备注"
+            />
           </template>
           <template #actions="{ row }">
+            <span v-if="readonly">-</span>
             <TableAction
+              v-else
               :actions="[
                 {
                   label: '删除',
@@ -582,6 +606,7 @@ const [Modal, modalApi] = useVbenModal({
           biz-type="CHANGE_ORDER"
           :biz-id="changeOrder.id"
           permission-prefix="erp:change-order"
+          :readonly="readonly"
         />
       </div>
       <Alert

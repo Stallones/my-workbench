@@ -80,8 +80,9 @@ export namespace ErpConstructionMachineApi {
     ownershipType?: string;
     settlementAmount?: number; // 台班月结租金
     reimburseAmount?: number; // 油料/维修报销金额
+    otherEntryAmount?: number; // 其他直接计入机械成本的支出
     totalAmount?: number; // 全口径合计
-    publicExpense?: boolean; // 是否为未指定机械的公共油修兜底行
+    publicExpense?: boolean; // 是否为未指定机械的公共成本兜底行
   }
 
   // ==================== 机械台班 ====================

@@ -63,6 +63,11 @@ function handleEdit(row: ErpConstructionEngineeringApi.Rework) {
   formModalApi.setData({ id: row.id }).open();
 }
 
+/** 查看返工单详情（只读） */
+function handleDetail(row: ErpConstructionEngineeringApi.Rework) {
+  formModalApi.setData({ id: row.id, readonly: true }).open();
+}
+
 /** 关联扣款/追偿 */
 function handleLinkDeduct(row: ErpConstructionEngineeringApi.Rework) {
   linkDeductModalApi.setData(row).open();
@@ -256,6 +261,13 @@ watch(activeLiability, () => {
       <template #actions="{ row }">
         <TableAction
           :actions="[
+            {
+              label: '详情',
+              type: 'link',
+              icon: ACTION_ICON.VIEW,
+              auth: ['erp:rework:query'],
+              onClick: handleDetail.bind(null, row),
+            },
             {
               label: $t('common.edit'),
               type: 'link',

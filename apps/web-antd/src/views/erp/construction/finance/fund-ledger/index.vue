@@ -86,6 +86,9 @@ function getAllocationLabel(row: ErpConstructionFinanceApi.FundLedgerLine) {
   if (row.allocationBasis === 'PROPORTIONAL') {
     labels.push('按比例分摊');
   }
+  if (row.allocationBasis === 'NET_OFFSET') {
+    labels.push('净额抵扣');
+  }
   if (row.projectAllocationEstimated) {
     labels.push('估算');
   }

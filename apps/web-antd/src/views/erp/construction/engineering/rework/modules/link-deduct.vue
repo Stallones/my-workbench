@@ -194,7 +194,7 @@ const [Modal, modalApi] = useVbenModal({
         v-if="rework?.liabilityType === 'SUPPLIER'"
         type="warning"
         show-icon
-        message="供应商现金赔款请先到资金总账登记「其他收入」并关联本返工单，再在此关联对应其他收支单；采购退货/工资扣款可直接选择对应来源类型与单据编号。"
+        message="供应商现金赔款请到资金总账登记「其他收入」并关联本返工单，系统会自动回写追偿金额，无需在此重复关联；采购退货/工资扣款可直接在此选择来源类型与单据编号。"
       />
       <Form class="mx-1" />
     </div>

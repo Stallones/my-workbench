@@ -384,6 +384,13 @@ export function useCostSummaryColumns(): VxeTableGridOptions<ErpConstructionMach
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
+      field: 'otherEntryAmount',
+      title: '其他费用',
+      minWidth: 130,
+      align: 'right',
+      formatter: ({ cellValue }) => formatMoney(cellValue),
+    },
+    {
       field: 'totalAmount',
       title: '合计',
       minWidth: 130,

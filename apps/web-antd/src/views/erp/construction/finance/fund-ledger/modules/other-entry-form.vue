@@ -7,6 +7,7 @@ import { message } from 'ant-design-vue';
 import dayjs from 'dayjs';
 
 import { useVbenForm, z } from '#/adapter/form';
+import { getEngReworkPage } from '#/api/erp/construction/engineering';
 import { createOtherEntry } from '#/api/erp/construction/finance';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 import { getAccountSimpleList } from '#/api/erp/finance/account';
@@ -45,9 +46,10 @@ const COST_TYPE_OPTIONS = [
   { label: '其他', value: 'OTHER' },
 ];
 
-/** 收入关联业务（采购退货现金退款） */
+/** 收入关联业务（采购退货现金退款 / 供应商返工赔款） */
 const BIZ_TYPE_OPTIONS = [
   { label: '采购退货现金退款', value: 'PURCHASE_RETURN' },
+  { label: '供应商返工现金赔款', value: 'REWORK_CLAIM' },
 ];
 
 /** 常用类别（可输入自定义类别） */
@@ -63,6 +65,20 @@ const CATEGORY_OPTIONS = [
   { label: '手续费', value: '手续费' },
   { label: '其他', value: '其他' },
 ];
+
+/** 解析关联业务单号：仅收入方向按关联类型取对应单据 */
+function resolveBizId(values: Record<string, any>) {
+  if (values.direction !== 'IN') {
+    return undefined;
+  }
+  if (values.bizType === 'PURCHASE_RETURN') {
+    return values.bizId;
+  }
+  if (values.bizType === 'REWORK_CLAIM') {
+    return values.reworkId;
+  }
+  return undefined;
+}
 
 /** 已审核且仍有待退金额的采购退货单 */
 async function getApprovedPurchaseReturnOptions() {
@@ -85,6 +101,31 @@ async function getApprovedPurchaseReturnOptions() {
       };
     })
     .filter((option) => option.refundable > 0);
+}
+
+/** 已确认、供应商责任且仍有未追偿金额的返工单 */
+async function getConfirmedSupplierReworkOptions() {
+  const result = await getEngReworkPage({
+    pageNo: 1,
+    pageSize: 200,
+    status: 10,
+    liabilityType: 'SUPPLIER',
+  });
+  return (result.list ?? [])
+    .map((row) => {
+      const remaining = Math.max(
+        Number(row.undeductedAmount ?? 0) > 0
+          ? Number(row.undeductedAmount)
+          : Number(row.totalAmount ?? 0) - Number(row.deductAmount ?? 0),
+        0,
+      );
+      return {
+        label: `${row.no ?? row.id}（${row.projectName ?? '项目'}，未赔 ${formatMoney(remaining)}）`,
+        remaining,
+        value: row.id as number,
+      };
+    })
+    .filter((option) => option.remaining > 0);
 }
 
 const [Form, formApi] = useVbenForm({
@@ -219,7 +260,7 @@ const [Form, formApi] = useVbenForm({
       componentProps: {
         options: BIZ_TYPE_OPTIONS,
         allowClear: true,
-        placeholder: '可选：采购退货现金退款',
+        placeholder: '可选：采购退货现金退款 / 返工现金赔款',
       },
     },
     {
@@ -242,6 +283,28 @@ const [Form, formApi] = useVbenForm({
         allowClear: true,
         showSearch: true,
         placeholder: '请选择已审核采购退货单',
+      },
+    },
+    {
+      fieldName: 'reworkId',
+      label: '返工单',
+      component: 'ApiSelect',
+      dependencies: {
+        triggerFields: ['direction', 'bizType'],
+        show: (values) =>
+          values.direction === 'IN' && values.bizType === 'REWORK_CLAIM',
+        rules: (values) =>
+          values.direction === 'IN' && values.bizType === 'REWORK_CLAIM'
+            ? 'selectRequired'
+            : null,
+      },
+      componentProps: {
+        api: getConfirmedSupplierReworkOptions,
+        labelField: 'label',
+        valueField: 'value',
+        allowClear: true,
+        showSearch: true,
+        placeholder: '请选择已确认的供应商责任返工单',
       },
     },
     {
@@ -275,6 +338,7 @@ const [Form, formApi] = useVbenForm({
     if (changedFields.includes('direction')) {
       formApi.setValues({
         bizId: undefined,
+        reworkId: undefined,
         bizType: undefined,
         costType: undefined,
         includeInCost: false,
@@ -308,6 +372,14 @@ const [Modal, modalApi] = useVbenModal({
       message.error('采购退货现金退款必须选择已审核退货单');
       return;
     }
+    if (
+      values.direction === 'IN' &&
+      values.bizType === 'REWORK_CLAIM' &&
+      !values.reworkId
+    ) {
+      message.error('供应商返工现金赔款必须选择已确认的返工单');
+      return;
+    }
     modalApi.lock();
     try {
       const includeInCost =
@@ -323,10 +395,7 @@ const [Modal, modalApi] = useVbenModal({
         costType: includeInCost ? values.costType : undefined,
         bizType:
           values.direction === 'IN' ? values.bizType || undefined : undefined,
-        bizId:
-          values.direction === 'IN' && values.bizType === 'PURCHASE_RETURN'
-            ? values.bizId
-            : undefined,
+        bizId: resolveBizId(values),
         counterparty: values.counterparty || undefined,
         remark: values.remark || undefined,
       });

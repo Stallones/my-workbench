@@ -41,6 +41,24 @@ let rowKeySeed = 0;
 
 const isPurchase = computed(() => props.paymentType === 'PURCHASE');
 
+/** 必须绑定源单编号的业务类型；其余手工类型 bizId 允许为空 */
+const SOURCE_BOUND_BIZ_TYPES = new Set([
+  'MACHINE_SETTLEMENT',
+  'PAYROLL',
+  'PURCHASE_IN',
+  'PURCHASE_RETURN',
+  'REIMBURSE',
+]);
+
+function requiresBizId(row: { bizType?: string }) {
+  return SOURCE_BOUND_BIZ_TYPES.has(row.bizType ?? '');
+}
+
+/** 空占位行：未绑定源单且金额为 0 */
+function isEmptyPlaceholder(row: EditablePaymentItem) {
+  return !row.bizId && !Number(row.amount ?? 0);
+}
+
 /** 可从应付台账选源单的付款类型 */
 const canPickPayable = computed(() =>
   ['MACHINE', 'PURCHASE', 'REIMBURSE', 'SALARY'].includes(
@@ -149,6 +167,8 @@ function handlePickPayable() {
 
 /** 应付台账选源单回调 */
 async function handlePicked(payables: ErpConstructionFinanceApi.Payable[]) {
+  // 导入前先清掉空占位行，避免“0 元占位行 + 待付行”同时提交被后端拒绝
+  rows.value = rows.value.filter((row) => !isEmptyPlaceholder(row));
   const exists = new Set(
     rows.value.map((row) => `${row.bizType}:${row.bizId}`),
   );
@@ -224,8 +244,8 @@ function validate() {
     if (!row.bizType) {
       throw new Error(`${prefix}请选择业务类型`);
     }
-    if (!row.bizId || row.bizId <= 0) {
-      throw new Error(`${prefix}业务单据编号必须大于 0`);
+    if (requiresBizId(row) && (!row.bizId || row.bizId <= 0)) {
+      throw new Error(`${prefix}该业务类型必须填写源单编号`);
     }
     const amount = Number(row.amount ?? 0);
     if (!Number.isFinite(amount) || amount === 0) {
@@ -250,11 +270,14 @@ function validate() {
       }
     }
     net += amount;
-    const key = `${row.bizType}:${row.bizId}`;
-    if (keys.has(key)) {
-      throw new Error(`${prefix}同一业务单据不能重复付款`);
+    // 仅源单绑定类型要求同一单据不重复；手工明细（税金/其他等）可多行并存
+    if (requiresBizId(row)) {
+      const key = `${row.bizType}:${row.bizId}`;
+      if (keys.has(key)) {
+        throw new Error(`${prefix}同一业务单据不能重复付款`);
+      }
+      keys.add(key);
     }
-    keys.add(key);
   });
   if (isPurchase.value && net <= 0) {
     throw new Error(
@@ -268,7 +291,17 @@ function getItems() {
   return rows.value.map((row) => toPayload(row));
 }
 
-defineExpose({ getItems, validate });
+/** 清除空占位行（切换付款类型时调用，保留已录入的有效明细） */
+async function clearEmptyRows() {
+  const before = rows.value.length;
+  rows.value = rows.value.filter((row) => !isEmptyPlaceholder(row));
+  if (rows.value.length !== before) {
+    await syncGrid();
+    emitItems();
+  }
+}
+
+defineExpose({ clearEmptyRows, getItems, validate });
 </script>
 
 <template>
@@ -313,10 +346,10 @@ defineExpose({ getItems, validate });
     <template #bizId="{ row }">
       <InputNumber
         v-model:value="row.bizId"
-        :min="1"
+        :min="requiresBizId(row) ? 1 : 0"
         :precision="0"
         class="w-full"
-        placeholder="业务单据编号"
+        :placeholder="requiresBizId(row) ? '业务单据编号' : '手工明细可不填'"
         @change="handleRowChange"
       />
     </template>
