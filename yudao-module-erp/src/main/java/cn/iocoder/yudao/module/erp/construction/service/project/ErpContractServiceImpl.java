@@ -251,6 +251,10 @@ public class ErpContractServiceImpl implements ErpContractService {
         if (isPartyOptional(reqVO.getContractType())) {
             return;
         }
+        if (ContractTypeEnum.LEASE.getType().equals(reqVO.getContractType())
+                && !ContractPartyTypeEnum.SUPPLIER.getPartyType().equals(reqVO.getPartyType())) {
+            throw exception(CONTRACT_SUPPLIER_REQUIRED);
+        }
         if (ContractPartyTypeEnum.SUPPLIER.getPartyType().equals(reqVO.getPartyType())) {
             if (reqVO.getPartyId() == null) {
                 throw exception(CONTRACT_SUPPLIER_REQUIRED);

@@ -38,4 +38,17 @@ public interface ErpFinReimburseItemMapper extends BaseMapperX<ErpFinReimburseIt
                 .eq(ErpFinReimburseItemDO::getReimburseId, reimburseId));
     }
 
+    default Long selectCountByMachineId(Long machineId) {
+        return selectCount(ErpFinReimburseItemDO::getMachineId, machineId);
+    }
+
+    default List<ErpFinReimburseItemDO> selectListByMachineIds(Collection<Long> machineIds) {
+        if (machineIds == null || machineIds.isEmpty()) {
+            return List.of();
+        }
+        return selectList(new LambdaQueryWrapperX<ErpFinReimburseItemDO>()
+                .in(ErpFinReimburseItemDO::getMachineId, machineIds)
+                .orderByAsc(ErpFinReimburseItemDO::getId));
+    }
+
 }

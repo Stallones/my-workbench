@@ -62,6 +62,13 @@ public interface ErpFinPaymentItemMapper extends BaseMapperX<ErpFinPaymentItemDO
                 .eq(ErpFinPaymentItemDO::getPaymentId, paymentId));
     }
 
+    default List<ErpFinPaymentItemDO> selectListByBiz(String bizType, Long bizId) {
+        return selectList(new LambdaQueryWrapperX<ErpFinPaymentItemDO>()
+                .eq(ErpFinPaymentItemDO::getBizType, bizType)
+                .eq(ErpFinPaymentItemDO::getBizId, bizId)
+                .orderByAsc(ErpFinPaymentItemDO::getId));
+    }
+
     /**
      * 重发前将失败明细重置为待处理
      *

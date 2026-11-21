@@ -37,6 +37,12 @@ public class ReimburseItemSaveReqVO {
     @Schema(description = "班组编号", example = "4096")
     private Long teamId;
 
+    @Schema(description = "关联机械编号（油料/维修报销可选，null 表示公共/未指定机械）", example = "8192")
+    private Long machineId;
+
+    @Schema(description = "含油/含修冲突时是否显式覆盖", example = "false")
+    private Boolean allowIncludedOverride;
+
     @Schema(description = "费用说明", example = "往返车费")
     private String description;
 

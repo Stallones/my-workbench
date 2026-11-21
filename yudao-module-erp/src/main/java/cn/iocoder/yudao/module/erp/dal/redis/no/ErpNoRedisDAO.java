@@ -122,6 +122,19 @@ public class ErpNoRedisDAO {
     /** 其他收入/支出 */
     public static final String OTHER_ENTRY_NO_PREFIX = "QT";
 
+    /**
+     * 机械档案编号前缀
+     */
+    public static final String MACHINE_NO_PREFIX = "JX";
+    /**
+     * 机械台班编号前缀
+     */
+    public static final String MACHINE_SHIFT_NO_PREFIX = "TB";
+    /**
+     * 机械月结编号前缀
+     */
+    public static final String MACHINE_SETTLEMENT_NO_PREFIX = "JXJS";
+
     @Resource
     private StringRedisTemplate stringRedisTemplate;
 

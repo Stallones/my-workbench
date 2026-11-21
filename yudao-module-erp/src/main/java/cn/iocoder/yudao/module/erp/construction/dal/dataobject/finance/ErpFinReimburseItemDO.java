@@ -78,6 +78,13 @@ public class ErpFinReimburseItemDO extends BaseDO {
      */
     private Long teamId;
     /**
+     * 关联机械编号
+     *
+     * 关联 {@link cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineDO#getId()}；
+     * 油料/维修报销可选，null 表示公共/未指定机械。
+     */
+    private Long machineId;
+    /**
      * 费用说明
      */
     private String description;

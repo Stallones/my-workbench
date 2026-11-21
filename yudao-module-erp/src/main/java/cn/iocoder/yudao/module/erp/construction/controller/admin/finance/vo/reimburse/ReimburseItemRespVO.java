@@ -51,6 +51,12 @@ public class ReimburseItemRespVO {
     @Schema(description = "班组名称", example = "一班")
     private String teamName;
 
+    @Schema(description = "关联机械编号", example = "8192")
+    private Long machineId;
+
+    @Schema(description = "关联机械名称", example = "25T汽车吊")
+    private String machineName;
+
     @Schema(description = "费用说明", example = "往返车费")
     private String description;
 

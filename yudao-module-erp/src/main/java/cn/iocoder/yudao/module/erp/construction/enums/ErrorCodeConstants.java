@@ -150,6 +150,8 @@ public interface ErrorCodeConstants {
     ErrorCode REIMBURSE_ATTACHMENT_NOT_EXISTS = new ErrorCode(1_031_050_019, "报销附件不存在");
     ErrorCode REIMBURSE_PAYROLL_LINK_FAILED = new ErrorCode(1_031_050_020, "报销单({})已被其他工资单占用，请刷新后重试");
     ErrorCode REIMBURSE_PAY_WITH_SALARY_PROJECT_REQUIRED = new ErrorCode(1_031_050_021, "随工资发放的报销单必须填写项目");
+    ErrorCode REIMBURSE_MACHINE_COST_INCLUDED_CONFLICT = new ErrorCode(1_031_050_022, "报销明细({})关联的机械({})租金已{}，请确认是否重复计费并填写覆盖原因");
+    ErrorCode REIMBURSE_MACHINE_OVERRIDE_REASON_REQUIRED = new ErrorCode(1_031_050_023, "报销明细({})覆盖机械含油/含修标记时必须填写原因");
 
     // ========== 付款（1-031-060-000） ==========
     ErrorCode PAYMENT_NOT_EXISTS = new ErrorCode(1_031_060_000, "付款单不存在");
@@ -189,6 +191,8 @@ public interface ErrorCodeConstants {
     ErrorCode PAYMENT_ALLOCATION_AMOUNT_INVALID = new ErrorCode(1_031_060_033, "付款项目分摊金额必须大于 0");
     ErrorCode PAYMENT_SOURCE_NOT_APPROVED = new ErrorCode(1_031_060_034, "源单({}/{})未审核，不允许付款");
     ErrorCode PAYMENT_SOURCE_INVALID = new ErrorCode(1_031_060_035, "付款源单({}/{})不存在或不合法");
+    ErrorCode PAYMENT_MACHINE_PAYEE_INVALID = new ErrorCode(1_031_060_036, "机械付款的收款对象必须为供应商");
+    ErrorCode PAYMENT_MACHINE_ITEM_TYPE_INVALID = new ErrorCode(1_031_060_037, "机械付款明细只能包含机械月结");
 
     // ========== 资金台账（1-031-080-000） ==========
     ErrorCode FIN_ACCOUNT_OPENING_NOT_EXISTS = new ErrorCode(1_031_080_000, "账户期初不存在");
@@ -392,5 +396,67 @@ public interface ErrorCodeConstants {
     ErrorCode PAYABLE_QUERY_DATE_INVALID = new ErrorCode(1_031_098_001, "应付查询日期区间不合法");
     ErrorCode PROJECT_PROFIT_PROJECT_REQUIRED = new ErrorCode(1_031_098_002, "项目毛利报表必须指定项目或导出范围");
     ErrorCode PROJECT_PROFIT_REPORT_NOT_EXISTS = new ErrorCode(1_031_098_003, "项目毛利报表项目({})不存在");
+
+    // ========== 机械档案（1-031-100-000） ==========
+    ErrorCode MACHINE_NOT_EXISTS = new ErrorCode(1_031_100_000, "机械不存在");
+    ErrorCode MACHINE_DISABLED = new ErrorCode(1_031_100_001, "机械({})已停用");
+    ErrorCode MACHINE_OWNERSHIP_INVALID = new ErrorCode(1_031_100_002, "机械权属类型({})不合法");
+    ErrorCode MACHINE_OWNERSHIP_SUPPLIER_MISMATCH = new ErrorCode(1_031_100_003, "外租机械必须选择供应商，自有机械不能选择供应商");
+    ErrorCode MACHINE_SUPPLIER_REQUIRED = new ErrorCode(1_031_100_004, "外租机械必须选择供应商");
+    ErrorCode MACHINE_SUPPLIER_NOT_ALLOWED = new ErrorCode(1_031_100_005, "自有机械不能选择供应商");
+    ErrorCode MACHINE_DAILY_RATE_INVALID = new ErrorCode(1_031_100_006, "机械默认日租单价不能为负");
+    ErrorCode MACHINE_BILLING_UNIT_INVALID = new ErrorCode(1_031_100_007, "机械计费方式({})不合法，当前仅支持 DAY");
+    ErrorCode MACHINE_STATUS_INVALID = new ErrorCode(1_031_100_008, "机械状态({})不合法");
+    ErrorCode MACHINE_UPDATE_OWNERSHIP_HAS_SHIFT = new ErrorCode(1_031_100_009, "机械({})已有台班记录，不能修改权属类型");
+    ErrorCode MACHINE_DELETE_HAS_REFERENCE = new ErrorCode(1_031_100_010, "机械({})已被台班或报销引用，请改为停用");
+    ErrorCode MACHINE_COST_QUERY_DATE_INVALID = new ErrorCode(1_031_100_011, "机械成本统计日期区间不合法");
+
+    // ========== 机械台班（1-031-101-000） ==========
+    ErrorCode MACHINE_SHIFT_NOT_EXISTS = new ErrorCode(1_031_101_000, "机械台班不存在");
+    ErrorCode MACHINE_SHIFT_OWNED_NOT_ALLOWED = new ErrorCode(1_031_101_001, "自有机械({})不允许录入台班");
+    ErrorCode MACHINE_SHIFT_STATUS_INVALID = new ErrorCode(1_031_101_002, "机械台班({})当前状态({})不允许操作");
+    ErrorCode MACHINE_SHIFT_ALREADY_SETTLED = new ErrorCode(1_031_101_003, "机械台班({})已被月结单占用，不能修改/删除/反确认/作废");
+    ErrorCode MACHINE_SHIFT_DAYS_INVALID = new ErrorCode(1_031_101_004, "台班天数必须大于 0，日租单价不能为负");
+    ErrorCode MACHINE_SHIFT_DAILY_EXCEED_ONE_DAY = new ErrorCode(1_031_101_005, "机械({})在 {} 的台班累计超过 1 天，请勾选加班确认并填写原因");
+    ErrorCode MACHINE_SHIFT_CONTRACT_MISMATCH = new ErrorCode(1_031_101_006, "租赁合同({})与台班的项目或供应商不一致");
+    ErrorCode MACHINE_SHIFT_CONTRACT_INVALID = new ErrorCode(1_031_101_007, "合同({})不是有效的机械租赁合同");
+    ErrorCode MACHINE_SHIFT_SUPPLIER_MISMATCH = new ErrorCode(1_031_101_008, "台班({})的供应商与机械档案供应商不一致");
+    ErrorCode MACHINE_SHIFT_UPDATE_FAIL_STATUS = new ErrorCode(1_031_101_009, "台班({})不是草稿，无法修改");
+    ErrorCode MACHINE_SHIFT_DELETE_FAIL_STATUS = new ErrorCode(1_031_101_010, "台班({})不是草稿，无法删除");
+    ErrorCode MACHINE_SHIFT_CONFIRM_FAIL_STATUS = new ErrorCode(1_031_101_011, "台班({})当前状态不允许确认");
+    ErrorCode MACHINE_SHIFT_VOID_FAIL_STATUS = new ErrorCode(1_031_101_012, "台班({})当前状态不允许作废");
+    ErrorCode MACHINE_SHIFT_UNCONFIRM_FAIL_STATUS = new ErrorCode(1_031_101_013, "台班({})当前状态不允许反确认");
+    ErrorCode MACHINE_SHIFT_DATE_INVALID = new ErrorCode(1_031_101_014, "台班作业日期不能为空");
+    ErrorCode MACHINE_SHIFT_BATCH_EMPTY = new ErrorCode(1_031_101_015, "批量录入的台班不能为空");
+    ErrorCode MACHINE_SHIFT_CONTRACT_STATUS_INVALID = new ErrorCode(1_031_101_016, "租赁合同({})未生效，不允许录入台班");
+    ErrorCode MACHINE_SHIFT_PROJECT_REQUIRED = new ErrorCode(1_031_101_017, "台班必须填写项目");
+    ErrorCode MACHINE_SHIFT_AMOUNT_INVALID = new ErrorCode(1_031_101_018, "台班金额计算不合法");
+
+    // ========== 机械月结（1-031-102-000） ==========
+    ErrorCode MACHINE_SETTLEMENT_NOT_EXISTS = new ErrorCode(1_031_102_000, "机械月结单不存在");
+    ErrorCode MACHINE_SETTLEMENT_STATUS_INVALID = new ErrorCode(1_031_102_001, "机械月结单({})当前状态({})不允许操作");
+    ErrorCode MACHINE_SETTLEMENT_ITEMS_EMPTY = new ErrorCode(1_031_102_002, "机械月结明细不能为空");
+    ErrorCode MACHINE_SETTLEMENT_PAYABLE_NOT_POSITIVE = new ErrorCode(1_031_102_003, "机械月结应付金额必须大于 0");
+    ErrorCode MACHINE_SETTLEMENT_SUPPLIER_MISMATCH = new ErrorCode(1_031_102_004, "台班({})的供应商与月结单供应商不一致");
+    ErrorCode MACHINE_SETTLEMENT_ALREADY_PAID_CANNOT_VOID = new ErrorCode(1_031_102_005, "机械月结单({})已发生付款，无法作废");
+    ErrorCode MACHINE_SETTLEMENT_OVER_PAID = new ErrorCode(1_031_102_006, "机械月结单({})付款金额超过未付余额({})");
+    ErrorCode MACHINE_SETTLEMENT_ITEM_INVALID = new ErrorCode(1_031_102_007, "机械月结明细({})不合法");
+    ErrorCode MACHINE_SETTLEMENT_SHIFT_NOT_SETTLEABLE = new ErrorCode(1_031_102_008, "台班({})不是已确认待结算状态");
+    ErrorCode MACHINE_SETTLEMENT_SHIFT_ALREADY_SETTLED = new ErrorCode(1_031_102_009, "台班({})已被其他月结单占用");
+    ErrorCode MACHINE_SETTLEMENT_UPDATE_FAIL_STATUS = new ErrorCode(1_031_102_010, "机械月结单({})不是草稿，无法修改");
+    ErrorCode MACHINE_SETTLEMENT_DELETE_FAIL_STATUS = new ErrorCode(1_031_102_011, "机械月结单({})不是草稿，无法删除");
+    ErrorCode MACHINE_SETTLEMENT_CONFIRM_FAIL_STATUS = new ErrorCode(1_031_102_012, "机械月结单({})当前状态不允许确认");
+    ErrorCode MACHINE_SETTLEMENT_VOID_FAIL_STATUS = new ErrorCode(1_031_102_013, "机械月结单({})当前状态不允许作废");
+    ErrorCode MACHINE_SETTLEMENT_PAYMENT_EXISTS_CANNOT_VOID = new ErrorCode(1_031_102_014, "机械月结单({})存在有效付款记录，无法作废");
+    ErrorCode MACHINE_SETTLEMENT_PROJECT_REQUIRED = new ErrorCode(1_031_102_015, "机械月结明细必须填写项目");
+    ErrorCode MACHINE_SETTLEMENT_CONTRACT_INVALID = new ErrorCode(1_031_102_016, "租赁合同({})与月结单供应商不一致或不是机械租赁合同");
+    ErrorCode MACHINE_SETTLEMENT_ADJUST_AMOUNT_INVALID = new ErrorCode(1_031_102_017, "机械月结调整金额不能为 0");
+    ErrorCode MACHINE_SETTLEMENT_PERIOD_INVALID = new ErrorCode(1_031_102_018, "机械月结月份格式必须为 YYYY-MM");
+    ErrorCode MACHINE_SETTLEMENT_APPLY_PAYMENT_STATUS = new ErrorCode(1_031_102_019, "机械月结单({})当前状态不允许付款");
+    ErrorCode MACHINE_SETTLEMENT_REVERSE_PAYMENT_STATUS = new ErrorCode(1_031_102_020, "机械月结单({})当前状态不允许回滚付款");
+    ErrorCode MACHINE_SETTLEMENT_ITEM_DUPLICATE = new ErrorCode(1_031_102_021, "机械月结明细中的台班({})重复");
+    ErrorCode MACHINE_SETTLEMENT_SHIFT_SUPPLIER_MISMATCH = new ErrorCode(1_031_102_022, "台班({})的供应商与月结单不一致");
+    ErrorCode MACHINE_SETTLEMENT_SETTLE_DATE_REQUIRED = new ErrorCode(1_031_102_023, "机械月结结算日期不能为空");
+    ErrorCode MACHINE_SETTLEMENT_PROJECT_MISMATCH = new ErrorCode(1_031_102_024, "机械月结明细项目({})与台班({})归属项目不一致");
 
 }

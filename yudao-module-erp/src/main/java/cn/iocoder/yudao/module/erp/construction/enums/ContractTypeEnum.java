@@ -18,7 +18,8 @@ public enum ContractTypeEnum implements ArrayValuable<String> {
     OWNER("OWNER", "业主"),
     SUPPLEMENT("SUPPLEMENT", "补充"),
     SUPPLIER("SUPPLIER", "采购"),
-    SUBCONTRACT("SUBCONTRACT", "分包");
+    SUBCONTRACT("SUBCONTRACT", "分包"),
+    LEASE("LEASE", "机械租赁");
 
     public static final String[] ARRAYS = Arrays.stream(values()).map(ContractTypeEnum::getType).toArray(String[]::new);
 

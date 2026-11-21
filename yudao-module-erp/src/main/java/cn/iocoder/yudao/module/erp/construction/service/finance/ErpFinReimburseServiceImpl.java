@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.erp.construction.service.finance;
 
 import cn.hutool.core.collection.CollUtil;
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
@@ -19,6 +20,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinRei
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpTeamDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpFinCostCodeDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAttachmentMapper;
@@ -33,6 +35,7 @@ import cn.iocoder.yudao.module.erp.construction.enums.ReimburseApplicantTypeEnum
 import cn.iocoder.yudao.module.erp.construction.enums.ReimburseStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpTeamService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpWorkerService;
+import cn.iocoder.yudao.module.erp.construction.service.machine.ErpMachineService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpDocumentEventService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -77,6 +80,8 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
     private ErpWorkerService workerService;
     @Resource
     private ErpTeamService teamService;
+    @Resource
+    private ErpMachineService machineService;
     @Resource
     private ErpProjectService projectService;
     @Resource
@@ -517,11 +522,12 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
             throw exception(REIMBURSE_ITEM_EMPTY);
         }
         boolean salary = Boolean.TRUE.equals(payWithSalary);
-        // 批量加载工人 / 班组 / 成本科目 / 项目，减少逐行查询
+        // 批量加载工人 / 班组 / 成本科目 / 项目 / 机械，减少逐行查询
         Set<Long> workerIds = new LinkedHashSet<>();
         Set<Long> teamIds = new LinkedHashSet<>();
         Set<Long> costCodeIds = new LinkedHashSet<>();
         Set<Long> projectIds = new LinkedHashSet<>();
+        Set<Long> machineIds = new LinkedHashSet<>();
         for (ReimburseItemSaveReqVO reqItem : reqItems) {
             if (reqItem.getWorkerId() != null) {
                 workerIds.add(reqItem.getWorkerId());
@@ -535,6 +541,9 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
             if (reqItem.getProjectId() != null) {
                 projectIds.add(reqItem.getProjectId());
             }
+            if (reqItem.getMachineId() != null) {
+                machineIds.add(reqItem.getMachineId());
+            }
         }
         Map<Long, ErpWorkerDO> workerMap = workerIds.isEmpty() ? Collections.emptyMap()
                 : convertMap(workerService.getWorkerList(workerIds), ErpWorkerDO::getId);
@@ -544,6 +553,8 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
                 : convertMap(costCodeService.getCostCodeList(costCodeIds), ErpFinCostCodeDO::getId);
         Map<Long, ErpProjectDO> projectMap = projectIds.isEmpty() ? Collections.emptyMap()
                 : convertMap(projectService.getProjectList(projectIds), ErpProjectDO::getId);
+        Map<Long, ErpMachineDO> machineMap = machineIds.isEmpty() ? Collections.emptyMap()
+                : convertMap(machineService.getMachineList(machineIds), ErpMachineDO::getId);
         // 逐条校验并构建
         return reqItems.stream().map(reqItem -> {
             // 金额与税额
@@ -579,6 +590,31 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
             if (reqItem.getProjectId() != null && !projectMap.containsKey(reqItem.getProjectId())) {
                 throw exception(PROJECT_NOT_EXISTS);
             }
+            // 关联机械：非空必须存在；油修报销命中租金含油/含修时执行防双计校验
+            boolean fuelCategory = ExpenseCategoryEnum.MACHINE_FUEL.getCategory()
+                    .equals(reqItem.getExpenseCategory());
+            boolean repairCategory = ExpenseCategoryEnum.MACHINE_REPAIR.getCategory()
+                    .equals(reqItem.getExpenseCategory());
+            if (reqItem.getMachineId() != null) {
+                ErpMachineDO machine = machineMap.get(reqItem.getMachineId());
+                if (machine == null) {
+                    throw exception(MACHINE_NOT_EXISTS);
+                }
+                boolean includedConflict = (fuelCategory && Boolean.TRUE.equals(machine.getFuelIncluded()))
+                        || (repairCategory && Boolean.TRUE.equals(machine.getRepairIncluded()));
+                if (includedConflict) {
+                    String itemLabel = StrUtil.isNotBlank(reqItem.getDescription())
+                            ? reqItem.getDescription() : "金额 " + amount.toPlainString();
+                    if (!Boolean.TRUE.equals(reqItem.getAllowIncludedOverride())) {
+                        throw exception(REIMBURSE_MACHINE_COST_INCLUDED_CONFLICT,
+                                itemLabel, machineLabel(machine), fuelCategory ? "含油" : "含修");
+                    }
+                    // 显式覆盖必须留原因，remark 落库作为覆盖原因
+                    if (StrUtil.isBlank(reqItem.getRemark())) {
+                        throw exception(REIMBURSE_MACHINE_OVERRIDE_REASON_REQUIRED, itemLabel);
+                    }
+                }
+            }
             return ErpFinReimburseItemDO.builder()
                     .projectId(reqItem.getProjectId())
                     .costCodeId(reqItem.getCostCodeId() != null ? reqItem.getCostCodeId() : 0L)
@@ -588,6 +624,7 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
                     .invoiceNo(reqItem.getInvoiceNo())
                     .workerId(reqItem.getWorkerId())
                     .teamId(reqItem.getTeamId())
+                    .machineId(reqItem.getMachineId())
                     .description(reqItem.getDescription())
                     .remark(reqItem.getRemark())
                     .build();
@@ -634,6 +671,19 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
             return CostTypeEnum.MATERIAL.getCostType();
         }
         return CostTypeEnum.EXPENSE.getCostType();
+    }
+
+    /**
+     * 机械名称展示：优先名称，其次编号，最后主键，确保错误提示不出现空值。
+     */
+    private static String machineLabel(ErpMachineDO machine) {
+        if (StrUtil.isNotBlank(machine.getName())) {
+            return machine.getName();
+        }
+        if (StrUtil.isNotBlank(machine.getNo())) {
+            return machine.getNo();
+        }
+        return String.valueOf(machine.getId());
     }
 
     private static BigDecimal sumAmount(List<ErpFinReimburseItemDO> items) {
@@ -726,6 +776,9 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         Map<Long, ErpTeamDO> teamMap = convertMap(
                 teamService.getTeamList(convertSet(items, ErpFinReimburseItemDO::getTeamId)),
                 ErpTeamDO::getId);
+        Map<Long, ErpMachineDO> machineMap = convertMap(
+                machineService.getMachineList(convertSet(items, ErpFinReimburseItemDO::getMachineId)),
+                ErpMachineDO::getId);
         return BeanUtils.toBean(items, ReimburseItemRespVO.class, vo -> {
             ErpProjectDO project = projectMap.get(vo.getProjectId());
             if (project != null) {
@@ -742,6 +795,10 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
             ErpTeamDO team = teamMap.get(vo.getTeamId());
             if (team != null) {
                 vo.setTeamName(team.getName());
+            }
+            ErpMachineDO machine = machineMap.get(vo.getMachineId());
+            if (machine != null) {
+                vo.setMachineName(machine.getName());
             }
         });
     }

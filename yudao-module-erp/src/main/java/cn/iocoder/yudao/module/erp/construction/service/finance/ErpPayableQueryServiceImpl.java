@@ -14,11 +14,16 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollD
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpTeamDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementItemMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementMapper;
+import cn.iocoder.yudao.module.erp.construction.enums.MachineSettlementStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayeeTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayrollScopeTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayrollStatusEnum;
@@ -64,9 +69,8 @@ import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.
 /**
  * erp 统一应付台账查询 Service 实现类
  *
- * 不建物理应付表，实时聚合采购入库、采购退货、工资单、报销单；
- * 跨项目工资/报销按源单明细项目净额占比估算，并在 VO 标注 projectAllocationEstimated=true。
- * 机械月结（MACHINE_SETTLEMENT）阶段二接入，当前返回空。
+ * 不建物理应付表，实时聚合采购入库、采购退货、工资单、报销单、机械月结；
+ * 跨项目工资/报销/机械月结按源单明细项目净额占比估算，并在 VO 标注 projectAllocationEstimated=true。
  */
 @Service
 @Validated
@@ -98,6 +102,10 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
     private ErpFinReimburseMapper reimburseMapper;
     @Resource
     private ErpFinReimburseItemMapper reimburseItemMapper;
+    @Resource
+    private ErpMachineSettlementMapper machineSettlementMapper;
+    @Resource
+    private ErpMachineSettlementItemMapper machineSettlementItemMapper;
     @Resource
     private ErpProjectService projectService;
     @Resource
@@ -225,6 +233,30 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
                 }
             }
         }
+        // 4. 机械月结：按有效结算明细净额占比估算；调整扣减可形成负权重
+        List<ErpMachineSettlementDO> settlements = machineSettlementMapper.selectListByStatuses(
+                List.of(MachineSettlementStatusEnum.CONFIRMED.getStatus(),
+                        MachineSettlementStatusEnum.PARTIAL_PAID.getStatus(),
+                        MachineSettlementStatusEnum.PAID.getStatus()));
+        if (CollUtil.isNotEmpty(settlements)) {
+            Map<Long, List<ErpMachineSettlementItemDO>> settlementItemMap =
+                    loadMachineSettlementItems(settlements);
+            for (ErpMachineSettlementDO settlement : settlements) {
+                BigDecimal unpaidAmount = scale(settlement.getPayableAmount())
+                        .subtract(scale(settlement.getPaidAmount()));
+                if (unpaidAmount.signum() == 0) {
+                    continue;
+                }
+                ProjectWeights weights = buildMachineSettlementWeights(
+                        settlementItemMap.getOrDefault(settlement.getId(), Collections.emptyList()),
+                        settlement.getProjectId());
+                if (weights.totalWeight().signum() > 0) {
+                    distributeAmount(result, unpaidAmount, weights);
+                } else {
+                    addAmount(result, settlement.getProjectId(), unpaidAmount);
+                }
+            }
+        }
         return result;
     }
 
@@ -248,7 +280,9 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
         if (sourceType == null || PaymentItemBizTypeEnum.REIMBURSE.getBizType().equals(sourceType)) {
             rows.addAll(buildReimburseRows(projectId));
         }
-        // MACHINE_SETTLEMENT：阶段二预留，暂不返回
+        if (sourceType == null || PaymentItemBizTypeEnum.MACHINE_SETTLEMENT.getBizType().equals(sourceType)) {
+            rows.addAll(buildMachineSettlementRows(projectId));
+        }
         // 1. 供应商/收款方筛选
         if (supplierId != null) {
             rows.removeIf(row -> !(PayeeTypeEnum.SUPPLIER.getType().equals(row.getPayeeType())
@@ -412,6 +446,50 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
         return rows;
     }
 
+    private List<PayableRespVO> buildMachineSettlementRows(Long projectId) {
+        List<ErpMachineSettlementDO> settlements = machineSettlementMapper.selectListByStatuses(
+                List.of(MachineSettlementStatusEnum.CONFIRMED.getStatus(),
+                        MachineSettlementStatusEnum.PARTIAL_PAID.getStatus(),
+                        MachineSettlementStatusEnum.PAID.getStatus()));
+        if (CollUtil.isEmpty(settlements)) {
+            return Collections.emptyList();
+        }
+        Map<Long, List<ErpMachineSettlementItemDO>> settlementItemMap =
+                loadMachineSettlementItems(settlements);
+        List<PayableRespVO> rows = new ArrayList<>();
+        for (ErpMachineSettlementDO settlement : settlements) {
+            BigDecimal totalAmount = scale(settlement.getPayableAmount());
+            BigDecimal paidAmount = scale(settlement.getPaidAmount());
+            ProjectWeights weights = buildMachineSettlementWeights(
+                    settlementItemMap.getOrDefault(settlement.getId(), Collections.emptyList()),
+                    settlement.getProjectId());
+            Long singleProjectId = resolveSingleProject(settlement.getProjectId(), weights);
+            if (projectId != null) {
+                if (Objects.equals(singleProjectId, projectId)) {
+                    rows.add(buildRow(PaymentItemBizTypeEnum.MACHINE_SETTLEMENT.getBizType(),
+                            settlement.getId(), settlement.getNo(), settlement.getSettleDate(), projectId,
+                            MULTI_PROJECT_NAME, PayeeTypeEnum.SUPPLIER.getType(), settlement.getSupplierId(),
+                            totalAmount, paidAmount, false));
+                    continue;
+                }
+                BigDecimal weight = weights.weights().get(projectId);
+                if (weight != null && weights.totalWeight().signum() > 0) {
+                    BigDecimal ratio = weight.divide(weights.totalWeight(), AMOUNT_SCALE, RoundingMode.HALF_UP);
+                    rows.add(buildRow(PaymentItemBizTypeEnum.MACHINE_SETTLEMENT.getBizType(),
+                            settlement.getId(), settlement.getNo(), settlement.getSettleDate(), projectId,
+                            MULTI_PROJECT_NAME, PayeeTypeEnum.SUPPLIER.getType(), settlement.getSupplierId(),
+                            scale(totalAmount.multiply(ratio)), scale(paidAmount.multiply(ratio)), true));
+                }
+                continue;
+            }
+            rows.add(buildRow(PaymentItemBizTypeEnum.MACHINE_SETTLEMENT.getBizType(),
+                    settlement.getId(), settlement.getNo(), settlement.getSettleDate(), singleProjectId,
+                    MULTI_PROJECT_NAME, PayeeTypeEnum.SUPPLIER.getType(), settlement.getSupplierId(),
+                    totalAmount, paidAmount, singleProjectId == null));
+        }
+        return rows;
+    }
+
     private PayableRespVO buildRow(String sourceType, Long sourceId, String sourceNo, LocalDate sourceDate,
                                    Long projectId, String emptyProjectName, String payeeType, Long payeeId,
                                    BigDecimal totalAmount, BigDecimal paidAmount,
@@ -489,6 +567,33 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
         Map<Long, List<ErpFinReimburseItemDO>> itemMap = new LinkedHashMap<>();
         items.forEach(item -> itemMap.computeIfAbsent(item.getReimburseId(), key -> new ArrayList<>()).add(item));
         return itemMap;
+    }
+
+    private Map<Long, List<ErpMachineSettlementItemDO>> loadMachineSettlementItems(
+            List<ErpMachineSettlementDO> settlements) {
+        Set<Long> settlementIds = new LinkedHashSet<>();
+        settlements.forEach(settlement -> settlementIds.add(settlement.getId()));
+        List<ErpMachineSettlementItemDO> items = machineSettlementItemMapper.selectList(
+                new LambdaQueryWrapper<ErpMachineSettlementItemDO>()
+                        .in(ErpMachineSettlementItemDO::getSettlementId, settlementIds)
+                        .eq(ErpMachineSettlementItemDO::getIsActive, 1));
+        Map<Long, List<ErpMachineSettlementItemDO>> itemMap = new LinkedHashMap<>();
+        items.forEach(item -> itemMap.computeIfAbsent(item.getSettlementId(), key -> new ArrayList<>()).add(item));
+        return itemMap;
+    }
+
+    private ProjectWeights buildMachineSettlementWeights(List<ErpMachineSettlementItemDO> items,
+                                                         Long fallbackProjectId) {
+        Map<Long, BigDecimal> weights = new LinkedHashMap<>();
+        for (ErpMachineSettlementItemDO item : items) {
+            Long projectId = item.getProjectId() != null ? item.getProjectId() : fallbackProjectId;
+            BigDecimal weight = scale(item.getAmount());
+            // 调整扣减允许负权重，故这里只排除 0，不要求 > 0
+            if (projectId != null && weight.signum() != 0) {
+                weights.merge(projectId, weight, BigDecimal::add);
+            }
+        }
+        return new ProjectWeights(weights, sumWeights(weights));
     }
 
     private ProjectWeights buildPayrollWeights(ErpPayrollDO payroll, List<ErpPayrollItemDO> items) {
