@@ -17,12 +17,14 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEn
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngQuotaDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinAttachmentDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinMeasurementDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngQuotaMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAttachmentMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinMeasurementMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractTypeEnum;
@@ -93,6 +95,8 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
     private ErpEngQuotaMapper quotaMapper;
     @Resource
     private ErpFinAttachmentMapper attachmentMapper;
+    @Resource
+    private ErpFinMeasurementMapper measurementMapper;
     @Resource
     private ErpBoqItemService boqItemService;
     @Resource
@@ -593,6 +597,10 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
         Set<Long> contractIds = convertSet(list, ErpEngChangeOrderDO::getContractId);
         Map<Long, ErpContractDO> contractMap = contractIds.isEmpty() ? new HashMap<>()
                 : convertMap(contractMapper.selectBatchIds(contractIds), ErpContractDO::getId);
+        // 1.1 批量填充已导入计量单号
+        Set<Long> measurementIds = convertSet(list, ErpEngChangeOrderDO::getMeasurementId);
+        Map<Long, ErpFinMeasurementDO> measurementMap = measurementIds.isEmpty() ? Collections.emptyMap()
+                : convertMap(measurementMapper.selectBatchIds(measurementIds), ErpFinMeasurementDO::getId);
         // 2. 按需批量加载明细
         Map<Long, List<ErpEngChangeOrderItemDO>> itemMap = new HashMap<>();
         if (includeItems) {
@@ -613,6 +621,10 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
             ErpContractDO contract = contractMap.get(order.getContractId());
             if (contract != null) {
                 respVO.setContractNo(contract.getNo());
+            }
+            ErpFinMeasurementDO measurement = measurementMap.get(order.getMeasurementId());
+            if (measurement != null) {
+                respVO.setMeasurementNo(measurement.getNo());
             }
             if (includeItems) {
                 respVO.setItems(buildChangeOrderItemRespVOList(

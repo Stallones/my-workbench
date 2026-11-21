@@ -43,4 +43,11 @@ public interface ErpEngChangeOrderItemMapper extends BaseMapperX<ErpEngChangeOrd
         return selectCount(ErpEngChangeOrderItemDO::getQuotaId, quotaId);
     }
 
+    /**
+     * 统计合同清单项被变更签证明细引用次数（用于清单删除保护）
+     */
+    default Long selectCountByBoqItemId(Long boqItemId) {
+        return selectCount(ErpEngChangeOrderItemDO::getBoqItemId, boqItemId);
+    }
+
 }

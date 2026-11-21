@@ -6,6 +6,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEn
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.apache.ibatis.annotations.Mapper;
 
+import java.util.Collection;
 import java.util.List;
 
 /**
@@ -20,6 +21,16 @@ public interface ErpEngReworkItemMapper extends BaseMapperX<ErpEngReworkItemDO> 
                 .orderByAsc(ErpEngReworkItemDO::getId));
     }
 
+    default List<ErpEngReworkItemDO> selectListByReworkIds(Collection<Long> reworkIds) {
+        if (reworkIds == null || reworkIds.isEmpty()) {
+            return List.of();
+        }
+        return selectList(new LambdaQueryWrapperX<ErpEngReworkItemDO>()
+                .in(ErpEngReworkItemDO::getReworkId, reworkIds)
+                .orderByAsc(ErpEngReworkItemDO::getReworkId)
+                .orderByAsc(ErpEngReworkItemDO::getId));
+    }
+
     default void deleteByReworkId(Long reworkId) {
         delete(new LambdaQueryWrapper<ErpEngReworkItemDO>()
                 .eq(ErpEngReworkItemDO::getReworkId, reworkId));
@@ -30,6 +41,13 @@ public interface ErpEngReworkItemMapper extends BaseMapperX<ErpEngReworkItemDO> 
      */
     default Long selectCountByQuotaId(Long quotaId) {
         return selectCount(ErpEngReworkItemDO::getQuotaId, quotaId);
+    }
+
+    /**
+     * 统计合同清单项被返工明细引用次数（用于清单删除保护）
+     */
+    default Long selectCountByBoqItemId(Long boqItemId) {
+        return selectCount(ErpEngReworkItemDO::getBoqItemId, boqItemId);
     }
 
 }

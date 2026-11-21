@@ -10,6 +10,8 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.project.vo.cont
 import cn.iocoder.yudao.module.erp.construction.controller.admin.project.vo.contract.ContractSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineShiftMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractPartyTypeEnum;
@@ -49,6 +51,10 @@ public class ErpContractServiceImpl implements ErpContractService {
 
     @Resource
     private ErpContractMapper contractMapper;
+    @Resource
+    private ErpMachineShiftMapper machineShiftMapper;
+    @Resource
+    private ErpMachineSettlementMapper machineSettlementMapper;
     @Resource
     private ErpProjectService projectService;
     @Resource
@@ -90,6 +96,15 @@ public class ErpContractServiceImpl implements ErpContractService {
                 && contractMapper.selectCountByParentContractId(updateReqVO.getId()) > 0) {
             throw exception(CONTRACT_UPDATE_FAIL_CHILD_EXISTS, updateReqVO.getId());
         }
+        // 3.1 已被台班/机械月结引用的合同，禁止修改项目、合同类型或相对方（避免历史单据归属/供应商漂移）
+        if (hasMachineReferences(updateReqVO.getId())
+                && (!Objects.equals(oldContract.getProjectId(), updateReqVO.getProjectId())
+                || !Objects.equals(oldContract.getContractType(), updateReqVO.getContractType())
+                // partyId 为空表示本次不修改（updateById NOT_NULL 策略也不会清空）
+                || (updateReqVO.getPartyId() != null
+                && !Objects.equals(oldContract.getPartyId(), updateReqVO.getPartyId())))) {
+            throw exception(CONTRACT_UPDATE_FAIL_REFERENCE, updateReqVO.getId());
+        }
         // 4. 更新：编号不允许修改，置空后 updateById 会保留数据库原值
         ErpContractDO updateObj = BeanUtils.toBean(updateReqVO, ErpContractDO.class);
         updateObj.setNo(null);
@@ -110,10 +125,19 @@ public class ErpContractServiceImpl implements ErpContractService {
         if (contractMapper.selectCountByParentContractId(id) > 0) {
             throw exception(CONTRACT_DELETE_FAIL_CHILD_EXISTS, id);
         }
+        // 2.1 已被台班/机械月结引用的合同拒绝删除，避免月结详情合同号丢失
+        if (hasMachineReferences(id)) {
+            throw exception(CONTRACT_DELETE_FAIL_REFERENCE, id);
+        }
         // 3. 删除
         if (contractMapper.deleteById(id) == 0) {
             throw exception(CONTRACT_DELETE_FAIL, id);
         }
+    }
+
+    private boolean hasMachineReferences(Long contractId) {
+        return machineShiftMapper.selectCountByContractId(contractId) > 0
+                || machineSettlementMapper.selectCountByContractId(contractId) > 0;
     }
 
     @Override

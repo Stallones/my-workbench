@@ -344,7 +344,8 @@ public class ErpMachineSettlementServiceImpl implements ErpMachineSettlementServ
     @Override
     public List<MachineSettlementProjectAmountRespVO> getSettlementProjectAmounts(Long settlementId) {
         validateSettlementExists(settlementId);
-        List<ErpMachineSettlementItemDO> items = settlementItemMapper.selectActiveListBySettlementId(settlementId);
+        // 作废月结明细被置 is_active=0 但保留审计行；详情按全部明细回显原始项目分摊
+        List<ErpMachineSettlementItemDO> items = settlementItemMapper.selectListBySettlementId(settlementId);
         Map<Long, BigDecimal> amounts = new LinkedHashMap<>();
         for (ErpMachineSettlementItemDO item : items) {
             if (item.getProjectId() != null) {

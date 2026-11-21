@@ -11,6 +11,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChan
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngQuotaMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAttachmentMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinMeasurementMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractTypeEnum;
@@ -61,6 +62,8 @@ class ErpEngChangeOrderServiceImplTest {
     private ErpEngQuotaMapper quotaMapper;
     @Mock
     private ErpFinAttachmentMapper attachmentMapper;
+    @Mock
+    private ErpFinMeasurementMapper measurementMapper;
     @Mock
     private ErpBoqItemService boqItemService;
     @Mock

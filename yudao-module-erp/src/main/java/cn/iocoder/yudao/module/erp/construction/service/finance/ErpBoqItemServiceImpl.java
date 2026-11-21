@@ -13,6 +13,8 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.boq.
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderItemMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngReworkItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpBoqItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpEngineeringConsumptionMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinMeasurementItemMapper;
@@ -21,7 +23,9 @@ import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseOrderItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseReturnItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockBatchItemMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockInItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockOutItemMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.construction.enums.BoqCategoryEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.BoqItemStatusEnum;
@@ -82,6 +86,14 @@ public class ErpBoqItemServiceImpl implements ErpBoqItemService {
     private ErpStockMapper stockMapper;
     @Resource
     private ErpStockBatchItemMapper stockBatchItemMapper;
+    @Resource
+    private ErpStockInItemMapper stockInItemMapper;
+    @Resource
+    private ErpStockOutItemMapper stockOutItemMapper;
+    @Resource
+    private ErpEngChangeOrderItemMapper changeOrderItemMapper;
+    @Resource
+    private ErpEngReworkItemMapper reworkItemMapper;
     @Resource
     private ErpEngineeringConsumptionMapper consumptionMapper;
     @Resource
@@ -396,6 +408,8 @@ public class ErpBoqItemServiceImpl implements ErpBoqItemService {
         }
         // A 料默认含 WORK 叶子；B 料默认仅 MATERIAL，需显式勾选「含合同主材(WORK)」
         boolean withWork = includeWork != null ? includeWork : ownerA;
+        // contractId = 0L 是项目级哨兵（材料清单/未关联具体合同），等同于不按合同过滤
+        Long effectiveContractId = contractId != null && contractId > 0 ? contractId : null;
         List<ErpBoqItemDO> allList = boqItemMapper.selectListByProjectIdAndStatus(
                 projectId, BoqItemStatusEnum.ENABLED.getStatus());
         if (CollUtil.isEmpty(allList)) {
@@ -409,13 +423,19 @@ public class ErpBoqItemServiceImpl implements ErpBoqItemService {
                 if (!withWork || parentIds.contains(item.getId())) {
                     continue;
                 }
-                // WORK 必须同合同（传入合同时）
-                if (contractId != null && !Objects.equals(item.getContractId(), contractId)) {
+                // WORK 没有计量/库存单位时无法入库/出库/消耗，直接排除
+                if (StrUtil.isBlank(item.getUnit())) {
+                    continue;
+                }
+                // WORK 必须同合同（传入具体合同时）
+                if (effectiveContractId != null
+                        && !Objects.equals(item.getContractId(), effectiveContractId)) {
                     continue;
                 }
             } else if (BoqItemTypeEnum.isMaterial(item.getItemType())) {
                 // MATERIAL 允许项目级 0 或同合同
-                if (contractId != null && !Objects.equals(item.getContractId(), contractId)
+                if (effectiveContractId != null
+                        && !Objects.equals(item.getContractId(), effectiveContractId)
                         && !Objects.equals(item.getContractId(), 0L)) {
                     continue;
                 }
@@ -423,6 +443,10 @@ public class ErpBoqItemServiceImpl implements ErpBoqItemService {
                 continue;
             }
             BoqItemSimpleRespVO vo = BeanUtils.toBean(item, BoqItemSimpleRespVO.class);
+            // WORK 的库存单位落库为空，按清单单位补齐，前端可统一取 stockUnit
+            if (StrUtil.isBlank(vo.getStockUnit())) {
+                vo.setStockUnit(item.getUnit());
+            }
             vo.setRemainingQuantity(calculateRemaining(item));
             result.add(vo);
         }
@@ -682,9 +706,15 @@ public class ErpBoqItemServiceImpl implements ErpBoqItemService {
         return purchaseOrderItemMapper.selectCountByBoqItemId(boqItemId) > 0
                 || purchaseInItemMapper.selectCountByBoqItemId(boqItemId) > 0
                 || purchaseReturnItemMapper.selectCountByBoqItemId(boqItemId) > 0
+                // 甲供入库/退回明细：草稿尚未生成批次/流水，也必须锁定清单项
+                || stockInItemMapper.selectCountByBoqItemId(boqItemId) > 0
+                || stockOutItemMapper.selectCountByBoqItemId(boqItemId) > 0
                 || stockMapper.selectCountByBoqItemId(boqItemId) > 0
                 || stockBatchItemMapper.selectCountByBoqItemId(boqItemId) > 0
-                || consumptionMapper.selectCountActiveByBoqItemId(boqItemId) > 0;
+                || consumptionMapper.selectCountActiveByBoqItemId(boqItemId) > 0
+                // 变更签证/返工明细引用：删除清单项会导致来源单无法回显
+                || changeOrderItemMapper.selectCountByBoqItemId(boqItemId) > 0
+                || reworkItemMapper.selectCountByBoqItemId(boqItemId) > 0;
     }
 
     private static String normalizeItemType(String itemType) {

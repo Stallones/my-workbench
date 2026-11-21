@@ -89,6 +89,20 @@ public interface ErpProjectProfitReportMapper {
             + "</script>")
     List<ProjectAmountRow> selectReworkMemoAmounts(@Param("projectIds") Collection<Long> projectIds);
 
+    /**
+     * 返工追偿/扣款额：非甲方原因（SELF/SUPPLIER）已确认返工已登记的扣款金额合计。
+     * 仅作备忘附列展示，不重复计入项目成本或现金实收。
+     */
+    @Select("<script>"
+            + "SELECT project_id AS projectId, COALESCE(SUM(deduct_amount), 0) AS amount "
+            + "FROM erp_eng_rework "
+            + "WHERE deleted = 0 AND status = 10 AND liability_type IN ('SELF', 'SUPPLIER') "
+            + "AND project_id IN "
+            + "<foreach collection='projectIds' item='projectId' open='(' separator=',' close=')'>#{projectId}</foreach> "
+            + "GROUP BY project_id"
+            + "</script>")
+    List<ProjectAmountRow> selectReworkClaimAmounts(@Param("projectIds") Collection<Long> projectIds);
+
     // ========== 成本侧（6 类有效成本） ==========
 
     /**

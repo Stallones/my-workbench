@@ -120,12 +120,13 @@ public class ErpMachineServiceImpl implements ErpMachineService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateMachine(MachineSaveReqVO updateReqVO) {
-        // 1. 校验存在并归一化新值
-        ErpMachineDO oldMachine = validateMachineExists(updateReqVO.getId());
+        // 1. 行锁校验存在并归一化新值，避免与台班/月结并发修改档案
+        ErpMachineDO oldMachine = getMachineForUpdate(updateReqVO.getId());
         ErpMachineDO updateObj = buildMachineDO(updateReqVO);
-        // 2. 已被台班引用的机械禁止修改权属类型（避免历史台班/结算口径漂移）
+        // 2. 已被台班或月结明细引用的机械禁止修改权属类型（避免历史口径漂移）
         if (!Objects.equals(oldMachine.getOwnershipType(), updateObj.getOwnershipType())
-                && shiftMapper.selectCountByMachineId(updateReqVO.getId()) > 0) {
+                && (shiftMapper.selectCountByMachineId(updateReqVO.getId()) > 0
+                || settlementItemMapper.selectCountByMachineId(updateReqVO.getId()) > 0)) {
             throw exception(MACHINE_UPDATE_OWNERSHIP_HAS_SHIFT, updateReqVO.getId());
         }
         // 3. 单条 UPDATE 原子更新全部可变字段（含 supplier_id = null）
@@ -152,8 +153,8 @@ public class ErpMachineServiceImpl implements ErpMachineService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteMachine(Long id) {
-        // 1. 校验存在
-        validateMachineExists(id);
+        // 1. 行锁校验存在，避免与台班/月结并发新增引用
+        getMachineForUpdate(id);
         // 2. 已被台班、月结明细、油修报销任意引用则禁止删除，提示改为停用
         boolean hasReference = shiftMapper.selectCountByMachineId(id) > 0
                 || settlementItemMapper.selectCountByMachineId(id) > 0
@@ -171,8 +172,8 @@ public class ErpMachineServiceImpl implements ErpMachineService {
         if (!MachineStatusEnum.isValid(status)) {
             throw exception(MACHINE_STATUS_INVALID, status);
         }
-        // 2. 校验存在并更新
-        validateMachineExists(id);
+        // 2. 行锁校验存在并更新
+        getMachineForUpdate(id);
         machineMapper.update(null, new LambdaUpdateWrapper<ErpMachineDO>()
                 .eq(ErpMachineDO::getId, id)
                 .set(ErpMachineDO::getStatus, status));

@@ -126,6 +126,8 @@ public class ErpProjectProfitReportServiceImpl implements ErpProjectProfitReport
         summary.setTotalRetentionBalanceAmount(sum(rows, ProjectProfitRespVO::getRetentionBalanceAmount));
         summary.setTotalDeductionAndRetentionAmount(sum(rows, ProjectProfitRespVO::getDeductionAndRetentionAmount));
         summary.setTotalCost(sum(rows, ProjectProfitRespVO::getTotalCost));
+        summary.setTotalReworkMemoAmount(sum(rows, ProjectProfitRespVO::getReworkMemoAmount));
+        summary.setTotalReworkClaimAmount(sum(rows, ProjectProfitRespVO::getReworkClaimAmount));
         summary.setTotalInvestedGrossProfit(sum(rows, ProjectProfitRespVO::getInvestedGrossProfit));
         summary.setTotalReferenceGrossProfitWithStock(
                 sum(rows, ProjectProfitRespVO::getReferenceGrossProfitWithStock));
@@ -178,20 +180,29 @@ public class ErpProjectProfitReportServiceImpl implements ErpProjectProfitReport
             }
             // 成本侧（6 类）
             context.costAmounts.putAll(toCostMap(reportMapper.selectCostAmounts(projectIds)));
-            // 返工损失备忘额（非甲方原因、已确认；不计入总成本）
+            // 返工损失备忘额（非甲方原因、已确认；不计入总成本）与已登记追偿/扣款额（附列）
             context.reworkMemoAmounts.putAll(toAmountMap(
                     reportMapper.selectReworkMemoAmounts(projectIds)));
+            context.reworkClaimAmounts.putAll(toAmountMap(
+                    reportMapper.selectReworkClaimAmounts(projectIds)));
             // 期末在库 B 料估值
             context.endingStockValuations.putAll(toAmountMap(
                     reportMapper.selectEndingStockValuations(projectIds)));
             // 往来余额
             context.receivableBalances.putAll(toAmountMap(
                     reportMapper.selectReceivableBalances(projectIds)));
-            Map<Long, BigDecimal> payableBalances = payableQueryService.sumUnpaidByProject(projectIds);
-            if (payableBalances != null) {
-                for (Long projectId : projectIds) {
-                    context.payableBalances.put(projectId,
-                            nullToZero(payableBalances.get(projectId)));
+            ErpPayableQueryService.UnpaidByProjectResult payableSummary =
+                    payableQueryService.sumUnpaidDetailByProject(projectIds);
+            if (payableSummary != null) {
+                Map<Long, BigDecimal> payableBalances = payableSummary.amountsByProject();
+                if (payableBalances != null) {
+                    for (Long projectId : projectIds) {
+                        context.payableBalances.put(projectId,
+                                nullToZero(payableBalances.get(projectId)));
+                    }
+                }
+                if (payableSummary.estimatedProjectIds() != null) {
+                    context.payableEstimatedProjectIds.addAll(payableSummary.estimatedProjectIds());
                 }
             }
             // 实收：CASH 收款的已核销分配 + 未核销余额 + 其他收入（IN），与资金总账现金口径一致
@@ -221,9 +232,7 @@ public class ErpProjectProfitReportServiceImpl implements ErpProjectProfitReport
                                 .add(headerFallbackPayments.getOrDefault(projectId, ZERO))
                                 .add(otherEntryPayments.getOrDefault(projectId, ZERO)));
             }
-            // 跨项目估算标记：PROPORTIONAL 分摊。
-            // 注意：WP3 ErpPayableQueryService#sumUnpaidByProject 仅返回金额、未暴露
-            // projectAllocationEstimated，因此应付侧跨项目工资/报销的比例估算暂无法在此标记。
+            // 跨项目估算标记：实付 PROPORTIONAL 分摊 + 应付侧工资/报销/机械月结比例估算
             List<Long> proportionalProjectIds = reportMapper.selectProportionalPaidProjectIds(projectIds);
             if (proportionalProjectIds != null) {
                 context.estimatedProjectIds.addAll(proportionalProjectIds);
@@ -284,9 +293,14 @@ public class ErpProjectProfitReportServiceImpl implements ErpProjectProfitReport
         BigDecimal endingStockValuation = amount(context.endingStockValuations, projectId);
         vo.setEndingStockValuation(endingStockValuation);
         vo.setReferenceGrossProfitWithStock(normalize(investedGrossProfit.add(endingStockValuation)));
+        // 完工/结算/关闭项目仍有余料时给出预警，供前端直接展示
+        vo.setLeftoverStockWarning(project.getStatus() != null && project.getStatus() >= 20
+                && endingStockValuation.signum() > 0);
 
-        // 返工备忘：非甲方原因已确认返工金额，只做质量损失备忘，不进入 totalCost
+        // 返工备忘：非甲方原因已确认返工金额，只做质量损失备忘，不进入 totalCost；
+        // 已登记追偿/扣款单独附列（款项本身如已计入项目实收/成本，按对应列口径体现，不在此重复计算）
         vo.setReworkMemoAmount(amount(context.reworkMemoAmounts, projectId));
+        vo.setReworkClaimAmount(amount(context.reworkClaimAmounts, projectId));
 
         // 往来与资金
         vo.setReceivableBalance(amount(context.receivableBalances, projectId));
@@ -297,6 +311,7 @@ public class ErpProjectProfitReportServiceImpl implements ErpProjectProfitReport
         vo.setPaidAmount(paidAmount);
         vo.setNetCashFlow(normalize(receivedAmount.subtract(paidAmount)));
         vo.setCrossProjectEstimated(context.estimatedProjectIds.contains(projectId));
+        vo.setPayableAllocationEstimated(context.payableEstimatedProjectIds.contains(projectId));
         return vo;
     }
 
@@ -458,12 +473,14 @@ public class ErpProjectProfitReportServiceImpl implements ErpProjectProfitReport
         private final Map<Long, BigDecimal> deductionAndRetentionAmounts = new HashMap<>();
         private final Map<Long, Map<String, BigDecimal>> costAmounts = new HashMap<>();
         private final Map<Long, BigDecimal> reworkMemoAmounts = new HashMap<>();
+        private final Map<Long, BigDecimal> reworkClaimAmounts = new HashMap<>();
         private final Map<Long, BigDecimal> endingStockValuations = new HashMap<>();
         private final Map<Long, BigDecimal> receivableBalances = new HashMap<>();
         private final Map<Long, BigDecimal> payableBalances = new HashMap<>();
         private final Map<Long, BigDecimal> receivedAmounts = new HashMap<>();
         private final Map<Long, BigDecimal> paidAmounts = new HashMap<>();
         private final Set<Long> estimatedProjectIds = new HashSet<>();
+        private final Set<Long> payableEstimatedProjectIds = new HashSet<>();
         private BigDecimal unattributedHistoricalPaymentAmount = ZERO;
 
     }

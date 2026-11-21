@@ -3,6 +3,8 @@ package cn.iocoder.yudao.module.erp.construction.service.project;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.project.vo.contract.ContractSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineShiftMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractPartyTypeEnum;
@@ -32,6 +34,10 @@ class ErpContractServiceImplTest {
 
     @Mock
     private ErpContractMapper contractMapper;
+    @Mock
+    private ErpMachineShiftMapper machineShiftMapper;
+    @Mock
+    private ErpMachineSettlementMapper machineSettlementMapper;
     @Mock
     private ErpProjectService projectService;
     @Mock
@@ -153,6 +159,8 @@ class ErpContractServiceImplTest {
                 .partyType(ContractPartyTypeEnum.CUSTOMER.getPartyType())
                 .status(ContractStatusEnum.DRAFT.getStatus())
                 .build());
+        when(machineShiftMapper.selectCountByContractId(CONTRACT_ID)).thenReturn(0L);
+        when(machineSettlementMapper.selectCountByContractId(CONTRACT_ID)).thenReturn(0L);
         ContractSaveReqVO updateReqVO = buildReqVO("HANDMADE002");
         updateReqVO.setId(CONTRACT_ID);
         updateReqVO.setPaymentDays(60);
@@ -164,6 +172,24 @@ class ErpContractServiceImplTest {
         verify(contractMapper).updateById(captor.capture());
         assertThat(captor.getValue().getNo()).isNull();
         assertThat(captor.getValue().getPaymentDays()).isEqualTo(60);
+    }
+
+    @Test
+    void deleteContract_referencedByMachineShift_shouldThrow() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(ErpContractDO.builder()
+                .id(CONTRACT_ID)
+                .no("HT20261118000002")
+                .projectId(PROJECT_ID)
+                .name("25T 汽车吊租赁")
+                .contractType(ContractTypeEnum.LEASE.getType())
+                .status(ContractStatusEnum.EFFECTIVE.getStatus())
+                .build());
+        when(contractMapper.selectCountByParentContractId(CONTRACT_ID)).thenReturn(0L);
+        when(machineShiftMapper.selectCountByContractId(CONTRACT_ID)).thenReturn(1L);
+
+        assertThatThrownBy(() -> contractService.deleteContract(CONTRACT_ID))
+                .isInstanceOf(ServiceException.class)
+                .hasMessageContaining("已被台班或机械月结引用");
     }
 
     private static ContractSaveReqVO buildReqVO(String no) {

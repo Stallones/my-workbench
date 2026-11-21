@@ -18,12 +18,16 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEn
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngReworkItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinAttachmentDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinMeasurementDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpTeamDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngQuotaMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngReworkItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngReworkMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAttachmentMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinMeasurementMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractTypeEnum;
@@ -105,6 +109,8 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
     private ErpEngQuotaMapper quotaMapper;
     @Resource
     private ErpFinAttachmentMapper attachmentMapper;
+    @Resource
+    private ErpFinMeasurementMapper measurementMapper;
     @Resource
     private ErpBoqItemService boqItemService;
     @Resource
@@ -347,8 +353,18 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
     public List<EngReworkRespVO> getUnmeasuredOwnerReworkList(Long contractId, Long projectId) {
         List<ErpEngReworkDO> list = getUnmeasuredOwnerList(contractId, projectId);
         List<EngReworkRespVO> result = buildReworkRespVOList(list);
+        if (result.isEmpty()) {
+            return result;
+        }
+        // 一次性批量加载明细，避免逐单查询
+        Map<Long, List<ErpEngReworkItemDO>> itemMap = new HashMap<>();
+        for (ErpEngReworkItemDO item : reworkItemMapper.selectListByReworkIds(
+                convertSet(list, ErpEngReworkDO::getId))) {
+            itemMap.computeIfAbsent(item.getReworkId(), key -> new ArrayList<>()).add(item);
+        }
         for (EngReworkRespVO respVO : result) {
-            respVO.setItems(buildReworkItemRespVOList(getReworkItems(respVO.getId())));
+            respVO.setItems(buildReworkItemRespVOList(
+                    itemMap.getOrDefault(respVO.getId(), Collections.emptyList())));
         }
         return result;
     }
@@ -805,6 +821,16 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
         Set<Long> supplierIds = convertSet(list, ErpEngReworkDO::getSupplierId);
         Map<Long, ErpSupplierDO> supplierMap = supplierIds.isEmpty() ? new HashMap<>()
                 : erpAdapter.getSupplierMap(supplierIds);
+        // 1.1 批量填充班组、工人、已导入计量单号，避免逐行查询
+        Set<Long> teamIds = convertSet(list, ErpEngReworkDO::getTeamId);
+        Map<Long, ErpTeamDO> teamMap = teamIds.isEmpty() ? Collections.emptyMap()
+                : convertMap(teamService.getTeamList(teamIds), ErpTeamDO::getId);
+        Set<Long> workerIds = convertSet(list, ErpEngReworkDO::getWorkerId);
+        Map<Long, ErpWorkerDO> workerMap = workerIds.isEmpty() ? Collections.emptyMap()
+                : convertMap(workerService.getWorkerList(workerIds), ErpWorkerDO::getId);
+        Set<Long> measurementIds = convertSet(list, ErpEngReworkDO::getMeasurementId);
+        Map<Long, ErpFinMeasurementDO> measurementMap = measurementIds.isEmpty() ? Collections.emptyMap()
+                : convertMap(measurementMapper.selectBatchIds(measurementIds), ErpFinMeasurementDO::getId);
         // 2. 组装 VO
         List<EngReworkRespVO> result = new ArrayList<>(list.size());
         for (ErpEngReworkDO rework : list) {
@@ -821,6 +847,18 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
             ErpSupplierDO supplier = supplierMap.get(rework.getSupplierId());
             if (supplier != null) {
                 respVO.setSupplierName(supplier.getName());
+            }
+            ErpTeamDO team = teamMap.get(rework.getTeamId());
+            if (team != null) {
+                respVO.setTeamName(team.getName());
+            }
+            ErpWorkerDO worker = workerMap.get(rework.getWorkerId());
+            if (worker != null) {
+                respVO.setWorkerName(worker.getName());
+            }
+            ErpFinMeasurementDO measurement = measurementMap.get(rework.getMeasurementId());
+            if (measurement != null) {
+                respVO.setMeasurementNo(measurement.getNo());
             }
             result.add(respVO);
         }
@@ -844,6 +882,26 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
                 ? erpAdapter.getSupplier(rework.getSupplierId()) : null;
         if (supplier != null) {
             respVO.setSupplierName(supplier.getName());
+        }
+        if (rework.getTeamId() != null) {
+            ErpTeamDO team = teamService.getTeamList(Collections.singleton(rework.getTeamId()))
+                    .stream().findFirst().orElse(null);
+            if (team != null) {
+                respVO.setTeamName(team.getName());
+            }
+        }
+        if (rework.getWorkerId() != null) {
+            ErpWorkerDO worker = workerService.getWorkerList(Collections.singleton(rework.getWorkerId()))
+                    .stream().findFirst().orElse(null);
+            if (worker != null) {
+                respVO.setWorkerName(worker.getName());
+            }
+        }
+        if (rework.getMeasurementId() != null) {
+            ErpFinMeasurementDO measurement = measurementMapper.selectById(rework.getMeasurementId());
+            if (measurement != null) {
+                respVO.setMeasurementNo(measurement.getNo());
+            }
         }
         return respVO;
     }

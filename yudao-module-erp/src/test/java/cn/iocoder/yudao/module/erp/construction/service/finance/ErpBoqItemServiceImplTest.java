@@ -6,13 +6,17 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.boq.
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.boq.MaterialItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderItemMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngReworkItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpBoqItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpEngineeringConsumptionMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseOrderItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseReturnItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockBatchItemMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockInItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockOutItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinMeasurementItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
@@ -70,6 +74,14 @@ class ErpBoqItemServiceImplTest {
     private ErpStockMapper stockMapper;
     @Mock
     private ErpStockBatchItemMapper stockBatchItemMapper;
+    @Mock
+    private ErpStockInItemMapper stockInItemMapper;
+    @Mock
+    private ErpStockOutItemMapper stockOutItemMapper;
+    @Mock
+    private ErpEngChangeOrderItemMapper changeOrderItemMapper;
+    @Mock
+    private ErpEngReworkItemMapper reworkItemMapper;
     @Mock
     private ErpEngineeringConsumptionMapper consumptionMapper;
     @Mock
@@ -671,6 +683,50 @@ class ErpBoqItemServiceImplTest {
                 PROJECT_ID, null, "A", null);
 
         assertThat(result).extracting(BoqItemSimpleRespVO::getId).containsExactly(11L, 13L, 14L);
+    }
+
+    @Test
+    void getStockSelectableList_projectSentinelContract_includesWorkAndFillsStockUnit() {
+        ErpBoqItemDO workLeaf = workItem("m2", null);
+        workLeaf.setId(11L);
+        workLeaf.setParentId(0L);
+        ErpBoqItemDO blankUnitWork = workItem("", null);
+        blankUnitWork.setId(15L);
+        blankUnitWork.setParentId(0L);
+        when(boqItemMapper.selectListByProjectIdAndStatus(PROJECT_ID, BoqItemStatusEnum.ENABLED.getStatus()))
+                .thenReturn(List.of(workLeaf, blankUnitWork));
+
+        List<BoqItemSimpleRespVO> result = boqItemService.getStockSelectableList(
+                PROJECT_ID, 0L, "A", null);
+
+        assertThat(result).extracting(BoqItemSimpleRespVO::getId).containsExactly(11L);
+        assertThat(result.get(0).getStockUnit()).isEqualTo("m2");
+    }
+
+    @Test
+    void deleteBoqItem_referencedByDraftStockIn_throws() {
+        when(boqItemMapper.selectByIdForUpdate(ITEM_ID)).thenReturn(materialItem("m3", "m3"));
+        when(measurementItemMapper.selectCountActiveByBoqItemId(ITEM_ID)).thenReturn(0L);
+        when(boqItemMapper.selectCountByParentId(ITEM_ID)).thenReturn(0L);
+        when(stockInItemMapper.selectCountByBoqItemId(ITEM_ID)).thenReturn(1L);
+
+        assertThatThrownBy(() -> boqItemService.deleteBoqItem(ITEM_ID))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_STOCK_REFERENCED.getCode());
+        verify(boqItemMapper, never()).deleteById(any(Long.class));
+    }
+
+    @Test
+    void deleteBoqItem_referencedByChangeOrder_throws() {
+        when(boqItemMapper.selectByIdForUpdate(ITEM_ID)).thenReturn(materialItem("m3", "m3"));
+        when(measurementItemMapper.selectCountActiveByBoqItemId(ITEM_ID)).thenReturn(0L);
+        when(boqItemMapper.selectCountByParentId(ITEM_ID)).thenReturn(0L);
+        when(changeOrderItemMapper.selectCountByBoqItemId(ITEM_ID)).thenReturn(1L);
+
+        assertThatThrownBy(() -> boqItemService.deleteBoqItem(ITEM_ID))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_STOCK_REFERENCED.getCode());
+        verify(boqItemMapper, never()).deleteById(any(Long.class));
     }
 
     @Test

@@ -19,18 +19,33 @@ import java.util.List;
 public interface ErpMachineSettlementMapper extends BaseMapperX<ErpMachineSettlementDO> {
 
     default PageResult<ErpMachineSettlementDO> selectPage(MachineSettlementPageReqVO reqVO) {
-        return selectPage(reqVO, new LambdaQueryWrapperX<ErpMachineSettlementDO>()
+        LambdaQueryWrapperX<ErpMachineSettlementDO> wrapper = new LambdaQueryWrapperX<ErpMachineSettlementDO>()
                 .likeIfPresent(ErpMachineSettlementDO::getNo, reqVO.getNo())
                 .eqIfPresent(ErpMachineSettlementDO::getSupplierId, reqVO.getSupplierId())
-                .eqIfPresent(ErpMachineSettlementDO::getProjectId, reqVO.getProjectId())
                 .eqIfPresent(ErpMachineSettlementDO::getPeriodYm, reqVO.getPeriodYm())
                 .eqIfPresent(ErpMachineSettlementDO::getStatus, reqVO.getStatus())
-                .betweenIfPresent(ErpMachineSettlementDO::getSettleDate, reqVO.getSettleDate())
-                .orderByDesc(ErpMachineSettlementDO::getId));
+                .betweenIfPresent(ErpMachineSettlementDO::getSettleDate, reqVO.getSettleDate());
+        // 跨项目月结单头 project_id 为空，按项目筛选需同时命中明细项目
+        if (reqVO.getProjectId() != null) {
+            wrapper.and(w -> w.eq(ErpMachineSettlementDO::getProjectId, reqVO.getProjectId())
+                    .or()
+                    .apply("EXISTS (SELECT 1 FROM erp_machine_settlement_item i"
+                            + " WHERE i.settlement_id = erp_machine_settlement.id"
+                            + " AND i.deleted = 0 AND i.project_id = {0})",
+                            reqVO.getProjectId()));
+        }
+        return selectPage(reqVO, wrapper.orderByDesc(ErpMachineSettlementDO::getId));
     }
 
     default ErpMachineSettlementDO selectByIdForUpdate(Long id) {
         return selectOneForUpdate(ErpMachineSettlementDO::getId, id);
+    }
+
+    /**
+     * 统计租赁合同被机械月结引用的次数（用于合同删除/关键字段变更保护）
+     */
+    default Long selectCountByContractId(Long contractId) {
+        return selectCount(ErpMachineSettlementDO::getContractId, contractId);
     }
 
     /**

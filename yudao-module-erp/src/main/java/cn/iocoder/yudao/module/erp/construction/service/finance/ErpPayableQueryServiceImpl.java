@@ -163,10 +163,11 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
     }
 
     @Override
-    public Map<Long, BigDecimal> sumUnpaidByProject(Collection<Long> projectIds) {
+    public UnpaidByProjectResult sumUnpaidDetailByProject(Collection<Long> projectIds) {
         Map<Long, BigDecimal> result = new LinkedHashMap<>();
+        Set<Long> estimatedProjectIds = new LinkedHashSet<>();
         if (CollUtil.isEmpty(projectIds)) {
-            return result;
+            return new UnpaidByProjectResult(result, estimatedProjectIds);
         }
         projectIds.forEach(projectId -> result.put(projectId, zero()));
         // 1. 采购入库正应付 + 采购退货负应付
@@ -202,7 +203,7 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
                 ProjectWeights weights = buildPayrollWeights(payroll,
                         payrollItemMap.getOrDefault(payroll.getId(), Collections.emptyList()));
                 if (weights.totalWeight().signum() > 0) {
-                    distributeAmount(result, unpaidAmount, weights);
+                    distributeAmount(result, unpaidAmount, weights, estimatedProjectIds);
                 } else if (PayrollScopeTypeEnum.PROJECT.getType().equals(payroll.getScopeType())) {
                     addAmount(result, payroll.getScopeId(), unpaidAmount);
                 }
@@ -227,7 +228,7 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
                         reimburseItemMap.getOrDefault(reimburse.getId(), Collections.emptyList()),
                         reimburse.getProjectId());
                 if (weights.totalWeight().signum() > 0) {
-                    distributeAmount(result, unpaidAmount, weights);
+                    distributeAmount(result, unpaidAmount, weights, estimatedProjectIds);
                 } else {
                     addAmount(result, reimburse.getProjectId(), unpaidAmount);
                 }
@@ -251,13 +252,13 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
                         settlementItemMap.getOrDefault(settlement.getId(), Collections.emptyList()),
                         settlement.getProjectId());
                 if (weights.totalWeight().signum() > 0) {
-                    distributeAmount(result, unpaidAmount, weights);
+                    distributeAmount(result, unpaidAmount, weights, estimatedProjectIds);
                 } else {
                     addAmount(result, settlement.getProjectId(), unpaidAmount);
                 }
             }
         }
-        return result;
+        return new UnpaidByProjectResult(result, estimatedProjectIds);
     }
 
     // ========== 行构建 ==========
@@ -660,13 +661,15 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
     }
 
     /**
-     * 按明细项目占比把未付余额估算分摊到指定项目；无法归属的部分不落任何项目
+     * 按明细项目占比把未付余额估算分摊到指定项目；无法归属的部分不落任何项目。
+     * 多项目权重分摊时标记为估算项目；分摊额为 0 的项目不标记，避免误报。
      */
     private static void distributeAmount(Map<Long, BigDecimal> result, BigDecimal amount,
-                                         ProjectWeights weights) {
+                                         ProjectWeights weights, Set<Long> estimatedProjectIds) {
         if (weights.totalWeight().signum() <= 0) {
             return;
         }
+        boolean proportional = weights.weights().size() > 1;
         weights.weights().forEach((projectId, weight) -> {
             if (!result.containsKey(projectId)) {
                 return;
@@ -674,6 +677,9 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
             BigDecimal share = amount.multiply(weight)
                     .divide(weights.totalWeight(), AMOUNT_SCALE, RoundingMode.HALF_UP);
             addAmount(result, projectId, share);
+            if (proportional && share.signum() != 0) {
+                estimatedProjectIds.add(projectId);
+            }
         });
     }
 

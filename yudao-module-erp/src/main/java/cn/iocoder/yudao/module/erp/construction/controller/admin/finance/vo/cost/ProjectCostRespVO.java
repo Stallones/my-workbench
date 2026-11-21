@@ -35,8 +35,14 @@ public class ProjectCostRespVO {
     @Schema(description = "来源单据编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "2048")
     private Long sourceId;
 
+    @Schema(description = "来源单据号", example = "CGDD20261121000001")
+    private String sourceNo;
+
     @Schema(description = "来源单据明细编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "0")
     private Long sourceItemId;
+
+    @Schema(description = "过账版本（单据反审核重审时递增）", example = "0")
+    private Integer postingVersion;
 
     @Schema(description = "金额，单位：元", requiredMode = Schema.RequiredMode.REQUIRED, example = "1000.00")
     private BigDecimal amount;

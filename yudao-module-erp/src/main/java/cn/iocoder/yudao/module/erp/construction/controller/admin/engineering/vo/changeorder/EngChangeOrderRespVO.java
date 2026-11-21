@@ -60,6 +60,9 @@ public class EngChangeOrderRespVO {
     @Schema(description = "已导入的月度计量单编号", example = "5120")
     private Long measurementId;
 
+    @Schema(description = "已导入的月度计量单号", example = "JL20261121000001")
+    private String measurementNo;
+
     @Schema(description = "确认时间")
     private LocalDateTime confirmTime;
 

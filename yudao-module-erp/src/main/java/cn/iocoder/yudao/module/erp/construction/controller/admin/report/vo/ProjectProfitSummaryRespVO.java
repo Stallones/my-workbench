@@ -37,6 +37,12 @@ public class ProjectProfitSummaryRespVO {
     @Schema(description = "项目总成本合计（当前筛选范围），单位：元", example = "3700000.000000")
     private BigDecimal totalCost;
 
+    @Schema(description = "返工损失备忘额合计（当前筛选范围，不计入总成本），单位：元", example = "50000.000000")
+    private BigDecimal totalReworkMemoAmount;
+
+    @Schema(description = "返工追偿/扣款额合计（当前筛选范围，附列展示），单位：元", example = "20000.000000")
+    private BigDecimal totalReworkClaimAmount;
+
     @Schema(description = "投入口径毛利合计（当前筛选范围），单位：元", example = "1300000.000000")
     private BigDecimal totalInvestedGrossProfit;
 

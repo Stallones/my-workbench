@@ -43,6 +43,13 @@ public interface ErpMachineShiftMapper extends BaseMapperX<ErpMachineShiftDO> {
     }
 
     /**
+     * 统计租赁合同被台班引用的次数（用于合同删除/关键字段变更保护）
+     */
+    default Long selectCountByContractId(Long contractId) {
+        return selectCount(ErpMachineShiftDO::getContractId, contractId);
+    }
+
+    /**
      * 待结算台班池：已确认、未被月结占用
      */
     default List<ErpMachineShiftDO> selectUnsettleList(Long supplierId, Long projectId, String periodYm) {

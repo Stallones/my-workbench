@@ -45,8 +45,14 @@ public class EngReworkRespVO {
     @Schema(description = "责任班组编号", example = "16384")
     private Long teamId;
 
+    @Schema(description = "责任班组名称", example = "焊工一班")
+    private String teamName;
+
     @Schema(description = "责任工人编号", example = "32768")
     private Long workerId;
+
+    @Schema(description = "责任工人名称", example = "张三")
+    private String workerName;
 
     @Schema(description = "返工部位/事项标题", example = "管道焊口返工")
     private String title;
@@ -89,6 +95,9 @@ public class EngReworkRespVO {
 
     @Schema(description = "导入的月度计量单编号", example = "6144")
     private Long measurementId;
+
+    @Schema(description = "导入的月度计量单号", example = "JL20261121000001")
+    private String measurementNo;
 
     @Schema(description = "确认时间")
     private LocalDateTime confirmTime;

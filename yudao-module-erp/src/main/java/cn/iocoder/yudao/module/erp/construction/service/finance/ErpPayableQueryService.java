@@ -11,6 +11,7 @@ import java.math.BigDecimal;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * erp 统一应付台账查询 Service 接口
@@ -57,6 +58,26 @@ public interface ErpPayableQueryService {
      * @param projectIds 项目编号集合
      * @return 项目编号 -> 净未付余额
      */
-    Map<Long, BigDecimal> sumUnpaidByProject(Collection<Long> projectIds);
+    default Map<Long, BigDecimal> sumUnpaidByProject(Collection<Long> projectIds) {
+        return sumUnpaidDetailByProject(projectIds).amountsByProject();
+    }
+
+    /**
+     * 按项目汇总统一应付净未付余额，并标记哪些项目的余额含跨项目比例估算。
+     *
+     * 与 {@link #sumUnpaidByProject(Collection)} 同一口径；额外返回 estimatedProjectIds，
+     * 用于毛利报表「应付含跨项目估算」标签。
+     *
+     * @param projectIds 项目编号集合
+     * @return 金额与估算标记
+     */
+    UnpaidByProjectResult sumUnpaidDetailByProject(Collection<Long> projectIds);
+
+    /**
+     * 按项目汇总未付余额 + 估算项目集合
+     */
+    record UnpaidByProjectResult(Map<Long, BigDecimal> amountsByProject,
+                                 Set<Long> estimatedProjectIds) {
+    }
 
 }

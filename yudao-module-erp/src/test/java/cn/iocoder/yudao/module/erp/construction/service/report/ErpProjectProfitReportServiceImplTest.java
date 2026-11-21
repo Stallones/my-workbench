@@ -23,6 +23,7 @@ import java.math.BigDecimal;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -79,8 +80,9 @@ class ErpProjectProfitReportServiceImplTest {
                 .thenReturn(List.of(amount(PROJECT_ID, "40000")));
         when(reportMapper.selectReceivableBalances(anyCollection()))
                 .thenReturn(List.of(amount(PROJECT_ID, "60000")));
-        when(payableQueryService.sumUnpaidByProject(anyCollection()))
-                .thenReturn(Map.of(PROJECT_ID, new BigDecimal("25000")));
+        when(payableQueryService.sumUnpaidDetailByProject(anyCollection()))
+                .thenReturn(new ErpPayableQueryService.UnpaidByProjectResult(
+                        Map.of(PROJECT_ID, new BigDecimal("25000")), Set.of()));
         // 实收 = CASH 已核销 300000 + 未核销 20000 + 其他收入 10000
         when(reportMapper.selectAllocatedReceivedAmounts(anyCollection()))
                 .thenReturn(List.of(amount(PROJECT_ID, "300000")));
@@ -195,6 +197,30 @@ class ErpProjectProfitReportServiceImplTest {
     }
 
     @Test
+    void getProjectProfit_shouldExposeLeftoverWarningPayableEstimateAndReworkClaim() {
+        ErpProjectDO project = project();
+        project.setStatus(20);
+        when(projectMapper.selectById(PROJECT_ID)).thenReturn(project);
+        stubAllAggregatesEmpty();
+        when(reportMapper.selectEndingStockValuations(anyCollection()))
+                .thenReturn(List.of(amount(PROJECT_ID, "100")));
+        when(reportMapper.selectReworkMemoAmounts(anyCollection()))
+                .thenReturn(List.of(amount(PROJECT_ID, "500")));
+        when(reportMapper.selectReworkClaimAmounts(anyCollection()))
+                .thenReturn(List.of(amount(PROJECT_ID, "200")));
+        when(payableQueryService.sumUnpaidDetailByProject(anyCollection()))
+                .thenReturn(new ErpPayableQueryService.UnpaidByProjectResult(
+                        Map.of(PROJECT_ID, new BigDecimal("300")), Set.of(PROJECT_ID)));
+
+        ProjectProfitRespVO vo = reportService.getProjectProfit(PROJECT_ID);
+
+        assertThat(vo.getLeftoverStockWarning()).isTrue();
+        assertThat(vo.getPayableAllocationEstimated()).isTrue();
+        assertThat(vo.getReworkMemoAmount()).isEqualTo(new BigDecimal("500.000000"));
+        assertThat(vo.getReworkClaimAmount()).isEqualTo(new BigDecimal("200.000000"));
+    }
+
+    @Test
     void getProjectProfit_projectNotExists_shouldThrow() {
         when(projectMapper.selectById(99L)).thenReturn(null);
 
@@ -222,8 +248,9 @@ class ErpProjectProfitReportServiceImplTest {
                 .thenReturn(Collections.emptyList());
         lenient().when(reportMapper.selectReceivableBalances(anyCollection()))
                 .thenReturn(Collections.emptyList());
-        lenient().when(payableQueryService.sumUnpaidByProject(anyCollection()))
-                .thenReturn(Collections.emptyMap());
+        lenient().when(payableQueryService.sumUnpaidDetailByProject(anyCollection()))
+                .thenReturn(new ErpPayableQueryService.UnpaidByProjectResult(
+                        Collections.emptyMap(), Collections.emptySet()));
         lenient().when(reportMapper.selectAllocatedReceivedAmounts(anyCollection()))
                 .thenReturn(Collections.emptyList());
         lenient().when(reportMapper.selectUnallocatedReceivedAmounts(anyCollection()))

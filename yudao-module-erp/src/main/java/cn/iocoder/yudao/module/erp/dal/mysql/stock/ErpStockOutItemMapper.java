@@ -27,4 +27,11 @@ public interface ErpStockOutItemMapper extends BaseMapperX<ErpStockOutItemDO> {
         return delete(ErpStockOutItemDO::getOutId, outId);
     }
 
+    /**
+     * 统计清单项被甲供退回/领用等出库明细引用的次数（含草稿单据，用于清单删除/变更保护）
+     */
+    default Long selectCountByBoqItemId(Long boqItemId) {
+        return selectCount(ErpStockOutItemDO::getBoqItemId, boqItemId);
+    }
+
 }

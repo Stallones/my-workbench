@@ -106,11 +106,20 @@ public class ProjectProfitRespVO {
     @ExcelProperty("含期末库存参考毛利（非会计净利润；一项目一现场仓，未扣呆滞/损耗/余料折价）")
     private BigDecimal referenceGrossProfitWithStock;
 
+    @Schema(description = "完工/结算/关闭项目仍有期末在库余料时为 true（余料预警）", example = "false")
+    @ExcelProperty("完工项目余料预警")
+    private Boolean leftoverStockWarning;
+
     // ========== 备忘列 ==========
 
     @Schema(description = "返工损失备忘额：非甲方原因已确认返工核算金额，不计入项目总成本", example = "5000.000000")
     @ExcelProperty("返工损失备忘额（不计入成本）")
     private BigDecimal reworkMemoAmount;
+
+    @Schema(description = "返工追偿/扣款额：非甲方原因已确认返工已登记追偿金额，附列展示且不重复计入成本",
+            example = "2000.000000")
+    @ExcelProperty("返工追偿/扣款额（附列）")
+    private BigDecimal reworkClaimAmount;
 
     // ========== 往来与资金 ==========
 
@@ -139,5 +148,9 @@ public class ProjectProfitRespVO {
             example = "false")
     @ExcelProperty("实付含跨项目估算")
     private Boolean crossProjectEstimated;
+
+    @Schema(description = "乙方应付余额是否含跨项目按明细净额比例估算（工资/报销/机械月结）", example = "false")
+    @ExcelProperty("应付含跨项目估算")
+    private Boolean payableAllocationEstimated;
 
 }

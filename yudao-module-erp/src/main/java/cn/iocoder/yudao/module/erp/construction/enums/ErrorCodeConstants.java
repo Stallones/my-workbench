@@ -31,6 +31,8 @@ public interface ErrorCodeConstants {
     ErrorCode CONTRACT_DELETE_FAIL_CHILD_EXISTS = new ErrorCode(1_031_002_010, "合同({})存在子合同，无法删除");
     ErrorCode CONTRACT_UPDATE_FAIL_CHILD_EXISTS = new ErrorCode(1_031_002_011, "合同({})存在子合同，无法变更所属项目");
     ErrorCode CONTRACT_SUPPLIER_REQUIRED = new ErrorCode(1_031_002_012, "供应商合同必须选择供应商");
+    ErrorCode CONTRACT_DELETE_FAIL_REFERENCE = new ErrorCode(1_031_002_013, "合同({})已被台班或机械月结引用，无法删除");
+    ErrorCode CONTRACT_UPDATE_FAIL_REFERENCE = new ErrorCode(1_031_002_014, "合同({})已被台班或机械月结引用，不能修改项目、合同类型或供应商");
 
     // ========== 项目成员（1-031-003-000） ==========
     ErrorCode PROJECT_MEMBER_NOT_EXISTS = new ErrorCode(1_031_003_000, "项目成员不存在");
@@ -252,7 +254,7 @@ public interface ErrorCodeConstants {
     ErrorCode BOQ_ITEM_TYPE_INVALID = new ErrorCode(1_031_090_015, "BOQ 清单项类型({})不合法，必须为 WORK/MATERIAL");
     ErrorCode BOQ_ITEM_STOCK_UNIT_REQUIRED = new ErrorCode(1_031_090_016, "材料项({})必须填写单位和库存单位");
     ErrorCode BOQ_ITEM_STOCK_UNIT_MISMATCH = new ErrorCode(1_031_090_017, "材料项({})库存单位({})与单位({})不一致，P1 不支持换算");
-    ErrorCode BOQ_ITEM_STOCK_REFERENCED = new ErrorCode(1_031_090_018, "材料项({})已被采购/批次/库存/消耗引用，不能删除、停用或修改项目/合同/编码/单位/类型");
+    ErrorCode BOQ_ITEM_STOCK_REFERENCED = new ErrorCode(1_031_090_018, "材料项({})已被采购/甲供/批次/库存/消耗/变更/返工引用，不能删除、停用或修改项目/合同/编码/单位/类型");
     ErrorCode BOQ_ITEM_TYPE_IMMUTABLE = new ErrorCode(1_031_090_019, "BOQ 清单项({})已被业务引用，不能修改类型");
     ErrorCode BOQ_ITEM_MATERIAL_NOT_MEASURABLE = new ErrorCode(1_031_090_020, "材料项({})不能作为计量行");
     ErrorCode BOQ_ITEM_PROJECT_INVALID = new ErrorCode(1_031_090_021, "BOQ 清单项({})不属于项目({})");
