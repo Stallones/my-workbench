@@ -70,6 +70,9 @@ import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_DEDUCT_SOURCE_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_DEDUCT_SOURCE_MANUAL_FORBIDDEN;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_DEDUCT_SOURCE_MISMATCH;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_DEDUCT_LIABILITY_INVALID;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_DEDUCT_STATUS_INVALID;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_ATTACHMENT_STATUS_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_DELETE_FAIL_STATUS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_HAS_DEDUCT_CANNOT_CHANGE;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_ITEM_INVALID;
@@ -165,13 +168,27 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
         updateObj.setId(updateReqVO.getId());
         updateObj.setNo(null);
         updateObj.setTotalAmount(sumItemAmounts(items));
-        // deductAmount / deductSource* / linkedDeductNote 属于系统联动字段，更新时一律保留原值
-        updateObj.setDeductAmount(null);
-        updateObj.setDeductSourceType(null);
-        updateObj.setDeductSourceId(null);
-        updateObj.setLinkedDeductNote(null);
-        // 3. 更新单头，整体替换明细与附件
-        reworkMapper.updateById(updateObj);
+        // 3. 显式 set 全部可编辑字段：updateById 默认 NOT_NULL 策略无法清空合同/供应商/班组/工人等可空字段
+        int updated = reworkMapper.update(null, new LambdaUpdateWrapper<ErpEngReworkDO>()
+                .eq(ErpEngReworkDO::getId, updateReqVO.getId())
+                .eq(ErpEngReworkDO::getStatus, EngReworkStatusEnum.DRAFT.getStatus())
+                .set(ErpEngReworkDO::getProjectId, updateObj.getProjectId())
+                .set(ErpEngReworkDO::getContractId, updateObj.getContractId())
+                .set(ErpEngReworkDO::getLiabilityType, updateObj.getLiabilityType())
+                .set(ErpEngReworkDO::getSupplierId, updateObj.getSupplierId())
+                .set(ErpEngReworkDO::getTeamId, updateObj.getTeamId())
+                .set(ErpEngReworkDO::getWorkerId, updateObj.getWorkerId())
+                .set(ErpEngReworkDO::getTitle, updateObj.getTitle())
+                .set(ErpEngReworkDO::getOccurDate, updateObj.getOccurDate())
+                .set(ErpEngReworkDO::getPeriodYm, updateObj.getPeriodYm())
+                .set(ErpEngReworkDO::getTotalAmount, updateObj.getTotalAmount())
+                .set(ErpEngReworkDO::getResponsiblePartyName, updateObj.getResponsiblePartyName())
+                .set(ErpEngReworkDO::getReason, updateObj.getReason())
+                .set(ErpEngReworkDO::getRemark, updateObj.getRemark()));
+        if (updated == 0) {
+            throw exception(REWORK_UPDATE_FAIL_STATUS, updateReqVO.getId());
+        }
+        // 4. 整体替换明细与附件
         reworkItemMapper.deleteByReworkId(updateReqVO.getId());
         saveReworkItems(updateReqVO.getId(), items);
         replaceAttachments(updateReqVO.getId(), updateReqVO.getAttachments());
@@ -294,7 +311,17 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
         if (DocumentBizTypeConstants.OTHER_ENTRY.equals(StrUtil.trimToNull(reqVO.getSourceType()))) {
             throw exception(REWORK_DEDUCT_SOURCE_MANUAL_FORBIDDEN);
         }
-        // 3. 金额 > 0，累计不超 total_amount，来源类型不可变更
+        // 3. 只有已确认的本方/供应商责任返工才可登记扣款/追偿；
+        //    甲方责任返工走计量产值，草稿/作废返工不得提前挂账
+        if (!EngReworkStatusEnum.CONFIRMED.getStatus().equals(rework.getStatus())) {
+            throw exception(REWORK_DEDUCT_STATUS_INVALID, rework.getId());
+        }
+        if (!EngReworkLiabilityEnum.SELF.getType().equals(rework.getLiabilityType())
+                && !EngReworkLiabilityEnum.SUPPLIER.getType().equals(rework.getLiabilityType())) {
+            throw exception(REWORK_DEDUCT_LIABILITY_INVALID, rework.getId(),
+                    rework.getLiabilityType());
+        }
+        // 4. 金额 > 0，累计不超 total_amount，来源类型不可变更
         doLinkDeduct(rework, reqVO.getSourceType(), reqVO.getSourceId(), reqVO.getAmount(), reqVO.getNote());
     }
 
@@ -331,7 +358,17 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long createReworkAttachment(EngReworkAttachmentSaveReqVO createReqVO) {
-        ErpEngReworkDO rework = getRework(createReqVO.getBizId());
+        // 上传限制：草稿可传；已确认但尚未导入计量可补充证据；已导入计量/已作废禁止再改附件
+        ErpEngReworkDO rework = reworkMapper.selectByIdForUpdate(createReqVO.getBizId());
+        if (rework == null) {
+            throw exception(REWORK_NOT_EXISTS);
+        }
+        boolean draft = EngReworkStatusEnum.DRAFT.getStatus().equals(rework.getStatus());
+        boolean confirmedUnmeasured = EngReworkStatusEnum.CONFIRMED.getStatus().equals(rework.getStatus())
+                && rework.getMeasurementId() == null;
+        if (!draft && !confirmedUnmeasured) {
+            throw exception(REWORK_ATTACHMENT_STATUS_INVALID, rework.getId());
+        }
         ErpFinAttachmentDO attachment = BeanUtils.toBean(createReqVO, ErpFinAttachmentDO.class);
         attachment.setId(null);
         attachment.setBizType(DocumentBizTypeConstants.REWORK);
@@ -346,6 +383,12 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
         ErpFinAttachmentDO attachment = attachmentMapper.selectById(id);
         if (attachment == null || !DocumentBizTypeConstants.REWORK.equals(attachment.getBizType())) {
             throw exception(REWORK_ITEM_INVALID, id);
+        }
+        // 仅草稿可删除附件：确认后附件作为计量依据，不允许移除
+        ErpEngReworkDO rework = reworkMapper.selectByIdForUpdate(attachment.getBizId());
+        if (rework == null
+                || !EngReworkStatusEnum.DRAFT.getStatus().equals(rework.getStatus())) {
+            throw exception(REWORK_ATTACHMENT_STATUS_INVALID, attachment.getBizId());
         }
         attachmentMapper.deleteById(id);
     }
@@ -371,6 +414,33 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
     @Override
     public List<ErpEngReworkItemDO> getReworkItems(Long reworkId) {
         return reworkItemMapper.selectListByReworkId(reworkId);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ErpEngReworkDO lockForMeasurement(Long id, Long contractId, Long projectId,
+                                             Long currentMeasurementId) {
+        ErpEngReworkDO rework = reworkMapper.selectByIdForUpdate(id);
+        if (rework == null) {
+            throw exception(REWORK_NOT_EXISTS);
+        }
+        if (!EngReworkLiabilityEnum.OWNER.getType().equals(rework.getLiabilityType())) {
+            throw exception(REWORK_NOT_OWNER_LIABILITY, id);
+        }
+        if (rework.getContractId() == null
+                || !Objects.equals(rework.getContractId(), contractId)
+                || !Objects.equals(rework.getProjectId(), projectId)) {
+            throw exception(REWORK_CONTRACT_REQUIRED);
+        }
+        if (!EngReworkStatusEnum.CONFIRMED.getStatus().equals(rework.getStatus())) {
+            throw exception(REWORK_STATUS_INVALID, id, rework.getStatus());
+        }
+        boolean claimedBySelf = currentMeasurementId != null
+                && Objects.equals(rework.getMeasurementId(), currentMeasurementId);
+        if (rework.getMeasurementId() != null && !claimedBySelf) {
+            throw exception(REWORK_ALREADY_MEASURED, id);
+        }
+        return rework;
     }
 
     @Override

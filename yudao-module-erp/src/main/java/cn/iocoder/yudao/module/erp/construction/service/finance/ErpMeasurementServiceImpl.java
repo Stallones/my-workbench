@@ -85,6 +85,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertMap;
@@ -430,20 +431,24 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
                 .toList();
         Map<Long, ErpBoqItemDO> boqItemMap = lockAndValidateBoqItems(boqLockItems, measurement);
         for (ErpFinMeasurementItemDO item : boqLockItems) {
-            BigDecimal approvedQuantity = approvedMap.get(item.getId()).quantity();
             ErpBoqItemDO boqItem = boqItemMap.get(item.getBoqItemId());
+            BigDecimal approvedQuantity = approvedMap.get(item.getId()).quantity();
             BigDecimal cumulative = normalizeQuantity(
                     nullToZero(measurementItemMapper.sumApprovedQuantityByBoqItemId(boqItem.getId())))
                     .add(approvedQuantity);
             if (cumulative.compareTo(nullToZero(boqItem.getQuantity())) > 0) {
                 throw exception(BOQ_ITEM_OVER_MEASURE, boqItem.getId());
             }
+            // 装新+清单价：审定单价不得高于合同清单单价，防止通过抬价突破合同产值
+            BigDecimal approvedUnitPrice = approvedMap.get(item.getId()).unitPrice();
+            BigDecimal contractUnitPrice = normalizeAmount(boqItem.getUnitPrice());
+            if (approvedUnitPrice.compareTo(contractUnitPrice) > 0) {
+                throw exception(MEASUREMENT_APPROVED_PRICE_EXCEED_BOQ,
+                        approvedUnitPrice.toPlainString(), contractUnitPrice.toPlainString());
+            }
         }
-        // 3.5 材料消耗按实际用量绝对数 FIFO 扣减（A 只记数量，B 取批次成本）
-        Map<Long, BigDecimal> approvedQuantityMap = new LinkedHashMap<>();
-        approvedMap.forEach((itemId, approved) -> approvedQuantityMap.put(itemId, approved.quantity()));
-        Integer consumptionPostingVersion = postMeasurementConsumptions(measurement, approvedQuantityMap);
-        // 4. 计算行审定金额（审定单价留空沿用申报价，0 为零价）
+        // 4. 计算行审定金额（审定单价留空沿用申报价，0 为零价），先确认审定净额非负，
+        //    再扣减材料消耗，避免负审定单产生库存扣减后才发现净额为负。
         BigDecimal approvedAmount = zero();
         for (ErpFinMeasurementItemDO item : items) {
             ApprovedItem approved = approvedMap.get(item.getId());
@@ -453,10 +458,18 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
             approvedAmount = approvedAmount.add(item.getApprovedAmount());
         }
         approvedAmount = normalizeAmount(approvedAmount);
+        if (approvedAmount.signum() < 0) {
+            throw exception(MEASUREMENT_APPROVED_NEGATIVE, approvedAmount.toPlainString());
+        }
         CategoryAmounts approved = sumApprovedAmounts(items);
         if (approved.total().compareTo(approvedAmount) != 0) {
             throw exception(MEASUREMENT_SUM_MISMATCH);
         }
+        // 4.1 材料消耗按实际用量绝对数 FIFO 扣减（A 只记数量，B 取批次成本）
+        Map<Long, BigDecimal> approvedQuantityMap = new LinkedHashMap<>();
+        approvedMap.forEach((itemId, approvedItem) ->
+                approvedQuantityMap.put(itemId, approvedItem.quantity()));
+        Integer consumptionPostingVersion = postMeasurementConsumptions(measurement, approvedQuantityMap);
         // 5. 扣款：四项请求值非负，质保金由服务端用月率快照计算并覆盖
         BigDecimal advanceAmount = validateDeduction(approveReqVO.getDeductAdvanceAmount());
         BigDecimal materialAmount = validateDeduction(approveReqVO.getDeductMaterialAmount());
@@ -878,16 +891,16 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
         List<ErpFinMeasurementItemDO> items = new ArrayList<>();
         List<Long> lockedChangeOrders = new ArrayList<>();
         List<Long> lockedReworks = new ArrayList<>();
+        // 按来源单编号升序先加行锁再读取明细；整个计量事务持有锁直到提交，
+        // 避免读取后、占用前被并发确认/反确认/其他计量单导入（TOCTOU），并统一锁序防死锁。
         if (CollUtil.isNotEmpty(changeOrderIds)) {
-            for (Long id : new LinkedHashSet<>(changeOrderIds)) {
-                ErpEngChangeOrderDO order = engChangeOrderService.getChangeOrder(id);
-                boolean claimedBySelf = Objects.equals(order.getMeasurementId(), currentMeasurementId)
-                        && currentMeasurementId != null;
-                if (order.getStatus() == null || order.getStatus() != 10
-                        || (order.getMeasurementId() != null && !claimedBySelf)
-                        || !Objects.equals(order.getContractId(), contractId)
-                        || !Objects.equals(order.getProjectId(), projectId)) {
-                    throw exception(MEASUREMENT_SOURCE_DOC_LOCKED,
+            for (Long id : new TreeSet<>(changeOrderIds)) {
+                ErpEngChangeOrderDO order;
+                try {
+                    order = engChangeOrderService.lockForMeasurement(
+                            id, contractId, projectId, currentMeasurementId);
+                } catch (ServiceException ex) {
+                    throw mapSourceDocLockException(ex,
                             DocumentBizTypeConstants.CHANGE_ORDER, id);
                 }
                 List<ErpEngChangeOrderItemDO> orderItems = engChangeOrderService.getChangeOrderItems(id);
@@ -902,17 +915,13 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
             }
         }
         if (CollUtil.isNotEmpty(reworkIds)) {
-            for (Long id : new LinkedHashSet<>(reworkIds)) {
-                ErpEngReworkDO rework = engReworkService.getRework(id);
-                boolean claimedBySelf = Objects.equals(rework.getMeasurementId(), currentMeasurementId)
-                        && currentMeasurementId != null;
-                if (rework.getStatus() == null || rework.getStatus() != 10
-                        || !"OWNER".equals(rework.getLiabilityType())
-                        || (rework.getMeasurementId() != null && !claimedBySelf)
-                        || !Objects.equals(rework.getContractId(), contractId)
-                        || !Objects.equals(rework.getProjectId(), projectId)) {
-                    throw exception(MEASUREMENT_SOURCE_DOC_LOCKED,
-                            DocumentBizTypeConstants.REWORK, id);
+            for (Long id : new TreeSet<>(reworkIds)) {
+                ErpEngReworkDO rework;
+                try {
+                    rework = engReworkService.lockForMeasurement(
+                            id, contractId, projectId, currentMeasurementId);
+                } catch (ServiceException ex) {
+                    throw mapSourceDocLockException(ex, DocumentBizTypeConstants.REWORK, id);
                 }
                 List<ErpEngReworkItemDO> reworkItems = engReworkService.getReworkItems(id);
                 if (CollUtil.isEmpty(reworkItems)) {
@@ -987,8 +996,25 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
                 .build();
     }
 
+    /**
+     * 来源单锁定校验异常统一转换为“来源单据不可导入”，避免向计量页面暴露内部单号状态码。
+     */
+    private static ServiceException mapSourceDocLockException(ServiceException ex, String docType, Long id) {
+        int code = ex.getCode();
+        if (code == CHANGE_ORDER_STATUS_INVALID.getCode()
+                || code == CHANGE_ORDER_ALREADY_MEASURED.getCode()
+                || code == CHANGE_ORDER_CONTRACT_MISMATCH.getCode()
+                || code == REWORK_STATUS_INVALID.getCode()
+                || code == REWORK_ALREADY_MEASURED.getCode()
+                || code == REWORK_CONTRACT_REQUIRED.getCode()
+                || code == REWORK_NOT_OWNER_LIABILITY.getCode()) {
+            return exception(MEASUREMENT_SOURCE_DOC_LOCKED, docType, id);
+        }
+        return ex;
+    }
+
     private void claimSourceDocs(SourceDocBundle bundle, Long measurementId) {
-        for (Long orderId : bundle.changeOrderIds()) {
+        for (Long orderId : new TreeSet<>(bundle.changeOrderIds())) {
             try {
                 engChangeOrderService.claimForMeasurement(orderId, measurementId,
                         bundle.contractId(), bundle.projectId());
@@ -1000,7 +1026,7 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
                 throw ex;
             }
         }
-        for (Long reworkId : bundle.reworkIds()) {
+        for (Long reworkId : new TreeSet<>(bundle.reworkIds())) {
             try {
                 engReworkService.claimForMeasurement(reworkId, measurementId,
                         bundle.contractId(), bundle.projectId());
@@ -1657,6 +1683,15 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
                     : normalizeAmount(item.getUnitPrice());
             if (unitPrice.signum() < 0) {
                 throw exception(MEASUREMENT_ITEM_PRICE_NEGATIVE);
+            }
+            // 负数行（拆除/核减）除数量方向外，审定金额绝对值也不得超过申报金额绝对值，
+            // 防止通过抬价放大核减额度。
+            if (declared.signum() < 0) {
+                BigDecimal approvedAmount = roundMoney(approved.multiply(unitPrice));
+                BigDecimal declaredAmount = normalizeAmount(item.getDeclaredAmount());
+                if (approvedAmount.abs().compareTo(declaredAmount.abs()) > 0) {
+                    throw exception(MEASUREMENT_APPROVED_EXCEED_DECLARED);
+                }
             }
             result.put(item.getId(), new ApprovedItem(approved, unitPrice));
         }

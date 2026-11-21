@@ -54,6 +54,9 @@ public class ReimburseItemRespVO {
     @Schema(description = "关联机械编号", example = "8192")
     private Long machineId;
 
+    @Schema(description = "是否已显式确认覆盖机械租金含油/含修冲突", example = "false")
+    private Boolean allowIncludedOverride;
+
     @Schema(description = "关联机械名称", example = "25T汽车吊")
     private String machineName;
 

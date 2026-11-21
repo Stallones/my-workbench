@@ -122,6 +122,8 @@ public class ErpProjectProfitReportServiceImpl implements ErpProjectProfitReport
         summary.setTotalEndingStockValuation(sum(rows, ProjectProfitRespVO::getEndingStockValuation));
         summary.setTotalOwnerContractAmount(sum(rows, ProjectProfitRespVO::getOwnerContractAmount));
         summary.setTotalApprovedOutputAmount(sum(rows, ProjectProfitRespVO::getApprovedOutputAmount));
+        summary.setTotalDeductionAmount(sum(rows, ProjectProfitRespVO::getDeductionAmount));
+        summary.setTotalRetentionBalanceAmount(sum(rows, ProjectProfitRespVO::getRetentionBalanceAmount));
         summary.setTotalDeductionAndRetentionAmount(sum(rows, ProjectProfitRespVO::getDeductionAndRetentionAmount));
         summary.setTotalCost(sum(rows, ProjectProfitRespVO::getTotalCost));
         summary.setTotalInvestedGrossProfit(sum(rows, ProjectProfitRespVO::getInvestedGrossProfit));
@@ -168,9 +170,11 @@ public class ErpProjectProfitReportServiceImpl implements ErpProjectProfitReport
             context.approvedOutputAmounts.putAll(toAmountMap(
                     reportMapper.selectApprovedOutputAmounts(projectIds)));
             for (Long projectId : projectIds) {
-                context.deductionAndRetentionAmounts.put(projectId,
-                        measurementDeductions.getOrDefault(projectId, ZERO)
-                                .add(retentionBalances.getOrDefault(projectId, ZERO)));
+                BigDecimal deduction = measurementDeductions.getOrDefault(projectId, ZERO);
+                BigDecimal retention = retentionBalances.getOrDefault(projectId, ZERO);
+                context.deductionAmounts.put(projectId, deduction);
+                context.retentionBalanceAmounts.put(projectId, retention);
+                context.deductionAndRetentionAmounts.put(projectId, deduction.add(retention));
             }
             // 成本侧（6 类）
             context.costAmounts.putAll(toCostMap(reportMapper.selectCostAmounts(projectIds)));
@@ -190,28 +194,32 @@ public class ErpProjectProfitReportServiceImpl implements ErpProjectProfitReport
                             nullToZero(payableBalances.get(projectId)));
                 }
             }
-            // 实收：有效分配优先，无分配的项目回退已过账收款头
+            // 实收：CASH 收款的已核销分配 + 未核销余额 + 其他收入（IN），与资金总账现金口径一致
             Map<Long, BigDecimal> allocatedReceipts = toAmountMap(
                     reportMapper.selectAllocatedReceivedAmounts(projectIds));
-            Map<Long, BigDecimal> postedReceipts = toAmountMap(
-                    reportMapper.selectPostedReceiptAmounts(projectIds));
-            for (Long projectId : projectIds) {
-                context.receivedAmounts.put(projectId, allocatedReceipts.containsKey(projectId)
-                        ? allocatedReceipts.get(projectId)
-                        : postedReceipts.getOrDefault(projectId, ZERO));
-            }
-            // 实付：分摊表优先 + 无分摊时 item.project_id 兜底 + 旧付款按单头项目兜底
+            Map<Long, BigDecimal> unallocatedReceipts = toAmountMap(
+                    reportMapper.selectUnallocatedReceivedAmounts(projectIds));
+            Map<Long, BigDecimal> otherEntryReceipts = toAmountMap(
+                    reportMapper.selectOtherEntryReceivedAmounts(projectIds));
+            // 实付：分摊表优先 + 无分摊时 item.project_id 兜底 + 旧付款按单头项目兜底 + 其他支出（OUT）
             Map<Long, BigDecimal> allocatedPayments = toAmountMap(
                     reportMapper.selectAllocatedPaidAmounts(projectIds));
             Map<Long, BigDecimal> fallbackPayments = toAmountMap(
                     reportMapper.selectFallbackItemPaidAmounts(projectIds));
             Map<Long, BigDecimal> headerFallbackPayments = toAmountMap(
                     reportMapper.selectHeaderProjectPaidAmounts(projectIds));
+            Map<Long, BigDecimal> otherEntryPayments = toAmountMap(
+                    reportMapper.selectOtherEntryPaidAmounts(projectIds));
             for (Long projectId : projectIds) {
+                context.receivedAmounts.put(projectId,
+                        allocatedReceipts.getOrDefault(projectId, ZERO)
+                                .add(unallocatedReceipts.getOrDefault(projectId, ZERO))
+                                .add(otherEntryReceipts.getOrDefault(projectId, ZERO)));
                 context.paidAmounts.put(projectId,
                         allocatedPayments.getOrDefault(projectId, ZERO)
                                 .add(fallbackPayments.getOrDefault(projectId, ZERO))
-                                .add(headerFallbackPayments.getOrDefault(projectId, ZERO)));
+                                .add(headerFallbackPayments.getOrDefault(projectId, ZERO))
+                                .add(otherEntryPayments.getOrDefault(projectId, ZERO)));
             }
             // 跨项目估算标记：PROPORTIONAL 分摊。
             // 注意：WP3 ErpPayableQueryService#sumUnpaidByProject 仅返回金额、未暴露
@@ -244,6 +252,8 @@ public class ErpProjectProfitReportServiceImpl implements ErpProjectProfitReport
         // 收入侧
         vo.setOwnerContractAmount(amount(context.ownerContractAmounts, projectId));
         vo.setApprovedOutputAmount(amount(context.approvedOutputAmounts, projectId));
+        vo.setDeductionAmount(amount(context.deductionAmounts, projectId));
+        vo.setRetentionBalanceAmount(amount(context.retentionBalanceAmounts, projectId));
         vo.setDeductionAndRetentionAmount(amount(context.deductionAndRetentionAmounts, projectId));
 
         // 成本侧：6 类有效成本
@@ -443,6 +453,8 @@ public class ErpProjectProfitReportServiceImpl implements ErpProjectProfitReport
 
         private final Map<Long, BigDecimal> ownerContractAmounts = new HashMap<>();
         private final Map<Long, BigDecimal> approvedOutputAmounts = new HashMap<>();
+        private final Map<Long, BigDecimal> deductionAmounts = new HashMap<>();
+        private final Map<Long, BigDecimal> retentionBalanceAmounts = new HashMap<>();
         private final Map<Long, BigDecimal> deductionAndRetentionAmounts = new HashMap<>();
         private final Map<Long, Map<String, BigDecimal>> costAmounts = new HashMap<>();
         private final Map<Long, BigDecimal> reworkMemoAmounts = new HashMap<>();

@@ -92,7 +92,6 @@ public class ErpMachineController {
     @Operation(summary = "获得机械精简列表")
     @Parameter(name = "ownershipType", description = "权属类型：LEASED/OWNED", example = "LEASED")
     @Parameter(name = "status", description = "状态：0 启用 / 1 停用，为空默认启用", example = "0")
-    @PreAuthorize("@ss.hasPermission('erp:machine:query')")
     public CommonResult<List<MachineSimpleRespVO>> getMachineSimpleList(
             @RequestParam(value = "ownershipType", required = false) String ownershipType,
             @RequestParam(value = "status", required = false) Integer status) {

@@ -193,6 +193,8 @@ public interface ErrorCodeConstants {
     ErrorCode PAYMENT_SOURCE_INVALID = new ErrorCode(1_031_060_035, "付款源单({}/{})不存在或不合法");
     ErrorCode PAYMENT_MACHINE_PAYEE_INVALID = new ErrorCode(1_031_060_036, "机械付款的收款对象必须为供应商");
     ErrorCode PAYMENT_MACHINE_ITEM_TYPE_INVALID = new ErrorCode(1_031_060_037, "机械付款明细只能包含机械月结");
+    ErrorCode PAYMENT_SOURCE_PROJECT_MISMATCH = new ErrorCode(1_031_060_038, "付款明细源单({}/{})的项目与付款单头项目({})不一致，跨项目付款请清空单头项目按源单分摊");
+    ErrorCode PAYMENT_NET_AMOUNT_NOT_POSITIVE = new ErrorCode(1_031_060_039, "付款单({})剩余成功/待过账明细净额({})必须大于 0，不能只保留采购退货负数明细");
 
     // ========== 资金台账（1-031-080-000） ==========
     ErrorCode FIN_ACCOUNT_OPENING_NOT_EXISTS = new ErrorCode(1_031_080_000, "账户期初不存在");
@@ -305,6 +307,8 @@ public interface ErrorCodeConstants {
     ErrorCode MEASUREMENT_SOURCE_DOC_ITEM_INVALID = new ErrorCode(1_031_091_041, "来源单据({}/{})明细数据不完整");
     ErrorCode MEASUREMENT_SUM_MISMATCH = new ErrorCode(1_031_091_042, "计量单分类汇总与明细合计不一致");
     ErrorCode MEASUREMENT_DECLARED_NEGATIVE = new ErrorCode(1_031_091_043, "计量单申报净额({})不能为负，请拆入有足够产值的月份");
+    ErrorCode MEASUREMENT_APPROVED_NEGATIVE = new ErrorCode(1_031_091_044, "计量单审定净额({})不能为负，请调整审定数量或单价");
+    ErrorCode MEASUREMENT_APPROVED_PRICE_EXCEED_BOQ = new ErrorCode(1_031_091_045, "装新清单价审定单价({})不能超过合同清单单价({})");
 
     // ========== 应收（1-031-092-000） ==========
     ErrorCode RECEIVABLE_NOT_EXISTS = new ErrorCode(1_031_092_000, "应收不存在");
@@ -470,6 +474,9 @@ public interface ErrorCodeConstants {
     ErrorCode MACHINE_SETTLEMENT_SETTLE_DATE_REQUIRED = new ErrorCode(1_031_102_023, "机械月结结算日期不能为空");
     ErrorCode MACHINE_SETTLEMENT_PROJECT_MISMATCH = new ErrorCode(1_031_102_024, "机械月结明细项目({})与台班({})归属项目不一致");
     ErrorCode MACHINE_SETTLEMENT_PAYABLE_NEGATIVE = new ErrorCode(1_031_102_025, "机械月结应付金额不能为负数({})");
+    ErrorCode MACHINE_SETTLEMENT_REVERSE_AMOUNT_INVALID = new ErrorCode(1_031_102_026, "机械月结单({})回滚付款金额({})超过已付金额({})");
+    ErrorCode MACHINE_SETTLEMENT_CONTRACT_STATUS_INVALID = new ErrorCode(1_031_102_027, "租赁合同({})未生效，不允许月结");
+    ErrorCode MACHINE_SETTLEMENT_ADJUST_MACHINE_INVALID = new ErrorCode(1_031_102_028, "调整项机械({})必须为外租且供应商与月结单一致");
 
     // ========== 变更签证（1-031-110-000） ==========
     ErrorCode CHANGE_ORDER_NOT_EXISTS = new ErrorCode(1_031_110_000, "变更签证单不存在");
@@ -487,6 +494,7 @@ public interface ErrorCodeConstants {
     ErrorCode CHANGE_ORDER_CONTRACT_INVALID = new ErrorCode(1_031_110_012, "合同({})不是有效的业主合同或补充协议");
     ErrorCode CHANGE_ORDER_ITEM_DIRECTION_INVALID = new ErrorCode(1_031_110_013, "变更签证明细增减方向({})不合法");
     ErrorCode CHANGE_ORDER_AMOUNT_INVALID = new ErrorCode(1_031_110_014, "变更签证金额计算不合法");
+    ErrorCode CHANGE_ORDER_ATTACHMENT_STATUS_INVALID = new ErrorCode(1_031_110_015, "变更签证单({})当前状态不允许新增/删除附件");
 
     // ========== 返工单（1-031-111-000） ==========
     ErrorCode REWORK_NOT_EXISTS = new ErrorCode(1_031_111_000, "返工单不存在");
@@ -510,6 +518,9 @@ public interface ErrorCodeConstants {
     ErrorCode REWORK_DEDUCT_SOURCE_MISMATCH = new ErrorCode(1_031_111_018, "返工扣款来源({}/{})与已登记来源不一致");
     ErrorCode REWORK_HAS_DEDUCT_CANNOT_CHANGE = new ErrorCode(1_031_111_019, "返工单({})已登记赔款/扣款，请先作废关联收支单");
     ErrorCode REWORK_DEDUCT_SOURCE_MANUAL_FORBIDDEN = new ErrorCode(1_031_111_020, "返工扣款来源 OTHER_ENTRY 只能由其他收支单登记，禁止手工关联");
+    ErrorCode REWORK_DEDUCT_STATUS_INVALID = new ErrorCode(1_031_111_021, "返工单({})未确认或已作废，不允许登记扣款/追偿");
+    ErrorCode REWORK_DEDUCT_LIABILITY_INVALID = new ErrorCode(1_031_111_022, "返工单({})责任归属({})不允许登记扣款/追偿，仅限本方或供应商责任");
+    ErrorCode REWORK_ATTACHMENT_STATUS_INVALID = new ErrorCode(1_031_111_023, "返工单({})当前状态不允许新增/删除附件");
 
     // ========== 定额库（1-031-112-000） ==========
     ErrorCode QUOTA_NOT_EXISTS = new ErrorCode(1_031_112_000, "定额不存在");

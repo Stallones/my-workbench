@@ -145,7 +145,7 @@ class ErpPurchaseReturnServiceImplTest {
     void reverse_reversesBothMaterialAndDiffWithOriginalVersion() {
         ErpPurchaseReturnDO purchaseReturn = buildPurchaseReturn(ErpAuditStatus.APPROVE.getStatus(),
                 new BigDecimal("360.00"), 4);
-        when(purchaseReturnMapper.selectById(RETURN_ID)).thenReturn(purchaseReturn);
+        when(purchaseReturnMapper.selectByIdForUpdate(RETURN_ID)).thenReturn(purchaseReturn);
         when(purchaseReturnMapper.updateByIdAndStatus(eq(RETURN_ID),
                 eq(ErpAuditStatus.APPROVE.getStatus()), any())).thenReturn(1);
         stubOrderReturnCountRecalculation();
@@ -179,7 +179,7 @@ class ErpPurchaseReturnServiceImplTest {
     private ErpPurchaseReturnDO stubApprove(BigDecimal totalPrice) {
         ErpPurchaseReturnDO purchaseReturn = buildPurchaseReturn(ErpAuditStatus.PROCESS.getStatus(),
                 totalPrice, 0);
-        when(purchaseReturnMapper.selectById(RETURN_ID)).thenReturn(purchaseReturn);
+        when(purchaseReturnMapper.selectByIdForUpdate(RETURN_ID)).thenReturn(purchaseReturn);
         when(purchaseReturnItemMapper.selectListByReturnId(RETURN_ID))
                 .thenReturn(List.of(buildReturnItem()));
         when(purchaseReturnMapper.updateByIdAndStatus(eq(RETURN_ID),

@@ -81,11 +81,13 @@ class ErpProjectProfitReportServiceImplTest {
                 .thenReturn(List.of(amount(PROJECT_ID, "60000")));
         when(payableQueryService.sumUnpaidByProject(anyCollection()))
                 .thenReturn(Map.of(PROJECT_ID, new BigDecimal("25000")));
+        // 实收 = CASH 已核销 300000 + 未核销 20000 + 其他收入 10000
         when(reportMapper.selectAllocatedReceivedAmounts(anyCollection()))
                 .thenReturn(List.of(amount(PROJECT_ID, "300000")));
-        // 分配优先：已过账收款头兜底值不应被采用
-        when(reportMapper.selectPostedReceiptAmounts(anyCollection()))
-                .thenReturn(List.of(amount(PROJECT_ID, "999999")));
+        when(reportMapper.selectUnallocatedReceivedAmounts(anyCollection()))
+                .thenReturn(List.of(amount(PROJECT_ID, "20000")));
+        when(reportMapper.selectOtherEntryReceivedAmounts(anyCollection()))
+                .thenReturn(List.of(amount(PROJECT_ID, "10000")));
         when(reportMapper.selectAllocatedPaidAmounts(anyCollection()))
                 .thenReturn(List.of(amount(PROJECT_ID, "150000")));
         when(reportMapper.selectFallbackItemPaidAmounts(anyCollection()))
@@ -93,6 +95,8 @@ class ErpProjectProfitReportServiceImplTest {
         // 旧统一付款无分摊且明细无项目时，按付款单头项目兜底
         when(reportMapper.selectHeaderProjectPaidAmounts(anyCollection()))
                 .thenReturn(List.of(amount(PROJECT_ID, "5000")));
+        when(reportMapper.selectOtherEntryPaidAmounts(anyCollection()))
+                .thenReturn(List.of(amount(PROJECT_ID, "15000")));
         when(reportMapper.selectProportionalPaidProjectIds(anyCollection()))
                 .thenReturn(Collections.emptyList());
         // 历史采购付款回填：20,000 全部归属本项目
@@ -110,6 +114,8 @@ class ErpProjectProfitReportServiceImplTest {
         assertThat(vo.getProjectStatus()).isEqualTo(10);
         assertThat(vo.getOwnerContractAmount()).isEqualTo(new BigDecimal("1000000.000000"));
         assertThat(vo.getApprovedOutputAmount()).isEqualTo(new BigDecimal("500000.000000"));
+        assertThat(vo.getDeductionAmount()).isEqualTo(new BigDecimal("20000.000000"));
+        assertThat(vo.getRetentionBalanceAmount()).isEqualTo(new BigDecimal("10000.000000"));
         assertThat(vo.getDeductionAndRetentionAmount()).isEqualTo(new BigDecimal("30000.000000"));
         assertThat(vo.getLaborCost()).isEqualTo(new BigDecimal("100000.000000"));
         assertThat(vo.getMaterialCost()).isEqualTo(new BigDecimal("200000.000000"));
@@ -127,10 +133,11 @@ class ErpProjectProfitReportServiceImplTest {
         assertThat(vo.getReworkMemoAmount()).isEqualTo(new BigDecimal("0.000000"));
         assertThat(vo.getReceivableBalance()).isEqualTo(new BigDecimal("60000.000000"));
         assertThat(vo.getPayableBalance()).isEqualTo(new BigDecimal("25000.000000"));
-        // 实收 300000；实付 150000 + 30000 + 5000 + 历史 20000 = 205000
-        assertThat(vo.getReceivedAmount()).isEqualTo(new BigDecimal("300000.000000"));
-        assertThat(vo.getPaidAmount()).isEqualTo(new BigDecimal("205000.000000"));
-        assertThat(vo.getNetCashFlow()).isEqualTo(new BigDecimal("95000.000000"));
+        // 实收 300000 + 20000 + 10000 = 330000；
+        // 实付 150000 + 30000 + 5000 + 15000 + 历史 20000 = 220000
+        assertThat(vo.getReceivedAmount()).isEqualTo(new BigDecimal("330000.000000"));
+        assertThat(vo.getPaidAmount()).isEqualTo(new BigDecimal("220000.000000"));
+        assertThat(vo.getNetCashFlow()).isEqualTo(new BigDecimal("110000.000000"));
         assertThat(vo.getCrossProjectEstimated()).isFalse();
     }
 
@@ -219,13 +226,17 @@ class ErpProjectProfitReportServiceImplTest {
                 .thenReturn(Collections.emptyMap());
         lenient().when(reportMapper.selectAllocatedReceivedAmounts(anyCollection()))
                 .thenReturn(Collections.emptyList());
-        lenient().when(reportMapper.selectPostedReceiptAmounts(anyCollection()))
+        lenient().when(reportMapper.selectUnallocatedReceivedAmounts(anyCollection()))
+                .thenReturn(Collections.emptyList());
+        lenient().when(reportMapper.selectOtherEntryReceivedAmounts(anyCollection()))
                 .thenReturn(Collections.emptyList());
         lenient().when(reportMapper.selectAllocatedPaidAmounts(anyCollection()))
                 .thenReturn(Collections.emptyList());
         lenient().when(reportMapper.selectFallbackItemPaidAmounts(anyCollection()))
                 .thenReturn(Collections.emptyList());
         lenient().when(reportMapper.selectHeaderProjectPaidAmounts(anyCollection()))
+                .thenReturn(Collections.emptyList());
+        lenient().when(reportMapper.selectOtherEntryPaidAmounts(anyCollection()))
                 .thenReturn(Collections.emptyList());
         lenient().when(reportMapper.selectProportionalPaidProjectIds(anyCollection()))
                 .thenReturn(Collections.emptyList());

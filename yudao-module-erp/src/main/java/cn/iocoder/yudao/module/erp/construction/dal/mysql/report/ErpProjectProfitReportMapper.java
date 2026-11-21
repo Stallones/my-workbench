@@ -141,14 +141,16 @@ public interface ErpProjectProfitReportMapper {
     List<ProjectAmountRow> selectReceivableBalances(@Param("projectIds") Collection<Long> projectIds);
 
     /**
-     * 项目实收（优先口径）：已过账收款的有效核销分配金额，按应收所属项目归集。
-     * 草稿收款也可能存在 status = 0 的分配行，故必须 JOIN 收款头过滤 status = 10。
+     * 项目实收（已核销口径）：已过账且结算方式为 CASH 的收款，其有效核销分配金额按应收所属项目归集。
+     * 草稿收款也可能存在 status = 0 的分配行，故必须 JOIN 收款头过滤 status = 10；
+     * 非现金结算（甲方直付/承兑汇票/材料抵扣等）不形成资金流入，不进入实收。
      */
     @Select("<script>"
             + "SELECT r.project_id AS projectId, COALESCE(SUM(a.amount), 0) AS amount "
             + "FROM erp_fin_receipt_allocation a "
             + "JOIN erp_fin_receivable r ON r.id = a.receivable_id AND r.deleted = 0 AND r.status &lt;&gt; 40 "
             + "JOIN erp_fin_owner_receipt rc ON rc.id = a.receipt_id AND rc.deleted = 0 AND rc.status = 10 "
+            + "AND rc.settlement_type = 'CASH' "
             + "WHERE a.deleted = 0 AND a.status = 0 "
             + "AND r.project_id IN "
             + "<foreach collection='projectIds' item='projectId' open='(' separator=',' close=')'>#{projectId}</foreach> "
@@ -157,17 +159,46 @@ public interface ErpProjectProfitReportMapper {
     List<ProjectAmountRow> selectAllocatedReceivedAmounts(@Param("projectIds") Collection<Long> projectIds);
 
     /**
-     * 项目实收（兜底口径）：项目下无任何有效核销分配时，回退已过账收款头的收款金额。
+     * 项目实收（未核销口径）：已过账 CASH 收款头按项目归集未核销余额。
+     * 这部分现金同样已实际到账，只是尚未核销到应收，不能因存在部分核销分配而被丢弃。
      */
     @Select("<script>"
-            + "SELECT project_id AS projectId, COALESCE(SUM(amount), 0) AS amount "
+            + "SELECT project_id AS projectId, "
+            + "COALESCE(SUM(GREATEST(COALESCE(unallocated_amount, 0), 0)), 0) AS amount "
             + "FROM erp_fin_owner_receipt "
-            + "WHERE deleted = 0 AND status = 10 "
+            + "WHERE deleted = 0 AND status = 10 AND settlement_type = 'CASH' AND project_id IS NOT NULL "
             + "AND project_id IN "
             + "<foreach collection='projectIds' item='projectId' open='(' separator=',' close=')'>#{projectId}</foreach> "
             + "GROUP BY project_id"
             + "</script>")
-    List<ProjectAmountRow> selectPostedReceiptAmounts(@Param("projectIds") Collection<Long> projectIds);
+    List<ProjectAmountRow> selectUnallocatedReceivedAmounts(@Param("projectIds") Collection<Long> projectIds);
+
+    /**
+     * 项目其他收入（现金流入）：已生效、方向 IN 的其他收支按项目归集。
+     * 包括采购退货现金退款、供应商返工赔款等，需与资金总账的“其他收入”保持一致。
+     */
+    @Select("<script>"
+            + "SELECT project_id AS projectId, COALESCE(SUM(amount), 0) AS amount "
+            + "FROM erp_fin_other_entry "
+            + "WHERE deleted = 0 AND status = 10 AND direction = 'IN' AND project_id IS NOT NULL "
+            + "AND project_id IN "
+            + "<foreach collection='projectIds' item='projectId' open='(' separator=',' close=')'>#{projectId}</foreach> "
+            + "GROUP BY project_id"
+            + "</script>")
+    List<ProjectAmountRow> selectOtherEntryReceivedAmounts(@Param("projectIds") Collection<Long> projectIds);
+
+    /**
+     * 项目其他支出（现金流出）：已生效、方向 OUT 的其他收支按项目归集。
+     */
+    @Select("<script>"
+            + "SELECT project_id AS projectId, COALESCE(SUM(amount), 0) AS amount "
+            + "FROM erp_fin_other_entry "
+            + "WHERE deleted = 0 AND status = 10 AND direction = 'OUT' AND project_id IS NOT NULL "
+            + "AND project_id IN "
+            + "<foreach collection='projectIds' item='projectId' open='(' separator=',' close=')'>#{projectId}</foreach> "
+            + "GROUP BY project_id"
+            + "</script>")
+    List<ProjectAmountRow> selectOtherEntryPaidAmounts(@Param("projectIds") Collection<Long> projectIds);
 
     /**
      * 项目实付（优先口径）：付款明细项目分摊表按项目汇总。

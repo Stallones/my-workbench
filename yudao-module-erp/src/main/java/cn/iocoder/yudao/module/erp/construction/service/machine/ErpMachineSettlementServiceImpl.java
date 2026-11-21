@@ -32,6 +32,7 @@ import cn.iocoder.yudao.module.erp.construction.enums.ContractStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
+import cn.iocoder.yudao.module.erp.construction.enums.MachineOwnershipTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineSettlementItemTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineSettlementStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineShiftStatusEnum;
@@ -404,8 +405,13 @@ public class ErpMachineSettlementServiceImpl implements ErpMachineSettlementServ
         }
         BigDecimal payAmount = requirePositiveAmount(amount);
         BigDecimal payableAmount = scale(settlement.getPayableAmount());
-        BigDecimal newPaidAmount = nullToZero(settlement.getPaidAmount()).subtract(payAmount)
-                .max(BigDecimal.ZERO).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
+        BigDecimal paidAmount = scale(settlement.getPaidAmount());
+        // 已付金额不足以回滚时直接拒绝：max(0) 会静默吞掉差额，导致月结已付金额与付款明细不一致
+        if (paidAmount.compareTo(payAmount) < 0) {
+            throw exception(MACHINE_SETTLEMENT_REVERSE_AMOUNT_INVALID, settlementId,
+                    payAmount.toPlainString(), paidAmount.toPlainString());
+        }
+        BigDecimal newPaidAmount = paidAmount.subtract(payAmount);
         Integer newStatus;
         if (newPaidAmount.signum() == 0) {
             newStatus = MachineSettlementStatusEnum.CONFIRMED.getStatus();
@@ -463,6 +469,23 @@ public class ErpMachineSettlementServiceImpl implements ErpMachineSettlementServ
             if (contract == null || !ContractTypeEnum.LEASE.getType().equals(contract.getContractType())
                     || !Objects.equals(contract.getPartyId(), reqVO.getSupplierId())) {
                 throw exception(MACHINE_SETTLEMENT_CONTRACT_INVALID, reqVO.getContractId());
+            }
+            // 租赁合同必须已生效：草稿/已作废合同不得作为月结依据
+            if (!ContractStatusEnum.EFFECTIVE.getStatus().equals(contract.getStatus())) {
+                throw exception(MACHINE_SETTLEMENT_CONTRACT_STATUS_INVALID, reqVO.getContractId());
+            }
+        }
+        // 调整项关联的机械必须为外租且供应商与月结一致，避免把自有机械/他家供应商费用混入
+        for (MachineSettlementItemSaveReqVO reqItem : reqVO.getItems()) {
+            if (!MachineSettlementItemTypeEnum.ADJUST.getType().equals(reqItem.getItemType())
+                    || reqItem.getMachineId() == null) {
+                continue;
+            }
+            ErpMachineDO machine = machineService.validateMachineExists(reqItem.getMachineId());
+            if (!MachineOwnershipTypeEnum.LEASED.getType().equals(machine.getOwnershipType())
+                    || !Objects.equals(machine.getSupplierId(), reqVO.getSupplierId())) {
+                throw exception(MACHINE_SETTLEMENT_ADJUST_MACHINE_INVALID,
+                        reqItem.getMachineId());
             }
         }
     }

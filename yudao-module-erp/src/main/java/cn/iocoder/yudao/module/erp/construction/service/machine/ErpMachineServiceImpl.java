@@ -11,23 +11,27 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.mach
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.machine.MachineRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.machine.MachineSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.machine.MachineSimpleRespVO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinOtherEntryDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinOtherEntryMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineShiftMapper;
+import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ExpenseCategoryEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineOwnershipTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineSettlementStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ReimburseStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpReimburseAllocator;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -46,6 +50,7 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -94,6 +99,8 @@ public class ErpMachineServiceImpl implements ErpMachineService {
     private ErpFinReimburseMapper reimburseMapper;
     @Resource
     private ErpFinReimburseItemMapper reimburseItemMapper;
+    @Resource
+    private ErpFinOtherEntryMapper otherEntryMapper;
     @Resource
     private ErpMasterDataAdapter erpAdapter;
     @Resource
@@ -240,37 +247,43 @@ public class ErpMachineServiceImpl implements ErpMachineService {
         MachineCostSummaryReqVO query = reqVO != null ? reqVO : new MachineCostSummaryReqVO();
         // 1. 解析可选账期 YYYY-MM
         YearMonth period = parsePeriod(query.getPeriodYm());
-        // 2. 台班月结租金：已过账月结 -> 明细 -> 按机械汇总
+        // 2. 台班月结租金：已过账月结 -> 明细 -> 按机械汇总。
+        //    账期按 settle_date 判断（月结成本也按 settle_date 过账），不能用 period_ym：
+        //    跨月补结/提前结算时 period_ym 与成本归属期间不一致。
         Map<Long, BigDecimal> settlementByMachine = new TreeMap<>();
         List<ErpMachineSettlementDO> settlements = settlementMapper
                 .selectListByStatuses(POSTED_SETTLEMENT_STATUSES);
         List<Long> settlementIds = new ArrayList<>();
         for (ErpMachineSettlementDO settlement : settlements) {
-            if (period != null && !period.format(PERIOD_FORMATTER).equals(settlement.getPeriodYm())) {
+            if (period != null && (settlement.getSettleDate() == null
+                    || !period.equals(YearMonth.from(settlement.getSettleDate())))) {
                 continue;
             }
             settlementIds.add(settlement.getId());
         }
         List<ErpMachineSettlementItemDO> settlementItems = settlementItemMapper
                 .selectListBySettlementIds(settlementIds);
+        BigDecimal publicSettlementAmount = BigDecimal.ZERO;
         for (ErpMachineSettlementItemDO item : settlementItems) {
             if (query.getProjectId() != null && !Objects.equals(query.getProjectId(), item.getProjectId())) {
                 continue;
             }
-            // 未明确挂机械的调整项不计入单机口径
+            // 未明确挂机械的调整项进入公共兜底行，保证单机合计 + 公共 = 项目机械总成本
             if (item.getMachineId() == null) {
+                publicSettlementAmount = publicSettlementAmount.add(nullToZero(item.getAmount()));
                 continue;
             }
             settlementByMachine.merge(item.getMachineId(), nullToZero(item.getAmount()), BigDecimal::add);
         }
-        // 3. 油修报销：已审批/已付款、非随工资发放的报销头 -> 油修明细 -> 按机械汇总
+        // 3. 油修报销：已审批/已付款的报销头（含随工资发放）-> 按审批金额分摊明细 -> 按机械汇总。
+        //    必须用 ErpReimburseAllocator 的审批金额分摊结果，不能用明细原始金额：
+        //    审批金额可能低于申报总额，成本台账只写分摊后的金额。
         Map<Long, BigDecimal> reimburseByMachine = new TreeMap<>();
         BigDecimal publicReimburseAmount = BigDecimal.ZERO;
         List<ErpFinReimburseDO> reimburses = reimburseMapper.selectList(
                 new LambdaQueryWrapper<ErpFinReimburseDO>()
                         .in(ErpFinReimburseDO::getStatus, ReimburseStatusEnum.APPROVED.getStatus(),
                                 ReimburseStatusEnum.PAID.getStatus())
-                        .eq(ErpFinReimburseDO::getPayWithSalary, false)
                         .ge(period != null, ErpFinReimburseDO::getReimburseDate,
                                 period != null ? period.atDay(1) : null)
                         .le(period != null, ErpFinReimburseDO::getReimburseDate,
@@ -280,25 +293,65 @@ public class ErpMachineServiceImpl implements ErpMachineService {
             Map<Long, ErpFinReimburseDO> reimburseMap = convertMap(reimburses, ErpFinReimburseDO::getId);
             List<ErpFinReimburseItemDO> reimburseItems = reimburseItemMapper.selectListByReimburseIds(
                     convertSet(reimburses, ErpFinReimburseDO::getId));
+            Map<Long, List<ErpFinReimburseItemDO>> itemsByReimburse = new LinkedHashMap<>();
             for (ErpFinReimburseItemDO item : reimburseItems) {
-                if (!MACHINE_EXPENSE_CATEGORIES.contains(item.getExpenseCategory())) {
+                itemsByReimburse.computeIfAbsent(item.getReimburseId(), key -> new ArrayList<>())
+                        .add(item);
+            }
+            for (Map.Entry<Long, List<ErpFinReimburseItemDO>> entry : itemsByReimburse.entrySet()) {
+                ErpFinReimburseDO reimburse = reimburseMap.get(entry.getKey());
+                if (reimburse == null) {
                     continue;
                 }
-                ErpFinReimburseDO reimburse = reimburseMap.get(item.getReimburseId());
-                Long projectId = item.getProjectId() != null ? item.getProjectId()
-                        : (reimburse != null ? reimburse.getProjectId() : null);
-                if (query.getProjectId() != null && !Objects.equals(query.getProjectId(), projectId)) {
-                    continue;
-                }
-                BigDecimal amount = nullToZero(item.getAmount());
-                if (item.getMachineId() == null) {
-                    publicReimburseAmount = publicReimburseAmount.add(amount);
-                } else {
-                    reimburseByMachine.merge(item.getMachineId(), amount, BigDecimal::add);
+                List<ErpFinReimburseItemDO> items = entry.getValue();
+                BigDecimal approvedAmount = reimburse.getApprovedAmount() != null
+                        ? reimburse.getApprovedAmount()
+                        : items.stream().map(item -> nullToZero(item.getAmount()))
+                        .reduce(BigDecimal.ZERO, BigDecimal::add);
+                Map<Long, BigDecimal> allocatedAmounts =
+                        ErpReimburseAllocator.allocate(items, approvedAmount);
+                for (ErpFinReimburseItemDO item : items) {
+                    if (!MACHINE_EXPENSE_CATEGORIES.contains(item.getExpenseCategory())) {
+                        continue;
+                    }
+                    BigDecimal amount = allocatedAmounts.get(item.getId());
+                    if (amount == null || amount.signum() <= 0) {
+                        continue;
+                    }
+                    Long projectId = item.getProjectId() != null ? item.getProjectId()
+                            : reimburse.getProjectId();
+                    // 与项目成本台账口径一致：无项目归属的报销不写成本，也不进入机械成本汇总
+                    if (projectId == null
+                            || (query.getProjectId() != null
+                            && !Objects.equals(query.getProjectId(), projectId))) {
+                        continue;
+                    }
+                    if (item.getMachineId() == null) {
+                        publicReimburseAmount = publicReimburseAmount.add(amount);
+                    } else {
+                        reimburseByMachine.merge(item.getMachineId(), amount, BigDecimal::add);
+                    }
                 }
             }
         }
-        // 4. 组装单机行（按机械编号升序）
+        // 4. 其他支出中计入 MACHINE 成本的部分（如机械赔款、调整），无机械维度，进入公共兜底行
+        BigDecimal publicOtherEntryAmount = BigDecimal.ZERO;
+        List<ErpFinOtherEntryDO> otherEntries = otherEntryMapper.selectList(
+                new LambdaQueryWrapper<ErpFinOtherEntryDO>()
+                        .eq(ErpFinOtherEntryDO::getStatus, ErpFinOtherEntryMapper.STATUS_ACTIVE)
+                        .eq(ErpFinOtherEntryDO::getDirection, "OUT")
+                        .eq(ErpFinOtherEntryDO::getIncludeInCost, true)
+                        .eq(ErpFinOtherEntryDO::getCostType, CostTypeEnum.MACHINE.getCostType())
+                        .eq(query.getProjectId() != null, ErpFinOtherEntryDO::getProjectId,
+                                query.getProjectId())
+                        .ge(period != null, ErpFinOtherEntryDO::getEntryDate,
+                                period != null ? period.atDay(1) : null)
+                        .le(period != null, ErpFinOtherEntryDO::getEntryDate,
+                                period != null ? period.atEndOfMonth() : null));
+        for (ErpFinOtherEntryDO entry : otherEntries) {
+            publicOtherEntryAmount = publicOtherEntryAmount.add(nullToZero(entry.getAmount()));
+        }
+        // 5. 组装单机行（按机械编号升序）
         Set<Long> machineIds = new TreeSet<>();
         machineIds.addAll(settlementByMachine.keySet());
         machineIds.addAll(reimburseByMachine.keySet());
@@ -318,17 +371,22 @@ public class ErpMachineServiceImpl implements ErpMachineService {
             }
             vo.setSettlementAmount(settlementAmount);
             vo.setReimburseAmount(reimburseAmount);
+            vo.setOtherEntryAmount(zero());
             vo.setTotalAmount(scale(settlementAmount.add(reimburseAmount)));
             vo.setPublicExpense(false);
             result.add(vo);
         }
-        // 5. 公共油修兜底行：即使为 0 也返回，保证单机合计 + 公共 = 项目机械总成本
-        BigDecimal publicAmount = scale(publicReimburseAmount);
+        // 6. 公共成本兜底行：即使为 0 也返回，保证单机合计 + 公共 = 项目机械总成本
+        BigDecimal publicSettlement = scale(publicSettlementAmount);
+        BigDecimal publicReimburse = scale(publicReimburseAmount);
+        BigDecimal publicOther = scale(publicOtherEntryAmount);
+        BigDecimal publicAmount = scale(publicSettlement.add(publicReimburse).add(publicOther));
         MachineCostSummaryRespVO publicRow = new MachineCostSummaryRespVO();
         publicRow.setMachineId(null);
-        publicRow.setMachineName("未指定机械公共油修");
-        publicRow.setSettlementAmount(zero());
-        publicRow.setReimburseAmount(publicAmount);
+        publicRow.setMachineName("未指定机械公共成本");
+        publicRow.setSettlementAmount(publicSettlement);
+        publicRow.setReimburseAmount(publicReimburse);
+        publicRow.setOtherEntryAmount(publicOther);
         publicRow.setTotalAmount(publicAmount);
         publicRow.setPublicExpense(true);
         result.add(publicRow);

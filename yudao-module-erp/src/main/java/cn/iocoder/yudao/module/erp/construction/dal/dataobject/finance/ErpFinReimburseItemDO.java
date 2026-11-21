@@ -85,6 +85,13 @@ public class ErpFinReimburseItemDO extends BaseDO {
      */
     private Long machineId;
     /**
+     * 是否允许机械租金含油/含修冲突覆盖
+     *
+     * true 表示报销人已显式确认该笔油料/维修费用虽命中机械租金含油/含修，
+     * 仍需要单独报销；审批时重新校验并使用 remark 作为覆盖原因。
+     */
+    private Boolean allowIncludedOverride;
+    /**
      * 费用说明
      */
     private String description;

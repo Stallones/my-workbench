@@ -53,7 +53,7 @@ public class FundLedgerLineRespVO {
     @Schema(description = "项目名称", example = "某某工程")
     private String projectName;
 
-    @Schema(description = "项目分摊依据：EXACT 精确归属 / PROPORTIONAL 按比例分摊 / HISTORICAL_SPLIT 历史付款按明细拆算", example = "PROPORTIONAL")
+    @Schema(description = "项目分摊依据：EXACT 精确归属 / PROPORTIONAL 按比例分摊 / HISTORICAL_SPLIT 历史付款按明细拆算 / NET_OFFSET 负数分摊净额抵扣（方向已翻转）", example = "PROPORTIONAL")
     private String allocationBasis;
 
     @Schema(description = "是否为按比例估算的项目分摊金额", example = "true")

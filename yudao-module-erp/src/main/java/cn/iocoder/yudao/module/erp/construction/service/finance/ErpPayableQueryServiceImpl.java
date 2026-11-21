@@ -233,7 +233,7 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
                 }
             }
         }
-        // 4. 机械月结：按有效结算明细净额占比估算；调整扣减可形成负权重
+        // 4. 机械月结：按有效结算明细正权重占比估算；负数调整不生成负应付行
         List<ErpMachineSettlementDO> settlements = machineSettlementMapper.selectListByStatuses(
                 List.of(MachineSettlementStatusEnum.CONFIRMED.getStatus(),
                         MachineSettlementStatusEnum.PARTIAL_PAID.getStatus(),
@@ -380,11 +380,12 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
                 }
                 BigDecimal weight = weights.weights().get(projectId);
                 if (weight != null && weights.totalWeight().signum() > 0) {
-                    BigDecimal ratio = weight.divide(weights.totalWeight(), AMOUNT_SCALE, RoundingMode.HALF_UP);
+                    // 先乘后除，避免 ratio 四舍五入后再乘金额造成分摊尾差/超付
+                    BigDecimal projectTotal = proportionalShare(totalAmount, weight, weights.totalWeight());
+                    BigDecimal projectPaid = proportionalShare(paidAmount, weight, weights.totalWeight());
                     PayableRespVO row = buildRow(PaymentItemBizTypeEnum.PAYROLL.getBizType(), payroll.getId(),
                             payroll.getNo(), sourceDate, projectId, MULTI_PROJECT_NAME,
-                            payeeType, payeeHeaderId, scale(totalAmount.multiply(ratio)),
-                            scale(paidAmount.multiply(ratio)), true);
+                            payeeType, payeeHeaderId, projectTotal, projectPaid, true);
                     row.setPayeeName(payeeName);
                     rows.add(row);
                 }
@@ -429,12 +430,13 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
                 }
                 BigDecimal weight = weights.weights().get(projectId);
                 if (weight != null && weights.totalWeight().signum() > 0) {
-                    BigDecimal ratio = weight.divide(weights.totalWeight(), AMOUNT_SCALE, RoundingMode.HALF_UP);
+                    // 先乘后除，避免 ratio 四舍五入后再乘金额造成分摊尾差/超付
                     rows.add(buildRow(PaymentItemBizTypeEnum.REIMBURSE.getBizType(), reimburse.getId(),
                             reimburse.getNo(), reimburse.getReimburseDate(), projectId,
                             UNASSIGNED_PROJECT_NAME, reimburse.getApplicantType(),
-                            reimburse.getApplicantId(), scale(totalAmount.multiply(ratio)),
-                            scale(paidAmount.multiply(ratio)), true));
+                            reimburse.getApplicantId(),
+                            proportionalShare(totalAmount, weight, weights.totalWeight()),
+                            proportionalShare(paidAmount, weight, weights.totalWeight()), true));
                 }
                 continue;
             }
@@ -474,11 +476,12 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
                 }
                 BigDecimal weight = weights.weights().get(projectId);
                 if (weight != null && weights.totalWeight().signum() > 0) {
-                    BigDecimal ratio = weight.divide(weights.totalWeight(), AMOUNT_SCALE, RoundingMode.HALF_UP);
+                    // 先乘后除，避免 ratio 四舍五入后再乘金额造成分摊尾差/超付
                     rows.add(buildRow(PaymentItemBizTypeEnum.MACHINE_SETTLEMENT.getBizType(),
                             settlement.getId(), settlement.getNo(), settlement.getSettleDate(), projectId,
                             MULTI_PROJECT_NAME, PayeeTypeEnum.SUPPLIER.getType(), settlement.getSupplierId(),
-                            scale(totalAmount.multiply(ratio)), scale(paidAmount.multiply(ratio)), true));
+                            proportionalShare(totalAmount, weight, weights.totalWeight()),
+                            proportionalShare(paidAmount, weight, weights.totalWeight()), true));
                 }
                 continue;
             }
@@ -496,6 +499,10 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
                                    boolean projectAllocationEstimated) {
         BigDecimal total = scale(totalAmount);
         BigDecimal paid = scale(paidAmount);
+        // 正向应付不得出现已付超过应付（跨项目比例分摊/并发付款尾差），否则应付池会出现负未付行
+        if (total.signum() > 0 && paid.compareTo(total) > 0) {
+            paid = total;
+        }
         BigDecimal unpaid = total.subtract(paid).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
         Integer status = resolveStatus(total, paid);
         PayableRespVO row = new PayableRespVO();
@@ -588,8 +595,8 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
         for (ErpMachineSettlementItemDO item : items) {
             Long projectId = item.getProjectId() != null ? item.getProjectId() : fallbackProjectId;
             BigDecimal weight = scale(item.getAmount());
-            // 调整扣减允许负权重，故这里只排除 0，不要求 > 0
-            if (projectId != null && weight.signum() != 0) {
+            // 应付池按正权重归集：负数调整不生成负应付行，其抵扣由正数项目共同吸收
+            if (projectId != null && weight.signum() > 0) {
                 weights.merge(projectId, weight, BigDecimal::add);
             }
         }
@@ -621,6 +628,17 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
             }
         }
         return new ProjectWeights(weights, sumWeights(weights));
+    }
+
+    /**
+     * 按权重分摊金额：先乘后除，避免 ratio 先四舍五入放大尾差。
+     */
+    private static BigDecimal proportionalShare(BigDecimal amount, BigDecimal weight, BigDecimal totalWeight) {
+        if (totalWeight.signum() == 0) {
+            return BigDecimal.ZERO.setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
+        }
+        return scale(amount.multiply(weight)
+                .divide(totalWeight, AMOUNT_SCALE, RoundingMode.HALF_UP));
     }
 
     private static BigDecimal sumWeights(Map<Long, BigDecimal> weights) {

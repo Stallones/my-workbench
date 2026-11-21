@@ -9,6 +9,7 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reim
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAttachmentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
@@ -18,6 +19,7 @@ import cn.iocoder.yudao.module.erp.construction.enums.LoanOffsetBizTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ReimburseStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpTeamService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpWorkerService;
+import cn.iocoder.yudao.module.erp.construction.service.machine.ErpMachineService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpDocumentEventService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
@@ -41,6 +43,8 @@ import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_SOURCE_NOT_PAYABLE;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REIMBURSE_APPROVE_FAIL_STATUS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REIMBURSE_APPROVED_AMOUNT_INVALID;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REIMBURSE_MACHINE_COST_INCLUDED_CONFLICT;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REIMBURSE_MACHINE_OVERRIDE_REASON_REQUIRED;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REIMBURSE_PAY_WITH_SALARY_APPLICANT_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REIMBURSE_PAY_WITH_SALARY_ITEM_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REIMBURSE_PAY_WITH_SALARY_PROJECT_REQUIRED;
@@ -94,6 +98,8 @@ class ErpFinReimburseServiceImplTest {
     private ErpProjectCostService projectCostService;
     @Mock
     private ErpFinLoanService finLoanService;
+    @Mock
+    private ErpMachineService machineService;
     @Mock
     private AdminUserService adminUserService;
     @Mock
@@ -225,6 +231,81 @@ class ErpFinReimburseServiceImplTest {
                 .hasFieldOrPropertyWithValue("code", REIMBURSE_APPROVED_AMOUNT_INVALID.getCode());
         verify(reimburseMapper, never()).update(isNull(), any());
         verifyNoInteractions(projectCostService, finLoanService);
+    }
+
+    @Test
+    void approveReimburse_machineIncludedConflictWithoutOverride_throws() {
+        ErpFinReimburseDO reimburse = reimburseDraft(new BigDecimal("300.000000"));
+        when(reimburseMapper.selectByIdForUpdate(REIMBURSE_ID)).thenReturn(reimburse);
+        ErpFinReimburseItemDO fuelItem = reimburseItem(1L, "MACHINE_FUEL", "300.000000", 1L);
+        fuelItem.setMachineId(88L);
+        when(reimburseItemMapper.selectListByReimburseId(REIMBURSE_ID))
+                .thenReturn(List.of(fuelItem));
+        when(machineService.getMachineList(any())).thenReturn(List.of(
+                ErpMachineDO.builder()
+                        .id(88L)
+                        .no("JX088")
+                        .name("挖掘机")
+                        .fuelIncluded(true)
+                        .repairIncluded(false)
+                        .build()));
+
+        assertThatThrownBy(() -> reimburseService.approveReimburse(approveReq("300.00", "0")))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        REIMBURSE_MACHINE_COST_INCLUDED_CONFLICT.getCode());
+        verify(reimburseMapper, never()).update(isNull(), any());
+        verifyNoInteractions(projectCostService);
+    }
+
+    @Test
+    void approveReimburse_machineIncludedOverrideWithoutReason_throws() {
+        ErpFinReimburseDO reimburse = reimburseDraft(new BigDecimal("300.000000"));
+        when(reimburseMapper.selectByIdForUpdate(REIMBURSE_ID)).thenReturn(reimburse);
+        ErpFinReimburseItemDO repairItem = reimburseItem(1L, "MACHINE_REPAIR", "300.000000", 1L);
+        repairItem.setMachineId(88L);
+        repairItem.setAllowIncludedOverride(true);
+        when(reimburseItemMapper.selectListByReimburseId(REIMBURSE_ID))
+                .thenReturn(List.of(repairItem));
+        when(machineService.getMachineList(any())).thenReturn(List.of(
+                ErpMachineDO.builder()
+                        .id(88L)
+                        .name("挖掘机")
+                        .fuelIncluded(false)
+                        .repairIncluded(true)
+                        .build()));
+
+        assertThatThrownBy(() -> reimburseService.approveReimburse(approveReq("300.00", "0")))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        REIMBURSE_MACHINE_OVERRIDE_REASON_REQUIRED.getCode());
+        verify(reimburseMapper, never()).update(isNull(), any());
+        verifyNoInteractions(projectCostService);
+    }
+
+    @Test
+    void approveReimburse_machineIncludedOverrideWithReason_passes() {
+        ErpFinReimburseDO reimburse = reimburseDraft(new BigDecimal("300.000000"));
+        when(reimburseMapper.selectByIdForUpdate(REIMBURSE_ID)).thenReturn(reimburse);
+        ErpFinReimburseItemDO fuelItem = reimburseItem(1L, "MACHINE_FUEL", "300.000000", 1L);
+        fuelItem.setMachineId(88L);
+        fuelItem.setAllowIncludedOverride(true);
+        fuelItem.setRemark("临时租用不包油，按实际油费报销");
+        when(reimburseItemMapper.selectListByReimburseId(REIMBURSE_ID))
+                .thenReturn(List.of(fuelItem));
+        when(machineService.getMachineList(any())).thenReturn(List.of(
+                ErpMachineDO.builder()
+                        .id(88L)
+                        .name("挖掘机")
+                        .fuelIncluded(true)
+                        .repairIncluded(false)
+                        .build()));
+        when(reimburseMapper.update(isNull(), any())).thenReturn(1);
+
+        reimburseService.approveReimburse(approveReq("300.00", "0"));
+
+        verify(projectCostService).addCost(any());
+        verify(reimburseMapper).update(isNull(), any());
     }
 
     @Test

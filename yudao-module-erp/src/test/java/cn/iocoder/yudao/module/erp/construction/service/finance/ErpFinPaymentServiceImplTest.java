@@ -67,7 +67,10 @@ import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_LOAN_AMOUNT_MISMATCH;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_MACHINE_ITEM_TYPE_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_MACHINE_PAYEE_INVALID;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_NET_AMOUNT_NOT_POSITIVE;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_POST_FAIL_STATUS;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_SOURCE_INVALID;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_SOURCE_PROJECT_MISMATCH;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_REIMBURSE_PAY_WITH_SALARY;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_TOTAL_AMOUNT_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_VOID_FAIL_POSTED;
@@ -205,6 +208,61 @@ class ErpFinPaymentServiceImplTest {
                 .isInstanceOf(ServiceException.class)
                 .hasFieldOrPropertyWithValue("code", PAYMENT_ITEM_DUPLICATE.getCode());
         verify(paymentMapper, never()).insert(any(ErpFinPaymentDO.class));
+    }
+
+    @Test
+    void createPayment_sourceBoundWithoutBizId_throwsSourceInvalid() {
+        PaymentSaveReqVO reqVO = paymentReq(item("PAYROLL", 0L, "100.00"));
+
+        assertThatThrownBy(() -> paymentService.createPayment(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PAYMENT_SOURCE_INVALID.getCode());
+        verify(paymentMapper, never()).insert(any(ErpFinPaymentDO.class));
+    }
+
+    @Test
+    void createPayment_manualOtherItemsWithoutBizId_allowedAndNotDeduplicated() {
+        when(noRedisDAO.generate(anyString())).thenReturn("FK20261118000002");
+        doAnswer(invocation -> {
+            ErpFinPaymentDO payment = invocation.getArgument(0);
+            payment.setId(PAYMENT_ID);
+            return 1;
+        }).when(paymentMapper).insert(any(ErpFinPaymentDO.class));
+        PaymentSaveReqVO reqVO = paymentReq(item("OTHER", null, "100.00"),
+                item("OTHER", null, "200.00"));
+
+        Long id = paymentService.createPayment(reqVO);
+
+        assertThat(id).isEqualTo(PAYMENT_ID);
+        verify(paymentItemMapper, times(2)).insert(any(ErpFinPaymentItemDO.class));
+    }
+
+    @Test
+    void createPayment_headerProjectMismatchSource_throws() {
+        when(purchaseInMapper.selectById(PURCHASE_IN_ID))
+                .thenReturn(purchaseIn(ErpAuditStatus.APPROVE.getStatus(), "1000", "0", 1L));
+        PaymentSaveReqVO reqVO = purchasePaymentReq(
+                item("PURCHASE_IN", PURCHASE_IN_ID, "100.00"));
+        reqVO.setProjectId(2L);
+
+        assertThatThrownBy(() -> paymentService.createPayment(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PAYMENT_SOURCE_PROJECT_MISMATCH.getCode());
+        verify(paymentMapper, never()).insert(any(ErpFinPaymentDO.class));
+    }
+
+    @Test
+    void postPayment_netAmountNotPositive_throws() {
+        when(paymentMapper.selectByIdForUpdate(PAYMENT_ID))
+                .thenReturn(payment(PaymentStatusEnum.APPROVED.getStatus()));
+        when(paymentItemMapper.selectListByPaymentId(PAYMENT_ID)).thenReturn(List.of(
+                paymentItem(1L, "PURCHASE_IN", PURCHASE_IN_ID, "300.000000", 0),
+                paymentItem(2L, "PURCHASE_RETURN", PURCHASE_RETURN_ID, "-300.000000", 0)));
+
+        assertThatThrownBy(() -> paymentService.postPayment(PAYMENT_ID))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PAYMENT_NET_AMOUNT_NOT_POSITIVE.getCode());
+        verify(paymentMapper, never()).update(isNull(), any());
     }
 
     @Test
@@ -493,7 +551,7 @@ class ErpFinPaymentServiceImplTest {
 
     @Test
     void createPayment_machineSettlement_snapshotsPayableAndSupplier() {
-        when(machineSettlementService.validateSettlementExists(MACHINE_SETTLEMENT_ID))
+        when(machineSettlementService.getSettlementForUpdate(MACHINE_SETTLEMENT_ID))
                 .thenReturn(machineSettlement(MachineSettlementStatusEnum.CONFIRMED.getStatus(),
                         "1000.000000", "200.000000"));
         when(noRedisDAO.generate(anyString())).thenReturn("FK20261118000001");
@@ -550,7 +608,7 @@ class ErpFinPaymentServiceImplTest {
         when(paymentItemMapper.selectListByPaymentId(PAYMENT_ID)).thenReturn(List.of(
                 paymentItem(1L, "MACHINE_SETTLEMENT", MACHINE_SETTLEMENT_ID, "300.000000", 0)));
         when(paymentMapper.update(isNull(), any())).thenReturn(1);
-        when(machineSettlementService.validateSettlementExists(MACHINE_SETTLEMENT_ID))
+        when(machineSettlementService.getSettlementForUpdate(MACHINE_SETTLEMENT_ID))
                 .thenReturn(machineSettlement(MachineSettlementStatusEnum.CONFIRMED.getStatus(),
                         "1000.000000", "200.000000"));
 

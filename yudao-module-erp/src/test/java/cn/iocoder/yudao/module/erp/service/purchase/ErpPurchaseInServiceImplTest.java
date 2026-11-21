@@ -86,7 +86,7 @@ class ErpPurchaseInServiceImplTest {
     void reverse_writesSymmetricReversalWithOriginalVersion() {
         ErpPurchaseInDO purchaseIn = buildPurchaseIn(ErpAuditStatus.APPROVE.getStatus(), 3,
                 new BigDecimal("1000.00"));
-        when(purchaseInMapper.selectById(IN_ID)).thenReturn(purchaseIn);
+        when(purchaseInMapper.selectByIdForUpdate(IN_ID)).thenReturn(purchaseIn);
         when(purchaseInMapper.updateByIdAndStatus(eq(IN_ID),
                 eq(ErpAuditStatus.APPROVE.getStatus()), any())).thenReturn(1);
         stubOrderCountRecalculation();
@@ -130,7 +130,7 @@ class ErpPurchaseInServiceImplTest {
     // ==================== helper ====================
 
     private void stubApprove(ErpPurchaseInDO purchaseIn) {
-        when(purchaseInMapper.selectById(IN_ID)).thenReturn(purchaseIn);
+        when(purchaseInMapper.selectByIdForUpdate(IN_ID)).thenReturn(purchaseIn);
         when(purchaseInItemMapper.selectListByInId(IN_ID)).thenReturn(List.of(buildItem()));
         when(purchaseInMapper.updateByIdAndStatus(eq(IN_ID),
                 eq(ErpAuditStatus.PROCESS.getStatus()), any())).thenReturn(1);

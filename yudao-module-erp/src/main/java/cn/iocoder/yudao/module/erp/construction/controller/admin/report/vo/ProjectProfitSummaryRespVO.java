@@ -25,6 +25,12 @@ public class ProjectProfitSummaryRespVO {
     @Schema(description = "累计审定产值合计（当前筛选范围），单位：元", example = "5000000.000000")
     private BigDecimal totalApprovedOutputAmount;
 
+    @Schema(description = "累计计量扣款合计（当前筛选范围），单位：元", example = "300000.000000")
+    private BigDecimal totalDeductionAmount;
+
+    @Schema(description = "质保金账面余额合计（当前筛选范围），单位：元", example = "200000.000000")
+    private BigDecimal totalRetentionBalanceAmount;
+
     @Schema(description = "累计扣款与质保金余额合计（当前筛选范围），单位：元", example = "500000.000000")
     private BigDecimal totalDeductionAndRetentionAmount;
 

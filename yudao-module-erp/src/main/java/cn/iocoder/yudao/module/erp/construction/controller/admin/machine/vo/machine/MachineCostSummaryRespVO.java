@@ -27,10 +27,13 @@ public class MachineCostSummaryRespVO {
     @Schema(description = "油料/维修报销金额", example = "3000.000000")
     private BigDecimal reimburseAmount;
 
-    @Schema(description = "全口径合计", example = "15000.000000")
+    @Schema(description = "计入机械成本的其他支出金额（仅公共兜底行）", example = "0.000000")
+    private BigDecimal otherEntryAmount;
+
+    @Schema(description = "全口径合计 = 台班月结 + 油修报销 + 其他支出", example = "15000.000000")
     private BigDecimal totalAmount;
 
-    @Schema(description = "是否为未指定机械的公共油修兜底行", example = "false")
+    @Schema(description = "是否为未指定机械的公共成本兜底行", example = "false")
     private Boolean publicExpense;
 
 }

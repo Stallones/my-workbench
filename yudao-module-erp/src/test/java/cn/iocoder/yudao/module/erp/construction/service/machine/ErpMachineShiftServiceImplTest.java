@@ -25,6 +25,7 @@ import java.util.List;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SHIFT_ALREADY_SETTLED;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SHIFT_AMOUNT_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SHIFT_DAILY_EXCEED_ONE_DAY;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SHIFT_OWNED_NOT_ALLOWED;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -77,6 +78,15 @@ class ErpMachineShiftServiceImplTest {
                 shiftReq("0.5", "1200.00", false, null)))
                 .isInstanceOf(ServiceException.class)
                 .hasFieldOrPropertyWithValue("code", MACHINE_SHIFT_OWNED_NOT_ALLOWED.getCode());
+        verify(shiftMapper, never()).insert(any(ErpMachineShiftDO.class));
+    }
+
+    @Test
+    void createShift_zeroDailyRate_throwsAmountInvalid() {
+        assertThatThrownBy(() -> shiftService.createShift(
+                shiftReq("1.0", "0", false, null)))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", MACHINE_SHIFT_AMOUNT_INVALID.getCode());
         verify(shiftMapper, never()).insert(any(ErpMachineShiftDO.class));
     }
 

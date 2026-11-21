@@ -174,8 +174,21 @@ public class ErpMachineShiftServiceImpl implements ErpMachineShiftService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateShift(MachineShiftSaveReqVO updateReqVO) {
-        // 1. 行锁并校验草稿、未结算
+        // 1. 先无锁读取旧值确定新旧机械，再按 machineId 升序统一加锁，最后锁台班，
+        //    与 createShift/batchCreateShifts 的锁序保持一致，避免改机械时 AB-BA 死锁。
         validateShiftFields(updateReqVO);
+        ErpMachineShiftDO snapshot = validateShiftExists(updateReqVO.getId());
+        Set<Long> machineIds = new TreeSet<>();
+        if (snapshot.getMachineId() != null) {
+            machineIds.add(snapshot.getMachineId());
+        }
+        machineIds.add(updateReqVO.getMachineId());
+        Map<Long, ErpMachineDO> machineMap = new LinkedHashMap<>();
+        for (Long machineId : machineIds) {
+            machineService.getMachineForUpdate(machineId);
+            machineMap.put(machineId, machineService.validateLeasedEnabledMachine(machineId));
+        }
+        // 2. 行锁并复核草稿、未结算
         ErpMachineShiftDO oldShift = getShiftForUpdate(updateReqVO.getId());
         if (oldShift.getSettlementId() != null) {
             throw exception(MACHINE_SHIFT_ALREADY_SETTLED, updateReqVO.getId());
@@ -183,9 +196,9 @@ public class ErpMachineShiftServiceImpl implements ErpMachineShiftService {
         if (!MachineShiftStatusEnum.DRAFT.getStatus().equals(oldShift.getStatus())) {
             throw exception(MACHINE_SHIFT_UPDATE_FAIL_STATUS, updateReqVO.getId());
         }
-        // 2. 校验项目、机械、合同并构造新值
+        // 3. 校验项目、机械、合同并构造新值
         projectService.validateProjectExists(updateReqVO.getProjectId());
-        ErpMachineDO machine = machineService.validateLeasedEnabledMachine(updateReqVO.getMachineId());
+        ErpMachineDO machine = machineMap.get(updateReqVO.getMachineId());
         validateContract(updateReqVO.getContractId(), updateReqVO.getProjectId(), machine.getSupplierId());
         ErpMachineShiftDO newValues = buildShiftDO(updateReqVO, machine);
         // 3. 同机同日累计校验（库内排除自身）
@@ -251,6 +264,26 @@ public class ErpMachineShiftServiceImpl implements ErpMachineShiftService {
         if (sortedIds.isEmpty()) {
             return;
         }
+        // 2. 先无锁读取本批台班，收集机械编号，按 machineId 升序锁机械（与录入/修改同序），
+        //    再按 shiftId 升序锁台班并复核状态，避免与改机械并发时 AB-BA 死锁。
+        List<ErpMachineShiftDO> snapshots = shiftMapper.selectBatchIds(sortedIds);
+        Map<Long, ErpMachineShiftDO> snapshotMap = new LinkedHashMap<>();
+        for (ErpMachineShiftDO snapshot : snapshots) {
+            snapshotMap.put(snapshot.getId(), snapshot);
+        }
+        Set<Long> machineIds = new TreeSet<>();
+        for (Long id : sortedIds) {
+            ErpMachineShiftDO snapshot = snapshotMap.get(id);
+            if (snapshot == null) {
+                throw exception(MACHINE_SHIFT_NOT_EXISTS);
+            }
+            if (snapshot.getMachineId() != null) {
+                machineIds.add(snapshot.getMachineId());
+            }
+        }
+        for (Long machineId : machineIds) {
+            machineService.getMachineForUpdate(machineId);
+        }
         List<ErpMachineShiftDO> shifts = new ArrayList<>(sortedIds.size());
         for (Long id : sortedIds) {
             ErpMachineShiftDO shift = getShiftForUpdate(id);
@@ -262,7 +295,9 @@ public class ErpMachineShiftServiceImpl implements ErpMachineShiftService {
             }
             shifts.add(shift);
         }
-        // 3. 按同机同日分组复核累计天数（库内已含自身，不再重复累加）
+        // 3. 按同机同日分组复核累计天数（库内已含自身，不再重复累加）。
+        //    超 1 天时整组至少有一条（含库中同日记录）已勾选加班确认并填写原因即可：
+        //    同日先录的行在录入时可能尚未超限，不应要求每一行重复留痕。
         Map<MachineDateKey, List<ErpMachineShiftDO>> shiftsByKey = new LinkedHashMap<>();
         for (ErpMachineShiftDO shift : shifts) {
             shiftsByKey.computeIfAbsent(
@@ -271,12 +306,13 @@ public class ErpMachineShiftServiceImpl implements ErpMachineShiftService {
         }
         for (Map.Entry<MachineDateKey, List<ErpMachineShiftDO>> entry : shiftsByKey.entrySet()) {
             MachineDateKey key = entry.getKey();
-            BigDecimal totalDays = sumShiftDays(
-                    shiftMapper.selectListByMachineAndDate(key.machineId(), key.workDate()));
-            if (totalDays.compareTo(MAX_DAILY_SHIFT_DAYS) > 0) {
-                for (ErpMachineShiftDO shift : entry.getValue()) {
-                    validateOvertimeConfirmed(shift);
-                }
+            List<ErpMachineShiftDO> sameDayShifts =
+                    shiftMapper.selectListByMachineAndDate(key.machineId(), key.workDate());
+            BigDecimal totalDays = sumShiftDays(sameDayShifts);
+            if (totalDays.compareTo(MAX_DAILY_SHIFT_DAYS) > 0
+                    && sameDayShifts.stream().noneMatch(ErpMachineShiftServiceImpl::isOvertimeConfirmed)) {
+                throw exception(MACHINE_SHIFT_DAILY_EXCEED_ONE_DAY,
+                        key.machineId(), key.workDate());
             }
         }
         // 4. 逐条状态 0 -> 10
@@ -413,6 +449,10 @@ public class ErpMachineShiftServiceImpl implements ErpMachineShiftService {
                 || reqVO.getDailyRate() == null || reqVO.getDailyRate().signum() < 0) {
             throw exception(MACHINE_SHIFT_DAYS_INVALID);
         }
+        // 0 元台班没有业务意义，也会污染月结/成本口径；日租为 0 直接拒绝
+        if (reqVO.getDailyRate().signum() == 0) {
+            throw exception(MACHINE_SHIFT_AMOUNT_INVALID);
+        }
     }
 
     /**
@@ -475,11 +515,15 @@ public class ErpMachineShiftServiceImpl implements ErpMachineShiftService {
     }
 
     private static void validateOvertimeConfirmed(ErpMachineShiftDO shift) {
-        if (!Boolean.TRUE.equals(shift.getOvertimeConfirmed())
-                || StrUtil.isBlank(shift.getOvertimeReason())) {
+        if (!isOvertimeConfirmed(shift)) {
             throw exception(MACHINE_SHIFT_DAILY_EXCEED_ONE_DAY,
                     shift.getMachineId(), shift.getWorkDate());
         }
+    }
+
+    private static boolean isOvertimeConfirmed(ErpMachineShiftDO shift) {
+        return Boolean.TRUE.equals(shift.getOvertimeConfirmed())
+                && StrUtil.isNotBlank(shift.getOvertimeReason());
     }
 
     private static BigDecimal sumShiftDays(Collection<ErpMachineShiftDO> shifts) {

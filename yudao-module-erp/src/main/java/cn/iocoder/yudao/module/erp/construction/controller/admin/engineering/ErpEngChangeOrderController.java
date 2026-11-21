@@ -46,7 +46,7 @@ public class ErpEngChangeOrderController {
 
     @PostMapping("/create-and-confirm")
     @Operation(summary = "创建并确认变更签证单")
-    @PreAuthorize("@ss.hasPermission('erp:change-order:create')")
+    @PreAuthorize("@ss.hasPermission('erp:change-order:create') and @ss.hasPermission('erp:change-order:confirm')")
     public CommonResult<Long> createAndConfirmChangeOrder(
             @Valid @RequestBody EngChangeOrderSaveReqVO createReqVO) {
         return success(changeOrderService.createAndConfirmChangeOrder(createReqVO));

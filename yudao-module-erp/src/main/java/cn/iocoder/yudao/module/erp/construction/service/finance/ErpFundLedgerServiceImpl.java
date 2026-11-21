@@ -137,6 +137,10 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
     private static final String ALLOCATION_BASIS_EXACT = "EXACT";
     private static final String ALLOCATION_BASIS_PROPORTIONAL = "PROPORTIONAL";
     private static final String ALLOCATION_BASIS_HISTORICAL_SPLIT = "HISTORICAL_SPLIT";
+    /**
+     * 跨项目付款分摊为负数时的净额抵扣展示：方向翻转、金额取绝对值，避免支出行出现负金额。
+     */
+    private static final String ALLOCATION_BASIS_NET_OFFSET = "NET_OFFSET";
 
     private static final Map<String, String> SOURCE_NAMES = Map.ofEntries(
             Map.entry(SOURCE_OPENING, "期初余额"),
@@ -209,30 +213,50 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
         respVO.setEndDate(reqVO.getEndDate());
         // 2. 期初：单账户取该账户期初；未指定账户时汇总全部期初
         ErpFinAccountOpeningDO opening = null;
+        List<ErpFinAccountOpeningDO> openings;
         if (reqVO.getAccountId() != null) {
             opening = accountOpeningMapper.selectByAccountId(reqVO.getAccountId());
+            openings = opening != null ? List.of(opening) : Collections.emptyList();
             respVO.setOpeningBalance(opening != null ? nullToZero(opening.getOpeningBalance()) : zero());
             respVO.setOpeningDate(opening != null ? opening.getOpeningDate() : null);
             ErpAccountDO account = erpAdapter.getAccount(reqVO.getAccountId());
             respVO.setAccountName(account != null ? account.getName() : null);
         } else {
-            List<ErpFinAccountOpeningDO> openings = accountOpeningMapper.selectListAll();
+            openings = accountOpeningMapper.selectListAll();
             respVO.setOpeningBalance(openings.stream()
                     .map(item -> nullToZero(item.getOpeningBalance()))
                     .reduce(BigDecimal.ZERO, BigDecimal::add)
                     .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP));
+        }
+        // 2.1 期初日之前的流水已体现在期初余额中，展示金额必须同步剔除，否则与总账余额口径不一致
+        Map<Long, LocalDate> openingDateByAccount = new HashMap<>();
+        for (ErpFinAccountOpeningDO item : openings) {
+            if (item.getAccountId() != null) {
+                openingDateByAccount.put(item.getAccountId(), item.getOpeningDate());
+            }
         }
         // 3. 查询区间内的发生额（用于展示）
         LocalDateTime beginTime = reqVO.getBeginDate() != null ? reqVO.getBeginDate().atStartOfDay() : null;
         LocalDateTime endTime = reqVO.getEndDate() != null
                 ? reqVO.getEndDate().plusDays(1).atStartOfDay() : null;
         List<ErpFinancePaymentDO> erpPayments = erpAdapter.getApprovedPaymentList(
-                reqVO.getAccountId(), beginTime, endTime);
+                reqVO.getAccountId(), beginTime, endTime).stream()
+                .filter(payment -> !isBeforeOpeningDate(
+                        payment.getPaymentTime() != null ? payment.getPaymentTime().toLocalDate() : null,
+                        payment.getAccountId(), openingDateByAccount))
+                .toList();
         List<ErpFinOwnerReceiptDO> constructionReceipts = ownerReceiptMapper.selectListForLedger(
-                reqVO.getAccountId(), reqVO.getProjectId(), reqVO.getBeginDate(), reqVO.getEndDate());
+                reqVO.getAccountId(), reqVO.getProjectId(), reqVO.getBeginDate(), reqVO.getEndDate())
+                .stream()
+                .filter(receipt -> !isBeforeOpeningDate(receipt.getReceiptDate(),
+                        receipt.getAccountId(), openingDateByAccount))
+                .toList();
         // 施工付款不再按单头 project_id 过滤：跨项目付款需通过分摊表归属到筛选项目
         List<ErpFinPaymentDO> constructionPayments = paymentMapper.selectListForLedger(
-                reqVO.getAccountId(), null, reqVO.getBeginDate(), reqVO.getEndDate());
+                reqVO.getAccountId(), null, reqVO.getBeginDate(), reqVO.getEndDate()).stream()
+                .filter(payment -> !isBeforeOpeningDate(payment.getPaymentDate(),
+                        payment.getAccountId(), openingDateByAccount))
+                .toList();
         ErpPaymentAmounts erpPaymentAmounts = resolveErpPaymentAmounts(
                 erpPayments, reqVO.getProjectId());
         respVO.setErpPaymentAmount(erpPaymentAmounts.getAmount());
@@ -801,7 +825,14 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
                 result.add(line);
                 continue;
             }
-            // 单头项目与筛选项目不一致，但存在分摊归属：复制一行并替换为本项目分摊金额
+            // 单头项目与筛选项目不一致，但存在分摊归属：复制一行并替换为本项目分摊金额。
+            // 负数分摊（跨项目退货/调整抵扣）必须翻转方向并取绝对值，否则支出金额为负、
+            // 本期收支合计与筛选项目净额都会反向。
+            BigDecimal allocatedAmount = line.getProjectAllocatedAmount();
+            boolean netOffset = allocatedAmount.signum() < 0;
+            String direction = netOffset
+                    ? (DIRECTION_OUT.equals(line.getDirection()) ? DIRECTION_IN : DIRECTION_OUT)
+                    : line.getDirection();
             result.add(LedgerLine.builder()
                     .sourceType(line.getSourceType())
                     .sourceId(line.getSourceId())
@@ -811,8 +842,8 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
                     .occurTime(line.getOccurTime())
                     .accountId(line.getAccountId())
                     .accountName(line.getAccountName())
-                    .direction(line.getDirection())
-                    .amount(line.getProjectAllocatedAmount())
+                    .direction(direction)
+                    .amount(netOffset ? allocatedAmount.abs() : allocatedAmount)
                     .balance(line.getBalance())
                     .projectId(projectId)
                     .counterpartyName(line.getCounterpartyName())
@@ -821,9 +852,13 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
                     .remark(line.getRemark())
                     .internal(line.isInternal())
                     .sourcePriority(line.getSourcePriority())
-                    .projectAllocatedAmount(line.getProjectAllocatedAmount())
-                    .allocationBasis(line.getAllocationBasis())
+                    .projectAllocatedAmount(allocatedAmount)
+                    .allocationBasis(netOffset ? ALLOCATION_BASIS_NET_OFFSET : line.getAllocationBasis())
                     .projectAllocationEstimated(line.isProjectAllocationEstimated())
+                    .includeInCost(line.getIncludeInCost())
+                    .costType(line.getCostType())
+                    .bizType(line.getBizType())
+                    .historicalUnattributedAmount(line.getHistoricalUnattributedAmount())
                     .build());
         }
         return result;

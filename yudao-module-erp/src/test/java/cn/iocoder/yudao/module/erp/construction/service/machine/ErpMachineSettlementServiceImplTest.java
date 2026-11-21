@@ -5,16 +5,20 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.settlement.MachineSettlementItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.settlement.MachineSettlementSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineShiftDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineShiftMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
+import cn.iocoder.yudao.module.erp.construction.enums.ContractTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
+import cn.iocoder.yudao.module.erp.construction.enums.MachineOwnershipTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineSettlementItemTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineSettlementStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineShiftStatusEnum;
@@ -39,8 +43,11 @@ import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SETTLEMENT_ADJUST_MACHINE_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SETTLEMENT_ALREADY_PAID_CANNOT_VOID;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SETTLEMENT_CONTRACT_STATUS_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SETTLEMENT_OVER_PAID;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SETTLEMENT_REVERSE_AMOUNT_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SETTLEMENT_PAYABLE_NEGATIVE;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SETTLEMENT_SHIFT_ALREADY_SETTLED;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -259,6 +266,62 @@ class ErpMachineSettlementServiceImplTest {
                 .isInstanceOf(ServiceException.class)
                 .hasFieldOrPropertyWithValue("code", MACHINE_SETTLEMENT_OVER_PAID.getCode());
         verify(settlementMapper, never()).update(isNull(), any());
+    }
+
+    @Test
+    void reversePayment_paidLessThanAmount_throwsWithoutUpdate() {
+        when(settlementMapper.selectByIdForUpdate(SETTLEMENT_ID)).thenReturn(
+                settlement(MachineSettlementStatusEnum.PARTIAL_PAID.getStatus(),
+                        "1200.000000", "100.000000"));
+
+        assertThatThrownBy(() -> settlementService.reversePayment(
+                SETTLEMENT_ID, new BigDecimal("300.00"), 88L))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        MACHINE_SETTLEMENT_REVERSE_AMOUNT_INVALID.getCode());
+        verify(settlementMapper, never()).update(isNull(), any());
+    }
+
+    @Test
+    void createSettlement_draftLeaseContract_throwsContractStatusInvalid() {
+        MachineSettlementSaveReqVO reqVO = settlementReq(shiftItem(SHIFT_ID, "1200.00"));
+        reqVO.setContractId(77L);
+        ErpContractDO contract = ErpContractDO.builder()
+                .id(77L)
+                .contractType(ContractTypeEnum.LEASE.getType())
+                .partyId(SUPPLIER_ID)
+                .status(0)
+                .build();
+        when(contractMapper.selectById(77L)).thenReturn(contract);
+
+        assertThatThrownBy(() -> settlementService.createSettlement(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        MACHINE_SETTLEMENT_CONTRACT_STATUS_INVALID.getCode());
+        verify(settlementMapper, never()).insert(any(ErpMachineSettlementDO.class));
+    }
+
+    @Test
+    void createSettlement_adjustMachineNotLeased_throws() {
+        MachineSettlementSaveReqVO reqVO = settlementReq(shiftItem(SHIFT_ID, "1200.00"));
+        MachineSettlementItemSaveReqVO adjust = new MachineSettlementItemSaveReqVO();
+        adjust.setItemType(MachineSettlementItemTypeEnum.ADJUST.getType());
+        adjust.setProjectId(PROJECT_ID);
+        adjust.setMachineId(MACHINE_ID);
+        adjust.setAmount(new BigDecimal("-100.00"));
+        reqVO.setItems(List.of(shiftItem(SHIFT_ID, "1200.00"), adjust));
+        when(machineService.validateMachineExists(MACHINE_ID)).thenReturn(
+                ErpMachineDO.builder()
+                        .id(MACHINE_ID)
+                        .ownershipType(MachineOwnershipTypeEnum.OWNED.getType())
+                        .supplierId(SUPPLIER_ID)
+                        .build());
+
+        assertThatThrownBy(() -> settlementService.createSettlement(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        MACHINE_SETTLEMENT_ADJUST_MACHINE_INVALID.getCode());
+        verify(settlementMapper, never()).insert(any(ErpMachineSettlementDO.class));
     }
 
     // ========== 构造 ==========

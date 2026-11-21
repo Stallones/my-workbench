@@ -204,8 +204,11 @@ public class ErpPurchaseReturnServiceImpl implements ErpPurchaseReturnService {
     @Transactional(rollbackFor = Exception.class)
     public void updatePurchaseReturnStatus(Long id, Integer status) {
         boolean approve = ErpAuditStatus.APPROVE.getStatus().equals(status);
-        // 1.1 校验存在
-        ErpPurchaseReturnDO purchaseReturn = validatePurchaseReturnExists(id);
+        // 1.1 行锁校验存在：防止与统一付款回写 refund_price / 其他审核并发产生 TOCTOU
+        ErpPurchaseReturnDO purchaseReturn = purchaseReturnMapper.selectByIdForUpdate(id);
+        if (purchaseReturn == null) {
+            throw exception(PURCHASE_RETURN_NOT_EXISTS);
+        }
         // 1.2 校验状态
         if (purchaseReturn.getStatus().equals(status)) {
             throw exception(approve ? PURCHASE_RETURN_APPROVE_FAIL : PURCHASE_RETURN_PROCESS_FAIL);
@@ -443,10 +446,16 @@ public class ErpPurchaseReturnServiceImpl implements ErpPurchaseReturnService {
                     ? sourceItem.getUnit() : boqItemService.resolveEffectiveStockUnit(boqItem));
             item.setItemCode(sourceItem.getItemCode());
             item.setItemName(sourceItem.getItemName());
-            item.setPurchasePrice(sourceItem.getPurchasePrice());
-            item.setTotalPrice(MoneyUtils.priceMultiply(sourceItem.getPurchasePrice(), item.getCount()));
-            if (item.getTotalPrice() != null && item.getTaxPercent() != null) {
-                item.setTaxPrice(MoneyUtils.priceMultiplyPercent(item.getTotalPrice(), item.getTaxPercent()));
+            // 议价退货：请求显式填写采购单价/税率时以请求为准，未填写才回退原入库行快照
+            BigDecimal purchasePrice = reqItem.getPurchasePrice() != null
+                    ? reqItem.getPurchasePrice() : sourceItem.getPurchasePrice();
+            BigDecimal taxPercent = reqItem.getTaxPercent() != null
+                    ? reqItem.getTaxPercent() : sourceItem.getTaxPercent();
+            item.setPurchasePrice(purchasePrice);
+            item.setTaxPercent(taxPercent);
+            item.setTotalPrice(MoneyUtils.priceMultiply(purchasePrice, item.getCount()));
+            if (item.getTotalPrice() != null && taxPercent != null) {
+                item.setTaxPrice(MoneyUtils.priceMultiplyPercent(item.getTotalPrice(), taxPercent));
             }
             result.add(item);
         }

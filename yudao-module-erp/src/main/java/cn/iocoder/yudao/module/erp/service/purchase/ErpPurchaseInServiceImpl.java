@@ -207,8 +207,11 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
     @Transactional(rollbackFor = Exception.class)
     public void updatePurchaseInStatus(Long id, Integer status) {
         boolean approve = ErpAuditStatus.APPROVE.getStatus().equals(status);
-        // 1.1 校验存在
-        ErpPurchaseInDO purchaseIn = validatePurchaseInExists(id);
+        // 1.1 行锁校验存在：防止与统一付款回写 payment_price / 其他审核并发产生 TOCTOU
+        ErpPurchaseInDO purchaseIn = purchaseInMapper.selectByIdForUpdate(id);
+        if (purchaseIn == null) {
+            throw exception(PURCHASE_IN_NOT_EXISTS);
+        }
         // 1.2 校验状态
         if (purchaseIn.getStatus().equals(status)) {
             throw exception(approve ? PURCHASE_IN_APPROVE_FAIL : PURCHASE_IN_PROCESS_FAIL);

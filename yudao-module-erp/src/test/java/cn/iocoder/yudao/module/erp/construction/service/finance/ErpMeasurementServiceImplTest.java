@@ -871,7 +871,8 @@ class ErpMeasurementServiceImplTest {
                 .id(11L).no("BG20261121000001").projectId(PROJECT_ID).contractId(CONTRACT_ID)
                 .status(10).totalAmount(new BigDecimal("10000"))
                 .build();
-        when(engChangeOrderService.getChangeOrder(11L)).thenReturn(changeOrder);
+        when(engChangeOrderService.lockForMeasurement(11L, CONTRACT_ID, PROJECT_ID, null))
+                .thenReturn(changeOrder);
         when(engChangeOrderService.getChangeOrderItems(11L)).thenReturn(List.of(
                 changeOrderItem(31L, 11L, 1, "10", "1200", "12000"),
                 changeOrderItem(32L, 11L, -1, "2", "1000", "-2000")));
@@ -882,7 +883,8 @@ class ErpMeasurementServiceImplTest {
                 .id(12L).no("FG20261121000001").projectId(PROJECT_ID).contractId(CONTRACT_ID)
                 .liabilityType("OWNER").status(10).totalAmount(new BigDecimal("5000"))
                 .build();
-        when(engReworkService.getRework(12L)).thenReturn(rework);
+        when(engReworkService.lockForMeasurement(12L, CONTRACT_ID, PROJECT_ID, null))
+                .thenReturn(rework);
         when(engReworkService.getReworkItems(12L)).thenReturn(List.of(
                 reworkItem(41L, 12L, "5", "1000", "5000")));
         when(engReworkService.claimForMeasurement(12L, MEASUREMENT_ID, CONTRACT_ID, PROJECT_ID))
@@ -936,7 +938,8 @@ class ErpMeasurementServiceImplTest {
                 .id(11L).no("BG20261121000001").projectId(PROJECT_ID).contractId(CONTRACT_ID)
                 .status(10).totalAmount(new BigDecimal("12000"))
                 .build();
-        when(engChangeOrderService.getChangeOrder(11L)).thenReturn(changeOrder);
+        when(engChangeOrderService.lockForMeasurement(
+                11L, CONTRACT_ID, PROJECT_ID, MEASUREMENT_ID)).thenReturn(changeOrder);
         when(engChangeOrderService.getChangeOrderItems(11L)).thenReturn(List.of(
                 changeOrderItem(31L, 11L, 1, "10", "1200", "12000")));
         when(engChangeOrderService.claimForMeasurement(11L, MEASUREMENT_ID, CONTRACT_ID, PROJECT_ID))
@@ -984,6 +987,51 @@ class ErpMeasurementServiceImplTest {
         assertThat(restored.getOwnerType()).isEqualTo("A");
         assertThat(restored.getQuantity()).isEqualByComparingTo("2.5");
         assertThat(restored.getStatus()).isZero();
+    }
+
+    @Test
+    void approveMeasurement_approvedUnitPriceExceedBoq_throws() {
+        when(measurementMapper.selectByIdForUpdate(MEASUREMENT_ID)).thenReturn(approvedCandidate());
+        when(measurementItemMapper.selectListByMeasurementIdForUpdate(MEASUREMENT_ID))
+                .thenReturn(List.of(measurementItem(ITEM_ID, BOQ_ITEM_ID, "100", "500")));
+        when(boqItemService.getBoqItemListForUpdate(any()))
+                .thenReturn(List.of(boqItem("100", "500", "0", "0")));
+        when(measurementItemMapper.sumApprovedQuantityByBoqItemId(BOQ_ITEM_ID))
+                .thenReturn(BigDecimal.ZERO);
+        MeasurementApproveReqVO reqVO = buildApproveReqVO("100", "0", "0", "0", "0");
+        reqVO.getItems().get(0).setApprovedUnitPrice(new BigDecimal("600"));
+
+        assertThatThrownBy(() -> measurementService.approveMeasurement(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        MEASUREMENT_APPROVED_PRICE_EXCEED_BOQ.getCode());
+    }
+
+    @Test
+    void approveMeasurement_negativeApprovedAmount_throws() {
+        when(measurementMapper.selectByIdForUpdate(MEASUREMENT_ID)).thenReturn(approvedCandidate());
+        ErpFinMeasurementItemDO negativeChange = measurementItem(444L, null, "-10", "1000");
+        negativeChange.setWorkCategory("CHANGE_VISA");
+        negativeChange.setSourceDocType("CHANGE_ORDER");
+        when(measurementItemMapper.selectListByMeasurementIdForUpdate(MEASUREMENT_ID))
+                .thenReturn(List.of(negativeChange));
+        MeasurementApproveReqVO reqVO = new MeasurementApproveReqVO();
+        reqVO.setId(MEASUREMENT_ID);
+        MeasurementApproveItemReqVO changeReq = new MeasurementApproveItemReqVO();
+        changeReq.setId(444L);
+        changeReq.setApprovedQuantity(new BigDecimal("-10"));
+        changeReq.setApprovedUnitPrice(new BigDecimal("1000"));
+        reqVO.setItems(List.of(changeReq));
+        reqVO.setDeductAdvanceAmount(BigDecimal.ZERO);
+        reqVO.setDeductMaterialAmount(BigDecimal.ZERO);
+        reqVO.setDeductPenaltyAmount(BigDecimal.ZERO);
+        reqVO.setDeductOtherAmount(BigDecimal.ZERO);
+        reqVO.setDueDate(MANUAL_DUE_DATE);
+
+        assertThatThrownBy(() -> measurementService.approveMeasurement(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", MEASUREMENT_APPROVED_NEGATIVE.getCode());
+        verify(consumptionMapper, never()).insert(any(ErpEngineeringConsumptionDO.class));
     }
 
     @Test

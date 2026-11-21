@@ -40,7 +40,17 @@ public class ProjectProfitRespVO {
     @ExcelProperty("累计审定产值")
     private BigDecimal approvedOutputAmount;
 
-    @Schema(description = "累计扣款与质保金余额（计量 deduction_amount + 质保金台账 balance_amount），单位：元",
+    @Schema(description = "累计计量扣款（已审定计量的 deduction_amount，含预付款/甲供材/质保金/罚款/其他五项），单位：元",
+            example = "30000.000000")
+    @ExcelProperty("累计计量扣款")
+    private BigDecimal deductionAmount;
+
+    @Schema(description = "质保金账面余额（质保金台账 balance_amount = retained + adjusted - released），单位：元",
+            example = "20000.000000")
+    @ExcelProperty("质保金账面余额")
+    private BigDecimal retentionBalanceAmount;
+
+    @Schema(description = "累计扣款与质保金余额（= deductionAmount + retentionBalanceAmount，兼容旧列），单位：元",
             example = "50000.000000")
     @ExcelProperty("累计扣款与质保金余额")
     private BigDecimal deductionAndRetentionAmount;

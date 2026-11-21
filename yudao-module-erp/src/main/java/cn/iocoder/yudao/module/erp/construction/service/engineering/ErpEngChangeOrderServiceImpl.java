@@ -56,6 +56,7 @@ import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.
 import static cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils.getLoginUserNickname;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.CHANGE_ORDER_ALREADY_MEASURED;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.CHANGE_ORDER_AMOUNT_INVALID;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.CHANGE_ORDER_ATTACHMENT_STATUS_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.CHANGE_ORDER_CONFIRM_FAIL_STATUS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.CHANGE_ORDER_CONTRACT_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.CHANGE_ORDER_CONTRACT_MISMATCH;
@@ -292,8 +293,17 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long createChangeOrderAttachment(EngChangeOrderAttachmentSaveReqVO createReqVO) {
-        // 1. 校验变更签证单存在
-        ErpEngChangeOrderDO order = getChangeOrder(createReqVO.getBizId());
+        // 1. 行锁校验变更签证单：草稿可传；已确认但尚未导入计量可补充证据；已计量/已作废禁止再改
+        ErpEngChangeOrderDO order = changeOrderMapper.selectByIdForUpdate(createReqVO.getBizId());
+        if (order == null) {
+            throw exception(CHANGE_ORDER_NOT_EXISTS);
+        }
+        boolean draft = EngChangeStatusEnum.DRAFT.getStatus().equals(order.getStatus());
+        boolean confirmedUnmeasured = EngChangeStatusEnum.CONFIRMED.getStatus().equals(order.getStatus())
+                && order.getMeasurementId() == null;
+        if (!draft && !confirmedUnmeasured) {
+            throw exception(CHANGE_ORDER_ATTACHMENT_STATUS_INVALID, order.getId());
+        }
         // 2. 插入附件，bizType 固定 CHANGE_ORDER
         ErpFinAttachmentDO attachment = BeanUtils.toBean(createReqVO, ErpFinAttachmentDO.class);
         attachment.setId(null);
@@ -310,6 +320,11 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
         if (attachment == null
                 || !DocumentBizTypeConstants.CHANGE_ORDER.equals(attachment.getBizType())) {
             throw exception(CHANGE_ORDER_ITEM_INVALID, id);
+        }
+        // 仅草稿可删除附件：确认后附件作为计量依据，不允许移除
+        ErpEngChangeOrderDO order = changeOrderMapper.selectByIdForUpdate(attachment.getBizId());
+        if (order == null || !EngChangeStatusEnum.DRAFT.getStatus().equals(order.getStatus())) {
+            throw exception(CHANGE_ORDER_ATTACHMENT_STATUS_INVALID, attachment.getBizId());
         }
         attachmentMapper.deleteById(id);
     }
@@ -336,6 +351,29 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
     @Override
     public List<ErpEngChangeOrderItemDO> getChangeOrderItems(Long changeOrderId) {
         return changeOrderItemMapper.selectListByChangeOrderId(changeOrderId);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ErpEngChangeOrderDO lockForMeasurement(Long id, Long contractId, Long projectId,
+                                                  Long currentMeasurementId) {
+        ErpEngChangeOrderDO order = changeOrderMapper.selectByIdForUpdate(id);
+        if (order == null) {
+            throw exception(CHANGE_ORDER_NOT_EXISTS);
+        }
+        if (!Objects.equals(order.getContractId(), contractId)
+                || !Objects.equals(order.getProjectId(), projectId)) {
+            throw exception(CHANGE_ORDER_CONTRACT_MISMATCH, id);
+        }
+        if (!EngChangeStatusEnum.CONFIRMED.getStatus().equals(order.getStatus())) {
+            throw exception(CHANGE_ORDER_STATUS_INVALID, id, order.getStatus());
+        }
+        boolean claimedBySelf = currentMeasurementId != null
+                && Objects.equals(order.getMeasurementId(), currentMeasurementId);
+        if (order.getMeasurementId() != null && !claimedBySelf) {
+            throw exception(CHANGE_ORDER_ALREADY_MEASURED, id);
+        }
+        return order;
     }
 
     @Override

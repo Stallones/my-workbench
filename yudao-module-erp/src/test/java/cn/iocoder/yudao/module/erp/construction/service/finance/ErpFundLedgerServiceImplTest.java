@@ -623,9 +623,8 @@ class ErpFundLedgerServiceImplTest {
         FundLedgerSummaryRespVO result = fundLedgerService.getFundLedgerSummary(reqVO);
 
         assertThat(result.getOpeningBalance()).isEqualByComparingTo("15000.000000");
-        // 区间展示仍为该区间发生的流水
-        assertThat(result.getConstructionReceiptAmount()).isEqualByComparingTo("3000.000000");
-        // 余额不得把期初日前的流水重复叠加：15000，而不是 18000
+        // 期初日前的流水已包含在期初余额中，统计卡片与余额同口径排除，避免重复计算
+        assertThat(result.getConstructionReceiptAmount()).isEqualByComparingTo("0.000000");
         assertThat(result.getBalance()).isEqualByComparingTo("15000.000000");
     }
 

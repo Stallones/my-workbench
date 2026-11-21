@@ -47,7 +47,7 @@ public class ErpEngReworkController {
 
     @PostMapping("/create-and-confirm")
     @Operation(summary = "创建并确认返工单")
-    @PreAuthorize("@ss.hasPermission('erp:rework:create')")
+    @PreAuthorize("@ss.hasPermission('erp:rework:create') and @ss.hasPermission('erp:rework:confirm')")
     public CommonResult<Long> createAndConfirmRework(@Valid @RequestBody EngReworkSaveReqVO createReqVO) {
         return success(reworkService.createAndConfirmRework(createReqVO));
     }

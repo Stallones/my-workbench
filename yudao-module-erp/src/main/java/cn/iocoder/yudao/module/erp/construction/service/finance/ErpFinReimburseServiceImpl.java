@@ -245,6 +245,9 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         }
         validatePayWithSalaryRules(reimburse.getApplicantType(), Boolean.TRUE.equals(reimburse.getPayWithSalary()),
                 reimburse.getProjectId(), items);
+        // 审批时重新校验油修防双计：草稿保存后机械档案的含油/含修可能已变更，
+        // 必须使用落库的 allowIncludedOverride 显式覆盖标记 + remark 原因，而不是信任请求参数。
+        validateMachineIncludedConflicts(items);
         if (loanOffsetAmount.signum() > 0
                 && !ReimburseApplicantTypeEnum.WORKER.getType().equals(reimburse.getApplicantType())) {
             throw exception(REIMBURSE_LOAN_OFFSET_APPLICANT_NOT_WORKER);
@@ -625,6 +628,7 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
                     .workerId(reqItem.getWorkerId())
                     .teamId(reqItem.getTeamId())
                     .machineId(reqItem.getMachineId())
+                    .allowIncludedOverride(Boolean.TRUE.equals(reqItem.getAllowIncludedOverride()))
                     .description(reqItem.getDescription())
                     .remark(reqItem.getRemark())
                     .build();
@@ -671,6 +675,48 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
             return CostTypeEnum.MATERIAL.getCostType();
         }
         return CostTypeEnum.EXPENSE.getCostType();
+    }
+
+    /**
+     * 审批时重新校验油修防双计冲突：以落库的 allowIncludedOverride 为准，且必须保留覆盖原因。
+     */
+    private void validateMachineIncludedConflicts(List<ErpFinReimburseItemDO> items) {
+        Set<Long> machineIds = items.stream()
+                .map(ErpFinReimburseItemDO::getMachineId)
+                .filter(Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+        if (machineIds.isEmpty()) {
+            return;
+        }
+        Map<Long, ErpMachineDO> machineMap = convertMap(
+                machineService.getMachineList(machineIds), ErpMachineDO::getId);
+        for (ErpFinReimburseItemDO item : items) {
+            if (item.getMachineId() == null) {
+                continue;
+            }
+            ErpMachineDO machine = machineMap.get(item.getMachineId());
+            if (machine == null) {
+                throw exception(MACHINE_NOT_EXISTS);
+            }
+            boolean fuelCategory = ExpenseCategoryEnum.MACHINE_FUEL.getCategory()
+                    .equals(item.getExpenseCategory());
+            boolean repairCategory = ExpenseCategoryEnum.MACHINE_REPAIR.getCategory()
+                    .equals(item.getExpenseCategory());
+            boolean includedConflict = (fuelCategory && Boolean.TRUE.equals(machine.getFuelIncluded()))
+                    || (repairCategory && Boolean.TRUE.equals(machine.getRepairIncluded()));
+            if (!includedConflict) {
+                continue;
+            }
+            String itemLabel = StrUtil.isNotBlank(item.getDescription())
+                    ? item.getDescription() : "金额 " + nullToZero(item.getAmount()).toPlainString();
+            if (!Boolean.TRUE.equals(item.getAllowIncludedOverride())) {
+                throw exception(REIMBURSE_MACHINE_COST_INCLUDED_CONFLICT,
+                        itemLabel, machineLabel(machine), fuelCategory ? "含油" : "含修");
+            }
+            if (StrUtil.isBlank(item.getRemark())) {
+                throw exception(REIMBURSE_MACHINE_OVERRIDE_REASON_REQUIRED, itemLabel);
+            }
+        }
     }
 
     /**

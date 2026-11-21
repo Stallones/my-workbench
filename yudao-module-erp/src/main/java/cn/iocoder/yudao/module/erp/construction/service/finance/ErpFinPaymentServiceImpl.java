@@ -313,6 +313,12 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
         if (CollUtil.isEmpty(items)) {
             throw exception(PAYMENT_ITEM_EMPTY);
         }
+        // 重试后参与过账的明细净额必须大于 0：防止采购入库成功明细被标记失败后，
+        // 只剩采购退货负数明细也能重发过账，形成负向现金支出。
+        BigDecimal postNetAmount = sumAmount(items);
+        if (postNetAmount.signum() <= 0) {
+            throw exception(PAYMENT_NET_AMOUNT_NOT_POSITIVE, id, postNetAmount.toPlainString());
+        }
         List<ErpFinPaymentItemDO> pendingItems = items.stream()
                 .filter(item -> Objects.equals(item.getStatus(), ErpFinPaymentItemMapper.STATUS_PENDING))
                 .sorted(Comparator.comparing(ErpFinPaymentItemDO::getBizType,
@@ -364,6 +370,24 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
         }
         if (!Objects.equals(item.getStatus(), ErpFinPaymentItemMapper.STATUS_SUCCESS)) {
             throw exception(PAYMENT_ITEM_FAIL_STATUS, item.getId());
+        }
+        // 2.1 采购付款含退货负数明细时，失败后剩余成功净额必须大于 0；
+        //     否则重发只剩退货退款，付款单会变成负向支出/无法过账。
+        List<ErpFinPaymentItemDO> allItems = paymentItemMapper.selectListByPaymentId(payment.getId());
+        Long failedItemId = item.getId();
+        boolean hasNegativeSuccess = allItems.stream()
+                .anyMatch(candidate -> Objects.equals(candidate.getStatus(),
+                        ErpFinPaymentItemMapper.STATUS_SUCCESS)
+                        && nullToZero(candidate.getAmount()).signum() < 0);
+        BigDecimal remainingNet = allItems.stream()
+                .filter(candidate -> Objects.equals(candidate.getStatus(),
+                        ErpFinPaymentItemMapper.STATUS_SUCCESS))
+                .filter(candidate -> !Objects.equals(candidate.getId(), failedItemId))
+                .map(candidate -> nullToZero(candidate.getAmount()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (hasNegativeSuccess && remainingNet.signum() <= 0) {
+            throw exception(PAYMENT_NET_AMOUNT_NOT_POSITIVE, payment.getId(),
+                    remainingNet.setScale(AMOUNT_SCALE, RoundingMode.HALF_UP).toPlainString());
         }
         // 3. 失效该明细的项目分摊，重发成功后会重建
         paymentItemProjectMapper.deleteByPaymentItemId(item.getId());
@@ -423,8 +447,8 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
         } else if (PaymentItemBizTypeEnum.PURCHASE_RETURN.getBizType().equals(bizType)) {
             processPurchaseReturn(payment, item);
         } else if (PaymentItemBizTypeEnum.MACHINE_SETTLEMENT.getBizType().equals(bizType)) {
-            // 机械月结：确认时已写成本，付款只回写已付金额，不重复写成本
-            ErpMachineSettlementDO settlement = machineSettlementService.validateSettlementExists(item.getBizId());
+            // 机械月结：确认时已写成本，付款只回写已付金额，不重复写成本；先加行锁再复核可付状态
+            ErpMachineSettlementDO settlement = machineSettlementService.getSettlementForUpdate(item.getBizId());
             if (!MachineSettlementStatusEnum.isPayable(settlement.getStatus())) {
                 throw exception(PAYMENT_SOURCE_NOT_PAYABLE, bizType, item.getBizId());
             }
@@ -642,13 +666,10 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
     }
 
     /**
-     * 工资分摊：单头项目非空 -> EXACT；否则按 erp_payroll_item.net_amount 按项目汇总后 PROPORTIONAL。
+     * 工资分摊：始终按工资明细行项目归集，单头项目不劫持跨项目工资。
+     * 源单无项目信息时才回退单头项目；公司级工资（均无项目）跳过项目分摊，不阻断付款。
      */
     private void writePayrollAllocation(ErpFinPaymentDO payment, ErpFinPaymentItemDO item, ErpPayrollDO payroll) {
-        if (payment.getProjectId() != null) {
-            writeExactAllocation(payment, item, payment.getProjectId());
-            return;
-        }
         Long fallbackProjectId = PayrollScopeTypeEnum.PROJECT.getType().equals(payroll.getScopeType())
                 ? payroll.getScopeId() : null;
         Map<Long, BigDecimal> weights = new LinkedHashMap<>();
@@ -664,11 +685,13 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
             }
         }
         if (weights.isEmpty()) {
-            if (fallbackProjectId != null) {
-                writeExactAllocation(payment, item, fallbackProjectId);
+            Long projectId = fallbackProjectId != null ? fallbackProjectId : payment.getProjectId();
+            if (projectId != null) {
+                writeExactAllocation(payment, item, projectId);
                 return;
             }
-            throw exception(PAYMENT_ALLOCATION_AMOUNT_INVALID);
+            paymentItemProjectMapper.deleteByPaymentItemId(item.getId());
+            return;
         }
         if (weights.size() == 1) {
             writeExactAllocation(payment, item, weights.keySet().iterator().next());
@@ -678,14 +701,11 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
     }
 
     /**
-     * 报销分摊：单头项目非空 -> EXACT；否则按 erp_fin_reimburse_item.amount 按项目汇总后 PROPORTIONAL。
+     * 报销分摊：始终按报销明细行项目归集，单头项目不劫持跨项目报销。
+     * 公司级报销（均无项目）跳过项目分摊，不阻断付款。
      */
     private void writeReimburseAllocation(ErpFinPaymentDO payment, ErpFinPaymentItemDO item,
                                           ErpFinReimburseDO reimburse) {
-        if (payment.getProjectId() != null) {
-            writeExactAllocation(payment, item, payment.getProjectId());
-            return;
-        }
         Map<Long, BigDecimal> weights = new LinkedHashMap<>();
         List<ErpFinReimburseItemDO> sourceItems = reimburseService.getReimburseItemList(
                 Collections.singletonList(item.getBizId()));
@@ -700,11 +720,14 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
             }
         }
         if (weights.isEmpty()) {
-            if (reimburse.getProjectId() != null) {
-                writeExactAllocation(payment, item, reimburse.getProjectId());
+            Long projectId = reimburse.getProjectId() != null
+                    ? reimburse.getProjectId() : payment.getProjectId();
+            if (projectId != null) {
+                writeExactAllocation(payment, item, projectId);
                 return;
             }
-            throw exception(PAYMENT_ALLOCATION_AMOUNT_INVALID);
+            paymentItemProjectMapper.deleteByPaymentItemId(item.getId());
+            return;
         }
         if (weights.size() == 1) {
             writeExactAllocation(payment, item, weights.keySet().iterator().next());
@@ -714,15 +737,11 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
     }
 
     /**
-     * 机械月结分摊：单头项目非空 -> EXACT；否则按有效结算明细净额按项目汇总后 PROPORTIONAL。
+     * 机械月结分摊：始终按有效结算明细净额归集，单头项目不劫持跨项目月结。
      * 调整扣减可能形成负权重，但结算单应付为正，整体权重和仍大于 0。
      */
     private void writeMachineSettlementAllocation(ErpFinPaymentDO payment, ErpFinPaymentItemDO item,
                                                   ErpMachineSettlementDO settlement) {
-        if (payment.getProjectId() != null) {
-            writeExactAllocation(payment, item, payment.getProjectId());
-            return;
-        }
         Map<Long, BigDecimal> weights = new LinkedHashMap<>();
         List<ErpMachineSettlementItemDO> sourceItems =
                 machineSettlementService.getSettlementItemList(item.getBizId());
@@ -737,8 +756,10 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
             }
         }
         if (weights.isEmpty()) {
-            if (settlement.getProjectId() != null) {
-                writeExactAllocation(payment, item, settlement.getProjectId());
+            Long projectId = settlement.getProjectId() != null
+                    ? settlement.getProjectId() : payment.getProjectId();
+            if (projectId != null) {
+                writeExactAllocation(payment, item, projectId);
                 return;
             }
             throw exception(PAYMENT_ALLOCATION_AMOUNT_INVALID);
@@ -855,7 +876,12 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
             if (!PaymentItemBizTypeEnum.isValid(reqItem.getBizType())) {
                 throw exception(PAYMENT_ITEM_BIZ_TYPE_INVALID, reqItem.getBizType());
             }
-            if (!keys.add(reqItem.getBizType() + ":" + reqItem.getBizId())) {
+            // 仅源单绑定类型要求 bizId > 0 且不可重复；税金/其他等手工明细允许 bizId 为空、可多行
+            boolean sourceBound = requiresSourceBizId(reqItem.getBizType());
+            if (sourceBound && (reqItem.getBizId() == null || reqItem.getBizId() <= 0)) {
+                throw exception(PAYMENT_SOURCE_INVALID, reqItem.getBizType(), reqItem.getBizId());
+            }
+            if (sourceBound && !keys.add(reqItem.getBizType() + ":" + reqItem.getBizId())) {
                 throw exception(PAYMENT_ITEM_DUPLICATE, reqItem.getBizType(), reqItem.getBizId());
             }
             boolean purchaseItem = isPurchaseItem(reqItem.getBizType());
@@ -886,24 +912,24 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
             } else if (amount.compareTo(remaining) > 0) {
                 throw exception(PAYMENT_ITEM_EXCEED_PAYABLE, amount, remaining);
             }
-            // 4. 采购/机械明细：供应商与项目一致性校验
+            // 4. 源单项目与单头项目一致性：单头项目只能声明单一项目，
+            //    跨项目工资/报销/机械月结必须清空单头项目，由源单明细分摊，避免单头项目劫持分摊。
+            if (reqVO.getProjectId() != null && !snapshot.projectIds().isEmpty()
+                    && snapshot.projectIds().stream()
+                    .anyMatch(projectId -> !Objects.equals(projectId, reqVO.getProjectId()))) {
+                throw exception(PAYMENT_SOURCE_PROJECT_MISMATCH,
+                        reqItem.getBizType(), reqItem.getBizId(), reqVO.getProjectId());
+            }
+            // 5. 采购/机械明细：供应商一致性校验
             if (purchaseItem) {
                 if (!Objects.equals(snapshot.supplierId(), reqVO.getPayeeId())) {
                     throw exception(PAYMENT_PURCHASE_SUPPLIER_MISMATCH,
                             reqItem.getBizType(), reqItem.getBizId());
                 }
-                if (reqVO.getProjectId() != null
-                        && !Objects.equals(reqVO.getProjectId(), snapshot.projectId())) {
-                    throw exception(PAYMENT_SOURCE_INVALID, reqItem.getBizType(), reqItem.getBizId());
-                }
             }
             if (machineItem) {
                 if (!Objects.equals(snapshot.supplierId(), reqVO.getPayeeId())) {
                     throw exception(PAYMENT_MACHINE_PAYEE_INVALID);
-                }
-                if (reqVO.getProjectId() != null && snapshot.projectId() != null
-                        && !Objects.equals(reqVO.getProjectId(), snapshot.projectId())) {
-                    throw exception(PAYMENT_SOURCE_INVALID, reqItem.getBizType(), reqItem.getBizId());
                 }
             }
             items.add(ErpFinPaymentItemDO.builder()
@@ -927,6 +953,16 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
                 || PaymentItemBizTypeEnum.PURCHASE_RETURN.getBizType().equals(bizType);
     }
 
+    /**
+     * 是否必须绑定源单编号的付款明细业务类型。
+     */
+    private static boolean requiresSourceBizId(String bizType) {
+        return isPurchaseItem(bizType)
+                || PaymentItemBizTypeEnum.PAYROLL.getBizType().equals(bizType)
+                || PaymentItemBizTypeEnum.REIMBURSE.getBizType().equals(bizType)
+                || PaymentItemBizTypeEnum.MACHINE_SETTLEMENT.getBizType().equals(bizType);
+    }
+
     private SourceSnapshot resolveSource(String bizType, Long bizId, BigDecimal amount) {
         if (PaymentItemBizTypeEnum.PURCHASE_IN.getBizType().equals(bizType)) {
             ErpPurchaseInDO purchaseIn = purchaseInMapper.selectById(bizId);
@@ -938,7 +974,8 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
             }
             return new SourceSnapshot(scale(purchaseIn.getTotalPrice()),
                     scale(purchaseIn.getPaymentPrice()), purchaseIn.getProjectId(),
-                    purchaseIn.getNo(), purchaseIn.getSupplierId());
+                    purchaseIn.getNo(), purchaseIn.getSupplierId(),
+                    projectIdSet(purchaseIn.getProjectId()));
         }
         if (PaymentItemBizTypeEnum.PURCHASE_RETURN.getBizType().equals(bizType)) {
             ErpPurchaseReturnDO purchaseReturn = purchaseReturnMapper.selectById(bizId);
@@ -951,7 +988,8 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
             // 退货应付快照按正数记录，明细金额为负
             return new SourceSnapshot(scale(purchaseReturn.getTotalPrice()),
                     scale(purchaseReturn.getRefundPrice()), purchaseReturn.getProjectId(),
-                    purchaseReturn.getNo(), purchaseReturn.getSupplierId());
+                    purchaseReturn.getNo(), purchaseReturn.getSupplierId(),
+                    projectIdSet(purchaseReturn.getProjectId()));
         }
         if (PaymentItemBizTypeEnum.PAYROLL.getBizType().equals(bizType)) {
             ErpPayrollDO payroll = payrollService.validatePayrollExists(bizId);
@@ -961,7 +999,7 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
             Long projectId = PayrollScopeTypeEnum.PROJECT.getType().equals(payroll.getScopeType())
                     ? payroll.getScopeId() : null;
             return new SourceSnapshot(scale(payroll.getTotalNetAmount()), scale(payroll.getPaidAmount()),
-                    projectId, payroll.getNo(), null);
+                    projectId, payroll.getNo(), null, resolvePayrollProjectIds(payroll, projectId));
         }
         if (PaymentItemBizTypeEnum.REIMBURSE.getBizType().equals(bizType)) {
             ErpFinReimburseDO reimburse = reimburseService.validateReimburseExists(bizId);
@@ -977,10 +1015,12 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
                 throw exception(PAYMENT_SOURCE_NOT_PAYABLE, bizType, bizId);
             }
             return new SourceSnapshot(payableAmount, scale(reimburse.getPaidAmount()),
-                    reimburse.getProjectId(), reimburse.getNo(), null);
+                    reimburse.getProjectId(), reimburse.getNo(), null,
+                    resolveReimburseProjectIds(reimburse));
         }
         if (PaymentItemBizTypeEnum.MACHINE_SETTLEMENT.getBizType().equals(bizType)) {
-            ErpMachineSettlementDO settlement = machineSettlementService.validateSettlementExists(bizId);
+            // 建单/改单即锁定月结行，避免并发付款把同一应付余额重复占用
+            ErpMachineSettlementDO settlement = machineSettlementService.getSettlementForUpdate(bizId);
             if (!MachineSettlementStatusEnum.isPayable(settlement.getStatus())) {
                 throw exception(PAYMENT_SOURCE_NOT_PAYABLE, bizType, bizId);
             }
@@ -990,7 +1030,8 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
                 throw exception(PAYMENT_SOURCE_NOT_PAYABLE, bizType, bizId);
             }
             return new SourceSnapshot(payableAmount, paidAmount, settlement.getProjectId(),
-                    settlement.getNo(), settlement.getSupplierId());
+                    settlement.getNo(), settlement.getSupplierId(),
+                    resolveSettlementProjectIds(settlement));
         }
         if (PaymentItemBizTypeEnum.LOAN.getBizType().equals(bizType)) {
             ErpFinLoanDO loan = finLoanService.validateLoanExists(bizId);
@@ -1000,10 +1041,79 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
             if (amount.compareTo(scale(loan.getAmount())) != 0) {
                 throw exception(PAYMENT_LOAN_AMOUNT_MISMATCH, bizId, scale(loan.getAmount()));
             }
-            return new SourceSnapshot(scale(loan.getAmount()), zero(), null, loan.getNo(), null);
+            return new SourceSnapshot(scale(loan.getAmount()), zero(), null, loan.getNo(), null,
+                    Collections.emptySet());
         }
         // SUBCONTRACT_SETTLEMENT / PREPAY / TAX / OTHER：P1b 无源单，按本次金额手工挂账
-        return new SourceSnapshot(amount, zero(), null, null, null);
+        return new SourceSnapshot(amount, zero(), null, null, null, Collections.emptySet());
+    }
+
+    /**
+     * 工资单涉及的项目集合：优先取工资明细行项目，其次回退项目制工资单的 scope 项目。
+     */
+    private Set<Long> resolvePayrollProjectIds(ErpPayrollDO payroll, Long scopeProjectId) {
+        Set<Long> projectIds = new LinkedHashSet<>();
+        List<ErpPayrollItemDO> sourceItems = payrollItemMapper.selectListByPayrollId(payroll.getId());
+        if (CollUtil.isNotEmpty(sourceItems)) {
+            for (ErpPayrollItemDO sourceItem : sourceItems) {
+                Long projectId = sourceItem.getProjectId() != null
+                        ? sourceItem.getProjectId() : scopeProjectId;
+                if (projectId != null) {
+                    projectIds.add(projectId);
+                }
+            }
+        }
+        if (projectIds.isEmpty() && scopeProjectId != null) {
+            projectIds.add(scopeProjectId);
+        }
+        return projectIds;
+    }
+
+    /**
+     * 报销单涉及的项目集合：优先取报销明细行项目，其次回退报销单头项目。
+     */
+    private Set<Long> resolveReimburseProjectIds(ErpFinReimburseDO reimburse) {
+        Set<Long> projectIds = new LinkedHashSet<>();
+        List<ErpFinReimburseItemDO> sourceItems = reimburseService.getReimburseItemList(
+                Collections.singletonList(reimburse.getId()));
+        if (CollUtil.isNotEmpty(sourceItems)) {
+            for (ErpFinReimburseItemDO sourceItem : sourceItems) {
+                Long projectId = sourceItem.getProjectId() != null
+                        ? sourceItem.getProjectId() : reimburse.getProjectId();
+                if (projectId != null) {
+                    projectIds.add(projectId);
+                }
+            }
+        }
+        if (projectIds.isEmpty() && reimburse.getProjectId() != null) {
+            projectIds.add(reimburse.getProjectId());
+        }
+        return projectIds;
+    }
+
+    /**
+     * 机械月结涉及的项目集合：月结单头项目优先，缺失时取有效明细行项目。
+     */
+    private Set<Long> resolveSettlementProjectIds(ErpMachineSettlementDO settlement) {
+        Set<Long> projectIds = new LinkedHashSet<>();
+        if (settlement.getProjectId() != null) {
+            projectIds.add(settlement.getProjectId());
+            return projectIds;
+        }
+        List<ErpMachineSettlementItemDO> sourceItems =
+                machineSettlementService.getSettlementItemList(settlement.getId());
+        if (CollUtil.isNotEmpty(sourceItems)) {
+            for (ErpMachineSettlementItemDO sourceItem : sourceItems) {
+                if (sourceItem.getProjectId() != null) {
+                    projectIds.add(sourceItem.getProjectId());
+                }
+            }
+        }
+        return projectIds;
+    }
+
+    private static Set<Long> projectIdSet(Long projectId) {
+        return projectId != null ? Collections.singleton(projectId) : Collections.emptySet();
     }
 
     private void savePaymentItems(Long paymentId, List<ErpFinPaymentItemDO> items) {
@@ -1037,7 +1147,8 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
     }
 
     private record SourceSnapshot(BigDecimal payableAmount, BigDecimal paidAmount,
-                                  Long projectId, String bizNo, Long supplierId) {
+                                  Long projectId, String bizNo, Long supplierId,
+                                  Set<Long> projectIds) {
     }
 
     // ========== 响应转换 ==========

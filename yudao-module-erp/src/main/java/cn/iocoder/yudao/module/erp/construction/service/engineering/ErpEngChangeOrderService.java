@@ -70,6 +70,14 @@ public interface ErpEngChangeOrderService {
     ErpEngChangeOrderDO claimForMeasurement(Long id, Long measurementId, Long contractId, Long projectId);
 
     /**
+     * 导入计量前先加行锁并复核可导入状态，读取明细期间保持锁，避免 TOCTOU。
+     *
+     * @param currentMeasurementId 当前草稿计量单编号；允许沿用本单已占用的来源单，新建时传 null
+     */
+    ErpEngChangeOrderDO lockForMeasurement(Long id, Long contractId, Long projectId,
+                                           Long currentMeasurementId);
+
+    /**
      * 释放某计量单占用的全部变更签证单
      */
     void releaseForMeasurement(Long measurementId);
