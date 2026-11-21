@@ -15,8 +15,12 @@ import {
 } from '#/api/erp/construction/owner-finance';
 import { $t } from '#/locales';
 
-import { MEASUREMENT_STATUS } from '../owner-constants';
-import { useGridColumns, useGridFormSchema } from './data';
+import { formatMoney, MEASUREMENT_STATUS } from '../owner-constants';
+import {
+  getMeasurementCategorySubtotals,
+  useGridColumns,
+  useGridFormSchema,
+} from './data';
 import ApproveForm from './modules/approve-form.vue';
 import Detail from './modules/detail.vue';
 import Form from './modules/form.vue';
@@ -118,6 +122,9 @@ const [Grid, gridApi] = useVbenVxeGrid({
   },
   gridOptions: {
     columns: useGridColumns(),
+    expandConfig: {
+      expandAll: false,
+    },
     height: 'auto',
     keepSource: true,
     proxyConfig: {
@@ -149,6 +156,29 @@ const [Grid, gridApi] = useVbenVxeGrid({
     <ApproveModal @success="handleRefresh" />
     <DetailModal />
     <Grid table-title="月度计量">
+      <template #expand_content="{ row }">
+        <div class="mx-4 my-2 grid grid-cols-4 gap-3">
+          <div
+            v-for="item in getMeasurementCategorySubtotals(row)"
+            :key="item.key"
+            class="rounded border bg-card p-2"
+          >
+            <div class="mb-1 text-xs text-gray-500">{{ item.label }}</div>
+            <div class="text-sm">
+              申报
+              <span :class="item.declaredAmount < 0 ? 'text-red-500' : ''">
+                {{ formatMoney(item.declaredAmount) }}
+              </span>
+            </div>
+            <div class="text-sm">
+              审定
+              <span :class="item.approvedAmount < 0 ? 'text-red-500' : ''">
+                {{ formatMoney(item.approvedAmount) }}
+              </span>
+            </div>
+          </div>
+        </div>
+      </template>
       <template #toolbar-tools>
         <TableAction
           :actions="[

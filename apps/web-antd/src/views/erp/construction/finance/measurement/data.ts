@@ -14,6 +14,289 @@ import {
   toDateString,
 } from '../owner-constants';
 
+/** 计量业务分类标签 */
+export const MEASUREMENT_WORK_CATEGORY_LABELS: Record<
+  ErpConstructionOwnerFinanceApi.MeasurementWorkCategory,
+  string
+> = {
+  NEW_INSTALL: '装新清单工件',
+  DEMOLITION: '旧件拆除',
+  CHANGE_VISA: '签证变更',
+  REWORK: '返工计量',
+};
+
+/** 计量业务分类标签颜色（Tag） */
+export const MEASUREMENT_WORK_CATEGORY_COLORS: Record<
+  ErpConstructionOwnerFinanceApi.MeasurementWorkCategory,
+  string
+> = {
+  NEW_INSTALL: 'blue',
+  DEMOLITION: 'orange',
+  CHANGE_VISA: 'purple',
+  REWORK: 'green',
+};
+
+/** 计量业务分类选项 */
+export const MEASUREMENT_WORK_CATEGORY_OPTIONS = (
+  Object.keys(
+    MEASUREMENT_WORK_CATEGORY_LABELS,
+  ) as ErpConstructionOwnerFinanceApi.MeasurementWorkCategory[]
+).map((value) => ({ label: MEASUREMENT_WORK_CATEGORY_LABELS[value], value }));
+
+/** 计量计价来源标签 */
+export const MEASUREMENT_PRICING_SOURCE_LABELS: Record<
+  ErpConstructionOwnerFinanceApi.MeasurementPricingSource,
+  string
+> = {
+  BOQ: '合同清单价',
+  QUOTA: '定额价',
+};
+
+/** 计量计价来源选项 */
+export const MEASUREMENT_PRICING_SOURCE_OPTIONS = (
+  Object.keys(
+    MEASUREMENT_PRICING_SOURCE_LABELS,
+  ) as ErpConstructionOwnerFinanceApi.MeasurementPricingSource[]
+).map((value) => ({
+  label: MEASUREMENT_PRICING_SOURCE_LABELS[value],
+  value,
+}));
+
+/** 计量业务分类展示 */
+export function getWorkCategoryLabel(
+  value?: ErpConstructionOwnerFinanceApi.MeasurementWorkCategory,
+) {
+  return value ? (MEASUREMENT_WORK_CATEGORY_LABELS[value] ?? value) : '-';
+}
+
+/** 计量计价来源展示 */
+export function getPricingSourceLabel(
+  value?: ErpConstructionOwnerFinanceApi.MeasurementPricingSource,
+) {
+  return value ? (MEASUREMENT_PRICING_SOURCE_LABELS[value] ?? value) : '-';
+}
+
+/** 列表展开行：本月四类构成 */
+export interface MeasurementCategorySubtotal {
+  key: ErpConstructionOwnerFinanceApi.MeasurementWorkCategory;
+  label: string;
+  declaredAmount: number;
+  approvedAmount: number;
+}
+
+/** 计量材料消耗行（表单编辑态，可暂未选择材料） */
+export interface MeasurementConsumptionRow {
+  boqItemId?: number;
+  ownerType: string;
+  warehouseId?: number;
+  quantity: number;
+  itemCode?: string;
+  itemName?: string;
+  unit?: string;
+  remark?: string;
+}
+
+/** 手动录入的计量明细行（装新/拆除） */
+export interface MeasurementManualRow {
+  _rowKey: number;
+  workCategory: 'DEMOLITION' | 'NEW_INSTALL';
+  pricingSource: ErpConstructionOwnerFinanceApi.MeasurementPricingSource;
+  boqItemId?: number;
+  quotaId?: number;
+  itemCode?: string;
+  itemName?: string;
+  spec?: string;
+  material?: string;
+  unit?: string;
+  unitPrice?: number;
+  declaredQuantity: number;
+  remainingQuantity?: number;
+  consumptions: MeasurementConsumptionRow[];
+  remark?: string;
+}
+
+/** 定额精简项（选价用） */
+export interface EngineeringQuotaSimple {
+  id: number;
+  code?: string;
+  name?: string;
+  category?: string;
+  spec?: string;
+  material?: string;
+  unit?: string;
+  unitPrice?: number;
+}
+
+/** 已导入来源单据明细（变更/返工） */
+export interface MeasurementSourceDocItem {
+  id?: number;
+  direction?: number;
+  pricingSource?: ErpConstructionOwnerFinanceApi.MeasurementPricingSource;
+  itemCode?: string;
+  itemName?: string;
+  spec?: string;
+  material?: string;
+  unit?: string;
+  quantity?: number; // 来源单工程量（绝对值）
+  unitPrice?: number;
+  amount?: number; // 带符号金额
+  remark?: string;
+}
+
+/** 已导入来源单据（变更/返工，整单导入） */
+export interface MeasurementSourceDoc {
+  id?: number;
+  no?: string;
+  title?: string;
+  periodYm?: string;
+  totalAmount?: number;
+  items?: MeasurementSourceDocItem[];
+}
+
+/** 已导入来源单据的只读行 */
+export interface MeasurementImportedRow {
+  _rowKey: string;
+  orderKey: string;
+  orderId?: number;
+  sourceDocType: ErpConstructionOwnerFinanceApi.MeasurementSourceDocType;
+  sourceDocNo?: string;
+  sourceDocTitle?: string;
+  pricingSource?: ErpConstructionOwnerFinanceApi.MeasurementPricingSource;
+  itemCode?: string;
+  itemName?: string;
+  spec?: string;
+  material?: string;
+  unit?: string;
+  quantity: number; // 带符号数量（核减为负）
+  unitPrice: number;
+  amount: number; // 带符号金额
+  remark?: string;
+}
+
+/** 来源单据行的带符号数量（direction=-1 时取负） */
+export function getSignedSourceDocQuantity(
+  item: MeasurementSourceDocItem,
+): number {
+  const quantity = Math.abs(item.quantity ?? 0);
+  return item.direction === -1 ? -quantity : quantity;
+}
+
+/** 将来源单据展开为只读明细行（表单 Tab3/Tab4 展示用） */
+export function flattenSourceDocRows(
+  docs: MeasurementSourceDoc[],
+  sourceDocType: ErpConstructionOwnerFinanceApi.MeasurementSourceDocType,
+): MeasurementImportedRow[] {
+  const rows: MeasurementImportedRow[] = [];
+  docs.forEach((doc) => {
+    const orderKey = `${sourceDocType}-${doc.id ?? doc.no ?? ''}`;
+    (doc.items ?? []).forEach((item, index) => {
+      const quantity = getSignedSourceDocQuantity(item);
+      const unitPrice = item.unitPrice ?? 0;
+      rows.push({
+        _rowKey: `${orderKey}-${item.id ?? index}`,
+        orderKey,
+        orderId: doc.id,
+        sourceDocType,
+        sourceDocNo: doc.no,
+        sourceDocTitle: doc.title,
+        pricingSource: item.pricingSource,
+        itemCode: item.itemCode,
+        itemName: item.itemName,
+        spec: item.spec,
+        material: item.material,
+        unit: item.unit,
+        quantity,
+        unitPrice,
+        amount:
+          item.amount === undefined || item.amount === null
+            ? quantity * unitPrice
+            : item.amount,
+        remark: item.remark,
+      });
+    });
+  });
+  return rows;
+}
+
+/** 将计量明细中的来源单据行按来源主单回填为只读单据（草稿编辑用） */
+export function groupMeasurementItemsAsSourceDocs(
+  items: ErpConstructionOwnerFinanceApi.MeasurementItem[],
+  sourceDocType: ErpConstructionOwnerFinanceApi.MeasurementSourceDocType,
+): MeasurementSourceDoc[] {
+  const docMap = new Map<string, MeasurementSourceDoc>();
+  items.forEach((item) => {
+    const key = `${sourceDocType}-${item.sourceDocId ?? item.sourceDocNo ?? ''}`;
+    let doc = docMap.get(key);
+    if (!doc) {
+      doc = {
+        id: item.sourceDocId,
+        no: item.sourceDocNo,
+        totalAmount: 0,
+        items: [],
+      };
+      docMap.set(key, doc);
+    }
+    const declaredQuantity = item.declaredQuantity ?? 0;
+    const amount = item.declaredAmount ?? 0;
+    doc.items?.push({
+      id: item.sourceDocItemId,
+      direction: declaredQuantity < 0 ? -1 : 1,
+      pricingSource: item.pricingSource,
+      itemCode: item.itemCode,
+      itemName: item.itemName,
+      spec: item.spec,
+      material: item.material,
+      unit: item.unit,
+      quantity: Math.abs(declaredQuantity),
+      unitPrice: item.unitPrice ?? 0,
+      amount,
+      remark: item.remark,
+    });
+    doc.totalAmount = (doc.totalAmount ?? 0) + amount;
+  });
+  return [...docMap.values()];
+}
+
+let manualRowKeySeed = 0;
+
+/** 生成手动计量行唯一键（表单与子表格共用，避免编辑回填与新增冲突） */
+export function nextManualRowKey() {
+  manualRowKeySeed += 1;
+  return manualRowKeySeed;
+}
+
+/** 读取本月四类申报/审定小计（缺省按 0 兜底） */
+export function getMeasurementCategorySubtotals(
+  measurement: ErpConstructionOwnerFinanceApi.Measurement,
+): MeasurementCategorySubtotal[] {
+  return [
+    {
+      key: 'NEW_INSTALL',
+      label: MEASUREMENT_WORK_CATEGORY_LABELS.NEW_INSTALL,
+      declaredAmount: measurement.newInstallDeclaredAmount ?? 0,
+      approvedAmount: measurement.newInstallApprovedAmount ?? 0,
+    },
+    {
+      key: 'DEMOLITION',
+      label: MEASUREMENT_WORK_CATEGORY_LABELS.DEMOLITION,
+      declaredAmount: measurement.demolitionDeclaredAmount ?? 0,
+      approvedAmount: measurement.demolitionApprovedAmount ?? 0,
+    },
+    {
+      key: 'CHANGE_VISA',
+      label: MEASUREMENT_WORK_CATEGORY_LABELS.CHANGE_VISA,
+      declaredAmount: measurement.changeVisaDeclaredAmount ?? 0,
+      approvedAmount: measurement.changeVisaApprovedAmount ?? 0,
+    },
+    {
+      key: 'REWORK',
+      label: MEASUREMENT_WORK_CATEGORY_LABELS.REWORK,
+      declaredAmount: measurement.reworkDeclaredAmount ?? 0,
+      approvedAmount: measurement.reworkApprovedAmount ?? 0,
+    },
+  ];
+}
+
 /** 项目合同联动下拉（仅业主/补充且生效） */
 function getContractSelectProps(projectId?: number) {
   return {
@@ -93,6 +376,7 @@ export function useGridFormSchema(): VbenFormSchema[] {
 /** 列表的字段 */
 export function useGridColumns(): VxeTableGridOptions<ErpConstructionOwnerFinanceApi.Measurement>['columns'] {
   return [
+    { type: 'expand', width: 50, slots: { content: 'expand_content' } },
     { field: 'no', title: '单号', minWidth: 160 },
     { field: 'projectName', title: '项目', minWidth: 170 },
     { field: 'contractName', title: '合同', minWidth: 170 },

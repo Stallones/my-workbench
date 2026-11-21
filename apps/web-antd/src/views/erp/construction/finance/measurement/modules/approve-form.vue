@@ -6,7 +6,7 @@ import { computed, nextTick, ref } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 
-import { Descriptions, InputNumber, message } from 'ant-design-vue';
+import { Alert, Descriptions, InputNumber, message, Tag } from 'ant-design-vue';
 
 import { useVbenForm, z } from '#/adapter/form';
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
@@ -16,9 +16,18 @@ import {
 } from '#/api/erp/construction/owner-finance';
 
 import { formatMoney, formatPercent } from '../../owner-constants';
+import {
+  getWorkCategoryLabel,
+  MEASUREMENT_WORK_CATEGORY_COLORS,
+  MEASUREMENT_WORK_CATEGORY_LABELS,
+} from '../data';
 
-interface ApproveRow extends ErpConstructionOwnerFinanceApi.MeasurementItem {
+interface ApproveRow extends Omit<
+  ErpConstructionOwnerFinanceApi.MeasurementItem,
+  'approvedUnitPrice'
+> {
   approvedQuantity: number;
+  approvedUnitPrice?: number;
 }
 
 const emit = defineEmits(['success']);
@@ -130,13 +139,64 @@ const [Form, formApi] = useVbenForm({
   },
 });
 
+/** 审定单价留空沿用申报价，0 为零价核定 */
+function getEffectiveApprovedUnitPrice(row: ApproveRow) {
+  if (row.approvedUnitPrice === null || row.approvedUnitPrice === undefined) {
+    return Number(row.unitPrice ?? 0);
+  }
+  const price = Number(row.approvedUnitPrice);
+  return Number.isFinite(price) ? price : Number(row.unitPrice ?? 0);
+}
+
+function getRowApprovedAmount(row: ApproveRow) {
+  return Number(row.approvedQuantity ?? 0) * getEffectiveApprovedUnitPrice(row);
+}
+
+function getApprovedQuantityMin(row: ApproveRow) {
+  return Math.min(Number(row.declaredQuantity ?? 0), 0);
+}
+
+function getApprovedQuantityMax(row: ApproveRow) {
+  return Math.max(Number(row.declaredQuantity ?? 0), 0);
+}
+
+function getAmountClass(value?: number) {
+  const amount = Number(value ?? 0);
+  if (amount < 0) {
+    return 'text-red-500';
+  }
+  if (amount > 0) {
+    return 'text-green-600';
+  }
+  return '';
+}
+
 const approvedAmountTotal = computed(() =>
-  rows.value.reduce(
-    (total, row) =>
-      total + Number(row.approvedQuantity ?? 0) * Number(row.unitPrice ?? 0),
-    0,
-  ),
+  rows.value.reduce((total, row) => total + getRowApprovedAmount(row), 0),
 );
+
+/** 审定时四类审定小计（实时） */
+const approvedCategorySubtotals = computed(() => {
+  const subtotals: Record<string, number> = {
+    NEW_INSTALL: 0,
+    DEMOLITION: 0,
+    CHANGE_VISA: 0,
+    REWORK: 0,
+  };
+  rows.value.forEach((row) => {
+    const key = row.workCategory ?? 'NEW_INSTALL';
+    subtotals[key] = (subtotals[key] ?? 0) + getRowApprovedAmount(row);
+  });
+  return (
+    Object.keys(
+      MEASUREMENT_WORK_CATEGORY_LABELS,
+    ) as Array<ErpConstructionOwnerFinanceApi.MeasurementWorkCategory>
+  ).map((key) => ({
+    key,
+    label: MEASUREMENT_WORK_CATEGORY_LABELS[key],
+    amount: subtotals[key] ?? 0,
+  }));
+});
 
 const retentionRate = computed(() =>
   Number(measurement.value?.monthlyRetentionRate ?? 0),
@@ -170,27 +230,43 @@ const [Grid, gridApi] = useVbenVxeGrid({
   gridOptions: {
     columns: [
       { type: 'seq', title: '序号', width: 60 },
-      { field: 'itemCode', title: '清单编码', minWidth: 120 },
-      { field: 'itemName', title: '清单名称', minWidth: 170 },
-      { field: 'unit', title: '单位', minWidth: 70 },
+      {
+        field: 'workCategory',
+        title: '分类',
+        width: 120,
+        slots: { default: 'workCategory' },
+      },
+      { field: 'sourceDocNo', title: '来源单号', minWidth: 150 },
+      { field: 'itemCode', title: '编码', minWidth: 120 },
+      { field: 'itemName', title: '名称', minWidth: 170 },
+      { field: 'spec', title: '规格型号', minWidth: 110 },
+      { field: 'material', title: '材质', minWidth: 90 },
+      { field: 'unit', title: '单位', width: 70 },
       {
         field: 'declaredQuantity',
         title: '申报数量',
-        minWidth: 100,
+        minWidth: 110,
         align: 'right',
+        slots: { default: 'declaredQuantity' },
       },
       {
         field: 'unitPrice',
-        title: '单价',
-        minWidth: 100,
+        title: '申报单价',
+        minWidth: 110,
         align: 'right',
         formatter: ({ cellValue }) => formatMoney(cellValue),
       },
       {
         field: 'approvedQuantity',
         title: '审定数量',
-        minWidth: 130,
+        minWidth: 140,
         slots: { default: 'approvedQuantity' },
+      },
+      {
+        field: 'approvedUnitPrice',
+        title: '审定单价',
+        minWidth: 200,
+        slots: { default: 'approvedUnitPrice' },
       },
       {
         field: 'approvedAmount',
@@ -221,16 +297,37 @@ function validateRows() {
     throw new Error('计量明细为空，无法审定');
   }
   rows.value.forEach((row, index) => {
-    const prefix = `第 ${index + 1} 行：`;
+    const prefix = `第 ${index + 1} 行（${getWorkCategoryLabel(
+      row.workCategory ?? 'NEW_INSTALL',
+    )}）：`;
     if (row.id === undefined) {
       throw new Error(`${prefix}明细编号缺失，请重新打开`);
     }
+    const declared = Number(row.declaredQuantity ?? 0);
     const approved = Number(row.approvedQuantity);
-    if (!Number.isFinite(approved) || approved < 0) {
-      throw new Error(`${prefix}审定数量必须大于等于 0`);
+    if (!Number.isFinite(approved)) {
+      throw new TypeError(`${prefix}审定数量必须为数字`);
     }
-    if (approved > Number(row.declaredQuantity ?? 0) + 1e-6) {
-      throw new Error(`${prefix}审定数量不能超过申报数量`);
+    if (declared >= 0) {
+      if (approved < -1e-6) {
+        throw new Error(`${prefix}正向明细审定数量不能为负`);
+      }
+      if (approved > declared + 1e-6) {
+        throw new Error(`${prefix}审定数量不能超过申报数量`);
+      }
+    } else {
+      if (approved > 1e-6) {
+        throw new Error(`${prefix}负核减明细审定数量不能大于 0`);
+      }
+      if (approved < declared - 1e-6) {
+        throw new Error(`${prefix}审定数量不能小于申报核减数量`);
+      }
+    }
+    if (row.approvedUnitPrice !== null && row.approvedUnitPrice !== undefined) {
+      const price = Number(row.approvedUnitPrice);
+      if (!Number.isFinite(price) || price < 0) {
+        throw new Error(`${prefix}审定单价不能为负`);
+      }
     }
   });
 }
@@ -243,8 +340,10 @@ const [Modal, modalApi] = useVbenModal({
     }
     try {
       validateRows();
-    } catch (error: any) {
-      message.error(error.message || '审定明细校验失败');
+    } catch (error) {
+      message.error(
+        error instanceof Error ? error.message : '审定明细校验失败',
+      );
       return;
     }
     if (netAmount.value < -1e-6) {
@@ -259,6 +358,11 @@ const [Modal, modalApi] = useVbenModal({
         items: rows.value.map((row) => ({
           id: row.id as number,
           approvedQuantity: Number(row.approvedQuantity ?? 0),
+          approvedUnitPrice:
+            row.approvedUnitPrice === null ||
+            row.approvedUnitPrice === undefined
+              ? undefined
+              : Number(row.approvedUnitPrice),
         })),
         deductAdvanceAmount: Number(values.deductAdvanceAmount ?? 0),
         deductMaterialAmount: Number(values.deductMaterialAmount ?? 0),
@@ -269,7 +373,7 @@ const [Modal, modalApi] = useVbenModal({
       });
       await modalApi.close();
       emit('success');
-      message.success('审定成功，已生成应收');
+      message.success('审定成功，列表已刷新');
     } finally {
       modalApi.unlock();
     }
@@ -301,9 +405,8 @@ const [Modal, modalApi] = useVbenModal({
       });
       rows.value = (measurement.value.items ?? []).map((item) => ({
         ...item,
-        approvedQuantity: Number(
-          item.approvedQuantity ?? item.declaredQuantity ?? 0,
-        ),
+        approvedQuantity: Number(item.declaredQuantity ?? 0),
+        approvedUnitPrice: undefined,
       }));
       await syncGrid();
     } finally {
@@ -319,38 +422,82 @@ const [Modal, modalApi] = useVbenModal({
     class="w-4/5"
   >
     <template v-if="measurement">
-      <div class="mx-3 mb-3 text-sm text-gray-500">
+      <div class="mx-3 mb-2 text-sm text-gray-500">
         项目：{{ measurement.projectName || '-' }}；合同：{{
           measurement.contractName || '-'
         }}；期间：{{ measurement.periodYm }}；当月质保金率：{{
           formatPercent(measurement.monthlyRetentionRate)
         }}
       </div>
+      <Alert
+        class="mx-3 mb-3"
+        type="info"
+        show-icon
+        message="审定单价留空 = 沿用申报价，填 0 = 零价核定，负数不允许；正数量行审定数量须在 0～申报数量之间，负核减行须在申报负值～0 之间。"
+      />
       <Form class="mx-3" />
       <div class="mx-3 mt-3">
         <Grid>
+          <template #workCategory="{ row }">
+            <Tag
+              :color="
+                MEASUREMENT_WORK_CATEGORY_COLORS[
+                  row.workCategory ?? 'NEW_INSTALL'
+                ] || 'default'
+              "
+            >
+              {{ getWorkCategoryLabel(row.workCategory ?? 'NEW_INSTALL') }}
+            </Tag>
+          </template>
+          <template #declaredQuantity="{ row }">
+            <span
+              :class="Number(row.declaredQuantity) < 0 ? 'text-red-500' : ''"
+            >
+              {{ formatMoney(row.declaredQuantity) }}
+            </span>
+          </template>
           <template #approvedQuantity="{ row }">
             <InputNumber
               v-model:value="row.approvedQuantity"
-              :min="0"
-              :max="Number(row.declaredQuantity ?? 0)"
+              :min="getApprovedQuantityMin(row)"
+              :max="getApprovedQuantityMax(row)"
               :precision="4"
               :step="0.0001"
               class="w-full"
               placeholder="审定数量"
             />
           </template>
+          <template #approvedUnitPrice="{ row }">
+            <InputNumber
+              v-model:value="row.approvedUnitPrice"
+              :min="0"
+              :precision="6"
+              :step="0.01"
+              class="w-full"
+              placeholder="留空沿用申报价，0=零价核定"
+            />
+          </template>
           <template #approvedAmount="{ row }">
-            {{
-              formatMoney(
-                Number(row.approvedQuantity ?? 0) * Number(row.unitPrice ?? 0),
-              )
-            }}
+            <span :class="getAmountClass(getRowApprovedAmount(row))">
+              {{ formatMoney(getRowApprovedAmount(row)) }}
+            </span>
           </template>
         </Grid>
       </div>
-      <Descriptions :column="4" bordered size="small" class="mx-3 mt-4">
-        <Descriptions.Item label="审定金额">
+      <div class="mx-3 mt-2 flex flex-wrap gap-x-5 gap-y-1 text-sm">
+        <span
+          v-for="item in approvedCategorySubtotals"
+          :key="item.key"
+          class="flex items-baseline gap-1"
+        >
+          <span class="text-gray-500">{{ item.label }}</span>
+          <span :class="getAmountClass(item.amount)">
+            {{ formatMoney(item.amount) }}
+          </span>
+        </span>
+      </div>
+      <Descriptions :column="4" bordered size="small" class="mx-3 mt-3">
+        <Descriptions.Item label="审定合计">
           {{ formatMoney(approvedAmountTotal) }}
         </Descriptions.Item>
         <Descriptions.Item label="质保金扣款（只读）">
@@ -360,7 +507,9 @@ const [Modal, modalApi] = useVbenModal({
           {{ formatMoney(deductionTotal) }}
         </Descriptions.Item>
         <Descriptions.Item label="净额">
-          {{ formatMoney(netAmount) }}
+          <span :class="getAmountClass(netAmount)">
+            {{ formatMoney(netAmount) }}
+          </span>
         </Descriptions.Item>
       </Descriptions>
     </template>

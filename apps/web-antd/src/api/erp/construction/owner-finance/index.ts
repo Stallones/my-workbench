@@ -149,21 +149,45 @@ export namespace ErpConstructionOwnerFinanceApi {
 
   // ==================== 月度计量 ====================
 
+  /** 计量业务分类：装新 / 拆除 / 签证变更 / 返工 */
+  export type MeasurementWorkCategory =
+    | 'CHANGE_VISA'
+    | 'DEMOLITION'
+    | 'NEW_INSTALL'
+    | 'REWORK';
+
+  /** 计量计价来源：合同清单价 / 定额价 */
+  export type MeasurementPricingSource = 'BOQ' | 'QUOTA';
+
+  /** 计量明细来源单据类型 */
+  export type MeasurementSourceDocType = 'CHANGE_ORDER' | 'REWORK';
+
   /** 计量明细 */
   export interface MeasurementItem {
     id?: number; // 明细编号
     measurementId?: number; // 计量单编号
     projectId?: number; // 项目编号
-    boqItemId: number; // BOQ 清单项编号
-    itemCode?: string; // 清单编码
-    itemName?: string; // 清单名称
+    workCategory?: MeasurementWorkCategory; // 业务分类（缺省 NEW_INSTALL）
+    pricingSource?: MeasurementPricingSource; // 计价来源（缺省 BOQ）
+    boqItemId?: number; // BOQ 清单项编号（定额/变更行为空）
+    quotaId?: number; // 定额编号
+    quotaCode?: string; // 定额编码快照
+    itemCode?: string; // 清单/定额编码快照
+    itemName?: string; // 清单/定额名称快照
+    spec?: string; // 规格型号快照
+    material?: string; // 材质快照
     wbsCode?: string; // WBS 编码
     unit?: string; // 单位
-    declaredQuantity: number; // 申报数量
+    declaredQuantity: number; // 申报数量（负变更时为负）
     approvedQuantity?: number; // 审定数量
-    unitPrice?: number; // 单价（BOQ 快照）
-    declaredAmount?: number; // 申报金额
+    unitPrice?: number; // 申报单价（BOQ/定额快照）
+    approvedUnitPrice?: null | number; // 审定单价；空表示沿用申报价
+    declaredAmount?: number; // 申报金额（负变更时为负）
     approvedAmount?: number; // 审定金额
+    sourceDocType?: MeasurementSourceDocType; // 来源单据类型
+    sourceDocId?: number; // 来源主单编号
+    sourceDocNo?: string; // 来源单号快照
+    sourceDocItemId?: number; // 来源单据明细编号
     consumptions?: MeasurementConsumption[]; // 材料消耗行
     remark?: string; // 备注
   }
@@ -180,6 +204,14 @@ export namespace ErpConstructionOwnerFinanceApi {
     measureDate?: string; // 计量日期
     declaredAmount?: number; // 申报金额
     approvedAmount?: number; // 审定金额
+    newInstallDeclaredAmount?: number; // 本月装新清单工件申报小计
+    newInstallApprovedAmount?: number; // 本月装新清单工件审定小计
+    demolitionDeclaredAmount?: number; // 本月旧件拆除申报小计
+    demolitionApprovedAmount?: number; // 本月旧件拆除审定小计
+    changeVisaDeclaredAmount?: number; // 本月签证变更申报小计（可为负）
+    changeVisaApprovedAmount?: number; // 本月签证变更审定小计（可为负）
+    reworkDeclaredAmount?: number; // 本月甲方返工申报小计
+    reworkApprovedAmount?: number; // 本月甲方返工审定小计
     deductAdvanceAmount?: number; // 扣预付款
     deductMaterialAmount?: number; // 扣甲供材
     deductRetentionAmount?: number; // 扣质保金（后端计算）
@@ -219,13 +251,16 @@ export namespace ErpConstructionOwnerFinanceApi {
     remark?: string;
   }
 
-  /** 计量明细新增/修改请求 */
+  /** 计量明细新增/修改请求（仅装新/拆除手动行） */
   export interface MeasurementItemSaveReq {
-    boqItemId: number;
-    declaredQuantity: number;
-    approvedQuantity?: number;
-    consumptions?: MeasurementConsumptionSaveReq[];
-    remark?: string;
+    workCategory?: MeasurementWorkCategory; // 装新 / 拆除
+    pricingSource?: MeasurementPricingSource; // 合同清单价 / 定额价
+    boqItemId?: number; // 清单价时必填
+    quotaId?: number; // 定额价时必填
+    declaredQuantity: number; // 申报数量
+    approvedQuantity?: number; // 审定数量（兼容旧字段）
+    consumptions?: MeasurementConsumptionSaveReq[]; // 材料消耗行
+    remark?: string; // 备注
   }
 
   /** 计量新增/修改请求 */
@@ -236,13 +271,16 @@ export namespace ErpConstructionOwnerFinanceApi {
     periodYm: string;
     measureDate: string;
     remark?: string;
-    items: MeasurementItemSaveReq[];
+    changeOrderIds?: number[]; // 整单导入的变更签证单编号
+    reworkIds?: number[]; // 整单导入的甲方返工单编号
+    items: MeasurementItemSaveReq[]; // 手动录入的装新/拆除明细
   }
 
   /** 计量审定明细 */
   export interface MeasurementApproveItem {
     id: number; // 计量明细编号
     approvedQuantity: number; // 审定数量
+    approvedUnitPrice?: number; // 审定单价：留空沿用申报价，0 为零价核定
   }
 
   /** 计量消耗修改请求 */
