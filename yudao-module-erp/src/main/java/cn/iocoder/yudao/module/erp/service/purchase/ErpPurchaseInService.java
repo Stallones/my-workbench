@@ -1,7 +1,9 @@
 package cn.iocoder.yudao.module.erp.service.purchase;
 
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
+import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInInvoiceSummaryRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInPageReqVO;
+import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInRegisterInvoiceReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInSaveReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInItemDO;
@@ -79,6 +81,21 @@ public interface ErpPurchaseInService {
      * @return 采购入库分页
      */
     PageResult<ErpPurchaseInDO> getPurchaseInPage(ErpPurchaseInPageReqVO pageReqVO);
+
+    /**
+     * 已审核入库单登记/修改收票信息，不改动库存与成本。
+     *
+     * @param reqVO 收票信息
+     */
+    void registerPurchaseInInvoice(@Valid ErpPurchaseInRegisterInvoiceReqVO reqVO);
+
+    /**
+     * 按分页筛选条件汇总已审核入库单票税。
+     *
+     * @param pageReqVO 筛选条件
+     * @return 汇总
+     */
+    ErpPurchaseInInvoiceSummaryRespVO getPurchaseInInvoiceSummary(ErpPurchaseInPageReqVO pageReqVO);
 
     // ==================== 采购入库项 ====================
 

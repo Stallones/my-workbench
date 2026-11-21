@@ -65,6 +65,16 @@ public class ErpPurchaseOrderDO extends BaseDO {
     private java.time.LocalDate arrivalDate;
     private String truckNo;
     /**
+     * 发票类型
+     *
+     * 枚举 {@link cn.iocoder.yudao.module.erp.enums.purchase.ErpInvoiceTypeEnum}
+     */
+    private String invoiceType;
+    /**
+     * 默认税率，百分比
+     */
+    private BigDecimal defaultTaxPercent;
+    /**
      * 来源单据过账版本，反审核重审递增
      */
     private Integer postingVersion;

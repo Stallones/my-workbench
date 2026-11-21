@@ -58,6 +58,10 @@ public class ErpNoRedisDAO {
      */
     public static final String PURCHASE_ORDER_NO_PREFIX = "CGDD";
     /**
+     * 采购清单 {@link cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseCatalogDO}
+     */
+    public static final String PURCHASE_CATALOG_NO_PREFIX = "CGQD";
+    /**
      * 采购入库 {@link cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO}
      */
     public static final String PURCHASE_IN_NO_PREFIX = "CGRK";

@@ -11,8 +11,11 @@ import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -34,6 +37,8 @@ public interface ErpPurchaseInMapper extends BaseMapperX<ErpPurchaseInDO> {
                 .eqIfPresent(ErpPurchaseInDO::getAccountId, reqVO.getAccountId())
                 .likeIfPresent(ErpPurchaseInDO::getOrderNo, reqVO.getOrderNo())
                 .eqIfPresent(ErpPurchaseInDO::getProjectId, reqVO.getProjectId())
+                .eqIfPresent(ErpPurchaseInDO::getInvoiceType, reqVO.getInvoiceType())
+                .eqIfPresent(ErpPurchaseInDO::getInvoiceStatus, reqVO.getInvoiceStatus())
                 .orderByDesc(ErpPurchaseInDO::getId);
         // 付款状态。为什么需要 t. 的原因，是因为联表查询时，需要指定表名，不然会报字段不存在的错误
         if (Objects.equals(reqVO.getPaymentStatus(), ErpPurchaseInPageReqVO.PAYMENT_STATUS_NONE)) {
@@ -79,5 +84,25 @@ public interface ErpPurchaseInMapper extends BaseMapperX<ErpPurchaseInDO> {
                 .eq(ErpPurchaseInDO::getOrderId, orderId)
                 .eq(ErpPurchaseInDO::getStatus, status));
     }
+
+    /**
+     * 已审核入库单票税汇总：含税总额、专票可抵扣进项税、待收票金额。
+     */
+    @Select("<script>" +
+            "SELECT COALESCE(SUM(total_price), 0) AS \"totalAmount\", " +
+            "COALESCE(SUM(CASE WHEN invoice_type = 'SPECIAL' THEN total_tax_price ELSE 0 END), 0) AS \"deductibleTax\", " +
+            "COALESCE(SUM(CASE WHEN invoice_status = 'UNRECEIVED' THEN total_price ELSE 0 END), 0) AS \"pendingInvoiceAmount\" " +
+            "FROM erp_purchase_in WHERE deleted = 0 AND status = 20 " +
+            "<if test='req.no != null and req.no != \"\"'>AND no LIKE CONCAT('%', #{req.no}, '%') </if>" +
+            "<if test='req.orderNo != null and req.orderNo != \"\"'>AND order_no LIKE CONCAT('%', #{req.orderNo}, '%') </if>" +
+            "<if test='req.supplierId != null'>AND supplier_id = #{req.supplierId} </if>" +
+            "<if test='req.projectId != null'>AND project_id = #{req.projectId} </if>" +
+            "<if test='req.accountId != null'>AND account_id = #{req.accountId} </if>" +
+            "<if test='req.creator != null and req.creator != \"\"'>AND creator = #{req.creator} </if>" +
+            "<if test='req.invoiceType != null and req.invoiceType != \"\"'>AND invoice_type = #{req.invoiceType} </if>" +
+            "<if test='req.invoiceStatus != null and req.invoiceStatus != \"\"'>AND invoice_status = #{req.invoiceStatus} </if>" +
+            "<if test='req.inTime != null and req.inTime.length == 2'>AND in_time BETWEEN #{req.inTime[0]} AND #{req.inTime[1]} </if>" +
+            "</script>")
+    Map<String, Object> selectInvoiceSummary(@Param("req") ErpPurchaseInPageReqVO reqVO);
 
 }

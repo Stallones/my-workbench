@@ -12,6 +12,7 @@ public interface ErrorCodeConstants {
     // ========== ERP 供应商（1-030-100-000） ==========
     ErrorCode SUPPLIER_NOT_EXISTS = new ErrorCode(1_030_100_000, "供应商不存在");
     ErrorCode SUPPLIER_NOT_ENABLE = new ErrorCode(1_030_100_000, "供应商({})未启用");
+    ErrorCode SUPPLIER_TYPE_INVALID = new ErrorCode(1_030_100_002, "供应商类型({})不合法");
 
     // ========== ERP 采购订单（1-030-101-000） ==========
     ErrorCode PURCHASE_ORDER_NOT_EXISTS = new ErrorCode(1_030_101_000, "采购订单不存在");
@@ -27,6 +28,15 @@ ErrorCode PURCHASE_ORDER_ITEM_RETURN_FAIL_IN_EXCEED = new ErrorCode(1_030_101_00
     ErrorCode PURCHASE_ORDER_PROCESS_FAIL_EXISTS_RETURN = new ErrorCode(1_030_101_010, "反审核失败，已存在对应的采购退货单");
     ErrorCode PURCHASE_ORDER_ITEM_EMPTY = new ErrorCode(1_030_101_011, "采购订单项不能为空");
     ErrorCode PURCHASE_ORDER_ITEM_BOQ_DUPLICATE = new ErrorCode(1_030_101_012, "采购订单中材料项({})重复");
+    ErrorCode PURCHASE_ORDER_ITEM_NOT_EXISTS = new ErrorCode(1_030_101_013, "采购订单项不存在");
+    ErrorCode PURCHASE_ORDER_ITEM_UPDATE_FAIL_APPROVE = new ErrorCode(1_030_101_014, "采购订单已审核，不能增删改明细");
+    ErrorCode PURCHASE_ORDER_ITEM_NAME_REQUIRED = new ErrorCode(1_030_101_015, "采购订单项名称不能为空");
+    ErrorCode PURCHASE_ORDER_ITEM_UNIT_REQUIRED = new ErrorCode(1_030_101_016, "采购订单项单位不能为空");
+    ErrorCode PURCHASE_ORDER_ITEM_COUNT_INVALID = new ErrorCode(1_030_101_017, "采购订单项数量必须大于 0");
+    ErrorCode PURCHASE_ORDER_ITEM_PRICE_INVALID = new ErrorCode(1_030_101_018, "采购订单项单价不能为负");
+    ErrorCode PURCHASE_ORDER_INVOICE_TYPE_INVALID = new ErrorCode(1_030_101_019, "发票类型({})不合法");
+    ErrorCode PURCHASE_ORDER_TAX_PERCENT_INVALID = new ErrorCode(1_030_101_020, "税率({})必须在 0 到 100 之间");
+    ErrorCode PURCHASE_ORDER_HEADER_LOCKED_BY_ITEMS = new ErrorCode(1_030_101_021, "采购订单已有明细，不能修改项目/合同/现场仓/供应商");
 
     // ========== ERP 采购入库（1-030-102-000） ==========
     ErrorCode PURCHASE_IN_NOT_EXISTS = new ErrorCode(1_030_102_000, "采购入库单不存在");
@@ -43,6 +53,9 @@ ErrorCode PURCHASE_ORDER_ITEM_RETURN_FAIL_IN_EXCEED = new ErrorCode(1_030_101_00
     ErrorCode PURCHASE_IN_ITEM_ORDER_MISMATCH = new ErrorCode(1_030_102_011, "采购入库项({})不属于采购订单或材料项不一致");
     ErrorCode PURCHASE_IN_ORDER_HEADER_MISMATCH = new ErrorCode(1_030_102_012, "采购入库单的项目/合同/现场仓必须与采购订单一致");
     ErrorCode PURCHASE_IN_COST_INVALID = new ErrorCode(1_030_102_013, "采购入库成本分摊结果与单据总金额不一致");
+    ErrorCode PURCHASE_IN_INVOICE_TYPE_INVALID = new ErrorCode(1_030_102_014, "发票类型({})不合法");
+    ErrorCode PURCHASE_IN_INVOICE_STATUS_INVALID = new ErrorCode(1_030_102_015, "收票状态({})不合法");
+    ErrorCode PURCHASE_IN_REGISTER_INVOICE_FAIL_STATUS = new ErrorCode(1_030_102_016, "采购入库单({})未审核，不能登记收票");
 
     // ========== ERP 采购退货（1-030-103-000） ==========
     ErrorCode PURCHASE_RETURN_NOT_EXISTS = new ErrorCode(1_030_103_000, "采购退货单不存在");
@@ -58,6 +71,18 @@ ErrorCode PURCHASE_ORDER_ITEM_RETURN_FAIL_IN_EXCEED = new ErrorCode(1_030_101_00
     ErrorCode PURCHASE_RETURN_ITEM_BOQ_DUPLICATE = new ErrorCode(1_030_103_010, "采购退货单中材料项({})重复");
     ErrorCode PURCHASE_RETURN_SOURCE_INVALID = new ErrorCode(1_030_103_011, "采购退货行({})引用的原采购入库行无效");
     ErrorCode PURCHASE_RETURN_HEADER_MISMATCH = new ErrorCode(1_030_103_012, "采购退货单的项目/合同/现场仓必须与原采购入库单一致");
+
+    // ========== ERP 采购清单（1-030-104-000） ==========
+    ErrorCode PURCHASE_CATALOG_NOT_EXISTS = new ErrorCode(1_030_104_000, "采购清单项不存在");
+    ErrorCode PURCHASE_CATALOG_DUPLICATE = new ErrorCode(1_030_104_001, "同一供应商下名称/规格/单位已存在");
+    ErrorCode PURCHASE_CATALOG_DELETE_FAIL_REFERENCED = new ErrorCode(1_030_104_002, "采购清单项已被采购订单引用，请改为停用");
+    ErrorCode PURCHASE_CATALOG_STATUS_INVALID = new ErrorCode(1_030_104_003, "采购清单状态({})不合法");
+    ErrorCode PURCHASE_CATALOG_SUPPLIER_REQUIRED = new ErrorCode(1_030_104_004, "采购清单供应商不能为空");
+    ErrorCode PURCHASE_CATALOG_NAME_REQUIRED = new ErrorCode(1_030_104_005, "采购清单名称不能为空");
+    ErrorCode PURCHASE_CATALOG_UNIT_REQUIRED = new ErrorCode(1_030_104_006, "采购清单单位不能为空");
+    ErrorCode PURCHASE_CATALOG_PRICE_INVALID = new ErrorCode(1_030_104_007, "采购清单参考单价不能为负");
+    ErrorCode PURCHASE_CATALOG_TAX_INVALID = new ErrorCode(1_030_104_008, "采购清单税率({})必须在 0 到 100 之间");
+    ErrorCode PURCHASE_CATALOG_INVOICE_TYPE_INVALID = new ErrorCode(1_030_104_009, "采购清单发票类型({})不合法");
 
     // ========== ERP 客户（1-030-200-000）==========
     ErrorCode CUSTOMER_NOT_EXISTS = new ErrorCode(1_020_200_000, "客户不存在");

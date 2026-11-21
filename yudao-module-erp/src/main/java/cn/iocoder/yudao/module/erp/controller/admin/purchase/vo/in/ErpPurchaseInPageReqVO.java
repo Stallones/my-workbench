@@ -64,4 +64,10 @@ public class ErpPurchaseInPageReqVO extends PageParam {
     @Schema(description = "采购单号", example = "1")
     private String orderNo;
 
+    @Schema(description = "发票类型", example = "SPECIAL")
+    private String invoiceType;
+
+    @Schema(description = "收票状态", example = "UNRECEIVED")
+    private String invoiceStatus;
+
 }

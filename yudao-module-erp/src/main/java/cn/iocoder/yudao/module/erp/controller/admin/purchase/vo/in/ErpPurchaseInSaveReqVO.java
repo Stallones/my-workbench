@@ -48,6 +48,21 @@ public class ErpPurchaseInSaveReqVO {
     @Schema(description = "优惠率，百分比", requiredMode = Schema.RequiredMode.REQUIRED, example = "99.88")
     private BigDecimal discountPercent;
 
+    @Schema(description = "发票类型：NONE/NORMAL/SPECIAL；为空继承采购订单", example = "SPECIAL")
+    private String invoiceType;
+
+    @Schema(description = "收票状态：NOT_REQUIRED/UNRECEIVED/RECEIVED；为空按发票类型与号码推导", example = "UNRECEIVED")
+    private String invoiceStatus;
+
+    @Schema(description = "发票号码", example = "25112000000012345678")
+    private String invoiceNo;
+
+    @Schema(description = "开票日期", example = "2026-11-21")
+    private java.time.LocalDate invoiceDate;
+
+    @Schema(description = "发票附件地址", example = "https://www.iocoder.cn/invoice.pdf")
+    private String invoiceFileUrl;
+
     @Schema(description = "其它金额，单位：元", example = "7127")
     private BigDecimal otherPrice;
 

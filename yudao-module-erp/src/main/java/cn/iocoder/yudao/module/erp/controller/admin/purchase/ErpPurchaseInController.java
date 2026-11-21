@@ -8,7 +8,9 @@ import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.collection.MapUtils;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.framework.excel.core.util.ExcelUtils;
+import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInInvoiceSummaryRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInPageReqVO;
+import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInRegisterInvoiceReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInSaveReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
@@ -104,6 +106,23 @@ public class ErpPurchaseInController {
     public CommonResult<PageResult<ErpPurchaseInRespVO>> getPurchaseInPage(@Valid ErpPurchaseInPageReqVO pageReqVO) {
         PageResult<ErpPurchaseInDO> pageResult = purchaseInService.getPurchaseInPage(pageReqVO);
         return success(buildPurchaseInVOPageResult(pageResult));
+    }
+
+    @GetMapping("/summary")
+    @Operation(summary = "获得采购入库票税汇总", description = "按分页筛选条件汇总已审核入库单")
+    @PreAuthorize("@ss.hasPermission('erp:purchase-in:query')")
+    public CommonResult<ErpPurchaseInInvoiceSummaryRespVO> getPurchaseInSummary(
+            @Valid ErpPurchaseInPageReqVO pageReqVO) {
+        return success(purchaseInService.getPurchaseInInvoiceSummary(pageReqVO));
+    }
+
+    @PostMapping("/register-invoice")
+    @Operation(summary = "采购入库登记收票", description = "仅补录票税信息，不改动库存与成本")
+    @PreAuthorize("@ss.hasPermission('erp:purchase-in:register-invoice')")
+    public CommonResult<Boolean> registerPurchaseInInvoice(
+            @Valid @RequestBody ErpPurchaseInRegisterInvoiceReqVO reqVO) {
+        purchaseInService.registerPurchaseInInvoice(reqVO);
+        return success(true);
     }
 
     @GetMapping("/export-excel")

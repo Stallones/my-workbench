@@ -47,6 +47,12 @@ public class ErpPurchaseOrderSaveReqVO {
     @Schema(description = "优惠率，百分比", requiredMode = Schema.RequiredMode.REQUIRED, example = "99.88")
     private BigDecimal discountPercent;
 
+    @Schema(description = "发票类型：NONE/NORMAL/SPECIAL", example = "SPECIAL")
+    private String invoiceType;
+
+    @Schema(description = "默认税率，百分比", example = "13")
+    private BigDecimal defaultTaxPercent;
+
     @Schema(description = "定金金额，单位：元", example = "7127")
     private BigDecimal depositPrice;
 
@@ -66,11 +72,22 @@ public class ErpPurchaseOrderSaveReqVO {
         @Schema(description = "订单项编号", example = "11756")
         private Long id;
 
-        @Schema(description = "BOQ 材料项编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "3113")
-        @NotNull(message = "BOQ 材料项编号不能为空")
+        @Schema(description = "BOQ 材料项编号；为空时按名称/规格/单位自动匹配或创建项目级 MATERIAL", example = "3113")
         private Long boqItemId;
 
-        @Schema(description = "单位，服务端按材料项快照，传入值忽略", example = "m3")
+        @Schema(description = "采购清单编号；为空表示手填新辅材", example = "1024")
+        private Long catalogId;
+
+        @Schema(description = "材料分类", example = "OTHER")
+        private String category;
+
+        @Schema(description = "材料名称", example = "焊条")
+        private String itemName;
+
+        @Schema(description = "规格型号", example = "J422 φ3.2")
+        private String spec;
+
+        @Schema(description = "单位", example = "kg")
         private String unit;
 
         @Schema(description = "采购单价", example = "100.00")

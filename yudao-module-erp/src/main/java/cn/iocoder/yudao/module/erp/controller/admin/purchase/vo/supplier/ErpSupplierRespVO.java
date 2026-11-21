@@ -24,6 +24,10 @@ public class ErpSupplierRespVO {
     @ExcelProperty("供应商名称")
     private String name;
 
+    @Schema(description = "供应商类型", example = "MATERIAL")
+    @ExcelProperty("供应商类型")
+    private String supplierType;
+
     @Schema(description = "联系人", example = "芋艿")
     @ExcelProperty("联系人")
     private String contact;

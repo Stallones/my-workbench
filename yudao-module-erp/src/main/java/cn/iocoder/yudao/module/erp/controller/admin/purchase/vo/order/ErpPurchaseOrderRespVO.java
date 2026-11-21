@@ -53,6 +53,12 @@ public class ErpPurchaseOrderRespVO {
     private String truckNo;
     @Schema(description = "过账版本", example = "1")
     private Integer postingVersion;
+    @Schema(description = "发票类型", example = "SPECIAL")
+    private String invoiceType;
+    @Schema(description = "默认税率，百分比", example = "13")
+    private BigDecimal defaultTaxPercent;
+    @Schema(description = "明细行数", example = "3")
+    private Integer itemCount;
 
     @Schema(description = "合计数量", requiredMode = Schema.RequiredMode.REQUIRED, example = "15663")
     @ExcelProperty("合计数量")
@@ -118,10 +124,16 @@ public class ErpPurchaseOrderRespVO {
 
         @Schema(description = "BOQ 材料项编号", example = "3113")
         private Long boqItemId;
+        @Schema(description = "采购清单编号", example = "1024")
+        private Long catalogId;
+        @Schema(description = "材料分类", example = "OTHER")
+        private String category;
         @Schema(description = "材料编码")
         private String itemCode;
         @Schema(description = "材料名称")
         private String itemName;
+        @Schema(description = "规格型号")
+        private String spec;
         @Schema(description = "单位")
         private String unit;
         @Schema(description = "采购单价", example = "100.00")

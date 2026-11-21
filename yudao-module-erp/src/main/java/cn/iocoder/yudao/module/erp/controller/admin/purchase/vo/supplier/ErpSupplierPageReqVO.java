@@ -15,6 +15,9 @@ public class ErpSupplierPageReqVO extends PageParam {
     @Schema(description = "供应商名称", example = "芋道源码")
     private String name;
 
+    @Schema(description = "供应商类型：MATERIAL/MACHINE/BOTH", example = "MATERIAL")
+    private String supplierType;
+
     @Schema(description = "手机号码", example = "15601691300")
     private String mobile;
 

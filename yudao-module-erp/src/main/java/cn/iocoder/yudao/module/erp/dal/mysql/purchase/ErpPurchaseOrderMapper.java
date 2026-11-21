@@ -26,6 +26,7 @@ public interface ErpPurchaseOrderMapper extends BaseMapperX<ErpPurchaseOrderDO> 
                 .eqIfPresent(ErpPurchaseOrderDO::getSupplierId, reqVO.getSupplierId())
                 .betweenIfPresent(ErpPurchaseOrderDO::getOrderTime, reqVO.getOrderTime())
                 .eqIfPresent(ErpPurchaseOrderDO::getStatus, reqVO.getStatus())
+                .eqIfPresent(ErpPurchaseOrderDO::getInvoiceType, reqVO.getInvoiceType())
                 .likeIfPresent(ErpPurchaseOrderDO::getRemark, reqVO.getRemark())
                 .eqIfPresent(ErpPurchaseOrderDO::getCreator, reqVO.getCreator())
                 .eqIfPresent(ErpPurchaseOrderDO::getProjectId, reqVO.getProjectId())
@@ -73,6 +74,10 @@ public interface ErpPurchaseOrderMapper extends BaseMapperX<ErpPurchaseOrderDO> 
 
     default ErpPurchaseOrderDO selectByNo(String no) {
         return selectOne(ErpPurchaseOrderDO::getNo, no);
+    }
+
+    default ErpPurchaseOrderDO selectByIdForUpdate(Long id) {
+        return selectOneForUpdate(ErpPurchaseOrderDO::getId, id);
     }
 
 }

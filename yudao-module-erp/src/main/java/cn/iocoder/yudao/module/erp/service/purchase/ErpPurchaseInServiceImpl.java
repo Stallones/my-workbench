@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.erp.service.purchase;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.ObjectUtil;
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.number.MoneyUtils;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
@@ -12,7 +13,9 @@ import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
+import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInInvoiceSummaryRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInPageReqVO;
+import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInRegisterInvoiceReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInSaveReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInItemDO;
@@ -22,6 +25,8 @@ import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
+import cn.iocoder.yudao.module.erp.enums.purchase.ErpInvoiceStatusEnum;
+import cn.iocoder.yudao.module.erp.enums.purchase.ErpInvoiceTypeEnum;
 import cn.iocoder.yudao.module.erp.enums.stock.ErpStockRecordBizTypeEnum;
 import cn.iocoder.yudao.module.erp.enums.stock.ErpStockSourceTypeEnum;
 import cn.iocoder.yudao.module.erp.service.finance.ErpAccountService;
@@ -117,6 +122,7 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
         ErpPurchaseInDO purchaseIn = BeanUtils.toBean(createReqVO, ErpPurchaseInDO.class, in -> in
                 .setNo(no).setStatus(ErpAuditStatus.PROCESS.getStatus()).setContractId(contractId))
                 .setOrderNo(purchaseOrder.getNo()).setSupplierId(purchaseOrder.getSupplierId());
+        applyInvoiceFields(purchaseIn, createReqVO, purchaseOrder);
         calculateTotalPrice(purchaseIn, purchaseInItems);
         purchaseInMapper.insert(purchaseIn);
         // 2.2 插入入库项
@@ -152,6 +158,7 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
         ErpPurchaseInDO updateObj = BeanUtils.toBean(updateReqVO, ErpPurchaseInDO.class)
                 .setContractId(contractId)
                 .setOrderNo(purchaseOrder.getNo()).setSupplierId(purchaseOrder.getSupplierId());
+        applyInvoiceFields(updateObj, updateReqVO, purchaseOrder);
         calculateTotalPrice(updateObj, purchaseInItems);
         purchaseInMapper.updateById(updateObj);
         // 2.2 更新入库项
@@ -163,6 +170,32 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
         if (ObjectUtil.notEqual(purchaseIn.getOrderId(), updateObj.getOrderId())) {
             updatePurchaseOrderInCount(purchaseIn.getOrderId());
         }
+    }
+
+    /**
+     * 入库票税初始化：发票类型为空继承采购订单；收票状态按类型与发票号推导。
+     */
+    private void applyInvoiceFields(ErpPurchaseInDO target, ErpPurchaseInSaveReqVO reqVO,
+                                    ErpPurchaseOrderDO purchaseOrder) {
+        String invoiceType = StrUtil.isBlank(reqVO.getInvoiceType())
+                ? purchaseOrder.getInvoiceType() : reqVO.getInvoiceType().trim();
+        if (StrUtil.isBlank(invoiceType)) {
+            invoiceType = ErpInvoiceTypeEnum.NONE.getType();
+        }
+        validateInvoiceType(invoiceType);
+        String invoiceStatus;
+        if (ErpInvoiceTypeEnum.NONE.getType().equals(invoiceType)) {
+            invoiceStatus = ErpInvoiceStatusEnum.NOT_REQUIRED.getStatus();
+        } else {
+            invoiceStatus = StrUtil.isNotBlank(reqVO.getInvoiceNo())
+                    ? ErpInvoiceStatusEnum.RECEIVED.getStatus()
+                    : ErpInvoiceStatusEnum.UNRECEIVED.getStatus();
+        }
+        target.setInvoiceType(invoiceType);
+        target.setInvoiceStatus(invoiceStatus);
+        target.setInvoiceNo(StrUtil.trimToEmpty(reqVO.getInvoiceNo()));
+        target.setInvoiceDate(reqVO.getInvoiceDate());
+        target.setInvoiceFileUrl(StrUtil.trimToEmpty(reqVO.getInvoiceFileUrl()));
     }
 
     private void calculateTotalPrice(ErpPurchaseInDO purchaseIn, List<ErpPurchaseInItemDO> purchaseInItems) {
@@ -524,6 +557,82 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
     @Override
     public PageResult<ErpPurchaseInDO> getPurchaseInPage(ErpPurchaseInPageReqVO pageReqVO) {
         return purchaseInMapper.selectPage(pageReqVO);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void registerPurchaseInInvoice(ErpPurchaseInRegisterInvoiceReqVO reqVO) {
+        // 1. 行锁校验存在且已审核
+        ErpPurchaseInDO purchaseIn = purchaseInMapper.selectByIdForUpdate(reqVO.getId());
+        if (purchaseIn == null) {
+            throw exception(PURCHASE_IN_NOT_EXISTS);
+        }
+        if (!ErpAuditStatus.APPROVE.getStatus().equals(purchaseIn.getStatus())) {
+            throw exception(PURCHASE_IN_REGISTER_INVOICE_FAIL_STATUS, purchaseIn.getNo());
+        }
+        // 2. 发票类型：未传沿用；无票补录默认普票；只允许普票/专票
+        String invoiceType = StrUtil.trim(reqVO.getInvoiceType());
+        if (StrUtil.isBlank(invoiceType)) {
+            invoiceType = purchaseIn.getInvoiceType();
+        }
+        if (StrUtil.isBlank(invoiceType) || ErpInvoiceTypeEnum.NONE.getType().equals(invoiceType)) {
+            invoiceType = ErpInvoiceTypeEnum.NORMAL.getType();
+        }
+        if (!ErpInvoiceTypeEnum.isInvoice(invoiceType)) {
+            throw exception(PURCHASE_IN_INVOICE_TYPE_INVALID, invoiceType);
+        }
+        // 3. 发票号/状态：未传发票号沿用；状态未传按发票号推导
+        String invoiceNo = reqVO.getInvoiceNo() != null
+                ? StrUtil.trimToEmpty(reqVO.getInvoiceNo()) : StrUtil.trimToEmpty(purchaseIn.getInvoiceNo());
+        String invoiceStatus = StrUtil.trim(reqVO.getInvoiceStatus());
+        if (StrUtil.isBlank(invoiceStatus)) {
+            invoiceStatus = StrUtil.isNotBlank(invoiceNo)
+                    ? ErpInvoiceStatusEnum.RECEIVED.getStatus()
+                    : ErpInvoiceStatusEnum.UNRECEIVED.getStatus();
+        }
+        validateInvoiceStatus(invoiceStatus);
+        // 4. 仅更新票税字段，不动库存/成本/金额
+        ErpPurchaseInDO updateObj = new ErpPurchaseInDO()
+                .setId(purchaseIn.getId())
+                .setInvoiceType(invoiceType)
+                .setInvoiceStatus(invoiceStatus)
+                .setInvoiceNo(invoiceNo)
+                .setInvoiceFileUrl(reqVO.getInvoiceFileUrl() != null
+                        ? StrUtil.trimToEmpty(reqVO.getInvoiceFileUrl()) : null);
+        if (reqVO.getInvoiceDate() != null) {
+            updateObj.setInvoiceDate(reqVO.getInvoiceDate());
+        }
+        purchaseInMapper.updateById(updateObj);
+    }
+
+    @Override
+    public ErpPurchaseInInvoiceSummaryRespVO getPurchaseInInvoiceSummary(ErpPurchaseInPageReqVO pageReqVO) {
+        Map<String, Object> summary = purchaseInMapper.selectInvoiceSummary(pageReqVO);
+        ErpPurchaseInInvoiceSummaryRespVO respVO = new ErpPurchaseInInvoiceSummaryRespVO();
+        respVO.setTotalAmount(toAmount(summary, "totalAmount"));
+        respVO.setDeductibleTax(toAmount(summary, "deductibleTax"));
+        respVO.setPendingInvoiceAmount(toAmount(summary, "pendingInvoiceAmount"));
+        return respVO;
+    }
+
+    private static BigDecimal toAmount(Map<String, Object> summary, String key) {
+        Object value = summary != null ? summary.get(key) : null;
+        if (value == null) {
+            return BigDecimal.ZERO;
+        }
+        return value instanceof BigDecimal ? (BigDecimal) value : new BigDecimal(value.toString());
+    }
+
+    private static void validateInvoiceType(String invoiceType) {
+        if (!ErpInvoiceTypeEnum.isValid(invoiceType)) {
+            throw exception(PURCHASE_IN_INVOICE_TYPE_INVALID, invoiceType);
+        }
+    }
+
+    private static void validateInvoiceStatus(String invoiceStatus) {
+        if (!ErpInvoiceStatusEnum.isValid(invoiceStatus)) {
+            throw exception(PURCHASE_IN_INVOICE_STATUS_INVALID, invoiceStatus);
+        }
     }
 
     // ==================== 采购入库项 ====================

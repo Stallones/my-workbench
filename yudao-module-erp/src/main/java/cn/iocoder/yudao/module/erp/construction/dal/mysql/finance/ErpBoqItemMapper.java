@@ -46,6 +46,22 @@ public interface ErpBoqItemMapper extends BaseMapperX<ErpBoqItemDO> {
     }
 
     /**
+     * 查询项目级 MATERIAL 清单项：按名称 + 规格（空值等价 ""）+ 单位匹配启用项。
+     * 供采购订单手填辅材时自动复用/创建项目库存维度。
+     */
+    default ErpBoqItemDO selectProjectMaterialItem(Long projectId, String itemName, String spec, String unit) {
+        return selectOne(new LambdaQueryWrapperX<ErpBoqItemDO>()
+                .eq(ErpBoqItemDO::getProjectId, projectId)
+                .eq(ErpBoqItemDO::getContractId, 0L)
+                .eq(ErpBoqItemDO::getItemType, "MATERIAL")
+                .eq(ErpBoqItemDO::getItemName, itemName)
+                .apply("COALESCE(spec, '') = {0}", spec)
+                .eq(ErpBoqItemDO::getUnit, unit)
+                .eq(ErpBoqItemDO::getStatus, 0)
+                .last("LIMIT 1"));
+    }
+
+    /**
      * 查询合同下全部清单项（含父子），按排序、编号升序
      *
      * @param contractId 合同编号

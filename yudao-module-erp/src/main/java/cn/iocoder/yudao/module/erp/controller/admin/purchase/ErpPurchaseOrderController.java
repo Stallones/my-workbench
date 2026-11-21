@@ -8,6 +8,7 @@ import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.collection.MapUtils;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.framework.excel.core.util.ExcelUtils;
+import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.order.ErpPurchaseOrderItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.order.ErpPurchaseOrderPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.order.ErpPurchaseOrderRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.order.ErpPurchaseOrderSaveReqVO;
@@ -94,8 +95,45 @@ public class ErpPurchaseOrderController {
             return success(null);
         }
         List<ErpPurchaseOrderItemDO> purchaseOrderItemList = purchaseOrderService.getPurchaseOrderItemListByOrderId(id);
-        return success(BeanUtils.toBean(purchaseOrder, ErpPurchaseOrderRespVO.class, purchaseOrderVO ->
-                purchaseOrderVO.setItems(BeanUtils.toBean(purchaseOrderItemList, ErpPurchaseOrderRespVO.Item.class))));
+        return success(BeanUtils.toBean(purchaseOrder, ErpPurchaseOrderRespVO.class, purchaseOrderVO -> {
+            purchaseOrderVO.setItems(BeanUtils.toBean(purchaseOrderItemList, ErpPurchaseOrderRespVO.Item.class));
+            purchaseOrderVO.setItemCount(purchaseOrderItemList.size());
+        }));
+    }
+
+    // ==================== 订单明细 ====================
+
+    @GetMapping("/item/list")
+    @Operation(summary = "获得采购订单明细列表")
+    @PreAuthorize("@ss.hasPermission('erp:purchase-order:query')")
+    public CommonResult<List<ErpPurchaseOrderRespVO.Item>> getPurchaseOrderItemList(
+            @RequestParam("orderId") Long orderId) {
+        return success(BeanUtils.toBean(purchaseOrderService.getPurchaseOrderItemListByOrderId(orderId),
+                ErpPurchaseOrderRespVO.Item.class));
+    }
+
+    @PostMapping("/item/create")
+    @Operation(summary = "新增采购订单明细")
+    @PreAuthorize("@ss.hasPermission('erp:purchase-order:update')")
+    public CommonResult<Long> createPurchaseOrderItem(@Valid @RequestBody ErpPurchaseOrderItemSaveReqVO reqVO) {
+        return success(purchaseOrderService.createPurchaseOrderItem(reqVO));
+    }
+
+    @PutMapping("/item/update")
+    @Operation(summary = "修改采购订单明细")
+    @PreAuthorize("@ss.hasPermission('erp:purchase-order:update')")
+    public CommonResult<Boolean> updatePurchaseOrderItem(@Valid @RequestBody ErpPurchaseOrderItemSaveReqVO reqVO) {
+        purchaseOrderService.updatePurchaseOrderItem(reqVO);
+        return success(true);
+    }
+
+    @DeleteMapping("/item/delete")
+    @Operation(summary = "删除采购订单明细")
+    @Parameter(name = "id", description = "明细编号", required = true)
+    @PreAuthorize("@ss.hasPermission('erp:purchase-order:update')")
+    public CommonResult<Boolean> deletePurchaseOrderItem(@RequestParam("id") Long id) {
+        purchaseOrderService.deletePurchaseOrderItem(id);
+        return success(true);
     }
 
     @GetMapping("/page")
@@ -135,6 +173,7 @@ public class ErpPurchaseOrderController {
         // 2. 开始拼接
         return BeanUtils.toBean(pageResult, ErpPurchaseOrderRespVO.class, purchaseOrder -> {
             purchaseOrder.setItems(BeanUtils.toBean(purchaseOrderItemMap.get(purchaseOrder.getId()), ErpPurchaseOrderRespVO.Item.class));
+            purchaseOrder.setItemCount(purchaseOrder.getItems() != null ? purchaseOrder.getItems().size() : 0);
             purchaseOrder.setItemNames(CollUtil.join(purchaseOrder.getItems(), "，", ErpPurchaseOrderRespVO.Item::getItemName));
             MapUtils.findAndThen(supplierMap, purchaseOrder.getSupplierId(), supplier -> purchaseOrder.setSupplierName(supplier.getName()));
             MapUtils.findAndThen(userMap, Long.parseLong(purchaseOrder.getCreator()), user -> purchaseOrder.setCreatorName(user.getNickname()));

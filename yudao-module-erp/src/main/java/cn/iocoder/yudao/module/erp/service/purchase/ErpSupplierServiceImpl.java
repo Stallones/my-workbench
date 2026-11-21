@@ -5,9 +5,11 @@ import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.supplier.ErpSupplierPageReqVO;
+import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.supplier.ErpSupplierQuickCreateReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.supplier.ErpSupplierSaveReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpSupplierMapper;
+import cn.iocoder.yudao.module.erp.enums.purchase.ErpSupplierTypeEnum;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
@@ -33,7 +35,30 @@ public class ErpSupplierServiceImpl implements ErpSupplierService {
 
     @Override
     public Long createSupplier(ErpSupplierSaveReqVO createReqVO) {
+        validateSupplierType(createReqVO.getSupplierType());
         ErpSupplierDO supplier = BeanUtils.toBean(createReqVO, ErpSupplierDO.class);
+        supplier.setName(supplier.getName().trim());
+        supplier.setSupplierType(ErpSupplierTypeEnum.defaultType(supplier.getSupplierType()));
+        supplierMapper.insert(supplier);
+        return supplier.getId();
+    }
+
+    @Override
+    public Long quickCreateSupplier(ErpSupplierQuickCreateReqVO reqVO) {
+        validateSupplierType(reqVO.getSupplierType());
+        String name = reqVO.getName().trim();
+        ErpSupplierDO existing = supplierMapper.selectFirstByName(name);
+        if (existing != null) {
+            return existing.getId();
+        }
+        ErpSupplierDO supplier = new ErpSupplierDO()
+                .setName(name)
+                .setSupplierType(ErpSupplierTypeEnum.defaultType(reqVO.getSupplierType()))
+                .setContact(reqVO.getContact())
+                .setMobile(reqVO.getMobile())
+                .setTaxPercent(reqVO.getTaxPercent())
+                .setStatus(CommonStatusEnum.ENABLE.getStatus())
+                .setSort(0);
         supplierMapper.insert(supplier);
         return supplier.getId();
     }
@@ -42,9 +67,20 @@ public class ErpSupplierServiceImpl implements ErpSupplierService {
     public void updateSupplier(ErpSupplierSaveReqVO updateReqVO) {
         // 校验存在
         validateSupplierExists(updateReqVO.getId());
+        validateSupplierType(updateReqVO.getSupplierType());
         // 更新
         ErpSupplierDO updateObj = BeanUtils.toBean(updateReqVO, ErpSupplierDO.class);
+        if (updateObj.getName() != null) {
+            updateObj.setName(updateObj.getName().trim());
+        }
         supplierMapper.updateById(updateObj);
+    }
+
+    private void validateSupplierType(String supplierType) {
+        if (supplierType != null && !supplierType.isBlank()
+                && !ErpSupplierTypeEnum.isValid(supplierType)) {
+            throw exception(SUPPLIER_TYPE_INVALID, supplierType);
+        }
     }
 
     @Override
@@ -94,6 +130,11 @@ public class ErpSupplierServiceImpl implements ErpSupplierService {
     @Override
     public List<ErpSupplierDO> getSupplierListByStatus(Integer status) {
         return supplierMapper.selectListByStatus(status);
+    }
+
+    @Override
+    public List<ErpSupplierDO> getSupplierListByStatus(Integer status, String supplierType) {
+        return supplierMapper.selectListByStatusAndType(status, supplierType);
     }
 
 }

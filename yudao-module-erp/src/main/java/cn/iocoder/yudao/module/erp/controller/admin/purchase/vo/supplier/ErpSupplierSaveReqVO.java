@@ -23,6 +23,9 @@ public class ErpSupplierSaveReqVO {
     @NotEmpty(message = "供应商名称不能为空")
     private String name;
 
+    @Schema(description = "供应商类型：MATERIAL/MACHINE/BOTH，缺省 BOTH", example = "MATERIAL")
+    private String supplierType;
+
     @Schema(description = "联系人", example = "芋艿")
     private String contact;
 

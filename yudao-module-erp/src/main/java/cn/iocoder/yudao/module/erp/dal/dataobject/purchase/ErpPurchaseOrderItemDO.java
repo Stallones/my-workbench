@@ -52,10 +52,21 @@ public class ErpPurchaseOrderItemDO extends BaseDO {
      */
     private Long boqItemId;
     /**
+     * 采购清单编号
+     *
+     * 关联 {@link ErpPurchaseCatalogDO#getId()}，历史数据可为空
+     */
+    private Long catalogId;
+    /**
+     * 材料分类
+     */
+    private String category;
+    /**
      * 材料项快照
      */
     private String itemCode;
     private String itemName;
+    private String spec;
     private String unit;
     /**
      * 采购单价（新口径；与 productPrice 并存，旧数据用 productPrice）

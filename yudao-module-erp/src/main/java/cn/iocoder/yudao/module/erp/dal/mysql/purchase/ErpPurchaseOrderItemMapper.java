@@ -31,4 +31,13 @@ public interface ErpPurchaseOrderItemMapper extends BaseMapperX<ErpPurchaseOrder
     default long selectCountByBoqItemId(Long boqItemId) {
         return selectCount(ErpPurchaseOrderItemDO::getBoqItemId, boqItemId);
     }
+
+    default long selectCountByCatalogId(Long catalogId) {
+        return selectCount(ErpPurchaseOrderItemDO::getCatalogId, catalogId);
+    }
+
+    default ErpPurchaseOrderItemDO selectByOrderIdAndBoqItemId(Long orderId, Long boqItemId) {
+        return selectOne(ErpPurchaseOrderItemDO::getOrderId, orderId,
+                ErpPurchaseOrderItemDO::getBoqItemId, boqItemId);
+    }
 }

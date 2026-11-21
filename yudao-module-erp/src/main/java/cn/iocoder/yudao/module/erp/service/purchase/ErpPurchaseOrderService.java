@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.erp.service.purchase;
 
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
+import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.order.ErpPurchaseOrderItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.order.ErpPurchaseOrderPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.order.ErpPurchaseOrderSaveReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseOrderDO;
@@ -90,6 +91,28 @@ public interface ErpPurchaseOrderService {
     PageResult<ErpPurchaseOrderDO> getPurchaseOrderPage(ErpPurchaseOrderPageReqVO pageReqVO);
 
     // ==================== 采购订单项 ====================
+
+    /**
+     * 新增订单明细：锁主表、校验未审批，自动沉淀采购清单并匹配/创建项目级 MATERIAL。
+     *
+     * @param reqVO 明细信息
+     * @return 明细编号
+     */
+    Long createPurchaseOrderItem(@Valid ErpPurchaseOrderItemSaveReqVO reqVO);
+
+    /**
+     * 修改订单明细：锁主表、校验未审批，重新计算主表合计。
+     *
+     * @param reqVO 明细信息
+     */
+    void updatePurchaseOrderItem(@Valid ErpPurchaseOrderItemSaveReqVO reqVO);
+
+    /**
+     * 删除订单明细：锁主表、校验未审批，重新计算主表合计。
+     *
+     * @param id 明细编号
+     */
+    void deletePurchaseOrderItem(Long id);
 
     /**
      * 获得采购订单项列表

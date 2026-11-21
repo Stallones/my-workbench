@@ -78,6 +78,30 @@ public class ErpPurchaseInDO extends BaseDO {
     private java.time.LocalDate arrivalDate;
     private String truckNo;
     /**
+     * 发票类型
+     *
+     * 枚举 {@link cn.iocoder.yudao.module.erp.enums.purchase.ErpInvoiceTypeEnum}
+     */
+    private String invoiceType;
+    /**
+     * 收票状态
+     *
+     * 枚举 {@link cn.iocoder.yudao.module.erp.enums.purchase.ErpInvoiceStatusEnum}
+     */
+    private String invoiceStatus;
+    /**
+     * 发票号码
+     */
+    private String invoiceNo;
+    /**
+     * 开票日期
+     */
+    private java.time.LocalDate invoiceDate;
+    /**
+     * 发票附件地址
+     */
+    private String invoiceFileUrl;
+    /**
      * 来源单据过账版本，反审核重审递增
      */
     private Integer postingVersion;

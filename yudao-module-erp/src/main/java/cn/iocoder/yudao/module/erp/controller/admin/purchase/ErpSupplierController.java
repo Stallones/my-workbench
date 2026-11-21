@@ -8,6 +8,7 @@ import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.framework.excel.core.util.ExcelUtils;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.supplier.ErpSupplierPageReqVO;
+import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.supplier.ErpSupplierQuickCreateReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.supplier.ErpSupplierRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.supplier.ErpSupplierSaveReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
@@ -43,6 +44,13 @@ public class ErpSupplierController {
     @PreAuthorize("@ss.hasPermission('erp:supplier:create')")
     public CommonResult<Long> createSupplier(@Valid @RequestBody ErpSupplierSaveReqVO createReqVO) {
         return success(supplierService.createSupplier(createReqVO));
+    }
+
+    @PostMapping("/quick-create")
+    @Operation(summary = "供应商快捷建档", description = "仅名称必填；同名供应商直接返回已有编号")
+    @PreAuthorize("@ss.hasPermission('erp:supplier:create')")
+    public CommonResult<Long> quickCreateSupplier(@Valid @RequestBody ErpSupplierQuickCreateReqVO reqVO) {
+        return success(supplierService.quickCreateSupplier(reqVO));
     }
 
     @PutMapping("/update")
@@ -81,9 +89,13 @@ public class ErpSupplierController {
 
     @GetMapping("/simple-list")
     @Operation(summary = "获得供应商精简列表", description = "只包含被开启的供应商，主要用于前端的下拉选项")
-    public CommonResult<List<ErpSupplierRespVO>> getSupplierSimpleList() {
-        List<ErpSupplierDO> list = supplierService.getSupplierListByStatus(CommonStatusEnum.ENABLE.getStatus());
-        return success(convertList(list, supplier -> new ErpSupplierRespVO().setId(supplier.getId()).setName(supplier.getName())));
+    public CommonResult<List<ErpSupplierRespVO>> getSupplierSimpleList(
+            @RequestParam(value = "supplierType", required = false) String supplierType) {
+        List<ErpSupplierDO> list = supplierService.getSupplierListByStatus(
+                CommonStatusEnum.ENABLE.getStatus(), supplierType);
+        return success(convertList(list, supplier -> new ErpSupplierRespVO()
+                .setId(supplier.getId()).setName(supplier.getName())
+                .setSupplierType(supplier.getSupplierType())));
     }
 
     @GetMapping("/export-excel")

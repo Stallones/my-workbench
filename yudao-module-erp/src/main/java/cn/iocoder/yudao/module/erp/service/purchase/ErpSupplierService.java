@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.erp.service.purchase;
 
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.supplier.ErpSupplierPageReqVO;
+import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.supplier.ErpSupplierQuickCreateReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.supplier.ErpSupplierSaveReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
 import jakarta.validation.Valid;
@@ -26,6 +27,14 @@ public interface ErpSupplierService {
      * @return 编号
      */
     Long createSupplier(@Valid ErpSupplierSaveReqVO createReqVO);
+
+    /**
+     * 快捷建档：仅名称必填；同名供应商直接返回已有编号。
+     *
+     * @param reqVO 快捷建档信息
+     * @return 供应商编号
+     */
+    Long quickCreateSupplier(@Valid ErpSupplierQuickCreateReqVO reqVO);
 
     /**
      * 更新供应商
@@ -90,5 +99,14 @@ public interface ErpSupplierService {
      * @return 供应商列表
      */
     List<ErpSupplierDO> getSupplierListByStatus(Integer status);
+
+    /**
+     * 获得指定状态、指定用途的供应商列表。
+     *
+     * @param status       状态
+     * @param supplierType 用途：MATERIAL 含 MATERIAL/BOTH；MACHINE 含 MACHINE/BOTH；空返回全部
+     * @return 供应商列表
+     */
+    List<ErpSupplierDO> getSupplierListByStatus(Integer status, String supplierType);
 
 }

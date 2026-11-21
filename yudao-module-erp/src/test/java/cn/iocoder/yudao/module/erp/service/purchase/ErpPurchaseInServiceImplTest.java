@@ -1,14 +1,29 @@
 package cn.iocoder.yudao.module.erp.service.purchase;
 
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectWarehouseDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
+import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInInvoiceSummaryRespVO;
+import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInPageReqVO;
+import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInRegisterInvoiceReqVO;
+import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInSaveReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInItemDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseOrderDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseOrderItemDO;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInMapper;
+import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
+import cn.iocoder.yudao.module.erp.enums.purchase.ErpInvoiceStatusEnum;
+import cn.iocoder.yudao.module.erp.enums.purchase.ErpInvoiceTypeEnum;
+import cn.iocoder.yudao.module.erp.service.finance.ErpAccountService;
 import cn.iocoder.yudao.module.erp.service.stock.ErpStockLedgerService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -22,10 +37,13 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -54,6 +72,14 @@ class ErpPurchaseInServiceImplTest {
     private ErpStockLedgerService stockLedgerService;
     @Mock
     private ErpProjectCostService projectCostService;
+    @Mock
+    private ErpNoRedisDAO noRedisDAO;
+    @Mock
+    private ErpAccountService accountService;
+    @Mock
+    private ErpBoqItemService boqItemService;
+    @Mock
+    private ErpProjectWarehouseMapper projectWarehouseMapper;
 
     @InjectMocks
     private ErpPurchaseInServiceImpl purchaseInService;
@@ -125,6 +151,134 @@ class ErpPurchaseInServiceImplTest {
         verify(stockLedgerService).post(any());
         verify(projectCostService, never()).addCost(any());
         verify(projectCostService, never()).addOffsetCost(any());
+    }
+
+    @Test
+    void create_inheritsInvoiceTypeAndKeepsTaxInclusivePayable() {
+        Long supplierId = 5L;
+        ErpPurchaseOrderDO order = ErpPurchaseOrderDO.builder()
+                .id(ORDER_ID).no("CGDD009").status(ErpAuditStatus.APPROVE.getStatus())
+                .projectId(PROJECT_ID).contractId(0L).warehouseId(3L).supplierId(supplierId)
+                .invoiceType(ErpInvoiceTypeEnum.SPECIAL.getType()).build();
+        ErpPurchaseOrderItemDO orderItem = ErpPurchaseOrderItemDO.builder()
+                .id(11L).boqItemId(1L).purchasePrice(new BigDecimal("100"))
+                .count(new BigDecimal("10")).build();
+        ErpBoqItemDO boqItem = ErpBoqItemDO.builder()
+                .id(1L).itemCode("B001").itemName("钢管").unit("t").stockUnit("t").build();
+        when(purchaseOrderService.validatePurchaseOrder(ORDER_ID)).thenReturn(order);
+        when(projectWarehouseMapper.selectByProjectIdAndWarehouseId(PROJECT_ID, 3L))
+                .thenReturn(new ErpProjectWarehouseDO());
+        when(purchaseOrderService.getPurchaseOrderItemListByOrderId(ORDER_ID))
+                .thenReturn(List.of(orderItem));
+        when(boqItemService.validateStockItemForPurchaseB(1L, PROJECT_ID, 0L)).thenReturn(boqItem);
+        when(boqItemService.resolveEffectiveStockUnit(boqItem)).thenReturn("t");
+        when(noRedisDAO.generate(ErpNoRedisDAO.PURCHASE_IN_NO_PREFIX)).thenReturn("CGRK001");
+        when(purchaseInMapper.insert(any(ErpPurchaseInDO.class))).thenAnswer(invocation -> {
+            ErpPurchaseInDO purchaseIn = invocation.getArgument(0);
+            purchaseIn.setId(IN_ID);
+            return 1;
+        });
+        when(purchaseInMapper.selectListByOrderIdAndStatus(ORDER_ID,
+                ErpAuditStatus.APPROVE.getStatus())).thenReturn(Collections.emptyList());
+        when(purchaseInMapper.selectListByOrderId(ORDER_ID)).thenReturn(Collections.emptyList());
+        when(purchaseInItemMapper.selectOrderItemCountSumMapByInIds(anyList()))
+                .thenReturn(Collections.emptyMap());
+
+        ErpPurchaseInSaveReqVO reqVO = new ErpPurchaseInSaveReqVO();
+        reqVO.setProjectId(PROJECT_ID);
+        reqVO.setWarehouseId(3L);
+        reqVO.setOrderId(ORDER_ID);
+        reqVO.setInTime(LocalDateTime.of(2026, 11, 21, 10, 0));
+        reqVO.setDiscountPercent(BigDecimal.ZERO);
+        ErpPurchaseInSaveReqVO.Item reqItem = new ErpPurchaseInSaveReqVO.Item();
+        reqItem.setOrderItemId(11L);
+        reqItem.setBoqItemId(1L);
+        reqItem.setCount(new BigDecimal("2"));
+        reqItem.setPurchasePrice(new BigDecimal("100"));
+        reqItem.setTaxPercent(new BigDecimal("13"));
+        reqVO.setItems(List.of(reqItem));
+
+        Long id = purchaseInService.createPurchaseIn(reqVO);
+
+        assertThat(id).isEqualTo(IN_ID);
+        ArgumentCaptor<ErpPurchaseInDO> captor = ArgumentCaptor.forClass(ErpPurchaseInDO.class);
+        verify(purchaseInMapper).insert(captor.capture());
+        ErpPurchaseInDO purchaseIn = captor.getValue();
+        assertThat(purchaseIn.getOrderNo()).isEqualTo("CGDD009");
+        assertThat(purchaseIn.getSupplierId()).isEqualTo(supplierId);
+        // 发票类型为空时继承采购订单；专票未填发票号 → 待收票
+        assertThat(purchaseIn.getInvoiceType()).isEqualTo(ErpInvoiceTypeEnum.SPECIAL.getType());
+        assertThat(purchaseIn.getInvoiceStatus()).isEqualTo(ErpInvoiceStatusEnum.UNRECEIVED.getStatus());
+        // 应付仍为含税金额：200 未税 + 26 税额
+        assertThat(purchaseIn.getTotalProductPrice()).isEqualByComparingTo("200");
+        assertThat(purchaseIn.getTotalTaxPrice()).isEqualByComparingTo("26");
+        assertThat(purchaseIn.getTotalPrice()).isEqualByComparingTo("226");
+        verify(purchaseOrderService).updatePurchaseOrderInCount(eq(ORDER_ID), anyMap());
+        verify(stockLedgerService, never()).post(any());
+        verify(projectCostService, never()).addCost(any());
+    }
+
+    @Test
+    void registerInvoice_approved_onlyTouchesInvoiceFields() {
+        ErpPurchaseInDO purchaseIn = ErpPurchaseInDO.builder()
+                .id(IN_ID).no("CGRK001").status(ErpAuditStatus.APPROVE.getStatus())
+                .invoiceType(ErpInvoiceTypeEnum.SPECIAL.getType())
+                .invoiceNo("").totalPrice(new BigDecimal("1000")).build();
+        when(purchaseInMapper.selectByIdForUpdate(IN_ID)).thenReturn(purchaseIn);
+
+        ErpPurchaseInRegisterInvoiceReqVO reqVO = new ErpPurchaseInRegisterInvoiceReqVO();
+        reqVO.setId(IN_ID);
+        reqVO.setInvoiceType(ErpInvoiceTypeEnum.SPECIAL.getType());
+        reqVO.setInvoiceStatus(ErpInvoiceStatusEnum.RECEIVED.getStatus());
+        reqVO.setInvoiceNo(" FP001 ");
+        reqVO.setInvoiceDate(LocalDate.of(2026, 11, 20));
+        reqVO.setInvoiceFileUrl("https://example.com/fp.pdf");
+
+        purchaseInService.registerPurchaseInInvoice(reqVO);
+
+        ArgumentCaptor<ErpPurchaseInDO> captor = ArgumentCaptor.forClass(ErpPurchaseInDO.class);
+        verify(purchaseInMapper).updateById(captor.capture());
+        ErpPurchaseInDO update = captor.getValue();
+        assertThat(update.getInvoiceType()).isEqualTo(ErpInvoiceTypeEnum.SPECIAL.getType());
+        assertThat(update.getInvoiceStatus()).isEqualTo(ErpInvoiceStatusEnum.RECEIVED.getStatus());
+        assertThat(update.getInvoiceNo()).isEqualTo("FP001");
+        assertThat(update.getInvoiceDate()).isEqualTo(LocalDate.of(2026, 11, 20));
+        assertThat(update.getInvoiceFileUrl()).isEqualTo("https://example.com/fp.pdf");
+        // 库存、成本、金额字段不参与更新
+        assertThat(update.getTotalPrice()).isNull();
+        assertThat(update.getPaymentPrice()).isNull();
+        verify(stockLedgerService, never()).post(any());
+        verify(projectCostService, never()).addCost(any());
+    }
+
+    @Test
+    void registerInvoice_unapproved_throws() {
+        ErpPurchaseInDO purchaseIn = ErpPurchaseInDO.builder()
+                .id(IN_ID).no("CGRK001").status(ErpAuditStatus.PROCESS.getStatus()).build();
+        when(purchaseInMapper.selectByIdForUpdate(IN_ID)).thenReturn(purchaseIn);
+
+        ErpPurchaseInRegisterInvoiceReqVO reqVO = new ErpPurchaseInRegisterInvoiceReqVO();
+        reqVO.setId(IN_ID);
+        reqVO.setInvoiceNo("FP001");
+
+        assertThatThrownBy(() -> purchaseInService.registerPurchaseInInvoice(reqVO))
+                .isInstanceOf(ServiceException.class);
+        verify(purchaseInMapper, never()).updateById((ErpPurchaseInDO) any());
+    }
+
+    @Test
+    void summary_mapsAggregatedInvoiceAmounts() {
+        ErpPurchaseInPageReqVO reqVO = new ErpPurchaseInPageReqVO();
+        when(purchaseInMapper.selectInvoiceSummary(reqVO)).thenReturn(Map.of(
+                "totalAmount", new BigDecimal("3000.00"),
+                "deductibleTax", new BigDecimal("345.13"),
+                "pendingInvoiceAmount", new BigDecimal("1200.00")));
+
+        ErpPurchaseInInvoiceSummaryRespVO summary = purchaseInService.getPurchaseInInvoiceSummary(reqVO);
+
+        assertThat(summary.getTotalAmount()).isEqualByComparingTo("3000.00");
+        assertThat(summary.getDeductibleTax()).isEqualByComparingTo("345.13");
+        assertThat(summary.getPendingInvoiceAmount()).isEqualByComparingTo("1200.00");
     }
 
     // ==================== helper ====================

@@ -33,6 +33,12 @@ public class ErpSupplierDO extends BaseDO {
      */
     private String name;
     /**
+     * 供应商类型
+     *
+     * 枚举 {@link cn.iocoder.yudao.module.erp.enums.purchase.ErpSupplierTypeEnum}
+     */
+    private String supplierType;
+    /**
      * 联系人
      */
     private String contact;

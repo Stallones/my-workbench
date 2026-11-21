@@ -53,6 +53,16 @@ public class ErpPurchaseInRespVO {
     private String truckNo;
     @Schema(description = "过账版本", example = "1")
     private Integer postingVersion;
+    @Schema(description = "发票类型", example = "SPECIAL")
+    private String invoiceType;
+    @Schema(description = "收票状态", example = "UNRECEIVED")
+    private String invoiceStatus;
+    @Schema(description = "发票号码", example = "25112000000012345678")
+    private String invoiceNo;
+    @Schema(description = "开票日期", example = "2026-11-21")
+    private java.time.LocalDate invoiceDate;
+    @Schema(description = "发票附件地址")
+    private String invoiceFileUrl;
 
     @Schema(description = "采购订单编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "17386")
     private Long orderId;
