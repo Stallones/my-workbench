@@ -83,9 +83,14 @@ const [Modal, modalApi] = useVbenModal({
     const data = (await formApi.getValues()) as
       | any
       | ErpOwnerSuppliedInApi.OwnerSuppliedInSaveReq;
-    data.items = (formData.value.items || []).map((item) => ({
+    data.items = (formData.value.items || []).map((item: any) => ({
       id: formType.value === 'create' ? undefined : item.id,
-      boqItemId: item.boqItemId,
+      boqItemId: item.boqItemId || undefined,
+      // 未选已有物料时按合同外甲供手填字段提交，由后端自动沉淀 OWNER_EXTRA 物料
+      materialName: item.boqItemId ? undefined : item.materialName,
+      spec: item.boqItemId ? undefined : item.spec,
+      unit: item.boqItemId ? undefined : item.unit,
+      category: item.boqItemId ? undefined : item.category || 'OTHER',
       count: item.count,
       remark: item.remark,
     }));

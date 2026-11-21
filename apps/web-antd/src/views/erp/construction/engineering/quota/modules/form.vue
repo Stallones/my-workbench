@@ -22,8 +22,8 @@ const quota = ref<ErpConstructionEngineeringApi.Quota>();
 
 const getTitle = computed(() =>
   quota.value?.id
-    ? $t('ui.actionTitle.edit', ['定额'])
-    : $t('ui.actionTitle.create', ['定额']),
+    ? $t('ui.actionTitle.edit', ['定额清单'])
+    : $t('ui.actionTitle.create', ['定额清单']),
 );
 
 const [Form, formApi] = useVbenForm({
@@ -47,13 +47,18 @@ const [Modal, modalApi] = useVbenModal({
     }
     const values = (await formApi.getValues()) as Record<string, unknown>;
     const data: ErpConstructionEngineeringApi.QuotaSaveReq = {
+      projectId: Number(values.projectId),
+      contractId: Number(values.contractId),
       name: String(values.name ?? '').trim(),
       code: String(values.code ?? '').trim() || undefined,
+      groupName: (values.groupName as string | undefined) || undefined,
       category: (values.category as string | undefined) || undefined,
       spec: (values.spec as string | undefined) || undefined,
       material: (values.material as string | undefined) || undefined,
       unit: (values.unit as string | undefined) || undefined,
+      quantity: Number(values.quantity ?? 0),
       unitPrice: Number(values.unitPrice ?? 0),
+      sort: Number(values.sort ?? 0),
       sourceDesc: (values.sourceDesc as string | undefined) || undefined,
       status: Number(values.status ?? 0),
       remark: (values.remark as string | undefined) || undefined,
@@ -91,13 +96,19 @@ const [Modal, modalApi] = useVbenModal({
       await formApi.reset();
       await formApi.setValues({
         id: quota.value.id,
+        measuredQuantity: Number(quota.value.measuredQuantity ?? 0),
+        projectId: quota.value.projectId,
+        contractId: quota.value.contractId,
         code: quota.value.code,
         name: quota.value.name,
+        groupName: quota.value.groupName,
         category: quota.value.category,
         spec: quota.value.spec,
         material: quota.value.material,
         unit: quota.value.unit,
+        quantity: Number(quota.value.quantity ?? 0),
         unitPrice: Number(quota.value.unitPrice ?? 0),
+        sort: Number(quota.value.sort ?? 0),
         sourceDesc: quota.value.sourceDesc,
         status: quota.value.status ?? 0,
         remark: quota.value.remark,

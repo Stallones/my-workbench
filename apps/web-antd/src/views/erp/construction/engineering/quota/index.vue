@@ -22,7 +22,7 @@ import {
 } from './data';
 import Form from './modules/form.vue';
 
-/** 定额参考库 */
+/** 定额清单（挂项目+合同，手填单价） */
 defineOptions({ name: 'ErpConstructionEngQuota' });
 
 const [FormModal, formModalApi] = useVbenModal({
@@ -121,12 +121,12 @@ const [Grid, gridApi] = useVbenVxeGrid({
 <template>
   <Page auto-content-height>
     <FormModal @success="handleRefresh" />
-    <Grid table-title="定额参考库">
+    <Grid table-title="定额清单">
       <template #toolbar-tools>
         <TableAction
           :actions="[
             {
-              label: $t('ui.actionTitle.create', ['定额']),
+              label: $t('ui.actionTitle.create', ['定额清单']),
               type: 'primary',
               icon: ACTION_ICON.ADD,
               auth: ['erp:quota:create'],

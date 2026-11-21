@@ -139,6 +139,14 @@ const [Form, formApi] = useVbenForm({
   },
 });
 
+/** 装新 + 合同清单内（BOQ）行审定单价锁定为合同单价 */
+function isBoqPriceLocked(row: ApproveRow) {
+  return (
+    (row.workCategory ?? 'NEW_INSTALL') === 'NEW_INSTALL' &&
+    row.pricingSource === 'BOQ'
+  );
+}
+
 /** 审定单价留空沿用申报价，0 为零价核定 */
 function getEffectiveApprovedUnitPrice(row: ApproveRow) {
   if (row.approvedUnitPrice === null || row.approvedUnitPrice === undefined) {
@@ -403,11 +411,16 @@ const [Modal, modalApi] = useVbenModal({
         dueDate: undefined,
         comment: '',
       });
-      rows.value = (measurement.value.items ?? []).map((item) => ({
-        ...item,
-        approvedQuantity: Number(item.declaredQuantity ?? 0),
-        approvedUnitPrice: undefined,
-      }));
+      rows.value = (measurement.value.items ?? []).map((item) => {
+        const locked =
+          (item.workCategory ?? 'NEW_INSTALL') === 'NEW_INSTALL' &&
+          item.pricingSource === 'BOQ';
+        return {
+          ...item,
+          approvedQuantity: Number(item.declaredQuantity ?? 0),
+          approvedUnitPrice: locked ? Number(item.unitPrice ?? 0) : undefined,
+        };
+      });
       await syncGrid();
     } finally {
       modalApi.unlock();
@@ -433,7 +446,7 @@ const [Modal, modalApi] = useVbenModal({
         class="mx-3 mb-3"
         type="info"
         show-icon
-        message="审定单价留空 = 沿用申报价，填 0 = 零价核定，负数不允许；正数量行审定数量须在 0～申报数量之间，负核减行须在申报负值～0 之间。"
+        message="装新合同清单内（BOQ）行审定单价锁定合同单价不可改；定额价/协商定价行允许甲方核定单价（留空 = 沿用申报价，0 = 零价核定，负数不允许）。正数量行审定数量须在 0～申报数量之间，负核减行须在申报负值～0 之间。"
       />
       <Form class="mx-3" />
       <div class="mx-3 mt-3">
@@ -469,6 +482,14 @@ const [Modal, modalApi] = useVbenModal({
           </template>
           <template #approvedUnitPrice="{ row }">
             <InputNumber
+              v-if="isBoqPriceLocked(row)"
+              :value="Number(row.unitPrice ?? 0)"
+              :precision="6"
+              class="w-full"
+              disabled
+            />
+            <InputNumber
+              v-else
               v-model:value="row.approvedUnitPrice"
               :min="0"
               :precision="6"

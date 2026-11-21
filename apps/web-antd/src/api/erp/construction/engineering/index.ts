@@ -5,55 +5,78 @@ import { requestClient } from '#/api/request';
 export namespace ErpConstructionEngineeringApi {
   // ==================== 定额参考库 ====================
 
-  /** 定额参考库 */
+  /** 定额清单（按项目+合同维护，手填单价、累计已计量） */
   export interface Quota {
     id?: number; // 定额编号
     code?: string; // 定额编码（留空后端自动生成 DE 编号）
     name: string; // 定额项目名称
-    category?: string; // 专业/类别
+    projectId?: number; // 项目编号（新录入必填）
+    projectName?: string; // 项目名称
+    contractId?: number; // 合同编号（新录入必填）
+    contractName?: string; // 合同名称
+    groupName?: string; // 表内分组
+    category?: string; // 专业分类（erp_boq_category）
     spec?: string; // 规格型号
     material?: string; // 材质
     unit?: string; // 计量单位
-    unitPrice?: number; // 定额参考单价
+    quantity?: number; // 暂估/参考工程量
+    unitPrice?: number; // 定额手填单价
+    amount?: number; // 金额 = quantity × unitPrice
+    measuredQuantity?: number; // 累计已审定计量数量
+    measuredAmount?: number; // 累计已审定计量金额
+    sort?: number; // 排序号
     sourceDesc?: string; // 定额来源说明
     status?: number; // 状态：0 启用 / 1 停用
     remark?: string; // 备注
     createTime?: string; // 创建时间
   }
 
-  /** 定额参考库分页查询参数 */
+  /** 定额清单分页查询参数 */
   export interface QuotaPageParam extends PageParam {
+    projectId?: number;
+    contractId?: number;
     code?: string;
     name?: string;
+    keyword?: string;
+    groupName?: string;
     category?: string;
     spec?: string;
     material?: string;
     status?: number;
   }
 
-  /** 定额参考库精简列表项 */
+  /** 定额清单精简列表项 */
   export interface QuotaSimple {
     id: number;
     code?: string;
     name: string;
+    projectId?: number;
+    contractId?: number;
+    groupName?: string;
     category?: string;
     spec?: string;
     material?: string;
     unit?: string;
+    quantity?: number;
     unitPrice?: number;
     status?: number;
   }
 
-  /** 定额参考库新增/修改请求 */
+  /** 定额清单新增/修改请求 */
   export interface QuotaSaveReq {
     id?: number;
     code?: string;
     name: string;
+    projectId: number;
+    contractId: number;
+    groupName?: string;
     category?: string;
     spec?: string;
     material?: string;
     unit?: string;
+    quantity?: number;
     unitPrice?: number;
+    sort?: number;
     sourceDesc?: string;
     status?: number;
     remark?: string;
@@ -320,10 +343,15 @@ export function getEngQuotaPage(
   );
 }
 
-/** 查询启用定额精简列表（选价弹窗/明细行） */
-export function getEngQuotaSimpleList() {
+/** 查询启用定额精简列表（选价弹窗/明细行，可按项目+合同过滤） */
+export function getEngQuotaSimpleList(params?: {
+  contractId?: number;
+  keyword?: string;
+  projectId?: number;
+}) {
   return requestClient.get<ErpConstructionEngineeringApi.QuotaSimple[]>(
     '/erp/eng-quota/simple-list',
+    { params },
   );
 }
 

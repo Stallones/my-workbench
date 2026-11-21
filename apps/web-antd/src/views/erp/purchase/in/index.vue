@@ -24,6 +24,7 @@ import {
 import { $t } from '#/locales';
 
 import { useGridColumns, useGridFormSchema } from './data';
+import ClearPreviousStockModal from './modules/clear-previous-stock-modal.vue';
 import Form from './modules/form.vue';
 import RegisterInvoiceForm from './modules/register-invoice-modal.vue';
 
@@ -39,6 +40,14 @@ const [RegisterInvoiceModal, registerInvoiceModalApi] = useVbenModal({
   connectedComponent: RegisterInvoiceForm,
   destroyOnClose: true,
 });
+
+/** 审批前置校验：B 料前批结存默认不勾选 */
+const [ClearPreviousStockCheckModal, clearPreviousStockModalApi] = useVbenModal(
+  {
+    connectedComponent: ClearPreviousStockModal,
+    destroyOnClose: true,
+  },
+);
 
 /** 票税汇总 */
 const summary = ref({
@@ -104,18 +113,22 @@ async function handleDelete(ids: number[]) {
   }
 }
 
-/** 审批/反审批操作 */
+/** 审批/反审批操作：审批先弹 B 料前批结存前置校验；反审批直接执行 */
 async function handleUpdateStatus(
   row: ErpPurchaseInApi.PurchaseIn,
   status: number,
 ) {
+  if (status === 20) {
+    clearPreviousStockModalApi.setData(row).open();
+    return;
+  }
   const hideLoading = message.loading({
-    content: `${status === 20 ? '审批' : '反审批'}中...`,
+    content: `反审批中...`,
     duration: 0,
   });
   try {
     await updatePurchaseInStatus(row.id!, status);
-    message.success(`${status === 20 ? '审批' : '反审批'}成功`);
+    message.success('反审批成功');
     handleRefresh();
   } finally {
     hideLoading();
@@ -185,6 +198,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
 
     <FormModal @success="handleRefresh" />
     <RegisterInvoiceModal @success="handleRefresh" />
+    <ClearPreviousStockCheckModal @success="handleRefresh" />
     <div class="mb-3 grid grid-cols-3 gap-3">
       <div class="rounded border border-border bg-card px-4 py-2">
         <div class="text-muted-foreground text-xs">已审核含税总额</div>
@@ -261,14 +275,16 @@ const [Grid, gridApi] = useVbenVxeGrid({
               type: 'link',
               icon: ACTION_ICON.AUDIT,
               auth: ['erp:purchase-in:update-status'],
-              popConfirm: {
-                title: `确认${row.status === 10 ? '审批' : '反审批'}${row.no}吗？`,
-                confirm: handleUpdateStatus.bind(
-                  null,
-                  row,
-                  row.status === 10 ? 20 : 10,
-                ),
-              },
+              ...(row.status === 10
+                ? {
+                    onClick: handleUpdateStatus.bind(null, row, 20),
+                  }
+                : {
+                    popConfirm: {
+                      title: `确认反审批${row.no}吗？`,
+                      confirm: handleUpdateStatus.bind(null, row, 10),
+                    },
+                  }),
             },
             {
               label: '登记收票',

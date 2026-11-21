@@ -55,6 +55,8 @@ const currentContractId = ref<number>();
 const initializing = ref(false);
 const savingAndConfirm = ref(false);
 const readonly = ref(false);
+const quickBoqId = ref<number>();
+const quickQuotaId = ref<number>();
 let rowKeySeed = 0;
 
 const getTitle = computed(() => {
@@ -144,12 +146,17 @@ async function loadBoqOptions(contractId?: number) {
   });
 }
 
-async function loadQuotaOptions() {
+async function loadQuotaOptions(projectId?: number, contractId?: number) {
   try {
-    quotaOptions.value = await getEngQuotaSimpleList();
+    quotaOptions.value = await getEngQuotaSimpleList({
+      projectId,
+      contractId,
+    });
   } catch (error: unknown) {
     quotaOptions.value = [];
-    message.warning(getErrorMessage(error, '定额库加载失败，定额价行暂不可选'));
+    message.warning(
+      getErrorMessage(error, '定额清单加载失败，定额价行暂不可选'),
+    );
   }
 }
 
@@ -160,7 +167,7 @@ function itemToRow(
     _rowKey: ++rowKeySeed,
     id: item.id,
     direction: item.direction === -1 ? -1 : 1,
-    pricingSource: item.pricingSource ?? 'BOQ',
+    pricingSource: item.pricingSource ?? 'NEGOTIATED',
     boqItemId: item.boqItemId,
     quotaId: item.quotaId,
     itemCode: item.itemCode ?? '',
@@ -178,7 +185,28 @@ function handleAddRow() {
   rows.value.push({
     _rowKey: ++rowKeySeed,
     direction: 1,
+    pricingSource: 'NEGOTIATED',
+    itemCode: '',
+    itemName: '',
+    spec: '',
+    material: '',
+    unit: '项',
+    quantity: 1,
+    unitPrice: 0,
+  });
+  void syncItemGrid();
+}
+
+/** 从合同清单快捷带入一行（仍可现场调整协商单价） */
+function handleQuickBoq(boqItemId: unknown) {
+  if (boqItemId === undefined || boqItemId === null) {
+    return;
+  }
+  const row: ChangeOrderItemRow = {
+    _rowKey: ++rowKeySeed,
+    direction: 1,
     pricingSource: 'BOQ',
+    boqItemId: Number(boqItemId),
     itemCode: '',
     itemName: '',
     spec: '',
@@ -186,7 +214,34 @@ function handleAddRow() {
     unit: '',
     quantity: 1,
     unitPrice: 0,
-  });
+  };
+  handleBoqSelect(row, boqItemId);
+  rows.value.push(row);
+  quickBoqId.value = undefined;
+  void syncItemGrid();
+}
+
+/** 从定额清单快捷带入一行 */
+function handleQuickQuota(quotaId: unknown) {
+  if (quotaId === undefined || quotaId === null) {
+    return;
+  }
+  const row: ChangeOrderItemRow = {
+    _rowKey: ++rowKeySeed,
+    direction: 1,
+    pricingSource: 'QUOTA',
+    quotaId: Number(quotaId),
+    itemCode: '',
+    itemName: '',
+    spec: '',
+    material: '',
+    unit: '',
+    quantity: 1,
+    unitPrice: 0,
+  };
+  handleQuotaSelect(row, quotaId);
+  rows.value.push(row);
+  quickQuotaId.value = undefined;
   void syncItemGrid();
 }
 
@@ -203,7 +258,7 @@ function handlePricingSourceChange(row: ChangeOrderItemRow) {
   row.itemName = '';
   row.spec = '';
   row.material = '';
-  row.unit = '';
+  row.unit = row.pricingSource === 'NEGOTIATED' ? '项' : '';
   row.unitPrice = 0;
 }
 
@@ -320,6 +375,7 @@ const [Form, formApi] = useVbenForm({
       currentContractId.value = undefined;
       rows.value = [];
       boqOptions.value = [];
+      quotaOptions.value = [];
       void syncItemGrid();
     }
     if (changedFields.includes('contractId')) {
@@ -330,6 +386,10 @@ const [Form, formApi] = useVbenForm({
         .catch((error: unknown) => {
           message.error(getErrorMessage(error, '加载合同清单失败'));
         });
+      void loadQuotaOptions(
+        currentProjectId.value,
+        values.contractId as number | undefined,
+      );
     }
   },
 });
@@ -430,7 +490,6 @@ const [Modal, modalApi] = useVbenModal({
       currentContractId.value = undefined;
       await formApi.reset();
       formApi.setDisabled(readonly.value);
-      await loadQuotaOptions();
       if (data.id) {
         changeOrder.value = await getEngChangeOrder(data.id);
         await formApi.setValues({
@@ -447,6 +506,10 @@ const [Modal, modalApi] = useVbenModal({
         currentProjectId.value = changeOrder.value.projectId;
         currentContractId.value = changeOrder.value.contractId;
         await loadBoqOptions(changeOrder.value.contractId);
+        await loadQuotaOptions(
+          changeOrder.value.projectId,
+          changeOrder.value.contractId,
+        );
         rows.value = (changeOrder.value.items ?? []).map((item) =>
           itemToRow(item),
         );
@@ -477,10 +540,39 @@ const [Modal, modalApi] = useVbenModal({
           <div class="font-semibold">
             变更明细
             <span class="ml-2 text-xs font-normal text-gray-500">
-              每行可切换增项/核减与 BOQ 清单价/定额价，净额允许为负
+              默认协商定价（工作内容 + 单位「项」+ 数量 1 +
+              协商单价），也可从合同清单/定额清单带入
             </span>
           </div>
-          <Button v-if="!readonly" @click="handleAddRow">新增明细</Button>
+          <div v-if="!readonly" class="flex flex-wrap items-center gap-2">
+            <Select
+              v-model:value="quickBoqId"
+              :options="boqSelectOptions"
+              :disabled="!currentContractId"
+              allow-clear
+              show-search
+              option-filter-prop="label"
+              class="w-52"
+              :placeholder="
+                currentContractId ? '从合同清单带入' : '先选项目与合同'
+              "
+              @change="handleQuickBoq"
+            />
+            <Select
+              v-model:value="quickQuotaId"
+              :options="quotaSelectOptions"
+              :disabled="!currentContractId"
+              allow-clear
+              show-search
+              option-filter-prop="label"
+              class="w-52"
+              :placeholder="
+                currentContractId ? '从定额清单带入' : '先选项目与合同'
+              "
+              @change="handleQuickQuota"
+            />
+            <Button @click="handleAddRow">新增明细</Button>
+          </div>
         </div>
         <ItemGrid>
           <template #direction="{ row }">
@@ -516,7 +608,7 @@ const [Modal, modalApi] = useVbenModal({
               @change="(value) => handleBoqSelect(row, value)"
             />
             <Select
-              v-else
+              v-else-if="row.pricingSource === 'QUOTA'"
               v-model:value="row.quotaId"
               :disabled="readonly"
               :options="quotaSelectOptions"
@@ -526,6 +618,33 @@ const [Modal, modalApi] = useVbenModal({
               class="w-full"
               placeholder="请选择定额"
               @change="(value) => handleQuotaSelect(row, value)"
+            />
+            <Input
+              v-else
+              v-model:value="row.itemName"
+              :disabled="readonly"
+              placeholder="工作内容（必填），如：管道穿墙洞口封堵"
+            />
+          </template>
+          <template #spec="{ row }">
+            <Input
+              v-model:value="row.spec"
+              :disabled="readonly || row.pricingSource !== 'NEGOTIATED'"
+              placeholder="规格/说明"
+            />
+          </template>
+          <template #material="{ row }">
+            <Input
+              v-model:value="row.material"
+              :disabled="readonly || row.pricingSource !== 'NEGOTIATED'"
+              placeholder="材质"
+            />
+          </template>
+          <template #unit="{ row }">
+            <Input
+              v-model:value="row.unit"
+              :disabled="readonly || row.pricingSource !== 'NEGOTIATED'"
+              placeholder="单位"
             />
           </template>
           <template #quantity="{ row }">

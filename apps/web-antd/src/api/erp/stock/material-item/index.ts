@@ -3,18 +3,22 @@ import type { PageParam, PageResult } from '@vben/request';
 import { requestClient } from '#/api/request';
 
 export namespace ErpStockMaterialItemApi {
-  /** 材料清单项（仅 item_type = MATERIAL） */
+  /** 材料清单项（项目物料总目录：合同清单 / 采购辅材 / 合同外甲供） */
   export interface MaterialItem {
     id?: number; // 清单项编号
     projectId: number; // 项目编号
     projectName?: string; // 项目名称（后端回填）
     contractId?: number; // 合同编号，0 表示项目级通用
     contractName?: string; // 合同名称（后端回填）
+    itemType?: string; // 清单项类型：WORK / MATERIAL
+    materialSource?: string; // 物料来源：CONTRACT / PURCHASE / OWNER_EXTRA
+    catalogId?: number; // 采购清单追溯编号
     itemCode: string; // 清单编码
     itemName: string; // 清单名称
     spec?: string; // 规格
     material?: string; // 材质
     unit: string; // 单位
+    stockUnit?: string; // 库存单位
     status?: number; // 状态：0 启用，20 停用
     remark?: string; // 备注
     createTime?: string; // 创建时间
@@ -24,6 +28,9 @@ export namespace ErpStockMaterialItemApi {
   export interface MaterialItemPageParam extends PageParam {
     projectId?: number;
     contractId?: number;
+    itemType?: string;
+    materialSource?: string;
+    keyword?: string;
     itemCode?: string;
     itemName?: string;
     status?: number;
@@ -34,6 +41,8 @@ export namespace ErpStockMaterialItemApi {
     id?: number;
     projectId: number;
     contractId?: number;
+    materialSource?: string;
+    catalogId?: number;
     itemCode: string;
     itemName: string;
     spec?: string;
@@ -101,6 +110,13 @@ export function updateMaterialItem(
   data: ErpStockMaterialItemApi.MaterialItemSaveReq,
 ) {
   return requestClient.put<boolean>('/erp/material-item/update', data);
+}
+
+/** 启用/停用材料清单项（合同清单只读，采购辅材仅允许启停） */
+export function updateMaterialItemStatus(id: number, status: number) {
+  return requestClient.put<boolean>(
+    `/erp/material-item/update-status?id=${id}&status=${status}`,
+  );
 }
 
 /** 删除材料清单项 */

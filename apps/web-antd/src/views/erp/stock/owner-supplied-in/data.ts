@@ -180,12 +180,26 @@ export function useFormItemColumns(
     {
       field: 'itemCode',
       title: '材料编码',
-      minWidth: 120,
+      minWidth: 130,
+      slots: { default: 'itemCode' },
+    },
+    {
+      field: 'spec',
+      title: '规格型号',
+      minWidth: 140,
+      slots: { default: 'spec' },
     },
     {
       field: 'unit',
       title: '单位',
-      minWidth: 80,
+      minWidth: 90,
+      slots: { default: 'unit' },
+    },
+    {
+      field: 'category',
+      title: '专业分类',
+      minWidth: 130,
+      slots: { default: 'category' },
     },
     {
       field: 'remark',

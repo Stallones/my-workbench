@@ -11,6 +11,20 @@ export const MATERIAL_ITEM_STATUS_OPTIONS = [
   { label: '停用', value: 20 },
 ];
 
+/** 物料来源（三源总目录） */
+export const MATERIAL_SOURCE_OPTIONS = [
+  { label: '合同清单', value: 'CONTRACT', color: 'blue' },
+  { label: '采购辅材', value: 'PURCHASE', color: 'green' },
+  { label: '合同外甲供', value: 'OWNER_EXTRA', color: 'orange' },
+];
+
+/** 物料来源展示文案 */
+export function getMaterialSourceLabel(source?: string) {
+  return (
+    MATERIAL_SOURCE_OPTIONS.find((item) => item.value === source)?.label ?? '-'
+  );
+}
+
 /** 项目合同下拉（仅业主/补充且生效，含项目级 0 选项） */
 function getContractSelectProps(projectId?: number, allowClear = false) {
   return {
@@ -65,20 +79,11 @@ export function useGridFormSchema(): VbenFormSchema[] {
       componentProps: getContractSelectProps(),
     },
     {
-      fieldName: 'itemCode',
-      label: '清单编码',
+      fieldName: 'keyword',
+      label: '关键字',
       component: 'Input',
       componentProps: {
-        placeholder: '请输入清单编码',
-        allowClear: true,
-      },
-    },
-    {
-      fieldName: 'itemName',
-      label: '清单名称',
-      component: 'Input',
-      componentProps: {
-        placeholder: '请输入清单名称',
+        placeholder: '编码 / 名称 / 规格',
         allowClear: true,
       },
     },
@@ -113,6 +118,12 @@ export function useGridColumns(): VxeTableGridOptions<ErpStockMaterialItemApi.Ma
         row.contractId
           ? row.contractName || `合同#${row.contractId}`
           : '项目级',
+    },
+    {
+      field: 'materialSource',
+      title: '物料来源',
+      width: 120,
+      formatter: ({ cellValue }) => getMaterialSourceLabel(cellValue),
     },
     {
       field: 'itemCode',

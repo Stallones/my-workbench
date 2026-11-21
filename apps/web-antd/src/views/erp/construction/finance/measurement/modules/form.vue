@@ -440,10 +440,14 @@ async function loadBoqOptions(contractId?: number) {
   });
 }
 
-/** 定额库为全局启用项，加载失败时保留清单价录入能力 */
-async function loadQuotaOptions() {
+/** 定额清单按项目 + 合同加载（含历史通用定额），加载失败时保留清单价录入能力 */
+async function loadQuotaOptions(projectId?: number, contractId?: number) {
+  if (!projectId || !contractId) {
+    quotaOptions.value = [];
+    return;
+  }
   try {
-    const list = await getEngQuotaSimpleList();
+    const list = await getEngQuotaSimpleList({ projectId, contractId });
     quotaOptions.value = (list ?? []).map((item) => ({
       id: item.id,
       code: item.code,
@@ -567,6 +571,7 @@ const [Form, formApi] = useVbenForm({
       changeDocs.value = [];
       reworkDocs.value = [];
       boqOptions.value = [];
+      quotaOptions.value = [];
       void syncDocGrids();
     }
     if (changedFields.includes('contractId')) {
@@ -577,6 +582,7 @@ const [Form, formApi] = useVbenForm({
       reworkDocs.value = [];
       void syncDocGrids();
       void loadBoqOptions(values.contractId);
+      void loadQuotaOptions(currentProjectId.value, values.contractId);
     }
   },
 });
@@ -666,7 +672,10 @@ const [Modal, modalApi] = useVbenModal({
       currentContractId.value = measurement.value.contractId;
       await Promise.all([
         loadBoqOptions(measurement.value.contractId),
-        loadQuotaOptions(),
+        loadQuotaOptions(
+          measurement.value.projectId,
+          measurement.value.contractId,
+        ),
       ]);
       const items = measurement.value.items ?? [];
       const manualItems = items.filter((item) => !item.sourceDocType);

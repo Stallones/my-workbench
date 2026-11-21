@@ -6,10 +6,16 @@ export namespace ErpOwnerSuppliedInApi {
   /** 甲供入库明细 */
   export interface OwnerSuppliedInItem {
     id?: number;
-    boqItemId: number;
+    boqItemId?: number;
     itemCode?: string;
     itemName?: string;
     unit?: string;
+    /** 手填合同外甲供材料名称（boqItemId 为空时必填） */
+    materialName?: string;
+    /** 手填规格型号 */
+    spec?: string;
+    /** 手填专业分类，缺省 OTHER */
+    category?: string;
     count: number;
     remark?: string;
   }
@@ -61,7 +67,11 @@ export namespace ErpOwnerSuppliedInApi {
     remark?: string;
     items: Array<{
       id?: number;
-      boqItemId: number;
+      boqItemId?: number;
+      materialName?: string;
+      spec?: string;
+      unit?: string;
+      category?: string;
       count: number;
       remark?: string;
     }>;

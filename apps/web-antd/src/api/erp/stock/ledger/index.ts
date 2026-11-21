@@ -7,14 +7,30 @@ export namespace ErpStockLedgerApi {
   export interface ProjectStock {
     id?: number;
     projectId?: number;
+    projectName?: string;
     boqItemId?: number;
     itemCode?: string;
     itemName?: string;
+    spec?: string;
     unit?: string;
+    materialSource?: string; // CONTRACT / PURCHASE / OWNER_EXTRA
+    contractQuantity?: number; // 合同清单量（仅 CONTRACT）
+    totalInCount?: number;
+    totalReturnCount?: number;
+    totalConsumeCount?: number;
+    valuationAmount?: number;
     warehouseId?: number;
+    warehouseName?: string;
     ownerType?: string; // A 甲供 / B 乙自购
     count?: number;
     updateTime?: string;
+  }
+
+  /** 项目库存顶部汇总 */
+  export interface StockSummary {
+    aMaterialCount?: number;
+    bMaterialCount?: number;
+    bValuationAmount?: number;
   }
 
   /** 项目库存分页参数 */
@@ -23,6 +39,9 @@ export namespace ErpStockLedgerApi {
     warehouseId?: number;
     boqItemId?: number;
     ownerType?: string;
+    materialSource?: string;
+    keyword?: string;
+    onlyPositive?: boolean;
   }
 
   /** 库存批次 */
@@ -67,6 +86,7 @@ export namespace ErpStockLedgerApi {
     projectId?: number;
     warehouseId?: number;
     ownerType?: string;
+    boqItemId?: number;
     sourceType?: string;
     status?: number;
     arrivalDate?: string[];
@@ -156,6 +176,16 @@ export function getProjectStockPage(
 ) {
   return requestClient.get<PageResult<ErpStockLedgerApi.ProjectStock>>(
     '/erp/stock-ledger/stock-page',
+    { params },
+  );
+}
+
+/** 查询项目库存顶部汇总（A/B 在库品种数、B 料结存估值） */
+export function getStockSummary(
+  params: ErpStockLedgerApi.ProjectStockPageParam,
+) {
+  return requestClient.get<ErpStockLedgerApi.StockSummary>(
+    '/erp/stock-ledger/stock-summary',
     { params },
   );
 }

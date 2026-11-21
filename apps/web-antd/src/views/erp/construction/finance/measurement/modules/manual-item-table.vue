@@ -11,13 +11,24 @@ import type { ErpStockMaterialItemApi } from '#/api/erp/stock/material-item';
 
 import { computed, nextTick, ref, watch } from 'vue';
 
-import { Button, Input, InputNumber, message, Select } from 'ant-design-vue';
+import {
+  Button,
+  Checkbox,
+  Input,
+  InputNumber,
+  message,
+  Select,
+} from 'ant-design-vue';
 
 import { TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 
 import StockItemSelect from '../../../../stock/shared/stock-item-select.vue';
 import { formatMoney } from '../../owner-constants';
-import { MEASUREMENT_PRICING_SOURCE_OPTIONS, nextManualRowKey } from '../data';
+import {
+  getPricingSourceLabel,
+  MEASUREMENT_PRICING_SOURCE_OPTIONS,
+  nextManualRowKey,
+} from '../data';
 
 const props = defineProps<{
   category: 'DEMOLITION' | 'NEW_INSTALL';
@@ -29,16 +40,25 @@ const props = defineProps<{
 
 const rows = defineModel<MeasurementManualRow[]>('rows', { required: true });
 
-/** 新增行的计价来源 */
+const isNewInstall = computed(() => props.category === 'NEW_INSTALL');
+
+/** 拆除默认锁定额价；仅折叠保留极端情况改选 BOQ */
 const addPricingSource =
-  ref<ErpConstructionOwnerFinanceApi.MeasurementPricingSource>('BOQ');
+  ref<ErpConstructionOwnerFinanceApi.MeasurementPricingSource>(
+    props.category === 'DEMOLITION' ? 'QUOTA' : 'BOQ',
+  );
+/** 拆除页签折叠的「极端情况按合同清单(BOQ)计价」开关 */
+const demolitionAllowBoq = ref(false);
+
+/** 手工录入行只允许合同清单价与定额价（协商定价仅来自变更/返工导入） */
+const MANUAL_PRICING_SOURCE_OPTIONS = MEASUREMENT_PRICING_SOURCE_OPTIONS.filter(
+  (option) => option.value === 'BOQ' || option.value === 'QUOTA',
+);
 /** 新增行待选清单/定额 */
 const addItemId = ref<number>();
 /** 当前维护消耗的计量行 */
 const activeRow = ref<MeasurementManualRow>();
 const activeConsumptions = ref<MeasurementConsumptionRow[]>([]);
-
-const isNewInstall = computed(() => props.category === 'NEW_INSTALL');
 
 const boqSelectOptions = computed(() =>
   props.boqOptions.map((item) => ({
@@ -112,9 +132,9 @@ const getItemColumns =
       {
         field: 'unitPrice',
         title: '单价',
-        minWidth: 110,
+        minWidth: 120,
         align: 'right',
-        formatter: ({ cellValue }) => formatMoney(cellValue),
+        slots: { default: 'unitPrice' },
       },
     ];
     if (isNewInstall.value) {
@@ -307,6 +327,13 @@ function handleConsumptionMaterialChange(
 
 /** 切换新增行的计价来源 */
 function handleAddPricingSourceChange() {
+  addItemId.value = undefined;
+}
+
+/** 拆除页签：展开极端情况 BOQ 计价 */
+function handleDemolitionAllowBoq(checked: boolean) {
+  demolitionAllowBoq.value = checked;
+  addPricingSource.value = checked ? 'BOQ' : 'QUOTA';
   addItemId.value = undefined;
 }
 
@@ -533,6 +560,8 @@ function getSaveItems(): ErpConstructionOwnerFinanceApi.MeasurementItemSaveReq[]
     pricingSource: row.pricingSource,
     boqItemId: row.pricingSource === 'BOQ' ? row.boqItemId : undefined,
     quotaId: row.pricingSource === 'QUOTA' ? row.quotaId : undefined,
+    unitPrice:
+      row.pricingSource === 'BOQ' ? undefined : Number(row.unitPrice ?? 0),
     declaredQuantity: Number(row.declaredQuantity ?? 0),
     consumptions: (row.consumptions || []).map((consumption) => ({
       boqItemId: consumption.boqItemId as number,
@@ -552,11 +581,33 @@ defineExpose({ getSaveItems, validate });
   <div>
     <div class="mb-3 flex flex-wrap items-center gap-2">
       <Select
+        v-if="isNewInstall"
         v-model:value="addPricingSource"
-        :options="MEASUREMENT_PRICING_SOURCE_OPTIONS"
+        :options="MANUAL_PRICING_SOURCE_OPTIONS"
         class="w-36"
         @change="handleAddPricingSourceChange"
       />
+      <template v-else>
+        <Select
+          v-if="demolitionAllowBoq"
+          v-model:value="addPricingSource"
+          :options="[
+            { label: '定额价(QUOTA)', value: 'QUOTA' },
+            { label: '合同清单价(BOQ)', value: 'BOQ' },
+          ]"
+          class="w-40"
+          @change="handleAddPricingSourceChange"
+        />
+        <Checkbox
+          v-else
+          :checked="demolitionAllowBoq"
+          @change="
+            handleDemolitionAllowBoq(($event.target as any).checked as boolean)
+          "
+        >
+          极端情况：改按合同清单(BOQ)计价
+        </Checkbox>
+      </template>
       <Select
         v-model:value="addItemId"
         :options="addItemOptions"
@@ -573,11 +624,25 @@ defineExpose({ getSaveItems, validate });
     <ItemGrid class="w-full">
       <template #pricingSource="{ row }">
         <Select
+          v-if="isNewInstall"
           v-model:value="row.pricingSource"
-          :options="MEASUREMENT_PRICING_SOURCE_OPTIONS"
+          :options="MANUAL_PRICING_SOURCE_OPTIONS"
           class="w-full"
           @change="handleRowPricingSourceChange(row)"
         />
+        <span v-else>{{ getPricingSourceLabel(row.pricingSource) }}</span>
+      </template>
+      <template #unitPrice="{ row }">
+        <InputNumber
+          v-if="row.pricingSource !== 'BOQ'"
+          v-model:value="row.unitPrice"
+          :min="0"
+          :precision="4"
+          :step="0.01"
+          class="w-full"
+          placeholder="定额价可微调"
+        />
+        <span v-else>{{ formatMoney(row.unitPrice) }}</span>
       </template>
       <template #item="{ row }">
         <Select

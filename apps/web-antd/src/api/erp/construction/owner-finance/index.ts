@@ -157,7 +157,7 @@ export namespace ErpConstructionOwnerFinanceApi {
     | 'REWORK';
 
   /** 计量计价来源：合同清单价 / 定额价 */
-  export type MeasurementPricingSource = 'BOQ' | 'QUOTA';
+  export type MeasurementPricingSource = 'BOQ' | 'NEGOTIATED' | 'QUOTA';
 
   /** 计量明细来源单据类型 */
   export type MeasurementSourceDocType = 'CHANGE_ORDER' | 'REWORK';
@@ -257,6 +257,7 @@ export namespace ErpConstructionOwnerFinanceApi {
     pricingSource?: MeasurementPricingSource; // 合同清单价 / 定额价
     boqItemId?: number; // 清单价时必填
     quotaId?: number; // 定额价时必填
+    unitPrice?: number; // 申报单价（QUOTA 行允许微调；BOQ 行后端强制合同价）
     declaredQuantity: number; // 申报数量
     approvedQuantity?: number; // 审定数量（兼容旧字段）
     consumptions?: MeasurementConsumptionSaveReq[]; // 材料消耗行

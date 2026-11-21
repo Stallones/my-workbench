@@ -50,6 +50,7 @@ export const MEASUREMENT_PRICING_SOURCE_LABELS: Record<
 > = {
   BOQ: '合同清单价',
   QUOTA: '定额价',
+  NEGOTIATED: '协商定价',
 };
 
 /** 计量计价来源选项 */

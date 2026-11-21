@@ -34,7 +34,8 @@ const CHANGE_STATUS_FALLBACK = [
 
 /** 计价来源本地兜底 */
 const PRICING_SOURCE_FALLBACK = [
-  { label: 'BOQ 清单价', value: 'BOQ' },
+  { label: '协商定价', value: 'NEGOTIATED' },
+  { label: 'BOQ 合同清单价', value: 'BOQ' },
   { label: '定额价', value: 'QUOTA' },
 ];
 
@@ -483,13 +484,18 @@ export function useItemColumns(): VxeTableGridOptions<ChangeOrderItemRow>['colum
     },
     {
       field: 'itemName',
-      title: '清单/定额项',
+      title: '清单/定额项 / 工作内容',
       minWidth: 260,
       slots: { default: 'itemSelect' },
     },
-    { field: 'spec', title: '规格', minWidth: 120 },
-    { field: 'material', title: '材质', minWidth: 90 },
-    { field: 'unit', title: '单位', minWidth: 70 },
+    { field: 'spec', title: '规格', minWidth: 120, slots: { default: 'spec' } },
+    {
+      field: 'material',
+      title: '材质',
+      minWidth: 90,
+      slots: { default: 'material' },
+    },
+    { field: 'unit', title: '单位', minWidth: 70, slots: { default: 'unit' } },
     {
       field: 'quantity',
       title: '数量',

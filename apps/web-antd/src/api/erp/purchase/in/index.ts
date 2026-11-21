@@ -74,6 +74,16 @@ export namespace ErpPurchaseInApi {
     pendingInvoiceAmount: number; // 待收票金额
   }
 
+  /** 本次采购入库涉及的 B 料旧结存 */
+  export interface PreviousBStock {
+    boqItemId: number;
+    itemCode?: string;
+    itemName?: string;
+    spec?: string;
+    unit?: string;
+    remainCount: number;
+  }
+
   /** 登记收票请求 */
   export interface RegisterInvoiceReq {
     id: number; // 入库单编号
@@ -121,13 +131,29 @@ export function updatePurchaseIn(data: ErpPurchaseInApi.PurchaseIn) {
 }
 
 /** 更新采购入库的状态 */
-export function updatePurchaseInStatus(id: number, status: number) {
+export function updatePurchaseInStatus(
+  id: number,
+  status: number,
+  clearPreviousBoqItemIds?: number[],
+) {
   return requestClient.put('/erp/purchase-in/update-status', null, {
     params: {
       id,
       status,
+      clearPreviousBoqItemIds:
+        clearPreviousBoqItemIds && clearPreviousBoqItemIds.length > 0
+          ? clearPreviousBoqItemIds.join(',')
+          : undefined,
     },
   });
+}
+
+/** 查询本次采购入库涉及的 B 料旧结存（审核前提示） */
+export function getPreviousBStock(id: number) {
+  return requestClient.get<ErpPurchaseInApi.PreviousBStock[]>(
+    '/erp/purchase-in/previous-b-stock',
+    { params: { id } },
+  );
 }
 
 /** 删除采购入库 */

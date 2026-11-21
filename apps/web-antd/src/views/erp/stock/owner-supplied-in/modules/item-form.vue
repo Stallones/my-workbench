@@ -4,9 +4,10 @@ import type { ErpOwnerSuppliedInApi } from '#/api/erp/stock/owner-supplied-in';
 
 import { computed, nextTick, ref, watch } from 'vue';
 
+import { getDictOptions } from '@vben/hooks';
 import { erpCountInputFormatter } from '@vben/utils';
 
-import { Input, InputNumber } from 'ant-design-vue';
+import { Input, InputNumber, Radio, Select } from 'ant-design-vue';
 
 import { TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 
@@ -19,6 +20,12 @@ interface Props {
   projectId?: number;
 }
 
+type EntryMode = 'manual' | 'select';
+
+type EditableItem = ErpOwnerSuppliedInApi.OwnerSuppliedInItem & {
+  entryMode?: EntryMode;
+};
+
 const props = withDefaults(defineProps<Props>(), {
   items: () => [],
   disabled: false,
@@ -27,7 +34,16 @@ const props = withDefaults(defineProps<Props>(), {
 
 const emit = defineEmits(['update:items', 'update:totalCount']);
 
-const tableData = ref<ErpOwnerSuppliedInApi.OwnerSuppliedInItem[]>([]);
+const tableData = ref<EditableItem[]>([]);
+/** 新增行默认录入方式：选已有物料 / 手填合同外新材料 */
+const entryMode = ref<EntryMode>('select');
+
+const categoryOptions = computed(() =>
+  getDictOptions('erp_boq_category').map((item) => ({
+    label: item.label,
+    value: item.value,
+  })),
+);
 
 /** 合计数量 */
 const totalCount = computed(() =>
@@ -58,7 +74,10 @@ const [Grid, gridApi] = useVbenVxeGrid({
 watch(
   () => props.items,
   async (items) => {
-    tableData.value = items ? [...items] : [];
+    tableData.value = (items || []).map((item) => ({
+      ...item,
+      entryMode: item.boqItemId ? 'select' : 'manual',
+    }));
     await nextTick();
     await gridApi.grid.reloadData(tableData.value);
     emit('update:totalCount', totalCount.value);
@@ -68,11 +87,25 @@ watch(
 
 /** 新增行 */
 function handleAdd() {
-  tableData.value.push({
-    boqItemId: undefined as unknown as number,
-    count: 1,
-    remark: undefined,
-  });
+  tableData.value.push(
+    entryMode.value === 'manual'
+      ? {
+          boqItemId: undefined,
+          category: 'OTHER',
+          count: 1,
+          entryMode: 'manual',
+          materialName: '',
+          remark: undefined,
+          spec: '',
+          unit: '',
+        }
+      : {
+          boqItemId: undefined as unknown as number,
+          count: 1,
+          entryMode: 'select',
+          remark: undefined,
+        },
+  );
   emit('update:items', [...tableData.value]);
 }
 
@@ -96,6 +129,7 @@ function handleMaterialChange(
     row.itemCode = undefined;
     row.itemName = undefined;
     row.unit = undefined;
+    row.spec = undefined;
     handleRowChange(row);
     return;
   }
@@ -103,6 +137,7 @@ function handleMaterialChange(
   row.itemCode = item.itemCode;
   row.itemName = item.itemName;
   row.unit = item.stockUnit || item.unit;
+  row.spec = item.spec;
   handleRowChange(row);
 }
 
@@ -119,7 +154,17 @@ function validate() {
   }
   for (let i = 0; i < tableData.value.length; i++) {
     const item = tableData.value[i];
-    if (!item?.boqItemId) {
+    if (!item) {
+      continue;
+    }
+    if (item.entryMode === 'manual' && !item.boqItemId) {
+      if (!item.materialName?.trim()) {
+        throw new Error(`第 ${i + 1} 行：材料名称不能为空`);
+      }
+      if (!item.unit?.trim()) {
+        throw new Error(`第 ${i + 1} 行：单位不能为空`);
+      }
+    } else if (!item.boqItemId) {
       throw new Error(`第 ${i + 1} 行：材料不能为空`);
     }
     if (!item.count || item.count <= 0) {
@@ -133,12 +178,35 @@ defineExpose({ validate });
 
 <template>
   <div class="w-full">
-    <div class="text-muted-foreground mb-2 text-xs">
-      甲供 A 料：可选合同清单 WORK 叶子项（合同主材）及材料清单项
+    <div class="mb-2 flex items-center justify-between gap-3">
+      <div class="text-muted-foreground text-xs">
+        甲供 A 料：可选合同清单 WORK
+        叶子项或已有物料；也可直接手填合同外新材料，保存后自动沉淀为 OWNER_EXTRA
+        物料
+      </div>
+      <Radio.Group
+        v-if="!disabled"
+        v-model:value="entryMode"
+        size="small"
+        button-style="solid"
+      >
+        <Radio.Button value="select">选已有物料</Radio.Button>
+        <Radio.Button value="manual">手填新材料</Radio.Button>
+      </Radio.Group>
     </div>
     <Grid class="w-full">
       <template #boqItemId="{ row }">
+        <Input
+          v-if="row.entryMode === 'manual' && !disabled"
+          v-model:value="row.materialName"
+          placeholder="请输入甲供材料名称"
+          @change="handleRowChange(row)"
+        />
+        <span v-else-if="row.entryMode === 'manual'">
+          {{ row.materialName || row.itemName || '-' }}
+        </span>
         <StockItemSelect
+          v-else
           v-model:value="row.boqItemId"
           :project-id="projectId"
           owner-type="A"
@@ -147,6 +215,40 @@ defineExpose({ validate });
           placeholder="请选择材料"
           @change="handleMaterialChange($event, row)"
         />
+      </template>
+      <template #itemCode="{ row }">
+        {{
+          row.itemCode || (row.entryMode === 'manual' ? '保存后自动生成' : '-')
+        }}
+      </template>
+      <template #spec="{ row }">
+        <Input
+          v-if="row.entryMode === 'manual' && !disabled"
+          v-model:value="row.spec"
+          placeholder="规格型号（可选）"
+          @change="handleRowChange(row)"
+        />
+        <span v-else>{{ row.spec || '-' }}</span>
+      </template>
+      <template #unit="{ row }">
+        <Input
+          v-if="row.entryMode === 'manual' && !disabled"
+          v-model:value="row.unit"
+          placeholder="单位"
+          @change="handleRowChange(row)"
+        />
+        <span v-else>{{ row.unit || '-' }}</span>
+      </template>
+      <template #category="{ row }">
+        <Select
+          v-if="row.entryMode === 'manual' && !disabled"
+          v-model:value="row.category"
+          :options="categoryOptions"
+          class="w-full"
+          placeholder="专业分类"
+          @change="handleRowChange(row)"
+        />
+        <span v-else>{{ row.category || '-' }}</span>
       </template>
       <template #remark="{ row }">
         <Input v-if="!disabled" v-model:value="row.remark" class="w-full" />
@@ -189,7 +291,7 @@ defineExpose({ validate });
           class="mt-2 flex justify-center"
           :actions="[
             {
-              label: '添加甲供材料',
+              label: entryMode === 'manual' ? '手填甲供材料' : '添加甲供材料',
               type: 'default',
               onClick: handleAdd,
             },
