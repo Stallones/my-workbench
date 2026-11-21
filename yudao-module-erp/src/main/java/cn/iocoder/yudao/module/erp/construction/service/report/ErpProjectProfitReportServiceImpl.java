@@ -174,6 +174,9 @@ public class ErpProjectProfitReportServiceImpl implements ErpProjectProfitReport
             }
             // 成本侧（6 类）
             context.costAmounts.putAll(toCostMap(reportMapper.selectCostAmounts(projectIds)));
+            // 返工损失备忘额（非甲方原因、已确认；不计入总成本）
+            context.reworkMemoAmounts.putAll(toAmountMap(
+                    reportMapper.selectReworkMemoAmounts(projectIds)));
             // 期末在库 B 料估值
             context.endingStockValuations.putAll(toAmountMap(
                     reportMapper.selectEndingStockValuations(projectIds)));
@@ -272,8 +275,8 @@ public class ErpProjectProfitReportServiceImpl implements ErpProjectProfitReport
         vo.setEndingStockValuation(endingStockValuation);
         vo.setReferenceGrossProfitWithStock(normalize(investedGrossProfit.add(endingStockValuation)));
 
-        // 返工备忘：阶段三表未建，固定 0 且不进入 totalCost
-        vo.setReworkMemoAmount(ZERO);
+        // 返工备忘：非甲方原因已确认返工金额，只做质量损失备忘，不进入 totalCost
+        vo.setReworkMemoAmount(amount(context.reworkMemoAmounts, projectId));
 
         // 往来与资金
         vo.setReceivableBalance(amount(context.receivableBalances, projectId));
@@ -442,6 +445,7 @@ public class ErpProjectProfitReportServiceImpl implements ErpProjectProfitReport
         private final Map<Long, BigDecimal> approvedOutputAmounts = new HashMap<>();
         private final Map<Long, BigDecimal> deductionAndRetentionAmounts = new HashMap<>();
         private final Map<Long, Map<String, BigDecimal>> costAmounts = new HashMap<>();
+        private final Map<Long, BigDecimal> reworkMemoAmounts = new HashMap<>();
         private final Map<Long, BigDecimal> endingStockValuations = new HashMap<>();
         private final Map<Long, BigDecimal> receivableBalances = new HashMap<>();
         private final Map<Long, BigDecimal> payableBalances = new HashMap<>();

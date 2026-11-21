@@ -294,6 +294,17 @@ public interface ErrorCodeConstants {
     ErrorCode MEASUREMENT_CONSUMPTION_WAREHOUSE_MISMATCH = new ErrorCode(1_031_091_030, "同一计量单的材料消耗必须使用同一现场仓({}/{})");
     ErrorCode MEASUREMENT_CONSUMPTION_CORRECTION_STATUS = new ErrorCode(1_031_091_031, "计量单({})或材料消耗行({})当前状态不允许更正");
     ErrorCode MEASUREMENT_CONSUMPTION_CORRECTION_VOID_BLOCKED = new ErrorCode(1_031_091_032, "计量单({})已做材料消耗更正，不允许作废");
+    ErrorCode MEASUREMENT_WORK_CATEGORY_INVALID = new ErrorCode(1_031_091_033, "计量明细业务分类({})不合法");
+    ErrorCode MEASUREMENT_ITEM_PRICING_SOURCE_INVALID = new ErrorCode(1_031_091_034, "计量明细计价来源({})不合法");
+    ErrorCode MEASUREMENT_ITEM_BOQ_OR_QUOTA_REQUIRED = new ErrorCode(1_031_091_035, "计量明细({})必须选择合同清单项或定额");
+    ErrorCode MEASUREMENT_QUOTA_NOT_EXISTS = new ErrorCode(1_031_091_036, "定额({})不存在或已停用");
+    ErrorCode MEASUREMENT_ITEM_PRICE_NEGATIVE = new ErrorCode(1_031_091_037, "审定单价不能为负");
+    ErrorCode MEASUREMENT_ITEM_QUANTITY_INVALID = new ErrorCode(1_031_091_038, "计量明细({})数量({})不合法");
+    ErrorCode MEASUREMENT_APPROVED_SIGN_INVALID = new ErrorCode(1_031_091_039, "审定数量({})与申报数量({})正负方向不一致");
+    ErrorCode MEASUREMENT_SOURCE_DOC_LOCKED = new ErrorCode(1_031_091_040, "来源单据({}/{})不可导入：未确认、已被计量或不属于本合同");
+    ErrorCode MEASUREMENT_SOURCE_DOC_ITEM_INVALID = new ErrorCode(1_031_091_041, "来源单据({}/{})明细数据不完整");
+    ErrorCode MEASUREMENT_SUM_MISMATCH = new ErrorCode(1_031_091_042, "计量单分类汇总与明细合计不一致");
+    ErrorCode MEASUREMENT_DECLARED_NEGATIVE = new ErrorCode(1_031_091_043, "计量单申报净额({})不能为负，请拆入有足够产值的月份");
 
     // ========== 应收（1-031-092-000） ==========
     ErrorCode RECEIVABLE_NOT_EXISTS = new ErrorCode(1_031_092_000, "应收不存在");
@@ -458,5 +469,51 @@ public interface ErrorCodeConstants {
     ErrorCode MACHINE_SETTLEMENT_SHIFT_SUPPLIER_MISMATCH = new ErrorCode(1_031_102_022, "台班({})的供应商与月结单不一致");
     ErrorCode MACHINE_SETTLEMENT_SETTLE_DATE_REQUIRED = new ErrorCode(1_031_102_023, "机械月结结算日期不能为空");
     ErrorCode MACHINE_SETTLEMENT_PROJECT_MISMATCH = new ErrorCode(1_031_102_024, "机械月结明细项目({})与台班({})归属项目不一致");
+
+    // ========== 变更签证（1-031-110-000） ==========
+    ErrorCode CHANGE_ORDER_NOT_EXISTS = new ErrorCode(1_031_110_000, "变更签证单不存在");
+    ErrorCode CHANGE_ORDER_STATUS_INVALID = new ErrorCode(1_031_110_001, "变更签证单({})当前状态({})不允许操作");
+    ErrorCode CHANGE_ORDER_ALREADY_MEASURED = new ErrorCode(1_031_110_002, "变更签证单({})已导入计量单，不能修改/反确认/作废");
+    ErrorCode CHANGE_ORDER_CONTRACT_MISMATCH = new ErrorCode(1_031_110_003, "变更签证单({})与项目或合同不匹配");
+    ErrorCode CHANGE_ORDER_ITEMS_EMPTY = new ErrorCode(1_031_110_004, "变更签证明细不能为空");
+    ErrorCode CHANGE_ORDER_ITEM_INVALID = new ErrorCode(1_031_110_005, "变更签证明细({})不合法");
+    ErrorCode CHANGE_ORDER_UPDATE_FAIL_STATUS = new ErrorCode(1_031_110_006, "变更签证单({})不是草稿，无法修改");
+    ErrorCode CHANGE_ORDER_DELETE_FAIL_STATUS = new ErrorCode(1_031_110_007, "变更签证单({})不是草稿，无法删除");
+    ErrorCode CHANGE_ORDER_CONFIRM_FAIL_STATUS = new ErrorCode(1_031_110_008, "变更签证单({})当前状态不允许确认");
+    ErrorCode CHANGE_ORDER_VOID_FAIL_STATUS = new ErrorCode(1_031_110_009, "变更签证单({})当前状态不允许作废");
+    ErrorCode CHANGE_ORDER_UNCONFIRM_FAIL_STATUS = new ErrorCode(1_031_110_010, "变更签证单({})当前状态不允许反确认");
+    ErrorCode CHANGE_ORDER_MEASUREMENT_CLAIM_FAILED = new ErrorCode(1_031_110_011, "变更签证单({})已被其他计量单占用");
+    ErrorCode CHANGE_ORDER_CONTRACT_INVALID = new ErrorCode(1_031_110_012, "合同({})不是有效的业主合同或补充协议");
+    ErrorCode CHANGE_ORDER_ITEM_DIRECTION_INVALID = new ErrorCode(1_031_110_013, "变更签证明细增减方向({})不合法");
+    ErrorCode CHANGE_ORDER_AMOUNT_INVALID = new ErrorCode(1_031_110_014, "变更签证金额计算不合法");
+
+    // ========== 返工单（1-031-111-000） ==========
+    ErrorCode REWORK_NOT_EXISTS = new ErrorCode(1_031_111_000, "返工单不存在");
+    ErrorCode REWORK_STATUS_INVALID = new ErrorCode(1_031_111_001, "返工单({})当前状态({})不允许操作");
+    ErrorCode REWORK_ALREADY_MEASURED = new ErrorCode(1_031_111_002, "返工单({})已导入计量单，不能修改/反确认/作废");
+    ErrorCode REWORK_NOT_OWNER_LIABILITY = new ErrorCode(1_031_111_003, "返工单({})不是甲方原因，不允许导入计量");
+    ErrorCode REWORK_SUPPLIER_REQUIRED = new ErrorCode(1_031_111_004, "供应商责任返工必须选择责任供应商");
+    ErrorCode REWORK_LIABILITY_INVALID = new ErrorCode(1_031_111_005, "返工责任归属({})不合法");
+    ErrorCode REWORK_ITEMS_EMPTY = new ErrorCode(1_031_111_006, "返工明细不能为空");
+    ErrorCode REWORK_ITEM_INVALID = new ErrorCode(1_031_111_007, "返工明细({})不合法");
+    ErrorCode REWORK_UPDATE_FAIL_STATUS = new ErrorCode(1_031_111_008, "返工单({})不是草稿，无法修改");
+    ErrorCode REWORK_DELETE_FAIL_STATUS = new ErrorCode(1_031_111_009, "返工单({})不是草稿，无法删除");
+    ErrorCode REWORK_CONFIRM_FAIL_STATUS = new ErrorCode(1_031_111_010, "返工单({})当前状态不允许确认");
+    ErrorCode REWORK_VOID_FAIL_STATUS = new ErrorCode(1_031_111_011, "返工单({})当前状态不允许作废");
+    ErrorCode REWORK_UNCONFIRM_FAIL_STATUS = new ErrorCode(1_031_111_012, "返工单({})当前状态不允许反确认");
+    ErrorCode REWORK_MEASUREMENT_CLAIM_FAILED = new ErrorCode(1_031_111_013, "返工单({})已被其他计量单占用");
+    ErrorCode REWORK_CONTRACT_REQUIRED = new ErrorCode(1_031_111_014, "甲方原因返工必须选择业主合同");
+    ErrorCode REWORK_DEDUCT_AMOUNT_INVALID = new ErrorCode(1_031_111_015, "返工扣款/追偿金额必须大于 0");
+    ErrorCode REWORK_DEDUCT_EXCEED_TOTAL = new ErrorCode(1_031_111_016, "返工累计扣款/追偿({})超过返工核算金额({})");
+    ErrorCode REWORK_DEDUCT_SOURCE_INVALID = new ErrorCode(1_031_111_017, "返工扣款来源({}/{})不合法");
+    ErrorCode REWORK_DEDUCT_SOURCE_MISMATCH = new ErrorCode(1_031_111_018, "返工扣款来源({}/{})与已登记来源不一致");
+
+    // ========== 定额库（1-031-112-000） ==========
+    ErrorCode QUOTA_NOT_EXISTS = new ErrorCode(1_031_112_000, "定额不存在");
+    ErrorCode QUOTA_CODE_SPEC_DUPLICATE = new ErrorCode(1_031_112_001, "定额编码({})＋规格({})已存在");
+    ErrorCode QUOTA_DISABLED = new ErrorCode(1_031_112_002, "定额({})已停用");
+    ErrorCode QUOTA_IN_USE = new ErrorCode(1_031_112_003, "定额({})已被计量或变更单引用，请改为停用");
+    ErrorCode QUOTA_STATUS_INVALID = new ErrorCode(1_031_112_004, "定额状态({})不合法");
+    ErrorCode QUOTA_PRICE_INVALID = new ErrorCode(1_031_112_005, "定额单价不能为负");
 
 }

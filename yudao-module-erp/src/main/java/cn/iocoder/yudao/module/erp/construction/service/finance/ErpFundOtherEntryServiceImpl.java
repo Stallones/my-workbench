@@ -13,6 +13,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinOtherEnt
 import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
+import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngReworkService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpDocumentEventService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpAccountDO;
@@ -55,7 +56,7 @@ import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.
  * 阶段一扩展：
  * 1. 支出勾选“计入成本”时写项目成本（作废反冲），成本类型限 6 类有效成本；
  * 2. 收入绑定已审核采购退货单时作为供应商现金退款，回写退货单 refund_price（作废扣减）；
- * 3. REWORK_CLAIM 为阶段三返工赔款预留，当前只保存字段不联动。
+ * 3. 阶段三：REWORK_CLAIM 必须绑定返工单，登记/反冲返工单赔款金额（deduct_amount）。
  */
 @Service
 @Validated
@@ -77,7 +78,7 @@ public class ErpFundOtherEntryServiceImpl implements ErpFundOtherEntryService {
             CostTypeEnum.OTHER.getCostType());
 
     /**
-     * 返工赔款业务类型（阶段三预留，暂不联动）
+     * 返工赔款业务类型（收入绑定 erp_eng_rework，回写 deduct_amount）
      */
     private static final String BIZ_TYPE_REWORK_CLAIM = "REWORK_CLAIM";
 
@@ -95,6 +96,8 @@ public class ErpFundOtherEntryServiceImpl implements ErpFundOtherEntryService {
     private ErpPurchaseReturnMapper purchaseReturnMapper;
     @Resource
     private ErpProjectCostService projectCostService;
+    @Resource
+    private ErpEngReworkService reworkService;
 
     @Override
     public PageResult<FundOtherEntryRespVO> getFundOtherEntryPage(FundOtherEntryPageReqVO pageReqVO) {
@@ -151,6 +154,10 @@ public class ErpFundOtherEntryServiceImpl implements ErpFundOtherEntryService {
         entry.setStatus(ErpFinOtherEntryMapper.STATUS_ACTIVE);
         entry.setRemark(createReqVO.getRemark());
         otherEntryMapper.insert(entry);
+        // 5.1 返工赔款收入：回写返工单累计赔款/扣款
+        if (BIZ_TYPE_REWORK_CLAIM.equals(bizType)) {
+            reworkService.addDeductClaim(bizId, DocumentBizTypeConstants.OTHER_ENTRY, entry.getId(), amount);
+        }
         // 6. 采购退货现金退款：递增回写退货单已退金额
         if (refundPurchaseReturn != null) {
             BigDecimal newRefundPrice = normalizeAmount(refundPurchaseReturn.getRefundPrice()).add(amount);
@@ -208,6 +215,11 @@ public class ErpFundOtherEntryServiceImpl implements ErpFundOtherEntryService {
         // 3. 置作废
         entry.setStatus(ErpFinOtherEntryMapper.STATUS_VOID);
         otherEntryMapper.updateById(entry);
+        // 3.1 返工赔款收入作废：反冲返工单累计赔款/扣款
+        if (BIZ_TYPE_REWORK_CLAIM.equals(entry.getBizType()) && entry.getBizId() != null) {
+            reworkService.reverseDeductClaim(entry.getBizId(), DocumentBizTypeConstants.OTHER_ENTRY,
+                    entry.getId(), normalizeAmount(entry.getAmount()));
+        }
         // 4. 入成本支出作废：反冲成本（幂等）
         if (DIRECTION_OUT.equals(entry.getDirection())
                 && Boolean.TRUE.equals(entry.getIncludeInCost())
@@ -260,7 +272,8 @@ public class ErpFundOtherEntryServiceImpl implements ErpFundOtherEntryService {
             // 支出不允许绑定退款/赔款业务
             throw exception(FIN_OTHER_ENTRY_BIZ_TYPE_INVALID, bizType);
         }
-        if (DocumentBizTypeConstants.PURCHASE_RETURN.equals(bizType) && bizId == null) {
+        if ((DocumentBizTypeConstants.PURCHASE_RETURN.equals(bizType)
+                || BIZ_TYPE_REWORK_CLAIM.equals(bizType)) && bizId == null) {
             throw exception(FIN_OTHER_ENTRY_BIZ_REQUIRED, bizType);
         }
     }

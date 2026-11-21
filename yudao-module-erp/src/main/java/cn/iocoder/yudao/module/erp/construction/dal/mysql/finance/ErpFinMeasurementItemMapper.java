@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.erp.construction.dal.mysql.finance;
 import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinMeasurementItemDO;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -39,7 +40,19 @@ public interface ErpFinMeasurementItemMapper extends BaseMapperX<ErpFinMeasureme
     }
 
     /**
-     * 统计 BOQ 行在「已审定」计量单中的累计审定数量
+     * 作废计量单时释放来源单全局防重占用（is_active = 0），保留明细行作为历史
+     *
+     * @param measurementId 计量单编号
+     */
+    default void deactivateByMeasurementId(Long measurementId) {
+        update(null, new LambdaUpdateWrapper<ErpFinMeasurementItemDO>()
+                .eq(ErpFinMeasurementItemDO::getMeasurementId, measurementId)
+                .eq(ErpFinMeasurementItemDO::getIsActive, 1)
+                .set(ErpFinMeasurementItemDO::getIsActive, 0));
+    }
+
+    /**
+     * 统计 BOQ 行在「已审定」计量单中的累计审定数量（仅装新 + 清单价，排除拆除/变更/返工行）
      *
      * @param boqItemId BOQ 清单项编号
      * @return 累计审定数量
@@ -47,6 +60,7 @@ public interface ErpFinMeasurementItemMapper extends BaseMapperX<ErpFinMeasureme
     @Select("SELECT COALESCE(SUM(i.approved_quantity), 0) FROM erp_fin_measurement_item i "
             + "JOIN erp_fin_measurement m ON m.id = i.measurement_id "
             + "WHERE i.deleted = 0 AND i.boq_item_id = #{boqItemId} "
+            + "AND i.work_category = 'NEW_INSTALL' AND i.pricing_source = 'BOQ' "
             + "AND m.deleted = 0 AND m.status = 20")
     BigDecimal sumApprovedQuantityByBoqItemId(@Param("boqItemId") Long boqItemId);
 

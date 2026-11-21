@@ -15,9 +15,17 @@ import java.util.List;
 @Data
 public class MeasurementItemSaveReqVO {
 
-    @Schema(description = "BOQ 清单项编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "1024")
-    @NotNull(message = "BOQ 清单项编号不能为空")
+    @Schema(description = "业务分类：NEW_INSTALL 装新 / DEMOLITION 拆除；缺省 NEW_INSTALL", example = "NEW_INSTALL")
+    private String workCategory;
+
+    @Schema(description = "计价来源：BOQ 清单价 / QUOTA 定额价；缺省 BOQ", example = "BOQ")
+    private String pricingSource;
+
+    @Schema(description = "BOQ 清单项编号（清单价时必填）", example = "1024")
     private Long boqItemId;
+
+    @Schema(description = "定额编号（定额价时必填）", example = "2048")
+    private Long quotaId;
 
     @Schema(description = "申报数量", requiredMode = Schema.RequiredMode.REQUIRED, example = "60.000000")
     @NotNull(message = "申报数量不能为空")

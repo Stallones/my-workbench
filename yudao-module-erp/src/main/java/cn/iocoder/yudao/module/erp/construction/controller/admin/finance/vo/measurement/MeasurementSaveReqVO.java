@@ -3,7 +3,6 @@ package cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.mea
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
@@ -39,8 +38,13 @@ public class MeasurementSaveReqVO {
     @Schema(description = "备注", example = "备注")
     private String remark;
 
-    @Schema(description = "计量明细", requiredMode = Schema.RequiredMode.REQUIRED)
-    @NotEmpty(message = "计量明细不能为空")
+    @Schema(description = "整单导入的变更签证单编号（已确认、未计量）")
+    private List<Long> changeOrderIds;
+
+    @Schema(description = "整单导入的甲方返工单编号（已确认、未计量）")
+    private List<Long> reworkIds;
+
+    @Schema(description = "直接录入的计量明细（装新/拆除）；纯来源单导入时可为空")
     @Valid
     private List<MeasurementItemSaveReqVO> items;
 

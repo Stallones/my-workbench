@@ -35,4 +35,8 @@ public interface DocumentBizTypeConstants {
     String PURCHASE_RETURN_DIFF = "PURCHASE_RETURN_DIFF";
     String MACHINE_SETTLEMENT = "MACHINE_SETTLEMENT";
 
+    // ========== 阶段三：工程计量增强 ==========
+    String CHANGE_ORDER = "CHANGE_ORDER";
+    String REWORK = "REWORK";
+
 }

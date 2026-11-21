@@ -61,6 +61,38 @@ public class ErpFinMeasurementDO extends BaseDO {
      */
     private BigDecimal approvedAmount;
     /**
+     * 本月装新清单工件申报小计
+     */
+    private BigDecimal newInstallDeclaredAmount;
+    /**
+     * 本月装新清单工件审定小计
+     */
+    private BigDecimal newInstallApprovedAmount;
+    /**
+     * 本月旧件拆除申报小计
+     */
+    private BigDecimal demolitionDeclaredAmount;
+    /**
+     * 本月旧件拆除审定小计
+     */
+    private BigDecimal demolitionApprovedAmount;
+    /**
+     * 本月签证变更申报小计（可为负）
+     */
+    private BigDecimal changeVisaDeclaredAmount;
+    /**
+     * 本月签证变更审定小计（可为负）
+     */
+    private BigDecimal changeVisaApprovedAmount;
+    /**
+     * 本月甲方返工申报小计
+     */
+    private BigDecimal reworkDeclaredAmount;
+    /**
+     * 本月甲方返工审定小计
+     */
+    private BigDecimal reworkApprovedAmount;
+    /**
      * 预付款扣回
      */
     private BigDecimal deductAdvanceAmount;

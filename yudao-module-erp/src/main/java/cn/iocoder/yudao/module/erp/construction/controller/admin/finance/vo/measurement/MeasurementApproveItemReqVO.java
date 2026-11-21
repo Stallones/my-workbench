@@ -18,4 +18,7 @@ public class MeasurementApproveItemReqVO {
     @NotNull(message = "审定数量不能为空")
     private BigDecimal approvedQuantity;
 
+    @Schema(description = "审定单价：留空沿用申报价，0 为零价核定，负数拒绝", example = "480.000000")
+    private BigDecimal approvedUnitPrice;
+
 }

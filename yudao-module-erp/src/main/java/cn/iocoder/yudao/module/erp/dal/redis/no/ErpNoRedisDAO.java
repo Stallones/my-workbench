@@ -134,6 +134,18 @@ public class ErpNoRedisDAO {
      * 机械月结编号前缀
      */
     public static final String MACHINE_SETTLEMENT_NO_PREFIX = "JXJS";
+    /**
+     * 变更签证单编号前缀
+     */
+    public static final String CHANGE_ORDER_NO_PREFIX = "BG";
+    /**
+     * 返工单编号前缀
+     */
+    public static final String REWORK_NO_PREFIX = "FG";
+    /**
+     * 定额库编号前缀
+     */
+    public static final String QUOTA_NO_PREFIX = "DE";
 
     @Resource
     private StringRedisTemplate stringRedisTemplate;

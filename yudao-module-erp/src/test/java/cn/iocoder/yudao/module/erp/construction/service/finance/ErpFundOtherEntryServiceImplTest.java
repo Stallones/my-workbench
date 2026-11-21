@@ -7,6 +7,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinOth
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinOtherEntryMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
+import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngReworkService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpDocumentEventService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseReturnDO;
@@ -68,6 +69,8 @@ class ErpFundOtherEntryServiceImplTest {
     private ErpPurchaseReturnMapper purchaseReturnMapper;
     @Mock
     private ErpProjectCostService projectCostService;
+    @Mock
+    private ErpEngReworkService reworkService;
 
     @InjectMocks
     private ErpFundOtherEntryServiceImpl fundOtherEntryService;
@@ -376,7 +379,7 @@ class ErpFundOtherEntryServiceImplTest {
     }
 
     @Test
-    void createFundOtherEntry_reworkClaim_savedWithoutLinkage() {
+    void createFundOtherEntry_reworkClaim_linksDeductClaim() {
         when(noRedisDAO.generate(ErpNoRedisDAO.OTHER_ENTRY_NO_PREFIX))
                 .thenReturn("QT20261119000006");
         doAnswer(invocation -> {
@@ -394,6 +397,8 @@ class ErpFundOtherEntryServiceImplTest {
         verify(otherEntryMapper).insert(captor.capture());
         assertThat(captor.getValue().getBizType()).isEqualTo("REWORK_CLAIM");
         assertThat(captor.getValue().getBizId()).isEqualTo(77L);
+        verify(reworkService).addDeductClaim(77L, DocumentBizTypeConstants.OTHER_ENTRY,
+                206L, new BigDecimal("300.000000"));
         verifyNoInteractions(purchaseReturnMapper, projectCostService);
     }
 

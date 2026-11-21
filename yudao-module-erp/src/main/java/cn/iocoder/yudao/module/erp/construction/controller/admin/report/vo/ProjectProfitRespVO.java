@@ -98,8 +98,8 @@ public class ProjectProfitRespVO {
 
     // ========== 备忘列 ==========
 
-    @Schema(description = "返工损失备忘额：阶段三接入，不计入项目总成本；当前固定返回 0", example = "0.000000")
-    @ExcelProperty("返工损失备忘额（阶段三接入，不计入成本）")
+    @Schema(description = "返工损失备忘额：非甲方原因已确认返工核算金额，不计入项目总成本", example = "5000.000000")
+    @ExcelProperty("返工损失备忘额（不计入成本）")
     private BigDecimal reworkMemoAmount;
 
     // ========== 往来与资金 ==========

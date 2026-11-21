@@ -75,6 +75,20 @@ public interface ErpProjectProfitReportMapper {
             + "</script>")
     List<ProjectAmountRow> selectRetentionBalanceAmounts(@Param("projectIds") Collection<Long> projectIds);
 
+    /**
+     * 返工损失备忘额：非甲方原因（SELF/SUPPLIER）且已确认的返工核算金额合计。
+     * 仅作质量损失备忘展示，不写入 erp_project_cost、不进入 6 类总成本。
+     */
+    @Select("<script>"
+            + "SELECT project_id AS projectId, COALESCE(SUM(total_amount), 0) AS amount "
+            + "FROM erp_eng_rework "
+            + "WHERE deleted = 0 AND status = 10 AND liability_type IN ('SELF', 'SUPPLIER') "
+            + "AND project_id IN "
+            + "<foreach collection='projectIds' item='projectId' open='(' separator=',' close=')'>#{projectId}</foreach> "
+            + "GROUP BY project_id"
+            + "</script>")
+    List<ProjectAmountRow> selectReworkMemoAmounts(@Param("projectIds") Collection<Long> projectIds);
+
     // ========== 成本侧（6 类有效成本） ==========
 
     /**

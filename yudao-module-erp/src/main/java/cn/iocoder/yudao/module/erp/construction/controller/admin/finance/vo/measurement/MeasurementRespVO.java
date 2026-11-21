@@ -42,6 +42,30 @@ public class MeasurementRespVO {
     @Schema(description = "审定金额", example = "50000.000000")
     private BigDecimal approvedAmount;
 
+    @Schema(description = "本月装新清单工件申报小计", example = "50000.000000")
+    private BigDecimal newInstallDeclaredAmount;
+
+    @Schema(description = "本月装新清单工件审定小计", example = "50000.000000")
+    private BigDecimal newInstallApprovedAmount;
+
+    @Schema(description = "本月旧件拆除申报小计", example = "8000.000000")
+    private BigDecimal demolitionDeclaredAmount;
+
+    @Schema(description = "本月旧件拆除审定小计", example = "8000.000000")
+    private BigDecimal demolitionApprovedAmount;
+
+    @Schema(description = "本月签证变更申报小计（可为负）", example = "10000.000000")
+    private BigDecimal changeVisaDeclaredAmount;
+
+    @Schema(description = "本月签证变更审定小计（可为负）", example = "10000.000000")
+    private BigDecimal changeVisaApprovedAmount;
+
+    @Schema(description = "本月甲方返工申报小计", example = "5000.000000")
+    private BigDecimal reworkDeclaredAmount;
+
+    @Schema(description = "本月甲方返工审定小计", example = "5000.000000")
+    private BigDecimal reworkApprovedAmount;
+
     @Schema(description = "预付款扣回", example = "5000.000000")
     private BigDecimal deductAdvanceAmount;
 
