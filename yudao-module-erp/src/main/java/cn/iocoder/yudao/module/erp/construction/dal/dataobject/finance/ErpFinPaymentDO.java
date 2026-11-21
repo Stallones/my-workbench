@@ -13,7 +13,7 @@ import java.time.LocalDateTime;
 /**
  * erp 付款单头 DO
  *
- * paymentType: SALARY/REIMBURSE/LOAN/SUBCONTRACT/PREPAY/TAX/OTHER
+ * paymentType: SALARY/REIMBURSE/LOAN/SUBCONTRACT/PREPAY/TAX/OTHER/PURCHASE/MACHINE
  * status: 0 草稿/10 已审批/20 已过账/30 失败/40 作废
  */
 @TableName("erp_fin_payment")

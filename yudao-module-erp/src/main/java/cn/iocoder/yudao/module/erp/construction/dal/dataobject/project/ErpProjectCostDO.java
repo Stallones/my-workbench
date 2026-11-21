@@ -12,7 +12,9 @@ import java.time.LocalDate;
 /**
  * erp 项目成本台账 DO
  *
- * 追加式台账：正常成本 direction = 1，反向分录 direction = -1 且 reversalOf 指向原成本
+ * 追加式台账（V33 版本化）：
+ * - 原业务分录：{@link #reversalOf} 为空，direction = 1（正常成本）或 -1（退货/冲减等负向原分录）；
+ * - 反向分录：{@link #reversalOf} 指向原分录，direction 与原分录相反。
  */
 @TableName("erp_project_cost")
 @KeySequence("erp_project_cost_seq") // 用于 Oracle、PostgreSQL、Kingbase、DB2、H2 数据库的主键自增。如果是 MySQL 等数据库，可不写。
@@ -68,7 +70,7 @@ public class ErpProjectCostDO extends BaseDO {
      */
     private LocalDate businessDate;
     /**
-     * 方向：1 正向，-1 反向
+     * 方向：1 正向（正常成本，或负向原分录的反冲），-1 反向（冲销分录，或退货等负向原分录）
      */
     private Integer direction;
     /**
@@ -77,6 +79,12 @@ public class ErpProjectCostDO extends BaseDO {
      * 关联 {@link #getId()}
      */
     private Long reversalOf;
+    /**
+     * 来源单据过账版本
+     *
+     * 反审核后重审递增（采购入库/退货）；付款失败重发恒为 0
+     */
+    private Integer postingVersion;
     /**
      * 备注
      */

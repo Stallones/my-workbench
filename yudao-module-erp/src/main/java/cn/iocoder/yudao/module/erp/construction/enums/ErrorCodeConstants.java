@@ -30,6 +30,7 @@ public interface ErrorCodeConstants {
     ErrorCode CONTRACT_PARENT_SELF = new ErrorCode(1_031_002_009, "父合同不能是合同自身");
     ErrorCode CONTRACT_DELETE_FAIL_CHILD_EXISTS = new ErrorCode(1_031_002_010, "合同({})存在子合同，无法删除");
     ErrorCode CONTRACT_UPDATE_FAIL_CHILD_EXISTS = new ErrorCode(1_031_002_011, "合同({})存在子合同，无法变更所属项目");
+    ErrorCode CONTRACT_SUPPLIER_REQUIRED = new ErrorCode(1_031_002_012, "供应商合同必须选择供应商");
 
     // ========== 项目成员（1-031-003-000） ==========
     ErrorCode PROJECT_MEMBER_NOT_EXISTS = new ErrorCode(1_031_003_000, "项目成员不存在");
@@ -178,6 +179,16 @@ public interface ErrorCodeConstants {
     ErrorCode PAYMENT_TOTAL_AMOUNT_INVALID = new ErrorCode(1_031_060_024, "付款总金额必须大于 0");
     ErrorCode PAYMENT_ITEM_SOURCE_NOT_EXISTS = new ErrorCode(1_031_060_025, "付款源单({}/{})不存在");
     ErrorCode PAYMENT_FAIL_LOAN_OFFSET_EXISTS = new ErrorCode(1_031_060_026, "借支({})已发生冲销，请先作废相关工资单/报销单后再标记付款失败");
+    // 阶段一：统一付款引擎（采购入/退、跨项目分摊）
+    ErrorCode PAYMENT_ITEM_RETURN_AMOUNT_INVALID = new ErrorCode(1_031_060_027, "采购退货付款明细金额必须小于 0 且绝对值不超过可退余额({})");
+    ErrorCode PAYMENT_PURCHASE_PAYEE_INVALID = new ErrorCode(1_031_060_028, "采购付款的收款对象必须为供应商");
+    ErrorCode PAYMENT_PURCHASE_ITEM_TYPE_INVALID = new ErrorCode(1_031_060_029, "采购付款明细只能包含采购入库或采购退货");
+    ErrorCode PAYMENT_PURCHASE_SUPPLIER_MISMATCH = new ErrorCode(1_031_060_030, "付款明细源单({}/{})的供应商与收款供应商不一致");
+    ErrorCode PAYMENT_ITEM_NEGATIVE_NOT_ALLOWED = new ErrorCode(1_031_060_031, "付款明细({}/{})金额必须大于 0");
+    ErrorCode PAYMENT_ALLOCATION_SUM_MISMATCH = new ErrorCode(1_031_060_032, "付款明细({})项目分摊合计({})与付款金额({})不一致");
+    ErrorCode PAYMENT_ALLOCATION_AMOUNT_INVALID = new ErrorCode(1_031_060_033, "付款项目分摊金额必须大于 0");
+    ErrorCode PAYMENT_SOURCE_NOT_APPROVED = new ErrorCode(1_031_060_034, "源单({}/{})未审核，不允许付款");
+    ErrorCode PAYMENT_SOURCE_INVALID = new ErrorCode(1_031_060_035, "付款源单({}/{})不存在或不合法");
 
     // ========== 资金台账（1-031-080-000） ==========
     ErrorCode FIN_ACCOUNT_OPENING_NOT_EXISTS = new ErrorCode(1_031_080_000, "账户期初不存在");
@@ -191,6 +202,13 @@ public interface ErrorCodeConstants {
     ErrorCode FIN_OTHER_ENTRY_AMOUNT_INVALID = new ErrorCode(1_031_080_008, "其他收支金额必须大于 0");
     ErrorCode FIN_OTHER_ENTRY_DIRECTION_INVALID = new ErrorCode(1_031_080_009, "其他收支方向({})不合法");
     ErrorCode FIN_OTHER_ENTRY_VOID_FAIL_STATUS = new ErrorCode(1_031_080_010, "其他收支({})当前状态不允许作废");
+    // 阶段一：入成本开关与供应商现金退款
+    ErrorCode FIN_OTHER_ENTRY_COST_PROJECT_REQUIRED = new ErrorCode(1_031_080_011, "计入成本的其他支出必须指定项目");
+    ErrorCode FIN_OTHER_ENTRY_COST_TYPE_INVALID = new ErrorCode(1_031_080_012, "计入成本的类型({})不合法，仅限 LABOR/MATERIAL/MACHINE/EXPENSE/TAX/OTHER");
+    ErrorCode FIN_OTHER_ENTRY_BIZ_TYPE_INVALID = new ErrorCode(1_031_080_013, "关联业务类型({})不合法");
+    ErrorCode FIN_OTHER_ENTRY_BIZ_REQUIRED = new ErrorCode(1_031_080_014, "关联业务({})必须指定业务单据");
+    ErrorCode FIN_OTHER_ENTRY_REFUND_EXCEED = new ErrorCode(1_031_080_015, "现金退款({})超过采购退货单可退余额({})");
+    ErrorCode FIN_OTHER_ENTRY_REFUND_BIZ_INVALID = new ErrorCode(1_031_080_016, "关联采购退货单({})不存在或未审核");
 
     // ========== 成本科目（1-031-070-000） ==========
     ErrorCode COST_CODE_NOT_EXISTS = new ErrorCode(1_031_070_000, "成本科目不存在");
@@ -204,12 +222,16 @@ public interface ErrorCodeConstants {
     // ========== 项目成本（1-031-070-010） ==========
     ErrorCode PROJECT_COST_COST_TYPE_INVALID = new ErrorCode(1_031_070_010, "成本类型({})不合法");
     ErrorCode PROJECT_COST_AMOUNT_INVALID = new ErrorCode(1_031_070_011, "成本金额必须大于 0");
+    // 阶段一：成本版本化与负向原分录
+    ErrorCode PROJECT_COST_SOURCE_VERSION_INVALID = new ErrorCode(1_031_070_012, "成本来源({}/{})过账版本({})不合法");
+    ErrorCode PROJECT_COST_SOURCE_ITEM_INVALID = new ErrorCode(1_031_070_013, "成本来源明细({})不合法");
+    ErrorCode PROJECT_COST_REVERSAL_DUPLICATE = new ErrorCode(1_031_070_014, "成本({})已被反冲，不能重复反冲");
 
     // ========== BOQ 清单项（1-031-090-000） ==========
     ErrorCode BOQ_ITEM_NOT_EXISTS = new ErrorCode(1_031_090_000, "BOQ 清单项不存在");
     ErrorCode BOQ_ITEM_NO_EXISTS = new ErrorCode(1_031_090_001, "BOQ 清单项编号({})已存在");
     ErrorCode BOQ_ITEM_ITEM_CODE_EXISTS = new ErrorCode(1_031_090_002, "合同({})下清单编码({})已存在");
-    ErrorCode BOQ_ITEM_CONTRACT_INVALID = new ErrorCode(1_031_090_003, "合同({})不满足 BOQ 条件（须为生效的业主/补充合同且相对方为客户）");
+    ErrorCode BOQ_ITEM_CONTRACT_INVALID = new ErrorCode(1_031_090_003, "合同({})不满足合同清单条件（须为生效的业主/补充合同）");
     ErrorCode BOQ_ITEM_AMOUNT_INVALID = new ErrorCode(1_031_090_004, "BOQ 数量、单价不能为负");
     ErrorCode BOQ_ITEM_UPDATE_FAIL_MEASURED = new ErrorCode(1_031_090_005, "BOQ 清单项({})已有审定量，不能修改清单编码/单价或把数量降到已计量以下");
     ErrorCode BOQ_ITEM_DELETE_FAIL_MEASURED = new ErrorCode(1_031_090_006, "BOQ 清单项({})已有审定量，无法删除");
@@ -229,6 +251,10 @@ public interface ErrorCodeConstants {
     ErrorCode BOQ_ITEM_MATERIAL_NOT_MEASURABLE = new ErrorCode(1_031_090_020, "材料项({})不能作为计量行");
     ErrorCode BOQ_ITEM_PROJECT_INVALID = new ErrorCode(1_031_090_021, "BOQ 清单项({})不属于项目({})");
     ErrorCode BOQ_ITEM_DISABLED = new ErrorCode(1_031_090_022, "BOQ 清单项({})未启用");
+    ErrorCode BOQ_ITEM_CATEGORY_INVALID = new ErrorCode(1_031_090_023, "合同清单分类({})不合法");
+    // 阶段一：材料清单维护
+    ErrorCode BOQ_ITEM_MATERIAL_ITEM_ONLY = new ErrorCode(1_031_090_024, "材料清单仅维护 MATERIAL 类型清单项，清单项({})类型为({})");
+    ErrorCode BOQ_ITEM_MATERIAL_ITEM_CREATE_LOCKED = new ErrorCode(1_031_090_025, "材料清单固定项目级：parent_id=0、contract_id 只能为 0 或当前项目合同");
 
     // ========== 月度计量（1-031-091-000） ==========
     ErrorCode MEASUREMENT_NOT_EXISTS = new ErrorCode(1_031_091_000, "月度计量单不存在");
@@ -360,5 +386,11 @@ public interface ErrorCodeConstants {
     // ========== 应收账龄（1-031-097-000） ==========
     ErrorCode RECEIVABLE_AGING_DATE_INVALID = new ErrorCode(1_031_097_000, "账龄截止日期({})不合法");
     ErrorCode RECEIVABLE_AGING_DATE_REQUIRED = new ErrorCode(1_031_097_001, "账龄截止日期不能为空");
+
+    // ========== 统一应付 / 项目毛利报表（1-031-098-000） ==========
+    ErrorCode PAYABLE_SOURCE_TYPE_INVALID = new ErrorCode(1_031_098_000, "应付来源类型({})不合法");
+    ErrorCode PAYABLE_QUERY_DATE_INVALID = new ErrorCode(1_031_098_001, "应付查询日期区间不合法");
+    ErrorCode PROJECT_PROFIT_PROJECT_REQUIRED = new ErrorCode(1_031_098_002, "项目毛利报表必须指定项目或导出范围");
+    ErrorCode PROJECT_PROFIT_REPORT_NOT_EXISTS = new ErrorCode(1_031_098_003, "项目毛利报表项目({})不存在");
 
 }

@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.erp.construction.service.finance;
 
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostOffsetSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
@@ -8,14 +9,18 @@ import jakarta.validation.Valid;
 
 /**
  * erp 项目成本 Service 接口
+ *
+ * 版本化双路径：
+ * - 路径 A（付款失败重试）：postingVersion 恒为 0，reverseCostBySourceItem → reactivateCost → addCost 幂等复用原分录；
+ * - 路径 B（单据反审核重审）：每次审核使用新 postingVersion 写入全新原分录，反审核只反冲对应版本并永久保留审计链。
  */
 public interface ErpProjectCostService {
 
     /**
-     * 新增一条正向成本
+     * 新增一条正向原业务成本
      *
-     * 幂等：sourceType + sourceId + sourceItemId + costCodeId 相同且 direction = 1 时，
-     * 返回已存在的成本编号，不重复插入
+     * 幂等：sourceType + sourceId + sourceItemId + costCodeId + projectId + postingVersion 相同且
+     * reversalOf 为空时，返回已存在的成本编号，不重复插入。
      *
      * @param createReqVO 成本信息
      * @return 成本编号
@@ -23,10 +28,21 @@ public interface ErpProjectCostService {
     Long addCost(@Valid ProjectCostSaveReqVO createReqVO);
 
     /**
-     * 反冲指定来源的全部正向成本
+     * 新增一条负向原业务成本（原业务本身就是减少成本，如采购退货、负调整）
      *
-     * 逐条插入 direction = -1、amount = -原金额、reversalOf = 原成本编号 的反向分录；
-     * 幂等：已被反冲过的正向成本不会重复反冲。
+     * amount 以正数传入（> 0），落库为 amount = -abs(amount)、direction = -1、reversalOf = null；
+     * 幂等口径同 {@link #addCost(ProjectCostSaveReqVO)}（6 键 + reversalOf 为空）。
+     *
+     * @param reqVO 成本信息，amount 必须大于 0
+     * @return 成本编号
+     */
+    Long addOffsetCost(@Valid ProjectCostOffsetSaveReqVO reqVO);
+
+    /**
+     * 反冲指定来源的全部未反冲原业务成本（含正向与负向原分录）
+     *
+     * 逐条插入 amount = -原金额、direction = -原方向、reversalOf = 原成本编号、postingVersion = 原版本 的对称分录；
+     * 幂等：已被反冲过的原分录不会重复反冲。
      *
      * @param sourceType 来源类型
      * @param sourceId   来源单据编号
@@ -34,7 +50,19 @@ public interface ErpProjectCostService {
     void reverseCost(String sourceType, Long sourceId);
 
     /**
-     * 反冲指定来源单据 + 明细的全部正向成本
+     * 反冲指定来源 + 过账版本的未反冲原业务成本
+     *
+     * 单据反审核专用：只反冲该版本审核时写入的原分录，不能误冲其他版本。
+     * 负向原分录（direction = -1）同样会被反冲为 direction = +1 的对称分录。
+     *
+     * @param sourceType     来源类型
+     * @param sourceId       来源单据编号
+     * @param postingVersion 审核时写入的过账版本
+     */
+    void reverseCost(String sourceType, Long sourceId, Integer postingVersion);
+
+    /**
+     * 反冲指定来源单据 + 明细的全部未反冲原业务成本
      *
      * 仅处理 sourceId + sourceItemId 匹配的成本，用于付款单按明细回滚税金/其他成本。
      *

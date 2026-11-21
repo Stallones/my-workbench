@@ -3,18 +3,23 @@ package cn.iocoder.yudao.module.erp.construction.service.finance;
 import cn.hutool.core.collection.CollUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
-import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpAccountDO;
-import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.fundledger.FundOtherEntryPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.fundledger.FundOtherEntryRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.fundledger.FundOtherEntrySaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinOtherEntryDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinOtherEntryMapper;
+import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpDocumentEventService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
+import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpAccountDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseReturnDO;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseReturnMapper;
+import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
+import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,14 +37,25 @@ import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionU
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertMap;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertSet;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.FIN_OTHER_ENTRY_AMOUNT_INVALID;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.FIN_OTHER_ENTRY_BIZ_REQUIRED;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.FIN_OTHER_ENTRY_BIZ_TYPE_INVALID;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.FIN_OTHER_ENTRY_COST_PROJECT_REQUIRED;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.FIN_OTHER_ENTRY_COST_TYPE_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.FIN_OTHER_ENTRY_DIRECTION_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.FIN_OTHER_ENTRY_NOT_EXISTS;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.FIN_OTHER_ENTRY_REFUND_BIZ_INVALID;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.FIN_OTHER_ENTRY_REFUND_EXCEED;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.FIN_OTHER_ENTRY_VOID_FAIL_STATUS;
 
 /**
  * erp 其他收入/支出 Service 实现类
  *
  * 保存即生效（status=10），计入资金总账的本期收支；作废后（status=40）重新计算余额。
+ *
+ * 阶段一扩展：
+ * 1. 支出勾选“计入成本”时写项目成本（作废反冲），成本类型限 6 类有效成本；
+ * 2. 收入绑定已审核采购退货单时作为供应商现金退款，回写退货单 refund_price（作废扣减）；
+ * 3. REWORK_CLAIM 为阶段三返工赔款预留，当前只保存字段不联动。
  */
 @Service
 @Validated
@@ -48,6 +64,22 @@ public class ErpFundOtherEntryServiceImpl implements ErpFundOtherEntryService {
     private static final int AMOUNT_SCALE = 6;
     private static final String DIRECTION_IN = "IN";
     private static final String DIRECTION_OUT = "OUT";
+
+    /**
+     * 允许计入项目成本的 6 类有效成本（禁用 SUBCONTRACT / REWORK 历史类型）
+     */
+    private static final Set<String> ALLOWED_COST_TYPES = Set.of(
+            CostTypeEnum.LABOR.getCostType(),
+            CostTypeEnum.MATERIAL.getCostType(),
+            CostTypeEnum.MACHINE.getCostType(),
+            CostTypeEnum.EXPENSE.getCostType(),
+            CostTypeEnum.TAX.getCostType(),
+            CostTypeEnum.OTHER.getCostType());
+
+    /**
+     * 返工赔款业务类型（阶段三预留，暂不联动）
+     */
+    private static final String BIZ_TYPE_REWORK_CLAIM = "REWORK_CLAIM";
 
     @Resource
     private ErpFinOtherEntryMapper otherEntryMapper;
@@ -59,6 +91,10 @@ public class ErpFundOtherEntryServiceImpl implements ErpFundOtherEntryService {
     private ErpDocumentEventService documentEventService;
     @Resource
     private ErpNoRedisDAO noRedisDAO;
+    @Resource
+    private ErpPurchaseReturnMapper purchaseReturnMapper;
+    @Resource
+    private ErpProjectCostService projectCostService;
 
     @Override
     public PageResult<FundOtherEntryRespVO> getFundOtherEntryPage(FundOtherEntryPageReqVO pageReqVO) {
@@ -84,7 +120,21 @@ public class ErpFundOtherEntryServiceImpl implements ErpFundOtherEntryService {
         if (createReqVO.getProjectId() != null) {
             projectService.validateProjectExists(createReqVO.getProjectId());
         }
-        // 3. 插入其他收支，保存即生效
+        // 3. 入成本开关只对支出生效；收入一律不入成本（退货现金退款不写成本）
+        boolean includeInCost = DIRECTION_OUT.equals(createReqVO.getDirection())
+                && Boolean.TRUE.equals(createReqVO.getIncludeInCost());
+        String costType = includeInCost ? createReqVO.getCostType() : null;
+        validateCostFields(includeInCost, createReqVO.getProjectId(), costType);
+        // 4. 关联业务字段校验与退货退款行锁校验
+        String bizType = trimToNull(createReqVO.getBizType());
+        Long bizId = createReqVO.getBizId();
+        validateBizFields(createReqVO.getDirection(), bizType, bizId);
+        ErpPurchaseReturnDO refundPurchaseReturn = null;
+        if (DIRECTION_IN.equals(createReqVO.getDirection())
+                && DocumentBizTypeConstants.PURCHASE_RETURN.equals(bizType)) {
+            refundPurchaseReturn = validateAndLockPurchaseReturnRefund(bizId, amount);
+        }
+        // 5. 插入其他收支，保存即生效
         ErpFinOtherEntryDO entry = new ErpFinOtherEntryDO();
         entry.setNo(noRedisDAO.generate(ErpNoRedisDAO.OTHER_ENTRY_NO_PREFIX));
         entry.setAccountId(createReqVO.getAccountId());
@@ -93,11 +143,37 @@ public class ErpFundOtherEntryServiceImpl implements ErpFundOtherEntryService {
         entry.setCategory(createReqVO.getCategory());
         entry.setAmount(amount);
         entry.setProjectId(createReqVO.getProjectId());
+        entry.setIncludeInCost(includeInCost);
+        entry.setCostType(costType);
+        entry.setBizType(bizType);
+        entry.setBizId(bizId);
         entry.setCounterparty(createReqVO.getCounterparty());
         entry.setStatus(ErpFinOtherEntryMapper.STATUS_ACTIVE);
         entry.setRemark(createReqVO.getRemark());
         otherEntryMapper.insert(entry);
-        // 4. 记录单据事件
+        // 6. 采购退货现金退款：递增回写退货单已退金额
+        if (refundPurchaseReturn != null) {
+            BigDecimal newRefundPrice = normalizeAmount(refundPurchaseReturn.getRefundPrice()).add(amount);
+            purchaseReturnMapper.updateById(new ErpPurchaseReturnDO()
+                    .setId(refundPurchaseReturn.getId())
+                    .setRefundPrice(newRefundPrice));
+        }
+        // 7. 计入项目成本：生效即写成本（作废时按来源反冲）
+        if (includeInCost) {
+            ProjectCostSaveReqVO costReqVO = new ProjectCostSaveReqVO();
+            costReqVO.setProjectId(entry.getProjectId());
+            costReqVO.setCostType(costType);
+            costReqVO.setCostCodeId(0L);
+            costReqVO.setSourceType(DocumentBizTypeConstants.OTHER_ENTRY);
+            costReqVO.setSourceId(entry.getId());
+            costReqVO.setSourceItemId(0L);
+            costReqVO.setPostingVersion(0);
+            costReqVO.setAmount(entry.getAmount());
+            costReqVO.setBusinessDate(entry.getEntryDate());
+            costReqVO.setRemark("其他支出 " + entry.getNo());
+            projectCostService.addCost(costReqVO);
+        }
+        // 8. 记录单据事件
         documentEventService.record(DocumentBizTypeConstants.OTHER_ENTRY, entry.getId(), "CREATE",
                 null, ErpFinOtherEntryMapper.STATUS_ACTIVE, null, null, null);
         return entry.getId();
@@ -115,12 +191,98 @@ public class ErpFundOtherEntryServiceImpl implements ErpFundOtherEntryService {
         if (!Objects.equals(fromStatus, ErpFinOtherEntryMapper.STATUS_ACTIVE)) {
             throw exception(FIN_OTHER_ENTRY_VOID_FAIL_STATUS, id);
         }
-        // 2. 置作废
+        // 2. 采购退货现金退款：锁退货单并校验已退金额足够扣减
+        ErpPurchaseReturnDO refundPurchaseReturn = null;
+        if (DIRECTION_IN.equals(entry.getDirection())
+                && DocumentBizTypeConstants.PURCHASE_RETURN.equals(entry.getBizType())
+                && entry.getBizId() != null) {
+            refundPurchaseReturn = purchaseReturnMapper.selectByIdForUpdate(entry.getBizId());
+            if (refundPurchaseReturn == null) {
+                throw exception(FIN_OTHER_ENTRY_REFUND_BIZ_INVALID, entry.getBizId());
+            }
+            BigDecimal refundPrice = normalizeAmount(refundPurchaseReturn.getRefundPrice());
+            if (refundPrice.compareTo(normalizeAmount(entry.getAmount())) < 0) {
+                throw exception(FIN_OTHER_ENTRY_REFUND_EXCEED, entry.getAmount(), refundPrice);
+            }
+        }
+        // 3. 置作废
         entry.setStatus(ErpFinOtherEntryMapper.STATUS_VOID);
         otherEntryMapper.updateById(entry);
-        // 3. 记录单据事件
+        // 4. 入成本支出作废：反冲成本（幂等）
+        if (DIRECTION_OUT.equals(entry.getDirection())
+                && Boolean.TRUE.equals(entry.getIncludeInCost())
+                && entry.getProjectId() != null) {
+            projectCostService.reverseCost(DocumentBizTypeConstants.OTHER_ENTRY, id);
+        }
+        // 5. 现金退款作废：扣减退货单已退金额
+        if (refundPurchaseReturn != null) {
+            BigDecimal newRefundPrice = normalizeAmount(refundPurchaseReturn.getRefundPrice())
+                    .subtract(normalizeAmount(entry.getAmount()));
+            purchaseReturnMapper.updateById(new ErpPurchaseReturnDO()
+                    .setId(refundPurchaseReturn.getId())
+                    .setRefundPrice(normalizeAmount(newRefundPrice)));
+        }
+        // 6. 记录单据事件
         documentEventService.record(DocumentBizTypeConstants.OTHER_ENTRY, id, "VOID",
                 fromStatus, ErpFinOtherEntryMapper.STATUS_VOID, null, null, null);
+    }
+
+    /**
+     * 入成本字段校验：项目必填、成本类型限 6 类有效成本。
+     */
+    private static void validateCostFields(boolean includeInCost, Long projectId, String costType) {
+        if (!includeInCost) {
+            return;
+        }
+        if (projectId == null) {
+            throw exception(FIN_OTHER_ENTRY_COST_PROJECT_REQUIRED);
+        }
+        if (costType == null || !ALLOWED_COST_TYPES.contains(costType)) {
+            throw exception(FIN_OTHER_ENTRY_COST_TYPE_INVALID, costType);
+        }
+    }
+
+    /**
+     * 关联业务字段校验：仅 PURCHASE_RETURN / REWORK_CLAIM；退款绑定只允许收入。
+     */
+    private static void validateBizFields(String direction, String bizType, Long bizId) {
+        if (bizType == null) {
+            if (bizId != null) {
+                throw exception(FIN_OTHER_ENTRY_BIZ_TYPE_INVALID, (Object) null);
+            }
+            return;
+        }
+        if (!DocumentBizTypeConstants.PURCHASE_RETURN.equals(bizType)
+                && !BIZ_TYPE_REWORK_CLAIM.equals(bizType)) {
+            throw exception(FIN_OTHER_ENTRY_BIZ_TYPE_INVALID, bizType);
+        }
+        if (DIRECTION_OUT.equals(direction)) {
+            // 支出不允许绑定退款/赔款业务
+            throw exception(FIN_OTHER_ENTRY_BIZ_TYPE_INVALID, bizType);
+        }
+        if (DocumentBizTypeConstants.PURCHASE_RETURN.equals(bizType) && bizId == null) {
+            throw exception(FIN_OTHER_ENTRY_BIZ_REQUIRED, bizType);
+        }
+    }
+
+    /**
+     * 现金退款：锁采购退货单，校验已审核且累计退款不超过退货单总额。
+     *
+     * @return 锁定的采购退货单（调用方负责回写 refund_price）
+     */
+    private ErpPurchaseReturnDO validateAndLockPurchaseReturnRefund(Long bizId, BigDecimal amount) {
+        ErpPurchaseReturnDO purchaseReturn = purchaseReturnMapper.selectByIdForUpdate(bizId);
+        if (purchaseReturn == null
+                || !ErpAuditStatus.APPROVE.getStatus().equals(purchaseReturn.getStatus())) {
+            throw exception(FIN_OTHER_ENTRY_REFUND_BIZ_INVALID, bizId);
+        }
+        BigDecimal refundPrice = normalizeAmount(purchaseReturn.getRefundPrice());
+        BigDecimal totalPrice = normalizeAmount(purchaseReturn.getTotalPrice());
+        BigDecimal availableAmount = normalizeAmount(totalPrice.subtract(refundPrice));
+        if (amount.compareTo(availableAmount) > 0) {
+            throw exception(FIN_OTHER_ENTRY_REFUND_EXCEED, amount, availableAmount);
+        }
+        return purchaseReturn;
     }
 
     private List<FundOtherEntryRespVO> buildOtherEntryRespVOList(List<ErpFinOtherEntryDO> list) {
@@ -143,6 +305,14 @@ public class ErpFundOtherEntryServiceImpl implements ErpFundOtherEntryService {
                 vo.setProjectName(project.getName());
             }
         });
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     private static BigDecimal normalizeAmount(BigDecimal value) {

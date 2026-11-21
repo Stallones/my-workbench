@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.erp.construction.service.finance;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.boq.BoqItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.boq.BoqItemSimpleRespVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.boq.MaterialItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpBoqItemMapper;
@@ -15,8 +16,9 @@ import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinMeasurementItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
+import cn.iocoder.yudao.module.erp.construction.enums.BoqCategoryEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.BoqItemStatusEnum;
-import cn.iocoder.yudao.module.erp.construction.enums.ContractPartyTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.BoqItemTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpDocumentEventService;
@@ -32,6 +34,7 @@ import java.math.BigDecimal;
 import java.util.List;
 
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.*;
+import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.STOCK_LEDGER_BOQ_ITEM_INVALID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -98,10 +101,47 @@ class ErpBoqItemServiceImplTest {
         assertThat(item.getParentId()).isZero();
         assertThat(item.getStatus()).isEqualTo(BoqItemStatusEnum.ENABLED.getStatus());
         assertThat(item.getSort()).isZero();
+        assertThat(item.getCategory()).isEqualTo(BoqCategoryEnum.OTHER.getCategory());
         assertThat(item.getAmount()).isEqualByComparingTo("50000.000000");
         assertThat(item.getMeasuredQuantity()).isEqualByComparingTo("0.000000");
         verify(documentEventService).record(eq("BOQ_ITEM"), eq(item.getId()), eq("CREATE"),
                 isNull(), eq(BoqItemStatusEnum.ENABLED.getStatus()), isNull(), isNull(), isNull());
+    }
+
+    @Test
+    void createBoqItem_acceptsCategoryGroupAndExtFields() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(effectiveContract());
+        when(boqItemMapper.selectCountByProjectIdAndContractIdAndItemCode(PROJECT_ID, CONTRACT_ID, "0102", null)).thenReturn(0L);
+        when(noRedisDAO.generate(ErpNoRedisDAO.BOQ_ITEM_NO_PREFIX)).thenReturn("QD20261118000003");
+        BoqItemSaveReqVO createReqVO = buildReqVO("HANDMADE002", "0102", "1", "1000");
+        createReqVO.setCategory(BoqCategoryEnum.EQUIPMENT.getCategory());
+        createReqVO.setGroupName("一、设备安装");
+        createReqVO.setSpec("PN16 DN50");
+        createReqVO.setMaterial("304");
+        createReqVO.setExt1("0.24");
+        createReqVO.setExt2("3");
+
+        boqItemService.createBoqItem(createReqVO);
+
+        ArgumentCaptor<ErpBoqItemDO> captor = ArgumentCaptor.forClass(ErpBoqItemDO.class);
+        verify(boqItemMapper).insert(captor.capture());
+        ErpBoqItemDO item = captor.getValue();
+        assertThat(item.getCategory()).isEqualTo(BoqCategoryEnum.EQUIPMENT.getCategory());
+        assertThat(item.getGroupName()).isEqualTo("一、设备安装");
+        assertThat(item.getSpec()).isEqualTo("PN16 DN50");
+        assertThat(item.getMaterial()).isEqualTo("304");
+        assertThat(item.getExt1()).isEqualTo("0.24");
+        assertThat(item.getExt2()).isEqualTo("3");
+    }
+
+    @Test
+    void createBoqItem_categoryInvalid_throws() {
+        BoqItemSaveReqVO createReqVO = buildReqVO("HANDMADE001", "0101", "100", "500");
+        createReqVO.setCategory("UNKNOWN");
+
+        assertThatThrownBy(() -> boqItemService.createBoqItem(createReqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_CATEGORY_INVALID.getCode());
     }
 
     @Test
@@ -368,6 +408,288 @@ class ErpBoqItemServiceImplTest {
                 .hasFieldOrPropertyWithValue("code", BOQ_ITEM_LEAF_REQUIRED.getCode());
     }
 
+    // ==================== A/B 料范围对齐 ====================
+
+    @Test
+    void resolveEffectiveStockUnit_material_returnsStockUnit() {
+        ErpBoqItemDO item = materialItem("m3", "m3");
+
+        assertThat(boqItemService.resolveEffectiveStockUnit(item)).isEqualTo("m3");
+    }
+
+    @Test
+    void resolveEffectiveStockUnit_materialWithoutStockUnit_throws() {
+        ErpBoqItemDO item = materialItem("m3", null);
+
+        assertThatThrownBy(() -> boqItemService.resolveEffectiveStockUnit(item))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_STOCK_UNIT_REQUIRED.getCode());
+    }
+
+    @Test
+    void resolveEffectiveStockUnit_workFallsBackToUnit() {
+        ErpBoqItemDO item = workItem("m2", null);
+
+        assertThat(boqItemService.resolveEffectiveStockUnit(item)).isEqualTo("m2");
+    }
+
+    @Test
+    void resolveEffectiveStockUnit_workPrefersStockUnit() {
+        ErpBoqItemDO item = workItem("m2", "m");
+
+        assertThat(boqItemService.resolveEffectiveStockUnit(item)).isEqualTo("m");
+    }
+
+    @Test
+    void resolveEffectiveStockUnit_workWithoutUnit_throws() {
+        ErpBoqItemDO item = workItem(" ", null);
+
+        assertThatThrownBy(() -> boqItemService.resolveEffectiveStockUnit(item))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_STOCK_UNIT_REQUIRED.getCode());
+    }
+
+    @Test
+    void validateStockItemForOwnerA_workLeaf_allowedWithUnitFallback() {
+        when(boqItemMapper.selectById(ITEM_ID)).thenReturn(workItem("m2", null));
+        when(boqItemMapper.selectCountByParentIdAndStatus(ITEM_ID, BoqItemStatusEnum.ENABLED.getStatus()))
+                .thenReturn(0L);
+
+        ErpBoqItemDO result = boqItemService.validateStockItemForOwnerA(ITEM_ID, PROJECT_ID);
+
+        assertThat(boqItemService.resolveEffectiveStockUnit(result)).isEqualTo("m2");
+    }
+
+    @Test
+    void validateStockItemForOwnerA_workWithEnabledChild_throws() {
+        when(boqItemMapper.selectById(ITEM_ID)).thenReturn(workItem("m2", null));
+        when(boqItemMapper.selectCountByParentIdAndStatus(ITEM_ID, BoqItemStatusEnum.ENABLED.getStatus()))
+                .thenReturn(1L);
+
+        assertThatThrownBy(() -> boqItemService.validateStockItemForOwnerA(ITEM_ID, PROJECT_ID))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_LEAF_REQUIRED.getCode());
+    }
+
+    @Test
+    void validateStockItemForOwnerA_materialWithoutStockUnit_throws() {
+        when(boqItemMapper.selectById(ITEM_ID)).thenReturn(materialItem("m3", null));
+
+        assertThatThrownBy(() -> boqItemService.validateStockItemForOwnerA(ITEM_ID, PROJECT_ID))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_STOCK_UNIT_REQUIRED.getCode());
+    }
+
+    @Test
+    void validateStockItemForOwnerA_wrongProject_throws() {
+        ErpBoqItemDO item = materialItem("m3", "m3");
+        item.setProjectId(999L);
+        when(boqItemMapper.selectById(ITEM_ID)).thenReturn(item);
+
+        assertThatThrownBy(() -> boqItemService.validateStockItemForOwnerA(ITEM_ID, PROJECT_ID))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_PROJECT_INVALID.getCode());
+    }
+
+    @Test
+    void validateStockItemForOwnerA_disabled_throws() {
+        ErpBoqItemDO item = materialItem("m3", "m3");
+        item.setStatus(BoqItemStatusEnum.DISABLED.getStatus());
+        when(boqItemMapper.selectById(ITEM_ID)).thenReturn(item);
+
+        assertThatThrownBy(() -> boqItemService.validateStockItemForOwnerA(ITEM_ID, PROJECT_ID))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_DISABLED.getCode());
+    }
+
+    @Test
+    void validateStockItemForPurchaseB_projectLevelMaterial_allowedWithContract() {
+        when(boqItemMapper.selectById(ITEM_ID)).thenReturn(materialItem("m3", "m3"));
+
+        ErpBoqItemDO result = boqItemService.validateStockItemForPurchaseB(
+                ITEM_ID, PROJECT_ID, OTHER_CONTRACT_ID);
+
+        assertThat(result.getId()).isEqualTo(ITEM_ID);
+    }
+
+    @Test
+    void validateStockItemForPurchaseB_workContractMismatch_throws() {
+        when(boqItemMapper.selectById(ITEM_ID)).thenReturn(workItem("m2", null));
+        when(boqItemMapper.selectCountByParentIdAndStatus(ITEM_ID, BoqItemStatusEnum.ENABLED.getStatus()))
+                .thenReturn(0L);
+
+        assertThatThrownBy(() -> boqItemService.validateStockItemForPurchaseB(
+                ITEM_ID, PROJECT_ID, OTHER_CONTRACT_ID))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_CONTRACT_INVALID.getCode());
+    }
+
+    @Test
+    void validateStockItemForPurchaseB_workContractMatch_allowed() {
+        when(boqItemMapper.selectById(ITEM_ID)).thenReturn(workItem("m2", null));
+        when(boqItemMapper.selectCountByParentIdAndStatus(ITEM_ID, BoqItemStatusEnum.ENABLED.getStatus()))
+                .thenReturn(0L);
+
+        ErpBoqItemDO result = boqItemService.validateStockItemForPurchaseB(ITEM_ID, PROJECT_ID, CONTRACT_ID);
+
+        assertThat(boqItemService.resolveEffectiveStockUnit(result)).isEqualTo("m2");
+    }
+
+    @Test
+    void validateStockConsumptionItem_ownerB_allowsContractLinkedWork() {
+        when(boqItemMapper.selectById(ITEM_ID)).thenReturn(workItem("m2", null));
+        when(boqItemMapper.selectCountByParentIdAndStatus(ITEM_ID, BoqItemStatusEnum.ENABLED.getStatus()))
+                .thenReturn(0L);
+
+        ErpBoqItemDO result = boqItemService.validateStockConsumptionItem(ITEM_ID, PROJECT_ID, "B");
+
+        assertThat(boqItemService.resolveEffectiveStockUnit(result)).isEqualTo("m2");
+    }
+
+    @Test
+    void validateStockConsumptionItem_invalidOwnerType_throws() {
+        assertThatThrownBy(() -> boqItemService.validateStockConsumptionItem(ITEM_ID, PROJECT_ID, "C"))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", STOCK_LEDGER_BOQ_ITEM_INVALID.getCode());
+    }
+
+    @Test
+    void createBoqItem_referencedWorkParent_enabledChild_throws() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(effectiveContract());
+        when(boqItemMapper.selectById(PARENT_ID)).thenReturn(ErpBoqItemDO.builder()
+                .id(PARENT_ID)
+                .projectId(PROJECT_ID)
+                .contractId(CONTRACT_ID)
+                .itemType(BoqItemTypeEnum.WORK.getType())
+                .unit("m2")
+                .measuredQuantity(BigDecimal.ZERO)
+                .build());
+        // 父 WORK 已有采购引用
+        when(purchaseOrderItemMapper.selectCountByBoqItemId(PARENT_ID)).thenReturn(1L);
+        BoqItemSaveReqVO createReqVO = buildReqVO("HANDMADE001", "0101", "100", "500");
+        createReqVO.setParentId(PARENT_ID);
+
+        assertThatThrownBy(() -> boqItemService.createBoqItem(createReqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_STOCK_REFERENCED.getCode());
+        verify(boqItemMapper, never()).insert(any(ErpBoqItemDO.class));
+    }
+
+    @Test
+    void updateBoqItem_referencedWorkItemCannotChangeUnit() {
+        ErpBoqItemDO oldItem = workItem("m3", null);
+        oldItem.setMeasuredQuantity(BigDecimal.ZERO);
+        when(boqItemMapper.selectByIdForUpdate(ITEM_ID)).thenReturn(oldItem);
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(effectiveContract());
+        when(boqItemMapper.selectCountByProjectIdAndContractIdAndItemCode(PROJECT_ID, CONTRACT_ID, "0101", ITEM_ID))
+                .thenReturn(0L);
+        // WORK 项已有采购入库引用
+        when(purchaseInItemMapper.selectCountByBoqItemId(ITEM_ID)).thenReturn(1L);
+        BoqItemSaveReqVO updateReqVO = buildReqVO("HANDMADE002", "0101", "100", "500");
+        updateReqVO.setId(ITEM_ID);
+        updateReqVO.setItemType(BoqItemTypeEnum.WORK.getType());
+        updateReqVO.setUnit("m2");
+
+        assertThatThrownBy(() -> boqItemService.updateBoqItem(updateReqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_STOCK_REFERENCED.getCode());
+        verify(boqItemMapper, never()).updateById(any(ErpBoqItemDO.class));
+    }
+
+    // ==================== 材料清单维护 ====================
+
+    @Test
+    void getMaterialItem_workItem_throws() {
+        when(boqItemMapper.selectById(ITEM_ID)).thenReturn(workItem("m2", null));
+
+        assertThatThrownBy(() -> boqItemService.getMaterialItem(ITEM_ID))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_MATERIAL_ITEM_ONLY.getCode());
+    }
+
+    @Test
+    void deleteMaterialItem_workItem_throws() {
+        when(boqItemMapper.selectById(ITEM_ID)).thenReturn(workItem("m2", null));
+
+        assertThatThrownBy(() -> boqItemService.deleteMaterialItem(ITEM_ID))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_MATERIAL_ITEM_ONLY.getCode());
+        verify(boqItemMapper, never()).deleteById(any(Long.class));
+    }
+
+    @Test
+    void createMaterialItem_forcesMaterialFixedFields() {
+        when(projectService.validateProjectExists(PROJECT_ID)).thenReturn(null);
+        when(boqItemMapper.selectCountByProjectIdAndContractIdAndItemCode(PROJECT_ID, 0L, "M001", null))
+                .thenReturn(0L);
+        when(noRedisDAO.generate(ErpNoRedisDAO.BOQ_ITEM_NO_PREFIX)).thenReturn("QD20261118000009");
+        MaterialItemSaveReqVO reqVO = buildMaterialItemReqVO();
+
+        boqItemService.createMaterialItem(reqVO);
+
+        ArgumentCaptor<ErpBoqItemDO> captor = ArgumentCaptor.forClass(ErpBoqItemDO.class);
+        verify(boqItemMapper).insert(captor.capture());
+        ErpBoqItemDO item = captor.getValue();
+        assertThat(item.getItemType()).isEqualTo(BoqItemTypeEnum.MATERIAL.getType());
+        assertThat(item.getParentId()).isZero();
+        assertThat(item.getContractId()).isZero();
+        assertThat(item.getStockUnit()).isEqualTo("m3");
+        assertThat(item.getQuantity()).isEqualByComparingTo(BigDecimal.ZERO);
+        assertThat(item.getUnitPrice()).isEqualByComparingTo(BigDecimal.ZERO);
+        assertThat(item.getAmount()).isEqualByComparingTo(BigDecimal.ZERO);
+    }
+
+    @Test
+    void createMaterialItem_lockedField_throws() {
+        MaterialItemSaveReqVO reqVO = buildMaterialItemReqVO();
+        reqVO.setParentId(PARENT_ID);
+
+        assertThatThrownBy(() -> boqItemService.createMaterialItem(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_MATERIAL_ITEM_CREATE_LOCKED.getCode());
+        verify(boqItemMapper, never()).insert(any(ErpBoqItemDO.class));
+    }
+
+    @Test
+    void getStockSelectableList_ownerA_includesWorkLeafAndMaterial() {
+        ErpBoqItemDO workLeaf = workItem("m2", null);
+        workLeaf.setId(11L);
+        workLeaf.setParentId(0L);
+        ErpBoqItemDO workParent = workItem("m2", null);
+        workParent.setId(12L);
+        workParent.setParentId(0L);
+        ErpBoqItemDO workChild = workItem("m2", null);
+        workChild.setId(13L);
+        workChild.setParentId(12L);
+        ErpBoqItemDO material = materialItem("m3", "m3");
+        material.setId(14L);
+        material.setParentId(0L);
+        when(boqItemMapper.selectListByProjectIdAndStatus(PROJECT_ID, BoqItemStatusEnum.ENABLED.getStatus()))
+                .thenReturn(List.of(workLeaf, workParent, workChild, material));
+
+        List<BoqItemSimpleRespVO> result = boqItemService.getStockSelectableList(
+                PROJECT_ID, null, "A", null);
+
+        assertThat(result).extracting(BoqItemSimpleRespVO::getId).containsExactly(11L, 13L, 14L);
+    }
+
+    @Test
+    void getStockSelectableList_ownerB_defaultExcludesWork() {
+        ErpBoqItemDO workLeaf = workItem("m2", null);
+        workLeaf.setId(11L);
+        workLeaf.setParentId(0L);
+        ErpBoqItemDO material = materialItem("m3", "m3");
+        material.setId(14L);
+        material.setParentId(0L);
+        when(boqItemMapper.selectListByProjectIdAndStatus(PROJECT_ID, BoqItemStatusEnum.ENABLED.getStatus()))
+                .thenReturn(List.of(workLeaf, material));
+
+        List<BoqItemSimpleRespVO> result = boqItemService.getStockSelectableList(
+                PROJECT_ID, null, "B", null);
+
+        assertThat(result).extracting(BoqItemSimpleRespVO::getId).containsExactly(14L);
+    }
+
     private static BoqItemSaveReqVO buildReqVO(String no, String itemCode, String quantity, String unitPrice) {
         BoqItemSaveReqVO reqVO = new BoqItemSaveReqVO();
         reqVO.setNo(no);
@@ -380,13 +702,57 @@ class ErpBoqItemServiceImplTest {
         return reqVO;
     }
 
+    private static ErpBoqItemDO workItem(String unit, String stockUnit) {
+        return ErpBoqItemDO.builder()
+                .id(ITEM_ID)
+                .projectId(PROJECT_ID)
+                .contractId(CONTRACT_ID)
+                .parentId(0L)
+                .itemType(BoqItemTypeEnum.WORK.getType())
+                .itemCode("0101")
+                .itemName("土方开挖")
+                .unit(unit)
+                .stockUnit(stockUnit)
+                .quantity(new BigDecimal("100"))
+                .unitPrice(new BigDecimal("500"))
+                .measuredQuantity(BigDecimal.ZERO)
+                .status(BoqItemStatusEnum.ENABLED.getStatus())
+                .build();
+    }
+
+    private static ErpBoqItemDO materialItem(String unit, String stockUnit) {
+        return ErpBoqItemDO.builder()
+                .id(ITEM_ID)
+                .projectId(PROJECT_ID)
+                .contractId(0L)
+                .parentId(0L)
+                .itemType(BoqItemTypeEnum.MATERIAL.getType())
+                .itemCode("M001")
+                .itemName("C30 混凝土")
+                .unit(unit)
+                .stockUnit(stockUnit)
+                .quantity(BigDecimal.ZERO)
+                .unitPrice(BigDecimal.ZERO)
+                .measuredQuantity(BigDecimal.ZERO)
+                .status(BoqItemStatusEnum.ENABLED.getStatus())
+                .build();
+    }
+
+    private static MaterialItemSaveReqVO buildMaterialItemReqVO() {
+        MaterialItemSaveReqVO reqVO = new MaterialItemSaveReqVO();
+        reqVO.setProjectId(PROJECT_ID);
+        reqVO.setItemCode("M001");
+        reqVO.setItemName("C30 混凝土");
+        reqVO.setUnit("m3");
+        return reqVO;
+    }
+
     private static ErpContractDO effectiveContract() {
         return ErpContractDO.builder()
                 .id(CONTRACT_ID)
                 .projectId(PROJECT_ID)
                 .name("某某工程业主合同")
                 .contractType(ContractTypeEnum.OWNER.getType())
-                .partyType(ContractPartyTypeEnum.CUSTOMER.getPartyType())
                 .status(ContractStatusEnum.EFFECTIVE.getStatus())
                 .build();
     }

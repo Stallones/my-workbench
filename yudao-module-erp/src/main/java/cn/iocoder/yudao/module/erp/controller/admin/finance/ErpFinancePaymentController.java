@@ -11,7 +11,6 @@ import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.framework.excel.core.util.ExcelUtils;
 import cn.iocoder.yudao.module.erp.controller.admin.finance.vo.payment.ErpFinancePaymentPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.finance.vo.payment.ErpFinancePaymentRespVO;
-import cn.iocoder.yudao.module.erp.controller.admin.finance.vo.payment.ErpFinancePaymentSaveReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpAccountDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpFinancePaymentDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpFinancePaymentItemDO;
@@ -56,45 +55,8 @@ public class ErpFinancePaymentController {
     @Resource
     private AdminUserApi adminUserApi;
 
-    @PostMapping("/create")
-    @Operation(summary = "创建付款单")
-    @PreAuthorize("@ss.hasPermission('erp:finance-payment:create')")
-    public CommonResult<Long> createFinancePayment(@Valid @RequestBody ErpFinancePaymentSaveReqVO createReqVO) {
-        return success(financePaymentService.createFinancePayment(createReqVO));
-    }
-
-    @PostMapping("/create-and-approve")
-    @Operation(summary = "创建并审批付款单（一步）")
-    @PreAuthorize("@ss.hasPermission('erp:finance-payment:create') and @ss.hasPermission('erp:finance-payment:update-status')")
-    public CommonResult<Long> createAndApproveFinancePayment(@Valid @RequestBody ErpFinancePaymentSaveReqVO createReqVO) {
-        return success(financePaymentService.createAndApproveFinancePayment(createReqVO));
-    }
-
-    @PutMapping("/update")
-    @Operation(summary = "更新付款单")
-    @PreAuthorize("@ss.hasPermission('erp:finance-payment:update')")
-    public CommonResult<Boolean> updateFinancePayment(@Valid @RequestBody ErpFinancePaymentSaveReqVO updateReqVO) {
-        financePaymentService.updateFinancePayment(updateReqVO);
-        return success(true);
-    }
-
-    @PutMapping("/update-status")
-    @Operation(summary = "更新付款单的状态")
-    @PreAuthorize("@ss.hasPermission('erp:finance-payment:update-status')")
-    public CommonResult<Boolean> updateFinancePaymentStatus(@RequestParam("id") Long id,
-                                                           @RequestParam("status") Integer status) {
-        financePaymentService.updateFinancePaymentStatus(id, status);
-        return success(true);
-    }
-
-    @DeleteMapping("/delete")
-    @Operation(summary = "删除付款单")
-    @Parameter(name = "ids", description = "编号数组", required = true)
-    @PreAuthorize("@ss.hasPermission('erp:finance-payment:delete')")
-    public CommonResult<Boolean> deleteFinancePayment(@RequestParam("ids") List<Long> ids) {
-        financePaymentService.deleteFinancePayment(ids);
-        return success(true);
-    }
+    // 注意：旧 erp_finance_payment 已退为历史只读，写入口（create/create-and-approve/update/update-status/delete）
+    // 统一关闭；新付款统一走 /erp/payment（ErpFinPaymentService）。
 
     @GetMapping("/get")
     @Operation(summary = "获得付款单")

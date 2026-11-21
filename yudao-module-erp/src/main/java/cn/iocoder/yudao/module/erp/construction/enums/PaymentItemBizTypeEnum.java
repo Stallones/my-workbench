@@ -21,7 +21,10 @@ public enum PaymentItemBizTypeEnum implements ArrayValuable<String> {
     SUBCONTRACT_SETTLEMENT("SUBCONTRACT_SETTLEMENT", "分包结算"),
     PREPAY("PREPAY", "预付"),
     TAX("TAX", "税金"),
-    OTHER("OTHER", "其他");
+    OTHER("OTHER", "其他"),
+    PURCHASE_IN("PURCHASE_IN", "采购入库"),
+    PURCHASE_RETURN("PURCHASE_RETURN", "采购退货"),
+    MACHINE_SETTLEMENT("MACHINE_SETTLEMENT", "机械月结");
 
     public static final String[] ARRAYS = Arrays.stream(values()).map(PaymentItemBizTypeEnum::getBizType).toArray(String[]::new);
 

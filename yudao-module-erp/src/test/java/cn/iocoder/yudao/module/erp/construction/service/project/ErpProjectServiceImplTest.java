@@ -7,7 +7,6 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkLogMapper
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
-import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
 import cn.iocoder.yudao.module.erp.construction.enums.ProjectStatusEnum;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -34,8 +33,6 @@ class ErpProjectServiceImplTest {
     private ErpContractMapper contractMapper;
     @Mock
     private ErpWorkLogMapper workLogMapper;
-    @Mock
-    private ErpMasterDataAdapter erpAdapter;
     @Mock
     private AdminUserService adminUserService;
     @Mock

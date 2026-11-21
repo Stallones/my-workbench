@@ -19,7 +19,9 @@ public enum PaymentTypeEnum implements ArrayValuable<String> {
     SUBCONTRACT("SUBCONTRACT", "分包"),
     PREPAY("PREPAY", "预付"),
     TAX("TAX", "税金"),
-    OTHER("OTHER", "其他");
+    OTHER("OTHER", "其他"),
+    PURCHASE("PURCHASE", "采购付款"),
+    MACHINE("MACHINE", "机械付款");
 
     public static final String[] ARRAYS = Arrays.stream(values()).map(PaymentTypeEnum::getType).toArray(String[]::new);
 

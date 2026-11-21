@@ -29,8 +29,7 @@ public class ContractSaveReqVO {
     @NotEmpty(message = "合同类型不能为空")
     private String contractType;
 
-    @Schema(description = "相对方类型", requiredMode = Schema.RequiredMode.REQUIRED, example = "CUSTOMER")
-    @NotEmpty(message = "合同相对方类型不能为空")
+    @Schema(description = "相对方类型，业主合同可为空", example = "SUPPLIER")
     private String partyType;
 
     @Schema(description = "相对方编号", example = "2048")

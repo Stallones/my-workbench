@@ -3,6 +3,10 @@ server:
 
 --- #################### 数据库相关配置 ####################
 spring:
+  servlet:
+    multipart:
+      max-file-size: 64MB # 合同附件等本地文件上传
+      max-request-size: 128MB
   autoconfigure:
     # noinspection SpringBootApplicationYaml
     exclude:

@@ -20,6 +20,8 @@ public enum ExpenseCategoryEnum implements ArrayValuable<String> {
     MEAL("MEAL", "餐费"),
     HOTEL("HOTEL", "住宿"),
     MATERIAL_MISC("MATERIAL_MISC", "材料杂费"),
+    MACHINE_FUEL("MACHINE_FUEL", "机械油料"),
+    MACHINE_REPAIR("MACHINE_REPAIR", "机械维修"),
     MISC("MISC", "其他");
 
     public static final String[] ARRAYS = Arrays.stream(values()).map(ExpenseCategoryEnum::getCategory).toArray(String[]::new);

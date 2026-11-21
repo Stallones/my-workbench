@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 @Schema(description = "管理后台 - 付款明细 Response VO")
 @Data
@@ -38,6 +39,15 @@ public class PaymentItemRespVO {
 
     @Schema(description = "失败原因", example = "账户余额不足")
     private String failReason;
+
+    @Schema(description = "源单项目编号", example = "1024")
+    private Long projectId;
+
+    @Schema(description = "源单号", example = "CGRK20261118000001")
+    private String bizNo;
+
+    @Schema(description = "项目分摊明细")
+    private List<PaymentItemProjectRespVO> allocations;
 
     @Schema(description = "备注", example = "备注")
     private String remark;

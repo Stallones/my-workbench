@@ -29,4 +29,10 @@ public interface DocumentBizTypeConstants {
     String ACCOUNT_TRANSFER = "ACCOUNT_TRANSFER";
     String OTHER_ENTRY = "OTHER_ENTRY";
 
+    // ========== 阶段一：统一应付与成本过账 ==========
+    String PURCHASE_IN = "PURCHASE_IN";
+    String PURCHASE_RETURN = "PURCHASE_RETURN";
+    String PURCHASE_RETURN_DIFF = "PURCHASE_RETURN_DIFF";
+    String MACHINE_SETTLEMENT = "MACHINE_SETTLEMENT";
+
 }

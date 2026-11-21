@@ -64,7 +64,7 @@ public class ErpContractServiceImpl implements ErpContractService {
         validateContractFields(createReqVO);
         projectService.validateProjectExists(createReqVO.getProjectId());
         validateParentContract(createReqVO);
-        validateParty(createReqVO.getPartyType(), createReqVO.getPartyId());
+        validateParty(createReqVO);
         // 2. 插入：编号由后端生成，忽略请求传入值；账期天数缺省 30
         ErpContractDO contract = BeanUtils.toBean(createReqVO, ErpContractDO.class);
         contract.setNo(noRedisDAO.generate(ErpNoRedisDAO.CONTRACT_NO_PREFIX));
@@ -84,7 +84,7 @@ public class ErpContractServiceImpl implements ErpContractService {
         validateContractFields(updateReqVO);
         projectService.validateProjectExists(updateReqVO.getProjectId());
         validateParentContract(updateReqVO);
-        validateParty(updateReqVO.getPartyType(), updateReqVO.getPartyId());
+        validateParty(updateReqVO);
         // 3. 存在子合同时，不允许变更所属项目（避免子合同与父合同跨项目）
         if (!Objects.equals(oldContract.getProjectId(), updateReqVO.getProjectId())
                 && contractMapper.selectCountByParentContractId(updateReqVO.getId()) > 0) {
@@ -205,8 +205,9 @@ public class ErpContractServiceImpl implements ErpContractService {
         if (!ContractTypeEnum.isValid(reqVO.getContractType())) {
             throw exception(CONTRACT_TYPE_INVALID, reqVO.getContractType());
         }
-        // 相对方类型
-        if (!ContractPartyTypeEnum.isValid(reqVO.getPartyType())) {
+        // 相对方类型：业主/补充合同的甲方即项目主体，不要求相对方
+        if (!isPartyOptional(reqVO.getContractType())
+                && !ContractPartyTypeEnum.isValid(reqVO.getPartyType())) {
             throw exception(CONTRACT_PARTY_TYPE_INVALID, reqVO.getPartyType());
         }
         // 计价方式：为空时使用数据库默认值 BOQ
@@ -240,15 +241,33 @@ public class ErpContractServiceImpl implements ErpContractService {
         }
     }
 
-    private void validateParty(String partyType, Long partyId) {
-        if (partyId == null) {
+    /**
+     * 校验合同相对方
+     *
+     * 业主/补充合同的甲方即项目主体，不要求也不校验 partyType/partyId；
+     * 供应商合同必须选择供应商；其余相对方类型（如分包的 OTHER）不校验。
+     */
+    private void validateParty(ContractSaveReqVO reqVO) {
+        if (isPartyOptional(reqVO.getContractType())) {
             return;
         }
-        if (ContractPartyTypeEnum.CUSTOMER.getPartyType().equals(partyType)) {
-            erpAdapter.validateCustomer(partyId);
-        } else if (ContractPartyTypeEnum.SUPPLIER.getPartyType().equals(partyType)) {
-            erpAdapter.validateSupplier(partyId);
+        if (ContractPartyTypeEnum.SUPPLIER.getPartyType().equals(reqVO.getPartyType())) {
+            if (reqVO.getPartyId() == null) {
+                throw exception(CONTRACT_SUPPLIER_REQUIRED);
+            }
+            erpAdapter.validateSupplier(reqVO.getPartyId());
+        } else if (ContractPartyTypeEnum.CUSTOMER.getPartyType().equals(reqVO.getPartyType())
+                && reqVO.getPartyId() != null) {
+            erpAdapter.validateCustomer(reqVO.getPartyId());
         }
+    }
+
+    /**
+     * 是否允许不填相对方：业主/补充合同的甲方为项目主体
+     */
+    private boolean isPartyOptional(String contractType) {
+        return ContractTypeEnum.OWNER.getType().equals(contractType)
+                || ContractTypeEnum.SUPPLEMENT.getType().equals(contractType);
     }
 
 }

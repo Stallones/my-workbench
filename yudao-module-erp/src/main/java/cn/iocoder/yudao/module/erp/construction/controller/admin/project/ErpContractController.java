@@ -7,16 +7,19 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.project.vo.cont
 import cn.iocoder.yudao.module.erp.construction.controller.admin.project.vo.contract.ContractRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.project.vo.contract.ContractSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.project.vo.contract.ContractSimpleRespVO;
+import cn.iocoder.yudao.module.erp.construction.service.project.ErpContractPreviewService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpContractService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
+import java.io.IOException;
 import java.util.List;
 
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
@@ -29,6 +32,8 @@ public class ErpContractController {
 
     @Resource
     private ErpContractService contractService;
+    @Resource
+    private ErpContractPreviewService contractPreviewService;
 
     @PostMapping("/create")
     @Operation(summary = "创建合同")
@@ -76,6 +81,31 @@ public class ErpContractController {
     @PreAuthorize("@ss.hasPermission('erp:contract:query')")
     public CommonResult<PageResult<ContractRespVO>> getContractPage(@Valid ContractPageReqVO pageReqVO) {
         return success(contractService.getContractPage(pageReqVO));
+    }
+
+    @GetMapping("/preview-meta")
+    @Operation(summary = "获得合同附件预览页数", description = "未上传附件时返回 0")
+    @Parameter(name = "id", description = "合同编号", required = true, example = "1024")
+    @PreAuthorize("@ss.hasPermission('erp:contract:query')")
+    public CommonResult<Integer> getContractPreviewMeta(@RequestParam("id") Long id) {
+        return success(contractPreviewService.getPreviewPageCount(id));
+    }
+
+    @GetMapping("/preview-page")
+    @Operation(summary = "获得合同附件指定页 PNG 图片")
+    @Parameter(name = "id", description = "合同编号", required = true, example = "1024")
+    @Parameter(name = "page", description = "页码，从 1 开始", required = true, example = "1")
+    @Parameter(name = "scale", description = "渲染缩放比例，默认 2.0", example = "2.0")
+    @PreAuthorize("@ss.hasPermission('erp:contract:query')")
+    public void getContractPreviewPage(@RequestParam("id") Long id,
+                                       @RequestParam("page") Integer page,
+                                       @RequestParam(value = "scale", required = false) Double scale,
+                                       HttpServletResponse response) throws IOException {
+        byte[] content = contractPreviewService.getPreviewPage(id, page, scale);
+        response.setContentType("image/png");
+        response.setHeader("Cache-Control", "private, max-age=86400");
+        response.setContentLength(content.length);
+        response.getOutputStream().write(content);
     }
 
     @GetMapping("/simple-list")

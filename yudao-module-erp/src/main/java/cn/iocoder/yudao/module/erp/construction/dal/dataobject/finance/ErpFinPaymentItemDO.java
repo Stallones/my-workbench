@@ -11,7 +11,7 @@ import java.math.BigDecimal;
 /**
  * erp 付款明细 DO
  *
- * bizType: PAYROLL/REIMBURSE/LOAN/SUBCONTRACT_SETTLEMENT/PREPAY/TAX/OTHER
+ * bizType: PAYROLL/REIMBURSE/LOAN/SUBCONTRACT_SETTLEMENT/PREPAY/TAX/OTHER/PURCHASE_IN/PURCHASE_RETURN/MACHINE_SETTLEMENT
  * paidAmount 是本次付款前的已付；amount 是本次付款。
  * status: 0 待处理/10 成功/20 失败
  */
@@ -76,6 +76,18 @@ public class ErpFinPaymentItemDO extends BaseDO {
      * 关联 {@link #getId()}
      */
     private Long refundOf;
+    /**
+     * 源单所属项目编号
+     *
+     * 采购入库/退货取源单 projectId；工资按 scopeType=PROJECT 取 scopeId；报销取报销单 projectId。
+     */
+    private Long projectId;
+    /**
+     * 源单号快照
+     *
+     * 采购入库/退货为采购单号，工资/报销/借支为对应单号。
+     */
+    private String bizNo;
     /**
      * 备注
      */

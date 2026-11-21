@@ -192,6 +192,30 @@ class ErpFinReimburseServiceImplTest {
     }
 
     @Test
+    void approveReimburse_mapsExpenseCategoryToCostType() {
+        ErpFinReimburseDO reimburse = reimburseDraft(new BigDecimal("200.000000"));
+        when(reimburseMapper.selectByIdForUpdate(REIMBURSE_ID)).thenReturn(reimburse);
+        when(reimburseItemMapper.selectListByReimburseId(REIMBURSE_ID)).thenReturn(List.of(
+                reimburseItem(1L, "MACHINE_FUEL", "100.000000", 1L),
+                reimburseItem(2L, "MACHINE_REPAIR", "50.000000", 2L),
+                reimburseItem(3L, "MATERIAL_MISC", "30.000000", null),
+                reimburseItem(4L, "MEAL", "20.000000", null)));
+        when(reimburseMapper.update(isNull(), any())).thenReturn(1);
+
+        reimburseService.approveReimburse(approveReq("200.00", "0"));
+
+        ArgumentCaptor<ProjectCostSaveReqVO> costCaptor = ArgumentCaptor.forClass(ProjectCostSaveReqVO.class);
+        verify(projectCostService, times(4)).addCost(costCaptor.capture());
+        assertThat(costCaptor.getAllValues())
+                .extracting(ProjectCostSaveReqVO::getCostType)
+                .containsExactly("MACHINE", "MACHINE", "MATERIAL", "EXPENSE");
+        // 明细项目优先、单头项目兜底
+        assertThat(costCaptor.getAllValues())
+                .extracting(ProjectCostSaveReqVO::getProjectId)
+                .containsExactly(1L, 2L, 1L, 1L);
+    }
+
+    @Test
     void approveReimburse_approvedExceedsTotal_throws() {
         ErpFinReimburseDO reimburse = reimburseDraft(new BigDecimal("300.000000"));
         when(reimburseMapper.selectByIdForUpdate(REIMBURSE_ID)).thenReturn(reimburse);
@@ -573,12 +597,17 @@ class ErpFinReimburseServiceImplTest {
     }
 
     private static ErpFinReimburseItemDO reimburseItem(Long id, String amount, Long projectId) {
+        return reimburseItem(id, "TRAVEL", amount, projectId);
+    }
+
+    private static ErpFinReimburseItemDO reimburseItem(Long id, String category, String amount,
+                                                       Long projectId) {
         return ErpFinReimburseItemDO.builder()
                 .id(id)
                 .reimburseId(REIMBURSE_ID)
                 .projectId(projectId)
                 .costCodeId(0L)
-                .expenseCategory("TRAVEL")
+                .expenseCategory(category)
                 .amount(new BigDecimal(amount))
                 .taxAmount(BigDecimal.ZERO)
                 .build();

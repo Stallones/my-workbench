@@ -35,7 +35,6 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReceivab
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
-import cn.iocoder.yudao.module.erp.construction.enums.ContractPartyTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
@@ -784,7 +783,8 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
         if (projectWarehouseMapper.selectByProjectIdAndWarehouseId(projectId, warehouseId) == null) {
             throw exception(STOCK_BATCH_WAREHOUSE_INVALID, warehouseId, projectId);
         }
-        ErpBoqItemDO boqItem = boqItemService.validateStockItemForProject(boqItemId, projectId);
+        ErpBoqItemDO boqItem = boqItemService.validateStockConsumptionItem(
+                boqItemId, projectId, ownerType);
         return ErpEngineeringConsumptionDO.builder()
                 .sourceType(CONSUMPTION_SOURCE_TYPE)
                 .sourceItemId(sourceItemId)
@@ -795,7 +795,8 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
                 .ownerType(ownerType)
                 .warehouseId(warehouseId)
                 .quantity(normalizeQuantity(quantity))
-                .unit(boqItem.getStockUnit())
+                // WORK 项回退 unit，MATERIAL 取 stockUnit
+                .unit(boqItemService.resolveEffectiveStockUnit(boqItem))
                 .status(CONSUMPTION_STATUS_DRAFT)
                 .postingVersion(0)
                 .remark(remark)
@@ -1032,12 +1033,12 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
     private ErpContractDO validateContract(Long projectId, Long contractId) {
         projectService.validateProjectExists(projectId);
         ErpContractDO contract = contractMapper.selectById(contractId);
+        // V30 口径：甲方 = 项目主体，不再强制合同 party_type = CUSTOMER
         boolean valid = contract != null
                 && Objects.equals(contract.getProjectId(), projectId)
                 && Objects.equals(contract.getStatus(), ContractStatusEnum.EFFECTIVE.getStatus())
                 && (ContractTypeEnum.OWNER.getType().equals(contract.getContractType())
-                || ContractTypeEnum.SUPPLEMENT.getType().equals(contract.getContractType()))
-                && ContractPartyTypeEnum.CUSTOMER.getPartyType().equals(contract.getPartyType());
+                || ContractTypeEnum.SUPPLEMENT.getType().equals(contract.getContractType()));
         if (!valid) {
             throw exception(MEASUREMENT_CONTRACT_INVALID, contractId);
         }

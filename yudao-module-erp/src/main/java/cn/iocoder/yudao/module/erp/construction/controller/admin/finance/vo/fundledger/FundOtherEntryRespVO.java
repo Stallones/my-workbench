@@ -41,6 +41,18 @@ public class FundOtherEntryRespVO {
     @Schema(description = "项目名称", example = "某某工程")
     private String projectName;
 
+    @Schema(description = "是否计入项目成本", example = "false")
+    private Boolean includeInCost;
+
+    @Schema(description = "计入成本的类型", example = "EXPENSE")
+    private String costType;
+
+    @Schema(description = "关联业务类型：PURCHASE_RETURN / REWORK_CLAIM", example = "PURCHASE_RETURN")
+    private String bizType;
+
+    @Schema(description = "关联业务单据编号", example = "8192")
+    private Long bizId;
+
     @Schema(description = "对方名称", example = "某某单位")
     private String counterparty;
 

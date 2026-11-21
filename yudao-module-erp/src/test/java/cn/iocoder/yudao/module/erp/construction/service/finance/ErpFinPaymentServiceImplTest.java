@@ -10,11 +10,20 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.paym
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinLoanDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemProjectMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollItemMapper;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseReturnDO;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseReturnMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
+import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.enums.LoanStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentStatusEnum;
@@ -46,15 +55,20 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
-import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_ITEM_EXCEED_PAYABLE;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_ITEM_DUPLICATE;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_ITEM_EXCEED_PAYABLE;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_ITEM_RETURN_AMOUNT_INVALID;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_PURCHASE_ITEM_TYPE_INVALID;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_PURCHASE_SUPPLIER_MISMATCH;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_ITEM_FAIL_STATUS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_LOAN_AMOUNT_MISMATCH;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_POST_FAIL_STATUS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_REIMBURSE_PAY_WITH_SALARY;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_TOTAL_AMOUNT_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_VOID_FAIL_POSTED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -84,12 +98,23 @@ class ErpFinPaymentServiceImplTest {
     private static final Long PAYROLL_ID = 500L;
     private static final Long LOAN_ID = 600L;
     private static final Long REIMBURSE_ID = 700L;
+    private static final Long PURCHASE_IN_ID = 900L;
+    private static final Long PURCHASE_RETURN_ID = 901L;
+    private static final Long SUPPLIER_ID = 99L;
     private static final LocalDate PAYMENT_DATE = LocalDate.of(2026, 11, 18);
 
     @Mock
     private ErpFinPaymentMapper paymentMapper;
     @Mock
     private ErpFinPaymentItemMapper paymentItemMapper;
+    @Mock
+    private ErpFinPaymentItemProjectMapper paymentItemProjectMapper;
+    @Mock
+    private ErpPurchaseInMapper purchaseInMapper;
+    @Mock
+    private ErpPurchaseReturnMapper purchaseReturnMapper;
+    @Mock
+    private ErpPayrollItemMapper payrollItemMapper;
     @Mock
     private ErpPayrollService payrollService;
     @Mock
@@ -590,6 +615,224 @@ class ErpFinPaymentServiceImplTest {
         assertThat(transactional.rollbackFor()).contains(Exception.class);
     }
 
+    // ========== 采购入/退负向轧差与项目分摊 ==========
+
+    @Test
+    void createPayment_purchaseReturnPositiveAmount_throws() {
+        when(purchaseReturnMapper.selectById(PURCHASE_RETURN_ID))
+                .thenReturn(purchaseReturn(ErpAuditStatus.APPROVE.getStatus(), "1000", "0", 7L));
+
+        PaymentSaveReqVO reqVO = purchasePaymentReq(item("PURCHASE_RETURN", PURCHASE_RETURN_ID, "100"));
+
+        assertThatThrownBy(() -> paymentService.createPayment(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PAYMENT_ITEM_RETURN_AMOUNT_INVALID.getCode());
+        verify(paymentMapper, never()).insert(any(ErpFinPaymentDO.class));
+    }
+
+    @Test
+    void createPayment_purchaseReturnExceedRefundable_throws() {
+        when(purchaseReturnMapper.selectById(PURCHASE_RETURN_ID))
+                .thenReturn(purchaseReturn(ErpAuditStatus.APPROVE.getStatus(), "1000", "900", 7L));
+
+        PaymentSaveReqVO reqVO = purchasePaymentReq(item("PURCHASE_RETURN", PURCHASE_RETURN_ID, "-200"));
+
+        assertThatThrownBy(() -> paymentService.createPayment(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PAYMENT_ITEM_RETURN_AMOUNT_INVALID.getCode());
+        verify(paymentMapper, never()).insert(any(ErpFinPaymentDO.class));
+    }
+
+    @Test
+    void createPayment_purchaseInAndReturn_snapshotsAndAllowsNegativeDetail() {
+        when(purchaseInMapper.selectById(PURCHASE_IN_ID))
+                .thenReturn(purchaseIn(ErpAuditStatus.APPROVE.getStatus(), "1000", "0", 1L));
+        when(purchaseReturnMapper.selectById(PURCHASE_RETURN_ID))
+                .thenReturn(purchaseReturn(ErpAuditStatus.APPROVE.getStatus(), "1000", "200", 1L));
+        when(noRedisDAO.generate(anyString())).thenReturn("FK20261118000001");
+        doAnswer(invocation -> {
+            ErpFinPaymentDO payment = invocation.getArgument(0);
+            payment.setId(PAYMENT_ID);
+            return 1;
+        }).when(paymentMapper).insert(any(ErpFinPaymentDO.class));
+        PaymentSaveReqVO reqVO = purchasePaymentReq(
+                item("PURCHASE_IN", PURCHASE_IN_ID, "500"),
+                item("PURCHASE_RETURN", PURCHASE_RETURN_ID, "-300"));
+
+        paymentService.createPayment(reqVO);
+
+        ArgumentCaptor<ErpFinPaymentDO> paymentCaptor = ArgumentCaptor.forClass(ErpFinPaymentDO.class);
+        verify(paymentMapper).insert(paymentCaptor.capture());
+        assertThat(paymentCaptor.getValue().getTotalAmount()).isEqualByComparingTo("200.000000");
+        ArgumentCaptor<ErpFinPaymentItemDO> itemCaptor = ArgumentCaptor.forClass(ErpFinPaymentItemDO.class);
+        verify(paymentItemMapper, times(2)).insert(itemCaptor.capture());
+        ErpFinPaymentItemDO returnItem = itemCaptor.getAllValues().stream()
+                .filter(item -> "PURCHASE_RETURN".equals(item.getBizType())).findFirst().orElseThrow();
+        assertThat(returnItem.getAmount()).isEqualByComparingTo("-300.000000");
+        assertThat(returnItem.getPayableAmount()).isEqualByComparingTo("1000.000000");
+        assertThat(returnItem.getPaidAmount()).isEqualByComparingTo("200.000000");
+        assertThat(returnItem.getProjectId()).isEqualTo(1L);
+        assertThat(returnItem.getBizNo()).isEqualTo("CTH20261118000001");
+    }
+
+    @Test
+    void createPayment_purchaseSupplierMismatch_throws() {
+        when(purchaseInMapper.selectById(PURCHASE_IN_ID))
+                .thenReturn(purchaseIn(ErpAuditStatus.APPROVE.getStatus(), "1000", "0", 1L));
+        PaymentSaveReqVO reqVO = purchasePaymentReq(
+                item("PURCHASE_IN", PURCHASE_IN_ID, "500"));
+        reqVO.setPayeeId(SUPPLIER_ID + 1);
+
+        assertThatThrownBy(() -> paymentService.createPayment(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PAYMENT_PURCHASE_SUPPLIER_MISMATCH.getCode());
+    }
+
+    @Test
+    void createPayment_salaryWithPurchaseItem_throws() {
+        PaymentSaveReqVO reqVO = paymentReq(item("PURCHASE_IN", PURCHASE_IN_ID, "500"));
+
+        assertThatThrownBy(() -> paymentService.createPayment(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PAYMENT_PURCHASE_ITEM_TYPE_INVALID.getCode());
+    }
+
+    @Test
+    void createPayment_purchaseWithNonPurchaseItem_throws() {
+        PaymentSaveReqVO reqVO = purchasePaymentReq(item("PAYROLL", PAYROLL_ID, "500"));
+
+        assertThatThrownBy(() -> paymentService.createPayment(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PAYMENT_PURCHASE_ITEM_TYPE_INVALID.getCode());
+    }
+
+    @Test
+    void createPayment_purchaseNetZero_throwsTotalAmountInvalid() {
+        when(purchaseInMapper.selectById(PURCHASE_IN_ID))
+                .thenReturn(purchaseIn(ErpAuditStatus.APPROVE.getStatus(), "1000", "0", 1L));
+        when(purchaseReturnMapper.selectById(PURCHASE_RETURN_ID))
+                .thenReturn(purchaseReturn(ErpAuditStatus.APPROVE.getStatus(), "1000", "0", 1L));
+        PaymentSaveReqVO reqVO = purchasePaymentReq(
+                item("PURCHASE_IN", PURCHASE_IN_ID, "300"),
+                item("PURCHASE_RETURN", PURCHASE_RETURN_ID, "-300"));
+
+        assertThatThrownBy(() -> paymentService.createPayment(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PAYMENT_TOTAL_AMOUNT_INVALID.getCode());
+        verify(paymentMapper, never()).insert(any(ErpFinPaymentDO.class));
+    }
+
+    @Test
+    void postPayment_purchaseInAndReturn_writesPaymentPriceAndExactAllocations() {
+        ErpFinPaymentDO payment = payment(PaymentStatusEnum.APPROVED.getStatus());
+        payment.setPaymentType(PaymentTypeEnum.PURCHASE.getType());
+        payment.setPayeeType(PayeeTypeEnum.SUPPLIER.getType());
+        payment.setPayeeId(SUPPLIER_ID);
+        payment.setProjectId(null);
+        payment.setTotalAmount(new BigDecimal("200.000000"));
+        when(paymentMapper.selectByIdForUpdate(PAYMENT_ID)).thenReturn(payment);
+        ErpFinPaymentItemDO inItem = purchasePaymentItem(1L, "PURCHASE_IN", PURCHASE_IN_ID, "400.000000");
+        ErpFinPaymentItemDO returnItem = purchasePaymentItem(2L, "PURCHASE_RETURN",
+                PURCHASE_RETURN_ID, "-200.000000");
+        when(paymentItemMapper.selectListByPaymentId(PAYMENT_ID)).thenReturn(List.of(inItem, returnItem));
+        when(paymentMapper.update(isNull(), any())).thenReturn(1);
+        when(purchaseInMapper.selectByIdForUpdate(PURCHASE_IN_ID))
+                .thenReturn(purchaseIn(ErpAuditStatus.APPROVE.getStatus(), "1000", "100", 1L));
+        when(purchaseReturnMapper.selectByIdForUpdate(PURCHASE_RETURN_ID))
+                .thenReturn(purchaseReturn(ErpAuditStatus.APPROVE.getStatus(), "500", "0", 2L));
+
+        paymentService.postPayment(PAYMENT_ID);
+
+        ArgumentCaptor<ErpPurchaseInDO> inCaptor = ArgumentCaptor.forClass(ErpPurchaseInDO.class);
+        verify(purchaseInMapper).updateById(inCaptor.capture());
+        assertThat(inCaptor.getValue().getPaymentPrice()).isEqualByComparingTo("500.000000");
+        ArgumentCaptor<ErpPurchaseReturnDO> returnCaptor =
+                ArgumentCaptor.forClass(ErpPurchaseReturnDO.class);
+        verify(purchaseReturnMapper).updateById(returnCaptor.capture());
+        assertThat(returnCaptor.getValue().getRefundPrice()).isEqualByComparingTo("200.000000");
+        ArgumentCaptor<ErpFinPaymentItemProjectDO> allocationCaptor =
+                ArgumentCaptor.forClass(ErpFinPaymentItemProjectDO.class);
+        verify(paymentItemProjectMapper, times(2)).insert(allocationCaptor.capture());
+        assertThat(allocationCaptor.getAllValues())
+                .extracting(ErpFinPaymentItemProjectDO::getProjectId,
+                        ErpFinPaymentItemProjectDO::getAmount,
+                        ErpFinPaymentItemProjectDO::getAllocationBasis)
+                .containsExactlyInAnyOrder(
+                        tuple(1L, new BigDecimal("400.000000"),
+                                ErpFinPaymentItemProjectDO.BASIS_EXACT),
+                        tuple(2L, new BigDecimal("-200.000000"),
+                                ErpFinPaymentItemProjectDO.BASIS_EXACT));
+        verify(paymentItemProjectMapper).deleteByPaymentItemId(1L);
+        verify(paymentItemProjectMapper).deleteByPaymentItemId(2L);
+    }
+
+    @Test
+    void postPayment_crossProjectPayroll_proportionalWithResidualToLargest() {
+        ErpFinPaymentDO payment = payment(PaymentStatusEnum.APPROVED.getStatus());
+        payment.setProjectId(null);
+        when(paymentMapper.selectByIdForUpdate(PAYMENT_ID)).thenReturn(payment);
+        ErpFinPaymentItemDO item = paymentItem(1L, "PAYROLL", PAYROLL_ID, "400.000000", 0);
+        when(paymentItemMapper.selectListByPaymentId(PAYMENT_ID)).thenReturn(List.of(item));
+        when(paymentMapper.update(isNull(), any())).thenReturn(1);
+        when(payrollService.validatePayrollExists(PAYROLL_ID))
+                .thenReturn(payroll(PayrollStatusEnum.CONFIRMED.getStatus(), "400.000000", "0.000000"));
+        when(payrollItemMapper.selectListByPayrollId(PAYROLL_ID)).thenReturn(List.of(
+                payrollItem(1L, 11L, "100.000000"),
+                payrollItem(2L, 12L, "100.000000"),
+                payrollItem(3L, 13L, "100.000000")));
+
+        paymentService.postPayment(PAYMENT_ID);
+
+        verify(payrollService).applyPayment(PAYROLL_ID, new BigDecimal("400.000000"), PAYMENT_ID);
+        ArgumentCaptor<ErpFinPaymentItemProjectDO> allocationCaptor =
+                ArgumentCaptor.forClass(ErpFinPaymentItemProjectDO.class);
+        verify(paymentItemProjectMapper, times(3)).insert(allocationCaptor.capture());
+        assertThat(allocationCaptor.getAllValues())
+                .extracting(ErpFinPaymentItemProjectDO::getProjectId,
+                        ErpFinPaymentItemProjectDO::getAmount,
+                        ErpFinPaymentItemProjectDO::getAllocationBasis)
+                .containsExactlyInAnyOrder(
+                        tuple(11L, new BigDecimal("133.333334"),
+                                ErpFinPaymentItemProjectDO.BASIS_PROPORTIONAL),
+                        tuple(12L, new BigDecimal("133.333333"),
+                                ErpFinPaymentItemProjectDO.BASIS_PROPORTIONAL),
+                        tuple(13L, new BigDecimal("133.333333"),
+                                ErpFinPaymentItemProjectDO.BASIS_PROPORTIONAL));
+        BigDecimal allocationSum = allocationCaptor.getAllValues().stream()
+                .map(ErpFinPaymentItemProjectDO::getAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        assertThat(allocationSum).isEqualByComparingTo("400.000000");
+    }
+
+    @Test
+    void markPaymentItemFailed_purchaseIn_reversesPaymentPriceAndDeletesAllocation() {
+        ErpFinPaymentDO payment = payment(PaymentStatusEnum.POSTED.getStatus());
+        payment.setPaymentType(PaymentTypeEnum.PURCHASE.getType());
+        payment.setPayeeType(PayeeTypeEnum.SUPPLIER.getType());
+        payment.setPayeeId(SUPPLIER_ID);
+        when(paymentMapper.selectByIdForUpdate(PAYMENT_ID)).thenReturn(payment);
+        ErpFinPaymentItemDO item = purchasePaymentItem(1L, "PURCHASE_IN", PURCHASE_IN_ID, "400.000000");
+        item.setStatus(ErpFinPaymentItemMapper.STATUS_SUCCESS);
+        item.setPaymentId(PAYMENT_ID);
+        when(paymentItemMapper.selectById(1L)).thenReturn(item);
+        when(paymentMapper.update(isNull(), any())).thenReturn(1);
+        when(purchaseInMapper.selectByIdForUpdate(PURCHASE_IN_ID))
+                .thenReturn(purchaseIn(ErpAuditStatus.APPROVE.getStatus(), "1000", "400", 1L));
+        PaymentFailReqVO reqVO = new PaymentFailReqVO();
+        reqVO.setItemId(1L);
+        reqVO.setFailReason("银行退回");
+
+        paymentService.markPaymentItemFailed(reqVO);
+
+        ArgumentCaptor<ErpPurchaseInDO> inCaptor = ArgumentCaptor.forClass(ErpPurchaseInDO.class);
+        verify(purchaseInMapper).updateById(inCaptor.capture());
+        assertThat(inCaptor.getValue().getPaymentPrice()).isEqualByComparingTo("0.000000");
+        verify(paymentItemProjectMapper).deleteByPaymentItemId(1L);
+        ArgumentCaptor<ErpFinPaymentItemDO> itemCaptor = ArgumentCaptor.forClass(ErpFinPaymentItemDO.class);
+        verify(paymentItemMapper).updateById(itemCaptor.capture());
+        assertThat(itemCaptor.getValue().getStatus()).isEqualTo(20);
+    }
+
     // ========== 构造辅助 ==========
 
     private static PaymentSaveReqVO paymentReq(PaymentItemSaveReqVO... items) {
@@ -600,6 +843,17 @@ class ErpFinPaymentServiceImplTest {
         reqVO.setAccountId(1L);
         reqVO.setPaymentDate(PAYMENT_DATE);
         reqVO.setProjectId(1L);
+        reqVO.setItems(List.of(items));
+        return reqVO;
+    }
+
+    private static PaymentSaveReqVO purchasePaymentReq(PaymentItemSaveReqVO... items) {
+        PaymentSaveReqVO reqVO = new PaymentSaveReqVO();
+        reqVO.setPaymentType(PaymentTypeEnum.PURCHASE.getType());
+        reqVO.setPayeeType(PayeeTypeEnum.SUPPLIER.getType());
+        reqVO.setPayeeId(SUPPLIER_ID);
+        reqVO.setAccountId(1L);
+        reqVO.setPaymentDate(PAYMENT_DATE);
         reqVO.setItems(List.of(items));
         return reqVO;
     }
@@ -628,6 +882,57 @@ class ErpFinPaymentServiceImplTest {
                 .paymentDate(PAYMENT_DATE)
                 .totalAmount(new BigDecimal("400.000000"))
                 .status(status)
+                .projectId(1L)
+                .build();
+    }
+
+    private static ErpFinPaymentItemDO purchasePaymentItem(Long id, String bizType, Long bizId,
+                                                           String amount) {
+        return ErpFinPaymentItemDO.builder()
+                .id(id)
+                .paymentId(PAYMENT_ID)
+                .bizType(bizType)
+                .bizId(bizId)
+                .payableAmount(new BigDecimal("1000.000000"))
+                .paidAmount(BigDecimal.ZERO)
+                .amount(new BigDecimal(amount))
+                .status(ErpFinPaymentItemMapper.STATUS_PENDING)
+                .build();
+    }
+
+    private static ErpPurchaseInDO purchaseIn(Integer status, String totalPrice, String paymentPrice,
+                                              Long projectId) {
+        return ErpPurchaseInDO.builder()
+                .id(PURCHASE_IN_ID)
+                .no("CGRK20261118000001")
+                .status(status)
+                .supplierId(SUPPLIER_ID)
+                .projectId(projectId)
+                .totalPrice(new BigDecimal(totalPrice))
+                .paymentPrice(new BigDecimal(paymentPrice))
+                .build();
+    }
+
+    private static ErpPurchaseReturnDO purchaseReturn(Integer status, String totalPrice, String refundPrice,
+                                                      Long projectId) {
+        return ErpPurchaseReturnDO.builder()
+                .id(PURCHASE_RETURN_ID)
+                .no("CTH20261118000001")
+                .status(status)
+                .supplierId(SUPPLIER_ID)
+                .projectId(projectId)
+                .totalPrice(new BigDecimal(totalPrice))
+                .refundPrice(new BigDecimal(refundPrice))
+                .build();
+    }
+
+    private static ErpPayrollItemDO payrollItem(Long id, Long projectId, String netAmount) {
+        return ErpPayrollItemDO.builder()
+                .id(id)
+                .payrollId(PAYROLL_ID)
+                .workerId(100L + id)
+                .projectId(projectId)
+                .netAmount(new BigDecimal(netAmount))
                 .build();
     }
 

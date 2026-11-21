@@ -21,9 +21,6 @@ public class ProjectSaveReqVO {
     @NotEmpty(message = "项目名称不能为空")
     private String name;
 
-    @Schema(description = "业主编号", example = "1024")
-    private Long customerId;
-
     @Schema(description = "项目状态", example = "0")
     private Integer status;
 

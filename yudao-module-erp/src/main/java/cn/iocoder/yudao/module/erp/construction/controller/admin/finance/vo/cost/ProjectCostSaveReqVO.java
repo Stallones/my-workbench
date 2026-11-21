@@ -42,6 +42,9 @@ public class ProjectCostSaveReqVO {
     @NotNull(message = "业务日期不能为空")
     private LocalDate businessDate;
 
+    @Schema(description = "来源单据过账版本，反审核重审递增；不传默认 0", example = "1")
+    private Integer postingVersion;
+
     @Schema(description = "备注", example = "备注")
     private String remark;
 

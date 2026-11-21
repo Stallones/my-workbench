@@ -36,9 +36,10 @@ public class ErpProjectDO extends BaseDO {
      */
     private String name;
     /**
-     * 业主编号
+     * 业主编号（历史字段，只读保留）
      *
-     * 关联 {@link cn.iocoder.yudao.module.erp.dal.dataobject.customer.ErpCustomerDO#getId()}
+     * 项目与合同已收敛为「甲方 = 项目主体」，新业务不再读写该字段；
+     * 数据库列 erp_project.customer_id 保留不动。
      */
     private Long customerId;
     /**

@@ -5,6 +5,8 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.boq.
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.boq.BoqItemRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.boq.BoqItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.boq.BoqItemSimpleRespVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.boq.MaterialItemPageReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.boq.MaterialItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
 import jakarta.validation.Valid;
 
@@ -89,7 +91,10 @@ public interface ErpBoqItemService {
      * @param projectId  项目编号
      * @param contractId 合同编号，0 表示项目级材料项
      * @return 清单项
+     * @deprecated 请按业务场景改用 {@link #validateStockItemForOwnerA} 或
+     * {@link #validateStockItemForPurchaseB}
      */
+    @Deprecated
     ErpBoqItemDO validateStockItem(Long id, Long projectId, Long contractId);
 
     /**
@@ -98,8 +103,100 @@ public interface ErpBoqItemService {
      * @param id        清单项编号
      * @param projectId 项目编号
      * @return 清单项
+     * @deprecated 请改用 {@link #validateStockConsumptionItem}
      */
+    @Deprecated
     ErpBoqItemDO validateStockItemForProject(Long id, Long projectId);
+
+    /**
+     * 解析清单项的有效库存单位：MATERIAL 取 stockUnit；WORK 取 stockUnit（如空）回退 unit。
+     *
+     * @param item 清单项
+     * @return 有效库存单位
+     */
+    String resolveEffectiveStockUnit(ErpBoqItemDO item);
+
+    /**
+     * 校验清单项可用于甲供 A 料：同项目、启用；WORK 须为叶子且 unit 非空，MATERIAL 须 stockUnit 非空。
+     * 合同不强制。
+     *
+     * @param id        清单项编号
+     * @param projectId 项目编号
+     * @return 清单项
+     */
+    ErpBoqItemDO validateStockItemForOwnerA(Long id, Long projectId);
+
+    /**
+     * 校验清单项可用于乙供 B 料：同项目、启用；MATERIAL 须 stockUnit 非空，
+     * WORK 须为叶子且 unit 非空；合同为 0 表示项目级放宽，否则清单项须为项目级或同合同。
+     *
+     * @param id         清单项编号
+     * @param projectId  项目编号
+     * @param contractId 单据合同编号；0 表示不限定合同（项目级放宽）
+     * @return 清单项
+     */
+    ErpBoqItemDO validateStockItemForPurchaseB(Long id, Long projectId, Long contractId);
+
+    /**
+     * 校验清单项可用于计量消耗/消耗更正：ownerType=A 走甲供 A 料规则，B 走乙供 B 料规则（项目级放宽）。
+     *
+     * @param id        清单项编号
+     * @param projectId 项目编号
+     * @param ownerType 货主类型：A 甲供 / B 乙供
+     * @return 清单项
+     */
+    ErpBoqItemDO validateStockConsumptionItem(Long id, Long projectId, String ownerType);
+
+    /**
+     * 获得项目下可用于库存业务的清单项（选品接口）：
+     * A 料默认含 WORK 叶子项；B 料默认仅 MATERIAL，includeWork=true 时加入 WORK 叶子项。
+     *
+     * @param projectId   项目编号
+     * @param contractId  合同编号，可为空；传值时 MATERIAL 允许 project 级或同合同，WORK 必须同合同
+     * @param ownerType   货主类型：A / B
+     * @param includeWork 是否包含 WORK 叶子项，可为空（A 默认 true，B 默认 false）
+     * @return 可选清单项列表
+     */
+    List<BoqItemSimpleRespVO> getStockSelectableList(Long projectId, Long contractId,
+                                                     String ownerType, Boolean includeWork);
+
+    /**
+     * 获得材料清单分页（仅 MATERIAL）
+     *
+     * @param pageReqVO 分页查询
+     * @return 材料项分页
+     */
+    PageResult<BoqItemRespVO> getMaterialItemPage(MaterialItemPageReqVO pageReqVO);
+
+    /**
+     * 获得材料清单项（仅 MATERIAL）
+     *
+     * @param id 编号
+     * @return 材料项
+     */
+    BoqItemRespVO getMaterialItem(Long id);
+
+    /**
+     * 创建材料清单项：固定 MATERIAL、parent_id=0、stock_unit=unit、quantity=0、unit_price=0
+     *
+     * @param createReqVO 创建信息
+     * @return 编号
+     */
+    Long createMaterialItem(@Valid MaterialItemSaveReqVO createReqVO);
+
+    /**
+     * 更新材料清单项（仅 MATERIAL）
+     *
+     * @param updateReqVO 更新信息
+     */
+    void updateMaterialItem(@Valid MaterialItemSaveReqVO updateReqVO);
+
+    /**
+     * 删除材料清单项（仅 MATERIAL）
+     *
+     * @param id 编号
+     */
+    void deleteMaterialItem(Long id);
 
     /**
      * 获得项目下可用的 MATERIAL 清单项，供采购/甲供/消耗选择器

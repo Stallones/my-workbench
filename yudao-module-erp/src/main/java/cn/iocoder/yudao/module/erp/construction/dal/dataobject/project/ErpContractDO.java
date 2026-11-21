@@ -56,13 +56,14 @@ public class ErpContractDO extends BaseDO {
      * 相对方类型
      *
      * 枚举 {@link cn.iocoder.yudao.module.erp.construction.enums.ContractPartyTypeEnum}
+     * 业主合同的甲方即项目主体，可为空
      */
     private String partyType;
     /**
      * 相对方编号
      *
-     * 业主时关联 {@link cn.iocoder.yudao.module.erp.dal.dataobject.customer.ErpCustomerDO#getId()}
-     * 供应商时关联 {@link cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO#getId()}
+     * 供应商合同时关联 {@link cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO#getId()}；
+     * 业主合同的甲方即项目主体，可为空
      */
     private Long partyId;
     /**

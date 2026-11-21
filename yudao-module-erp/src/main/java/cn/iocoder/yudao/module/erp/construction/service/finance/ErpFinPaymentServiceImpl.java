@@ -5,11 +5,17 @@ import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpAccountDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseReturnDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseReturnMapper;
+import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
 import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
 import cn.iocoder.yudao.module.system.service.user.AdminUserService;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payment.PaymentFailReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payment.PaymentItemProjectRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payment.PaymentItemRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payment.PaymentItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payment.PaymentPageReqVO;
@@ -18,13 +24,18 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.paym
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinLoanDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpTeamDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemProjectMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollItemMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
@@ -34,6 +45,7 @@ import cn.iocoder.yudao.module.erp.construction.enums.PaymentItemBizTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentMethodEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.PayrollScopeTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayrollStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ReimburseStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
@@ -52,8 +64,10 @@ import org.springframework.validation.annotation.Validated;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
-import java.util.Collection;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -68,8 +82,11 @@ import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.
 /**
  * erp 付款 Service 实现类
  *
- * 失败重发方案：标记失败时反向回滚源单（工资/报销已付金额、借支放款、税金/其他成本），
- * 重发时重置失败明细为待处理并重新过账；已成功明细保持不变，避免重复扣款。
+ * 失败重发方案：标记失败时反向回滚源单（采购入/退已付、工资/报销已付金额、借支放款、税金/其他成本），
+ * 并逻辑删除该明细的项目分摊；重发时重置失败明细为待处理并重新过账，已成功明细保持不变，避免重复扣款。
+ *
+ * 项目分摊：采购入库/退货写 1 条 EXACT；单项目工资/报销/税金及其他支出写 1 条 EXACT；
+ * 跨项目工资/报销按源单明细净额占比拆分多条 PROPORTIONAL，尾差落最大占比项目。
  */
 @Service
 @Validated
@@ -81,6 +98,14 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
     private ErpFinPaymentMapper paymentMapper;
     @Resource
     private ErpFinPaymentItemMapper paymentItemMapper;
+    @Resource
+    private ErpFinPaymentItemProjectMapper paymentItemProjectMapper;
+    @Resource
+    private ErpPurchaseInMapper purchaseInMapper;
+    @Resource
+    private ErpPurchaseReturnMapper purchaseReturnMapper;
+    @Resource
+    private ErpPayrollItemMapper payrollItemMapper;
     @Resource
     private ErpPayrollService payrollService;
     @Resource
@@ -109,7 +134,7 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
     public Long createPayment(PaymentSaveReqVO createReqVO) {
         // 1. 校验单头与明细（明细从源单读取应付/已付）
         validatePaymentFields(createReqVO);
-        List<ErpFinPaymentItemDO> items = buildPaymentItems(createReqVO.getItems());
+        List<ErpFinPaymentItemDO> items = buildPaymentItems(createReqVO);
         BigDecimal totalAmount = sumAmount(items);
         if (totalAmount.signum() <= 0) {
             throw exception(PAYMENT_TOTAL_AMOUNT_INVALID);
@@ -149,7 +174,7 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
         }
         // 2. 校验单头与明细
         validatePaymentFields(updateReqVO);
-        List<ErpFinPaymentItemDO> items = buildPaymentItems(updateReqVO.getItems());
+        List<ErpFinPaymentItemDO> items = buildPaymentItems(updateReqVO);
         BigDecimal totalAmount = sumAmount(items);
         if (totalAmount.signum() <= 0) {
             throw exception(PAYMENT_TOTAL_AMOUNT_INVALID);
@@ -173,8 +198,9 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
         if (updated == 0) {
             throw exception(PAYMENT_UPDATE_FAIL_NOT_DRAFT, updateReqVO.getId());
         }
-        // 4. 整体替换明细
+        // 4. 整体替换明细与分摊
         paymentItemMapper.deleteByPaymentId(updateReqVO.getId());
+        paymentItemProjectMapper.deleteByPaymentId(updateReqVO.getId());
         savePaymentItems(updateReqVO.getId(), items);
         // 5. 记录单据事件
         documentEventService.record(DocumentBizTypeConstants.PAYMENT, updateReqVO.getId(), "UPDATE",
@@ -197,8 +223,9 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
         if (deleted == 0) {
             throw exception(PAYMENT_DELETE_FAIL_NOT_DRAFT, id);
         }
-        // 3. 逻辑删除明细
+        // 3. 逻辑删除明细与分摊
         paymentItemMapper.deleteByPaymentId(id);
+        paymentItemProjectMapper.deleteByPaymentId(id);
     }
 
     @Override
@@ -222,7 +249,18 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
     public PaymentRespVO getPayment(Long id) {
         ErpFinPaymentDO payment = validatePaymentExists(id);
         PaymentRespVO respVO = buildPaymentRespVOList(Collections.singletonList(payment)).get(0);
-        respVO.setItems(buildPaymentItemRespVOList(paymentItemMapper.selectListByPaymentId(id)));
+        List<ErpFinPaymentItemDO> items = paymentItemMapper.selectListByPaymentId(id);
+        List<PaymentItemRespVO> itemVOs = buildPaymentItemRespVOList(items);
+        // 分摊明细仅详情返回，避免分页 N+1；无分摊时返回空列表而不是 null
+        List<ErpFinPaymentItemProjectDO> allocations = paymentItemProjectMapper.selectListByPaymentId(id);
+        Map<Long, List<PaymentItemProjectRespVO>> allocationMap = new LinkedHashMap<>();
+        for (ErpFinPaymentItemProjectDO allocation : allocations) {
+            allocationMap.computeIfAbsent(allocation.getPaymentItemId(), key -> new ArrayList<>())
+                    .add(BeanUtils.toBean(allocation, PaymentItemProjectRespVO.class));
+        }
+        itemVOs.forEach(itemVO -> itemVO.setAllocations(
+                allocationMap.getOrDefault(itemVO.getId(), Collections.emptyList())));
+        respVO.setItems(itemVOs);
         return respVO;
     }
 
@@ -271,6 +309,10 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
         }
         List<ErpFinPaymentItemDO> pendingItems = items.stream()
                 .filter(item -> Objects.equals(item.getStatus(), ErpFinPaymentItemMapper.STATUS_PENDING))
+                .sorted(Comparator.comparing(ErpFinPaymentItemDO::getBizType,
+                                Comparator.<String>nullsFirst(Comparator.<String>naturalOrder()))
+                        .thenComparing(ErpFinPaymentItemDO::getBizId,
+                                Comparator.<Long>nullsFirst(Comparator.<Long>naturalOrder())))
                 .toList();
         if (pendingItems.isEmpty()) {
             throw exception(PAYMENT_POST_NO_RETRY_ITEM, id);
@@ -285,7 +327,7 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
         if (updated == 0) {
             throw exception(PAYMENT_POST_FAIL_STATUS, id);
         }
-        // 4. 逐条再次校验源单可付金额并回写；任一条失败整体回滚
+        // 4. 按 (bizType, bizId) 升序逐条加源单锁、复核并回写；任一条失败整体回滚
         for (ErpFinPaymentItemDO item : pendingItems) {
             processPaymentItem(payment, item);
             item.setStatus(ErpFinPaymentItemMapper.STATUS_SUCCESS);
@@ -317,13 +359,15 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
         if (!Objects.equals(item.getStatus(), ErpFinPaymentItemMapper.STATUS_SUCCESS)) {
             throw exception(PAYMENT_ITEM_FAIL_STATUS, item.getId());
         }
-        // 3. 反向回滚源单，避免重发时重复扣款
+        // 3. 失效该明细的项目分摊，重发成功后会重建
+        paymentItemProjectMapper.deleteByPaymentItemId(item.getId());
+        // 4. 反向回滚源单，避免重发时重复扣款
         reversePaymentItem(payment, item);
-        // 4. 明细标记失败
+        // 5. 明细标记失败
         item.setStatus(ErpFinPaymentItemMapper.STATUS_FAILED);
         item.setFailReason(failReqVO.getFailReason());
         paymentItemMapper.updateById(item);
-        // 5. 带状态条件更新单头为失败
+        // 6. 带状态条件更新单头为失败
         Integer fromStatus = payment.getStatus();
         int updated = paymentMapper.update(null, new LambdaUpdateWrapper<ErpFinPaymentDO>()
                 .eq(ErpFinPaymentDO::getId, payment.getId())
@@ -333,7 +377,7 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
         if (updated == 0) {
             throw exception(PAYMENT_POST_FAIL_STATUS, payment.getId());
         }
-        // 6. 记录单据事件
+        // 7. 记录单据事件
         documentEventService.record(DocumentBizTypeConstants.PAYMENT, payment.getId(), "FAIL",
                 fromStatus, PaymentStatusEnum.FAILED.getStatus(), null, failReqVO.getFailReason(), null);
     }
@@ -368,12 +412,20 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
 
     private void processPaymentItem(ErpFinPaymentDO payment, ErpFinPaymentItemDO item) {
         String bizType = item.getBizType();
-        if (PaymentItemBizTypeEnum.PAYROLL.getBizType().equals(bizType)) {
+        if (PaymentItemBizTypeEnum.PURCHASE_IN.getBizType().equals(bizType)) {
+            processPurchaseIn(payment, item);
+        } else if (PaymentItemBizTypeEnum.PURCHASE_RETURN.getBizType().equals(bizType)) {
+            processPurchaseReturn(payment, item);
+        } else if (PaymentItemBizTypeEnum.MACHINE_SETTLEMENT.getBizType().equals(bizType)) {
+            // 机械月结表尚未建设，阶段二接入后补过账
+            throw exception(PAYMENT_SOURCE_NOT_PAYABLE, bizType, item.getBizId());
+        } else if (PaymentItemBizTypeEnum.PAYROLL.getBizType().equals(bizType)) {
             // 工资：重新读取可付金额，由工资 Service 行锁内再次校验并回写
             ErpPayrollDO payroll = payrollService.validatePayrollExists(item.getBizId());
             item.setPayableAmount(scale(payroll.getTotalNetAmount()));
             item.setPaidAmount(scale(payroll.getPaidAmount()));
             payrollService.applyPayment(item.getBizId(), item.getAmount(), payment.getId());
+            writePayrollAllocation(payment, item, payroll);
         } else if (PaymentItemBizTypeEnum.REIMBURSE.getBizType().equals(bizType)) {
             // 报销：随工资发放的报销禁止单独付款；可付金额需扣除已冲借支
             ErpFinReimburseDO reimburse = reimburseService.validateReimburseExists(item.getBizId());
@@ -388,6 +440,7 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
             item.setPayableAmount(payableAmount);
             item.setPaidAmount(scale(reimburse.getPaidAmount()));
             reimburseService.applyPayment(item.getBizId(), item.getAmount(), payment.getId());
+            writeReimburseAllocation(payment, item, reimburse);
         } else if (PaymentItemBizTypeEnum.LOAN.getBizType().equals(bizType)) {
             // 借支：只允许待放款；不支持部分放款，金额必须等于借支金额
             ErpFinLoanDO loan = finLoanService.getLoanForUpdate(item.getBizId());
@@ -406,6 +459,8 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
             item.setPayableAmount(scale(item.getAmount()));
             item.setPaidAmount(zero());
             writePaymentCost(payment, item);
+            // 单项目支出写 EXACT；无项目时 writePaymentCost 已抛错
+            writeExactAllocation(payment, item, payment.getProjectId());
         } else {
             // 分包结算/预付：P1b 无源单回写，过账不写成本（P2 接入）
             item.setPayableAmount(scale(item.getAmount()));
@@ -413,9 +468,76 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
         }
     }
 
+    private void processPurchaseIn(ErpFinPaymentDO payment, ErpFinPaymentItemDO item) {
+        // 1. 锁源单并复核状态与供应商
+        ErpPurchaseInDO purchaseIn = purchaseInMapper.selectByIdForUpdate(item.getBizId());
+        if (purchaseIn == null) {
+            throw exception(PAYMENT_SOURCE_INVALID, item.getBizType(), item.getBizId());
+        }
+        if (!Objects.equals(purchaseIn.getStatus(), ErpAuditStatus.APPROVE.getStatus())) {
+            throw exception(PAYMENT_SOURCE_NOT_APPROVED, item.getBizType(), item.getBizId());
+        }
+        if (!Objects.equals(purchaseIn.getSupplierId(), payment.getPayeeId())) {
+            throw exception(PAYMENT_PURCHASE_SUPPLIER_MISMATCH, item.getBizType(), item.getBizId());
+        }
+        // 2. 复核金额不超应付余额（正明细）
+        BigDecimal amount = scale(item.getAmount());
+        if (amount.signum() <= 0) {
+            throw exception(PAYMENT_ITEM_NEGATIVE_NOT_ALLOWED, item.getBizType(), item.getBizId());
+        }
+        BigDecimal totalAmount = scale(purchaseIn.getTotalPrice());
+        BigDecimal paidAmount = scale(purchaseIn.getPaymentPrice());
+        BigDecimal remaining = totalAmount.subtract(paidAmount);
+        if (amount.compareTo(remaining) > 0) {
+            throw exception(PAYMENT_ITEM_EXCEED_PAYABLE, amount, remaining);
+        }
+        // 3. 回写已付并落分摊
+        item.setPayableAmount(totalAmount);
+        item.setPaidAmount(paidAmount);
+        item.setProjectId(purchaseIn.getProjectId());
+        item.setBizNo(purchaseIn.getNo());
+        purchaseInMapper.updateById(new ErpPurchaseInDO().setId(purchaseIn.getId())
+                .setPaymentPrice(paidAmount.add(amount)));
+        writeExactAllocation(payment, item, resolveAllocationProject(purchaseIn.getProjectId(), payment));
+    }
+
+    private void processPurchaseReturn(ErpFinPaymentDO payment, ErpFinPaymentItemDO item) {
+        // 1. 锁源单并复核状态与供应商
+        ErpPurchaseReturnDO purchaseReturn = purchaseReturnMapper.selectByIdForUpdate(item.getBizId());
+        if (purchaseReturn == null) {
+            throw exception(PAYMENT_SOURCE_INVALID, item.getBizType(), item.getBizId());
+        }
+        if (!Objects.equals(purchaseReturn.getStatus(), ErpAuditStatus.APPROVE.getStatus())) {
+            throw exception(PAYMENT_SOURCE_NOT_APPROVED, item.getBizType(), item.getBizId());
+        }
+        if (!Objects.equals(purchaseReturn.getSupplierId(), payment.getPayeeId())) {
+            throw exception(PAYMENT_PURCHASE_SUPPLIER_MISMATCH, item.getBizType(), item.getBizId());
+        }
+        // 2. 复核金额为负且不超可退余额（负明细轧差）
+        BigDecimal amount = scale(item.getAmount());
+        BigDecimal refundable = scale(purchaseReturn.getTotalPrice())
+                .subtract(scale(purchaseReturn.getRefundPrice()));
+        if (amount.signum() >= 0 || amount.abs().compareTo(refundable) > 0) {
+            throw exception(PAYMENT_ITEM_RETURN_AMOUNT_INVALID, refundable);
+        }
+        // 3. 回写已退并落分摊（分摊金额与明细同为负）
+        item.setPayableAmount(scale(purchaseReturn.getTotalPrice()));
+        item.setPaidAmount(scale(purchaseReturn.getRefundPrice()));
+        item.setProjectId(purchaseReturn.getProjectId());
+        item.setBizNo(purchaseReturn.getNo());
+        purchaseReturnMapper.updateById(new ErpPurchaseReturnDO().setId(purchaseReturn.getId())
+                .setRefundPrice(scale(purchaseReturn.getRefundPrice()).add(amount.abs())));
+        writeExactAllocation(payment, item,
+                resolveAllocationProject(purchaseReturn.getProjectId(), payment));
+    }
+
     private void reversePaymentItem(ErpFinPaymentDO payment, ErpFinPaymentItemDO item) {
         String bizType = item.getBizType();
-        if (PaymentItemBizTypeEnum.PAYROLL.getBizType().equals(bizType)) {
+        if (PaymentItemBizTypeEnum.PURCHASE_IN.getBizType().equals(bizType)) {
+            reversePurchaseIn(item);
+        } else if (PaymentItemBizTypeEnum.PURCHASE_RETURN.getBizType().equals(bizType)) {
+            reversePurchaseReturn(item);
+        } else if (PaymentItemBizTypeEnum.PAYROLL.getBizType().equals(bizType)) {
             payrollService.reversePayment(item.getBizId(), item.getAmount(), payment.getId());
         } else if (PaymentItemBizTypeEnum.REIMBURSE.getBizType().equals(bizType)) {
             reimburseService.reversePayment(item.getBizId(), item.getAmount(), payment.getId());
@@ -426,6 +548,34 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
             projectCostService.reverseCostBySourceItem(DocumentBizTypeConstants.PAYMENT,
                     payment.getId(), item.getId());
         }
+    }
+
+    private void reversePurchaseIn(ErpFinPaymentItemDO item) {
+        ErpPurchaseInDO purchaseIn = purchaseInMapper.selectByIdForUpdate(item.getBizId());
+        if (purchaseIn == null) {
+            throw exception(PAYMENT_SOURCE_INVALID, item.getBizType(), item.getBizId());
+        }
+        BigDecimal paidAmount = scale(purchaseIn.getPaymentPrice());
+        BigDecimal amount = scale(item.getAmount()).abs();
+        if (paidAmount.compareTo(amount) < 0) {
+            throw exception(PAYMENT_FAIL_SOURCE_NOT_REVERSIBLE, item.getId());
+        }
+        purchaseInMapper.updateById(new ErpPurchaseInDO().setId(purchaseIn.getId())
+                .setPaymentPrice(paidAmount.subtract(amount)));
+    }
+
+    private void reversePurchaseReturn(ErpFinPaymentItemDO item) {
+        ErpPurchaseReturnDO purchaseReturn = purchaseReturnMapper.selectByIdForUpdate(item.getBizId());
+        if (purchaseReturn == null) {
+            throw exception(PAYMENT_SOURCE_INVALID, item.getBizType(), item.getBizId());
+        }
+        BigDecimal refundPrice = scale(purchaseReturn.getRefundPrice());
+        BigDecimal amount = scale(item.getAmount()).abs();
+        if (refundPrice.compareTo(amount) < 0) {
+            throw exception(PAYMENT_FAIL_SOURCE_NOT_REVERSIBLE, item.getId());
+        }
+        purchaseReturnMapper.updateById(new ErpPurchaseReturnDO().setId(purchaseReturn.getId())
+                .setRefundPrice(refundPrice.subtract(amount)));
     }
 
     private void writePaymentCost(ErpFinPaymentDO payment, ErpFinPaymentItemDO item) {
@@ -448,6 +598,158 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
         projectCostService.addCost(costReqVO);
     }
 
+    // ========== 项目分摊 ==========
+
+    private Long resolveAllocationProject(Long sourceProjectId, ErpFinPaymentDO payment) {
+        return sourceProjectId != null ? sourceProjectId : payment.getProjectId();
+    }
+
+    /**
+     * 写 1 条 EXACT 分摊；projectId 为空表示无法归属，不写分摊
+     */
+    private void writeExactAllocation(ErpFinPaymentDO payment, ErpFinPaymentItemDO item, Long projectId) {
+        if (projectId == null) {
+            // 无法归属项目时不写分摊，但仍清理旧分摊保证重发幂等
+            paymentItemProjectMapper.deleteByPaymentItemId(item.getId());
+            return;
+        }
+        Map<Long, BigDecimal> allocations = new LinkedHashMap<>();
+        allocations.put(projectId, scale(item.getAmount()));
+        replaceAllocations(payment, item, allocations, ErpFinPaymentItemProjectDO.BASIS_EXACT);
+    }
+
+    /**
+     * 工资分摊：单头项目非空 -> EXACT；否则按 erp_payroll_item.net_amount 按项目汇总后 PROPORTIONAL。
+     */
+    private void writePayrollAllocation(ErpFinPaymentDO payment, ErpFinPaymentItemDO item, ErpPayrollDO payroll) {
+        if (payment.getProjectId() != null) {
+            writeExactAllocation(payment, item, payment.getProjectId());
+            return;
+        }
+        Long fallbackProjectId = PayrollScopeTypeEnum.PROJECT.getType().equals(payroll.getScopeType())
+                ? payroll.getScopeId() : null;
+        Map<Long, BigDecimal> weights = new LinkedHashMap<>();
+        List<ErpPayrollItemDO> sourceItems = payrollItemMapper.selectListByPayrollId(item.getBizId());
+        if (CollUtil.isNotEmpty(sourceItems)) {
+            for (ErpPayrollItemDO sourceItem : sourceItems) {
+                Long projectId = sourceItem.getProjectId() != null
+                        ? sourceItem.getProjectId() : fallbackProjectId;
+                BigDecimal weight = scale(sourceItem.getNetAmount());
+                if (projectId != null && weight.signum() > 0) {
+                    weights.merge(projectId, weight, BigDecimal::add);
+                }
+            }
+        }
+        if (weights.isEmpty()) {
+            if (fallbackProjectId != null) {
+                writeExactAllocation(payment, item, fallbackProjectId);
+                return;
+            }
+            throw exception(PAYMENT_ALLOCATION_AMOUNT_INVALID);
+        }
+        if (weights.size() == 1) {
+            writeExactAllocation(payment, item, weights.keySet().iterator().next());
+            return;
+        }
+        writeProportionalAllocation(payment, item, weights);
+    }
+
+    /**
+     * 报销分摊：单头项目非空 -> EXACT；否则按 erp_fin_reimburse_item.amount 按项目汇总后 PROPORTIONAL。
+     */
+    private void writeReimburseAllocation(ErpFinPaymentDO payment, ErpFinPaymentItemDO item,
+                                          ErpFinReimburseDO reimburse) {
+        if (payment.getProjectId() != null) {
+            writeExactAllocation(payment, item, payment.getProjectId());
+            return;
+        }
+        Map<Long, BigDecimal> weights = new LinkedHashMap<>();
+        List<ErpFinReimburseItemDO> sourceItems = reimburseService.getReimburseItemList(
+                Collections.singletonList(item.getBizId()));
+        if (CollUtil.isNotEmpty(sourceItems)) {
+            for (ErpFinReimburseItemDO sourceItem : sourceItems) {
+                Long projectId = sourceItem.getProjectId() != null
+                        ? sourceItem.getProjectId() : reimburse.getProjectId();
+                BigDecimal weight = scale(sourceItem.getAmount());
+                if (projectId != null && weight.signum() > 0) {
+                    weights.merge(projectId, weight, BigDecimal::add);
+                }
+            }
+        }
+        if (weights.isEmpty()) {
+            if (reimburse.getProjectId() != null) {
+                writeExactAllocation(payment, item, reimburse.getProjectId());
+                return;
+            }
+            throw exception(PAYMENT_ALLOCATION_AMOUNT_INVALID);
+        }
+        if (weights.size() == 1) {
+            writeExactAllocation(payment, item, weights.keySet().iterator().next());
+            return;
+        }
+        writeProportionalAllocation(payment, item, weights);
+    }
+
+    /**
+     * 按源单明细净额占比拆分，尾差落最大占比项目
+     */
+    private void writeProportionalAllocation(ErpFinPaymentDO payment, ErpFinPaymentItemDO item,
+                                             Map<Long, BigDecimal> weights) {
+        BigDecimal totalWeight = weights.values().stream()
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (totalWeight.signum() <= 0) {
+            throw exception(PAYMENT_ALLOCATION_AMOUNT_INVALID);
+        }
+        // 最大占比项目兜底尾差；占比相同按项目编号升序保证结果稳定
+        List<Map.Entry<Long, BigDecimal>> entries = new ArrayList<>(weights.entrySet());
+        entries.sort(Map.Entry.<Long, BigDecimal>comparingByValue().reversed()
+                .thenComparing(Map.Entry.<Long, BigDecimal>comparingByKey()));
+        Long largestProjectId = entries.get(0).getKey();
+        BigDecimal amount = scale(item.getAmount());
+        Map<Long, BigDecimal> allocations = new LinkedHashMap<>();
+        BigDecimal allocatedSum = zero();
+        for (int i = 1; i < entries.size(); i++) {
+            Map.Entry<Long, BigDecimal> entry = entries.get(i);
+            BigDecimal share = amount.multiply(entry.getValue())
+                    .divide(totalWeight, AMOUNT_SCALE, RoundingMode.HALF_UP);
+            if (share.signum() != 0) {
+                allocations.put(entry.getKey(), share);
+                allocatedSum = allocatedSum.add(share);
+            }
+        }
+        BigDecimal largestShare = amount.subtract(allocatedSum).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
+        if (largestShare.signum() != 0 || allocations.isEmpty()) {
+            allocations.put(largestProjectId, largestShare);
+        }
+        replaceAllocations(payment, item, allocations, ErpFinPaymentItemProjectDO.BASIS_PROPORTIONAL);
+    }
+
+    /**
+     * 先删除旧分摊再写入，保证失败重发幂等；校验 SUM(分摊) == 明细金额
+     */
+    private void replaceAllocations(ErpFinPaymentDO payment, ErpFinPaymentItemDO item,
+                                    Map<Long, BigDecimal> allocations, String allocationBasis) {
+        paymentItemProjectMapper.deleteByPaymentItemId(item.getId());
+        if (CollUtil.isEmpty(allocations)) {
+            return;
+        }
+        BigDecimal allocatedSum = allocations.values().stream()
+                .reduce(BigDecimal.ZERO, BigDecimal::add)
+                .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
+        BigDecimal itemAmount = scale(item.getAmount());
+        if (allocatedSum.compareTo(itemAmount) != 0) {
+            throw exception(PAYMENT_ALLOCATION_SUM_MISMATCH, item.getId(), allocatedSum, itemAmount);
+        }
+        allocations.forEach((projectId, amount) -> paymentItemProjectMapper.insert(
+                ErpFinPaymentItemProjectDO.builder()
+                        .paymentId(payment.getId())
+                        .paymentItemId(item.getId())
+                        .projectId(projectId)
+                        .amount(scale(amount))
+                        .allocationBasis(allocationBasis)
+                        .build()));
+    }
+
     // ========== 校验与构建 ==========
 
     private void validatePaymentFields(PaymentSaveReqVO reqVO) {
@@ -462,20 +764,29 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
         if (!PaymentMethodEnum.isValid(paymentMethod)) {
             throw exception(PAYMENT_METHOD_INVALID, paymentMethod);
         }
-        // 2. 结算账户（ERP 只读校验走 adapter）
+        // 2. 采购付款必须指定供应商收款
+        if (PaymentTypeEnum.PURCHASE.getType().equals(reqVO.getPaymentType())
+                && (!PayeeTypeEnum.SUPPLIER.getType().equals(reqVO.getPayeeType())
+                || reqVO.getPayeeId() == null)) {
+            throw exception(PAYMENT_PURCHASE_PAYEE_INVALID);
+        }
+        // 3. 结算账户（ERP 只读校验走 adapter）
         erpAdapter.validateAccount(reqVO.getAccountId());
-        // 3. 项目
+        // 4. 项目
         if (reqVO.getProjectId() != null) {
             projectService.validateProjectExists(reqVO.getProjectId());
         }
     }
 
-    private List<ErpFinPaymentItemDO> buildPaymentItems(List<PaymentItemSaveReqVO> reqItems) {
+    private List<ErpFinPaymentItemDO> buildPaymentItems(PaymentSaveReqVO reqVO) {
+        List<PaymentItemSaveReqVO> reqItems = reqVO.getItems();
         if (CollUtil.isEmpty(reqItems)) {
             throw exception(PAYMENT_ITEM_EMPTY);
         }
+        boolean purchasePayment = PaymentTypeEnum.PURCHASE.getType().equals(reqVO.getPaymentType());
         Set<String> keys = new LinkedHashSet<>();
-        return reqItems.stream().map(reqItem -> {
+        List<ErpFinPaymentItemDO> items = new ArrayList<>(reqItems.size());
+        for (PaymentItemSaveReqVO reqItem : reqItems) {
             // 1. 业务类型与重复校验
             if (!PaymentItemBizTypeEnum.isValid(reqItem.getBizType())) {
                 throw exception(PAYMENT_ITEM_BIZ_TYPE_INVALID, reqItem.getBizType());
@@ -483,39 +794,100 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
             if (!keys.add(reqItem.getBizType() + ":" + reqItem.getBizId())) {
                 throw exception(PAYMENT_ITEM_DUPLICATE, reqItem.getBizType(), reqItem.getBizId());
             }
-            // 2. 金额
-            BigDecimal amount = scale(reqItem.getAmount());
-            if (amount.signum() <= 0) {
-                throw exception(PAYMENT_ITEM_AMOUNT_INVALID);
+            boolean purchaseItem = isPurchaseItem(reqItem.getBizType());
+            if (purchasePayment != purchaseItem) {
+                throw exception(PAYMENT_PURCHASE_ITEM_TYPE_INVALID);
             }
-            // 3. 从源单读取应付/已付并校验可付金额
+            if (PaymentItemBizTypeEnum.MACHINE_SETTLEMENT.getBizType().equals(reqItem.getBizType())) {
+                // 机械月结表阶段二建设，暂不允许付款
+                throw exception(PAYMENT_SOURCE_NOT_PAYABLE, reqItem.getBizType(), reqItem.getBizId());
+            }
+            // 2. 金额符号：仅采购退货允许负数，其余必须大于 0
+            BigDecimal amount = scale(reqItem.getAmount());
+            boolean purchaseReturn = PaymentItemBizTypeEnum.PURCHASE_RETURN.getBizType()
+                    .equals(reqItem.getBizType());
+            if (!purchaseReturn && amount.signum() <= 0) {
+                throw exception(PAYMENT_ITEM_NEGATIVE_NOT_ALLOWED, reqItem.getBizType(), reqItem.getBizId());
+            }
+            // 3. 从源单读取应付/已付/项目快照
             SourceSnapshot snapshot = resolveSource(reqItem.getBizType(), reqItem.getBizId(), amount);
             BigDecimal payableAmount = snapshot.payableAmount();
             BigDecimal paidAmount = snapshot.paidAmount();
-            if (amount.compareTo(payableAmount.subtract(paidAmount)) > 0) {
-                throw exception(PAYMENT_ITEM_EXCEED_PAYABLE, amount,
-                        payableAmount.subtract(paidAmount));
+            BigDecimal remaining = payableAmount.subtract(paidAmount);
+            if (purchaseReturn) {
+                if (amount.signum() >= 0 || amount.abs().compareTo(remaining) > 0) {
+                    throw exception(PAYMENT_ITEM_RETURN_AMOUNT_INVALID, remaining);
+                }
+            } else if (amount.compareTo(remaining) > 0) {
+                throw exception(PAYMENT_ITEM_EXCEED_PAYABLE, amount, remaining);
             }
-            return ErpFinPaymentItemDO.builder()
+            // 4. 采购明细：供应商与项目一致性校验
+            if (purchaseItem) {
+                if (!Objects.equals(snapshot.supplierId(), reqVO.getPayeeId())) {
+                    throw exception(PAYMENT_PURCHASE_SUPPLIER_MISMATCH,
+                            reqItem.getBizType(), reqItem.getBizId());
+                }
+                if (reqVO.getProjectId() != null
+                        && !Objects.equals(reqVO.getProjectId(), snapshot.projectId())) {
+                    throw exception(PAYMENT_SOURCE_INVALID, reqItem.getBizType(), reqItem.getBizId());
+                }
+            }
+            items.add(ErpFinPaymentItemDO.builder()
                     .bizType(reqItem.getBizType())
                     .bizId(reqItem.getBizId())
                     .payableAmount(payableAmount)
                     .paidAmount(paidAmount)
                     .amount(amount)
+                    .projectId(snapshot.projectId())
+                    .bizNo(snapshot.bizNo())
                     .status(ErpFinPaymentItemMapper.STATUS_PENDING)
                     .bankTxnNo(reqItem.getBankTxnNo())
                     .remark(reqItem.getRemark())
-                    .build();
-        }).toList();
+                    .build());
+        }
+        return items;
+    }
+
+    private static boolean isPurchaseItem(String bizType) {
+        return PaymentItemBizTypeEnum.PURCHASE_IN.getBizType().equals(bizType)
+                || PaymentItemBizTypeEnum.PURCHASE_RETURN.getBizType().equals(bizType);
     }
 
     private SourceSnapshot resolveSource(String bizType, Long bizId, BigDecimal amount) {
+        if (PaymentItemBizTypeEnum.PURCHASE_IN.getBizType().equals(bizType)) {
+            ErpPurchaseInDO purchaseIn = purchaseInMapper.selectById(bizId);
+            if (purchaseIn == null) {
+                throw exception(PAYMENT_SOURCE_INVALID, bizType, bizId);
+            }
+            if (!Objects.equals(purchaseIn.getStatus(), ErpAuditStatus.APPROVE.getStatus())) {
+                throw exception(PAYMENT_SOURCE_NOT_APPROVED, bizType, bizId);
+            }
+            return new SourceSnapshot(scale(purchaseIn.getTotalPrice()),
+                    scale(purchaseIn.getPaymentPrice()), purchaseIn.getProjectId(),
+                    purchaseIn.getNo(), purchaseIn.getSupplierId());
+        }
+        if (PaymentItemBizTypeEnum.PURCHASE_RETURN.getBizType().equals(bizType)) {
+            ErpPurchaseReturnDO purchaseReturn = purchaseReturnMapper.selectById(bizId);
+            if (purchaseReturn == null) {
+                throw exception(PAYMENT_SOURCE_INVALID, bizType, bizId);
+            }
+            if (!Objects.equals(purchaseReturn.getStatus(), ErpAuditStatus.APPROVE.getStatus())) {
+                throw exception(PAYMENT_SOURCE_NOT_APPROVED, bizType, bizId);
+            }
+            // 退货应付快照按正数记录，明细金额为负
+            return new SourceSnapshot(scale(purchaseReturn.getTotalPrice()),
+                    scale(purchaseReturn.getRefundPrice()), purchaseReturn.getProjectId(),
+                    purchaseReturn.getNo(), purchaseReturn.getSupplierId());
+        }
         if (PaymentItemBizTypeEnum.PAYROLL.getBizType().equals(bizType)) {
             ErpPayrollDO payroll = payrollService.validatePayrollExists(bizId);
             if (!Objects.equals(payroll.getStatus(), PayrollStatusEnum.CONFIRMED.getStatus())) {
                 throw exception(PAYMENT_SOURCE_NOT_PAYABLE, bizType, bizId);
             }
-            return new SourceSnapshot(scale(payroll.getTotalNetAmount()), scale(payroll.getPaidAmount()));
+            Long projectId = PayrollScopeTypeEnum.PROJECT.getType().equals(payroll.getScopeType())
+                    ? payroll.getScopeId() : null;
+            return new SourceSnapshot(scale(payroll.getTotalNetAmount()), scale(payroll.getPaidAmount()),
+                    projectId, payroll.getNo(), null);
         }
         if (PaymentItemBizTypeEnum.REIMBURSE.getBizType().equals(bizType)) {
             ErpFinReimburseDO reimburse = reimburseService.validateReimburseExists(bizId);
@@ -530,7 +902,8 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
             if (payableAmount.signum() <= 0) {
                 throw exception(PAYMENT_SOURCE_NOT_PAYABLE, bizType, bizId);
             }
-            return new SourceSnapshot(payableAmount, scale(reimburse.getPaidAmount()));
+            return new SourceSnapshot(payableAmount, scale(reimburse.getPaidAmount()),
+                    reimburse.getProjectId(), reimburse.getNo(), null);
         }
         if (PaymentItemBizTypeEnum.LOAN.getBizType().equals(bizType)) {
             ErpFinLoanDO loan = finLoanService.validateLoanExists(bizId);
@@ -540,10 +913,10 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
             if (amount.compareTo(scale(loan.getAmount())) != 0) {
                 throw exception(PAYMENT_LOAN_AMOUNT_MISMATCH, bizId, scale(loan.getAmount()));
             }
-            return new SourceSnapshot(scale(loan.getAmount()), zero());
+            return new SourceSnapshot(scale(loan.getAmount()), zero(), null, loan.getNo(), null);
         }
         // SUBCONTRACT_SETTLEMENT / PREPAY / TAX / OTHER：P1b 无源单，按本次金额手工挂账
-        return new SourceSnapshot(amount, zero());
+        return new SourceSnapshot(amount, zero(), null, null, null);
     }
 
     private void savePaymentItems(Long paymentId, List<ErpFinPaymentItemDO> items) {
@@ -576,7 +949,8 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
         return value != null ? value : BigDecimal.ZERO;
     }
 
-    private record SourceSnapshot(BigDecimal payableAmount, BigDecimal paidAmount) {
+    private record SourceSnapshot(BigDecimal payableAmount, BigDecimal paidAmount,
+                                  Long projectId, String bizNo, Long supplierId) {
     }
 
     // ========== 响应转换 ==========

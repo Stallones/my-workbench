@@ -190,7 +190,10 @@ public class ErpOwnerSuppliedInServiceImpl implements ErpOwnerSuppliedInService 
 
     private void validateHeader(Long projectId, Long contractId, Long warehouseId, Long customerId) {
         projectService.validateProjectExists(projectId);
-        customerService.validateCustomer(customerId);
+        // V30 口径：甲方 = 项目主体，客户为可选历史字段，仅在显式传入时校验
+        if (customerId != null && customerId > 0) {
+            customerService.validateCustomer(customerId);
+        }
         if (projectWarehouseMapper.selectByProjectIdAndWarehouseId(projectId, warehouseId) == null) {
             throw exception(STOCK_BATCH_WAREHOUSE_INVALID, warehouseId, projectId);
         }
@@ -207,7 +210,7 @@ public class ErpOwnerSuppliedInServiceImpl implements ErpOwnerSuppliedInService 
             if (!boqItemIds.add(reqItem.getBoqItemId())) {
                 throw exception(OWNER_STOCK_ITEM_DUPLICATE, reqItem.getBoqItemId());
             }
-            ErpBoqItemDO boqItem = boqItemService.validateStockItemForProject(
+            ErpBoqItemDO boqItem = boqItemService.validateStockItemForOwnerA(
                     reqItem.getBoqItemId(), projectId);
             ErpStockInItemDO item = BeanUtils.toBean(reqItem, ErpStockInItemDO.class);
             item.setWarehouseId(warehouseId);
@@ -215,7 +218,8 @@ public class ErpOwnerSuppliedInServiceImpl implements ErpOwnerSuppliedInService 
             item.setProductUnitId(null);
             item.setProductPrice(BigDecimal.ZERO);
             item.setTotalPrice(BigDecimal.ZERO);
-            item.setUnit(boqItem.getStockUnit());
+            // WORK 项回退 unit，MATERIAL 取 stockUnit
+            item.setUnit(boqItemService.resolveEffectiveStockUnit(boqItem));
             item.setItemCode(boqItem.getItemCode());
             item.setItemName(boqItem.getItemName());
             result.add(item);

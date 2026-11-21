@@ -57,6 +57,45 @@ public class ErpBoqItemDO extends BaseDO {
      */
     private String stockUnit;
     /**
+     * 合同清单分类
+     *
+     * 枚举 {@link cn.iocoder.yudao.module.erp.construction.enums.BoqCategoryEnum}
+     * 默认 OTHER。
+     */
+    private String category;
+    /**
+     * 表内分组，如「一、中压碳钢电弧焊」
+     */
+    private String groupName;
+    /**
+     * 配件规格
+     */
+    private String spec;
+    /**
+     * 材质
+     */
+    private String material;
+    /**
+     * 备用字段 1（设备类为单重(t)）
+     */
+    private String ext1;
+    /**
+     * 备用字段 2（设备类为楼层）
+     */
+    private String ext2;
+    /**
+     * 备用字段 3
+     */
+    private String ext3;
+    /**
+     * 备用字段 4
+     */
+    private String ext4;
+    /**
+     * 备用字段 5
+     */
+    private String ext5;
+    /**
      * 父清单项编号，0 表示根
      */
     private Long parentId;

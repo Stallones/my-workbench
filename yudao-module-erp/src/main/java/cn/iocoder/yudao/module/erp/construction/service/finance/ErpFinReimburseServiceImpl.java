@@ -272,7 +272,7 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
             }
             ProjectCostSaveReqVO costReqVO = new ProjectCostSaveReqVO();
             costReqVO.setProjectId(projectId);
-            costReqVO.setCostType(CostTypeEnum.EXPENSE.getCostType());
+            costReqVO.setCostType(resolveCostType(item.getExpenseCategory()));
             costReqVO.setCostCodeId(item.getCostCodeId() != null ? item.getCostCodeId() : 0L);
             costReqVO.setSourceType(DocumentBizTypeConstants.REIMBURSE);
             costReqVO.setSourceId(reimburse.getId());
@@ -617,6 +617,23 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
             item.setReimburseId(reimburseId);
             reimburseItemMapper.insert(item);
         }
+    }
+
+    /**
+     * 报销费用分类 → 项目成本类型映射。
+     *
+     * 机械油料/维修归 MACHINE，材料杂费归 MATERIAL，其余（车船、差旅、餐费、住宿、其他）归 EXPENSE。
+     * 随工资发放的报销也只在审批时按本规则写一次成本，工资单确认不重复写 reimburseAmount。
+     */
+    static String resolveCostType(String expenseCategory) {
+        if (ExpenseCategoryEnum.MACHINE_FUEL.getCategory().equals(expenseCategory)
+                || ExpenseCategoryEnum.MACHINE_REPAIR.getCategory().equals(expenseCategory)) {
+            return CostTypeEnum.MACHINE.getCostType();
+        }
+        if (ExpenseCategoryEnum.MATERIAL_MISC.getCategory().equals(expenseCategory)) {
+            return CostTypeEnum.MATERIAL.getCostType();
+        }
+        return CostTypeEnum.EXPENSE.getCostType();
     }
 
     private static BigDecimal sumAmount(List<ErpFinReimburseItemDO> items) {

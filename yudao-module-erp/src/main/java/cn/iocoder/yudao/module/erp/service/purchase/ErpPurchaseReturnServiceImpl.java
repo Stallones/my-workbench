@@ -5,7 +5,13 @@ import cn.hutool.core.util.ObjectUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.number.MoneyUtils;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostOffsetSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
+import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.returns.ErpPurchaseReturnPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.returns.ErpPurchaseReturnSaveReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
@@ -15,11 +21,13 @@ import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseReturnDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseReturnItemDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockBatchDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockBatchItemDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockRecordDO;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseReturnItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseReturnMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockBatchItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockBatchMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockRecordMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
 import cn.iocoder.yudao.module.erp.enums.stock.ErpStockRecordBizTypeEnum;
@@ -36,6 +44,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -56,7 +66,8 @@ import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.*;
  * ERP 采购退货 Service 实现类
  *
  * 退货必须选择原采购入库行：项目/合同/现场仓/MATERIAL/批次均从原行派生，
- * 审核按原批次扣减并写 80 流水，反审核写 81 精确回补。
+ * 审核按原批次扣减并写 80 流水，按 80 流水批次成本冲减 MATERIAL、退货价差单列 OTHER；
+ * 反审核写 81 精确回补，并对称反冲两个 sourceType 的成本分录。
  *
  * @author 芋道源码
  */
@@ -65,6 +76,7 @@ import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.*;
 public class ErpPurchaseReturnServiceImpl implements ErpPurchaseReturnService {
 
     private static final String OWNER_TYPE_B = "B";
+    private static final int AMOUNT_SCALE = 6;
 
     @Resource
     private ErpPurchaseReturnMapper purchaseReturnMapper;
@@ -90,7 +102,11 @@ public class ErpPurchaseReturnServiceImpl implements ErpPurchaseReturnService {
     @Resource
     private ErpStockBatchItemMapper stockBatchItemMapper;
     @Resource
+    private ErpStockRecordMapper stockRecordMapper;
+    @Resource
     private ErpBoqItemService boqItemService;
+    @Resource
+    private ErpProjectCostService projectCostService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -214,12 +230,97 @@ public class ErpPurchaseReturnServiceImpl implements ErpPurchaseReturnService {
         // 3. 库存过账 / 反冲
         if (approve) {
             postPurchaseReturn(purchaseReturn, purchaseReturnItems, nextVersion);
+            // 成本过账：按 80 流水原批次成本冲减 MATERIAL，退货价差单列 OTHER
+            postPurchaseReturnCost(purchaseReturn, nextVersion);
         } else {
             reversePurchaseReturn(purchaseReturn);
+            // 成本反冲：使用单据当前 postingVersion（审核时写入的版本），分别反冲批次成本与价差分录
+            int currentVersion = nullToZeroInt(purchaseReturn.getPostingVersion());
+            projectCostService.reverseCost(DocumentBizTypeConstants.PURCHASE_RETURN,
+                    purchaseReturn.getId(), currentVersion);
+            projectCostService.reverseCost(DocumentBizTypeConstants.PURCHASE_RETURN_DIFF,
+                    purchaseReturn.getId(), currentVersion);
         }
 
         // 4. 更新采购订单的退货数量
         updatePurchaseOrderReturnCount(purchaseReturn.getOrderId());
+    }
+
+    /**
+     * 采购退货成本过账（方案 B — 批次成本同源对齐）：
+     * 1. MATERIAL 冲减额 = 本次 80 出库流水实际扣减原批次成本之和，保证与库存 B 料估值减少额严格相等；
+     * 2. 退货单金额与原批次成本的差额 priceDiff = totalPrice - batchCostTotal 单列 OTHER：
+     *    priceDiff > 0 → 负向 OTHER（减少项目成本）；priceDiff < 0 → 正向 OTHER（增加项目成本）。
+     */
+    private void postPurchaseReturnCost(ErpPurchaseReturnDO purchaseReturn, int postingVersion) {
+        List<ErpStockRecordDO> records = stockRecordMapper.selectListForReverse(
+                ErpStockRecordBizTypeEnum.PURCHASE_RETURN.getType(), purchaseReturn.getId(), postingVersion);
+        BigDecimal batchCostTotal = BigDecimal.ZERO;
+        for (ErpStockRecordDO record : records) {
+            batchCostTotal = batchCostTotal.add(nullToZero(record.getAmountTaxIncl()).abs());
+        }
+        batchCostTotal = batchCostTotal.setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
+        LocalDate businessDate = resolveBusinessDate(purchaseReturn);
+
+        // 1. 按原批次成本冲减 MATERIAL
+        if (batchCostTotal.signum() > 0) {
+            ProjectCostOffsetSaveReqVO materialReqVO = buildOffsetReqVO(purchaseReturn, postingVersion,
+                    CostTypeEnum.MATERIAL.getCostType(), DocumentBizTypeConstants.PURCHASE_RETURN,
+                    batchCostTotal, businessDate, "采购退货 " + purchaseReturn.getNo());
+            projectCostService.addOffsetCost(materialReqVO);
+        }
+
+        // 2. 退货价差单列 OTHER，与 MATERIAL 分录以 sourceType 区分，保证反冲可定位
+        BigDecimal priceDiff = nullToZero(purchaseReturn.getTotalPrice()).subtract(batchCostTotal)
+                .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
+        if (priceDiff.signum() > 0) {
+            projectCostService.addOffsetCost(buildOffsetReqVO(purchaseReturn, postingVersion,
+                    CostTypeEnum.OTHER.getCostType(), DocumentBizTypeConstants.PURCHASE_RETURN_DIFF,
+                    priceDiff, businessDate, "采购退货价差 " + purchaseReturn.getNo()));
+        } else if (priceDiff.signum() < 0) {
+            ProjectCostSaveReqVO diffReqVO = buildCostReqVO(purchaseReturn, postingVersion,
+                    CostTypeEnum.OTHER.getCostType(), DocumentBizTypeConstants.PURCHASE_RETURN_DIFF,
+                    priceDiff.abs(), businessDate, "采购退货价差 " + purchaseReturn.getNo());
+            projectCostService.addCost(diffReqVO);
+        }
+    }
+
+    private static ProjectCostOffsetSaveReqVO buildOffsetReqVO(ErpPurchaseReturnDO purchaseReturn,
+                                                               int postingVersion, String costType,
+                                                               String sourceType, BigDecimal amount,
+                                                               LocalDate businessDate, String remark) {
+        ProjectCostOffsetSaveReqVO reqVO = new ProjectCostOffsetSaveReqVO();
+        fillCostReqVO(reqVO, purchaseReturn, postingVersion, costType, sourceType, amount, businessDate, remark);
+        return reqVO;
+    }
+
+    private static ProjectCostSaveReqVO buildCostReqVO(ErpPurchaseReturnDO purchaseReturn,
+                                                       int postingVersion, String costType,
+                                                       String sourceType, BigDecimal amount,
+                                                       LocalDate businessDate, String remark) {
+        ProjectCostSaveReqVO reqVO = new ProjectCostSaveReqVO();
+        fillCostReqVO(reqVO, purchaseReturn, postingVersion, costType, sourceType, amount, businessDate, remark);
+        return reqVO;
+    }
+
+    private static void fillCostReqVO(ProjectCostSaveReqVO reqVO, ErpPurchaseReturnDO purchaseReturn,
+                                      int postingVersion, String costType, String sourceType,
+                                      BigDecimal amount, LocalDate businessDate, String remark) {
+        reqVO.setProjectId(purchaseReturn.getProjectId());
+        reqVO.setCostType(costType);
+        reqVO.setCostCodeId(0L);
+        reqVO.setSourceType(sourceType);
+        reqVO.setSourceId(purchaseReturn.getId());
+        reqVO.setSourceItemId(0L);
+        reqVO.setPostingVersion(postingVersion);
+        reqVO.setAmount(amount);
+        reqVO.setBusinessDate(businessDate);
+        reqVO.setRemark(remark);
+    }
+
+    private static LocalDate resolveBusinessDate(ErpPurchaseReturnDO purchaseReturn) {
+        return purchaseReturn.getReturnTime() != null
+                ? purchaseReturn.getReturnTime().toLocalDate() : LocalDate.now();
     }
 
     /**
@@ -328,16 +429,18 @@ public class ErpPurchaseReturnServiceImpl implements ErpPurchaseReturnService {
             if (!boqItemIds.add(reqItem.getBoqItemId())) {
                 throw exception(PURCHASE_RETURN_ITEM_BOQ_DUPLICATE, reqItem.getBoqItemId());
             }
-            // 3. 材料项仍为启用 MATERIAL 且属于本项目
-            boqItemService.validateStockItem(sourceItem.getBoqItemId(), sourceIn.getProjectId(),
+            // 3. 材料项仍为启用的 MATERIAL 或 WORK 叶子项，且属于本项目/合同
+            ErpBoqItemDO boqItem = boqItemService.validateStockItemForPurchaseB(
+                    sourceItem.getBoqItemId(), sourceIn.getProjectId(),
                     normalizeContractId(sourceIn.getContractId()));
-            // 4. 转化为退货项，全部按原入库行快照
+            // 4. 转化为退货项，全部按原入库行快照；单位为空时回退有效库存单位
             ErpPurchaseReturnItemDO item = BeanUtils.toBean(reqItem, ErpPurchaseReturnItemDO.class);
             item.setOrderItemId(sourceItem.getOrderItemId());
             item.setWarehouseId(sourceIn.getWarehouseId());
             item.setProductId(null);
             item.setProductUnitId(null);
-            item.setUnit(sourceItem.getUnit());
+            item.setUnit(sourceItem.getUnit() != null
+                    ? sourceItem.getUnit() : boqItemService.resolveEffectiveStockUnit(boqItem));
             item.setItemCode(sourceItem.getItemCode());
             item.setItemName(sourceItem.getItemName());
             item.setPurchasePrice(sourceItem.getPurchasePrice());

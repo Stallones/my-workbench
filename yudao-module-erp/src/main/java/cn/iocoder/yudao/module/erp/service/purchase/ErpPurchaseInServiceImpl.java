@@ -5,9 +5,13 @@ import cn.hutool.core.util.ObjectUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.number.MoneyUtils;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
+import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInSaveReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
@@ -33,6 +37,7 @@ import org.springframework.validation.annotation.Validated;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -45,6 +50,7 @@ import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.*;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PROJECT_COST_SOURCE_ITEM_INVALID;
 import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.*;
 
 // TODO 芋艿：记录操作日志
@@ -53,7 +59,8 @@ import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.*;
  * ERP 采购入库 Service 实现类
  *
  * 一车一验收单：头带项目/合同/现场仓/到场日/车号，行维度为 BOQ MATERIAL 材料项；
- * 审核经 {@link ErpStockLedgerService} 生成 B 批次并写 70 流水，反审核写 71 并作废批次。
+ * 审核经 {@link ErpStockLedgerService} 生成 B 批次并写 70 流水，同一事务写 MATERIAL 成本；
+ * 反审核写 71 并作废批次，同时按原过账版本反冲成本。
  *
  * @author 芋道源码
  */
@@ -81,6 +88,8 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
     private ErpStockLedgerService stockLedgerService;
     @Resource
     private ErpBoqItemService boqItemService;
+    @Resource
+    private ErpProjectCostService projectCostService;
     @Resource
     private ErpProjectWarehouseMapper projectWarehouseMapper;
 
@@ -224,12 +233,52 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
         // 3. 库存过账 / 反冲
         if (approve) {
             postPurchaseIn(purchaseIn, purchaseInItems, nextVersion);
+            // 成本过账：批次成本 == totalPrice，同一事务写 MATERIAL 成本（v 为本次审核版本）
+            postPurchaseInCost(purchaseIn, nextVersion);
         } else {
             reversePurchaseIn(purchaseIn);
+            // 成本反冲：使用单据当前 postingVersion（审核时写入的版本），不能使用 nextVersion
+            projectCostService.reverseCost(DocumentBizTypeConstants.PURCHASE_IN, purchaseIn.getId(),
+                    nullToZeroInt(purchaseIn.getPostingVersion()));
         }
 
         // 4. 更新采购订单的入库数量
         updatePurchaseOrderInCount(purchaseIn.getOrderId());
+    }
+
+    /**
+     * 采购入库成本过账：仅当最终含税金额 > 0 时写 MATERIAL 成本。
+     *
+     * 成本金额与库存 B 批次成本同源（均为 totalPrice），项目必填。
+     */
+    private void postPurchaseInCost(ErpPurchaseInDO purchaseIn, int postingVersion) {
+        BigDecimal totalPrice = nullToZero(purchaseIn.getTotalPrice());
+        if (totalPrice.signum() <= 0) {
+            return;
+        }
+        if (purchaseIn.getProjectId() == null) {
+            // 采购入库必然属于项目现场仓，项目缺失属于来源数据不完整
+            throw exception(PROJECT_COST_SOURCE_ITEM_INVALID, purchaseIn.getId());
+        }
+        ProjectCostSaveReqVO costReqVO = new ProjectCostSaveReqVO();
+        costReqVO.setProjectId(purchaseIn.getProjectId());
+        costReqVO.setCostType(CostTypeEnum.MATERIAL.getCostType());
+        costReqVO.setCostCodeId(0L);
+        costReqVO.setSourceType(DocumentBizTypeConstants.PURCHASE_IN);
+        costReqVO.setSourceId(purchaseIn.getId());
+        costReqVO.setSourceItemId(0L);
+        costReqVO.setPostingVersion(postingVersion);
+        costReqVO.setAmount(totalPrice);
+        costReqVO.setBusinessDate(resolveBusinessDate(purchaseIn));
+        costReqVO.setRemark("采购入库 " + purchaseIn.getNo());
+        projectCostService.addCost(costReqVO);
+    }
+
+    private static LocalDate resolveBusinessDate(ErpPurchaseInDO purchaseIn) {
+        if (purchaseIn.getArrivalDate() != null) {
+            return purchaseIn.getArrivalDate();
+        }
+        return purchaseIn.getInTime() != null ? purchaseIn.getInTime().toLocalDate() : LocalDate.now();
     }
 
     /**
@@ -366,13 +415,14 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
                     && !Objects.equals(reqItem.getWarehouseId(), purchaseOrder.getWarehouseId())) {
                 throw exception(PURCHASE_IN_ORDER_HEADER_MISMATCH);
             }
-            ErpBoqItemDO boqItem = boqItemService.validateStockItem(
+            ErpBoqItemDO boqItem = boqItemService.validateStockItemForPurchaseB(
                     reqItem.getBoqItemId(), purchaseOrder.getProjectId(), contractId);
             ErpPurchaseInItemDO item = BeanUtils.toBean(reqItem, ErpPurchaseInItemDO.class);
             item.setWarehouseId(purchaseOrder.getWarehouseId());
             item.setProductId(null);
             item.setProductUnitId(null);
-            item.setUnit(boqItem.getStockUnit());
+            // WORK 项回退 unit，禁止直接读 stockUnit
+            item.setUnit(boqItemService.resolveEffectiveStockUnit(boqItem));
             item.setItemCode(boqItem.getItemCode());
             item.setItemName(boqItem.getItemName());
             BigDecimal purchasePrice = reqItem.getPurchasePrice() != null ? reqItem.getPurchasePrice()

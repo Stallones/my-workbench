@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.erp.construction.service.finance;
 import cn.hutool.core.collection.CollUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostOffsetSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
@@ -28,6 +29,7 @@ import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertSet;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PROJECT_COST_AMOUNT_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PROJECT_COST_COST_TYPE_INVALID;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PROJECT_COST_SOURCE_VERSION_INVALID;
 
 /**
  * erp 项目成本 Service 实现类
@@ -35,6 +37,8 @@ import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.
 @Service
 @Validated
 public class ErpProjectCostServiceImpl implements ErpProjectCostService {
+
+    private static final int AMOUNT_SCALE = 6;
 
     @Resource
     private ErpProjectCostMapper projectCostMapper;
@@ -59,17 +63,58 @@ public class ErpProjectCostServiceImpl implements ErpProjectCostService {
                 || createReqVO.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
             throw exception(PROJECT_COST_AMOUNT_INVALID);
         }
-        // 2. 幂等：相同来源 + 成本科目已入账时，直接返回已存在的成本编号
-        ErpProjectCostDO exists = projectCostMapper.selectBySource(createReqVO.getSourceType(),
-                createReqVO.getSourceId(), sourceItemId, costCodeId);
+        Integer postingVersion = resolvePostingVersion(createReqVO.getSourceType(),
+                createReqVO.getSourceId(), createReqVO.getPostingVersion(), true);
+        // 2. 幂等：相同来源 + 明细 + 成本科目 + 项目 + 过账版本已入账时，直接返回已存在的成本编号
+        ErpProjectCostDO exists = projectCostMapper.selectOriginByKey(createReqVO.getSourceType(),
+                createReqVO.getSourceId(), sourceItemId, costCodeId,
+                createReqVO.getProjectId(), postingVersion);
         if (exists != null) {
             return exists.getId();
         }
-        // 3. 插入正向成本
+        // 3. 插入正向原业务成本（reversal_of 恒为空）
         ErpProjectCostDO cost = BeanUtils.toBean(createReqVO, ErpProjectCostDO.class);
         cost.setCostCodeId(costCodeId);
         cost.setSourceItemId(sourceItemId);
+        cost.setPostingVersion(postingVersion);
         cost.setDirection(1);
+        cost.setReversalOf(null);
+        cost.setAmount(scaleAmount(createReqVO.getAmount()));
+        projectCostMapper.insert(cost);
+        return cost.getId();
+    }
+
+    @Override
+    public Long addOffsetCost(ProjectCostOffsetSaveReqVO reqVO) {
+        // 1. 校验项目、成本类型、成本科目、金额（入参传正数）
+        projectService.validateProjectExists(reqVO.getProjectId());
+        if (!CostTypeEnum.isValid(reqVO.getCostType())) {
+            throw exception(PROJECT_COST_COST_TYPE_INVALID, reqVO.getCostType());
+        }
+        Long costCodeId = reqVO.getCostCodeId() != null ? reqVO.getCostCodeId() : 0L;
+        Long sourceItemId = reqVO.getSourceItemId() != null ? reqVO.getSourceItemId() : 0L;
+        if (costCodeId != 0L) {
+            costCodeService.validateCostCodeExists(costCodeId);
+        }
+        if (reqVO.getAmount() == null || reqVO.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
+            throw exception(PROJECT_COST_AMOUNT_INVALID);
+        }
+        Integer postingVersion = resolvePostingVersion(reqVO.getSourceType(),
+                reqVO.getSourceId(), reqVO.getPostingVersion(), true);
+        // 2. 幂等：6 键 + reversal_of 为空（含负向原分录）
+        ErpProjectCostDO exists = projectCostMapper.selectOriginByKey(reqVO.getSourceType(),
+                reqVO.getSourceId(), sourceItemId, costCodeId, reqVO.getProjectId(), postingVersion);
+        if (exists != null) {
+            return exists.getId();
+        }
+        // 3. 插入负向原业务成本：amount = -abs(amount)、direction = -1、reversal_of 为空
+        ErpProjectCostDO cost = BeanUtils.toBean(reqVO, ErpProjectCostDO.class);
+        cost.setCostCodeId(costCodeId);
+        cost.setSourceItemId(sourceItemId);
+        cost.setPostingVersion(postingVersion);
+        cost.setDirection(-1);
+        cost.setReversalOf(null);
+        cost.setAmount(scaleAmount(reqVO.getAmount()).abs().negate());
         projectCostMapper.insert(cost);
         return cost.getId();
     }
@@ -77,8 +122,18 @@ public class ErpProjectCostServiceImpl implements ErpProjectCostService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void reverseCost(String sourceType, Long sourceId) {
-        // 1. 查询该来源尚未被反冲的正向成本
+        // 1. 查询该来源尚未被反冲的原业务分录（含 direction = -1 的负向原分录）
         List<ErpProjectCostDO> costList = projectCostMapper.selectListUnreversedBySource(sourceType, sourceId);
+        insertReversalEntries(costList);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void reverseCost(String sourceType, Long sourceId, Integer postingVersion) {
+        Integer version = resolvePostingVersion(sourceType, sourceId, postingVersion, false);
+        // 仅反冲该版本审核时写入的原业务分录，避免误冲其他版本
+        List<ErpProjectCostDO> costList = projectCostMapper.selectListUnreversedBySource(
+                sourceType, sourceId, version);
         insertReversalEntries(costList);
     }
 
@@ -94,7 +149,7 @@ public class ErpProjectCostServiceImpl implements ErpProjectCostService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void reactivateCost(String sourceType, Long sourceId, Long sourceItemId) {
-        // 逻辑删除反向分录，使原正向成本重新成为未反冲；首次过账时为 0 行，无副作用
+        // 逻辑删除反向分录，使原业务成本重新成为未反冲；首次过账时为 0 行，无副作用
         projectCostMapper.reactivateBySourceItem(sourceType, sourceId, sourceItemId);
     }
 
@@ -102,7 +157,7 @@ public class ErpProjectCostServiceImpl implements ErpProjectCostService {
         if (CollUtil.isEmpty(costList)) {
             return;
         }
-        // 逐条插入反向分录；直接调用 Mapper，绕过 addCost 的正数校验
+        // 逐条插入对称反向分录；直接调用 Mapper，绕过 addCost 的正数校验
         for (ErpProjectCostDO original : costList) {
             ErpProjectCostDO reversal = ErpProjectCostDO.builder()
                     .projectId(original.getProjectId())
@@ -111,14 +166,35 @@ public class ErpProjectCostServiceImpl implements ErpProjectCostService {
                     .sourceType(original.getSourceType())
                     .sourceId(original.getSourceId())
                     .sourceItemId(original.getSourceItemId())
-                    .amount(original.getAmount().negate().setScale(6, RoundingMode.HALF_UP))
+                    .amount(original.getAmount().negate().setScale(AMOUNT_SCALE, RoundingMode.HALF_UP))
                     .businessDate(original.getBusinessDate())
-                    .direction(-1)
+                    // 负向原分录反冲为正向：direction = -original.direction
+                    .direction(-original.getDirection())
                     .reversalOf(original.getId())
+                    // 反冲保留原过账版本，重审使用新版本不会误命中
+                    .postingVersion(original.getPostingVersion() != null ? original.getPostingVersion() : 0)
                     .remark(original.getRemark())
                     .build();
             projectCostMapper.insert(reversal);
         }
+    }
+
+    private static Integer resolvePostingVersion(String sourceType, Long sourceId,
+                                                 Integer postingVersion, boolean defaultZero) {
+        if (postingVersion == null) {
+            if (defaultZero) {
+                return 0;
+            }
+            throw exception(PROJECT_COST_SOURCE_VERSION_INVALID, sourceType, sourceId, null);
+        }
+        if (postingVersion < 0) {
+            throw exception(PROJECT_COST_SOURCE_VERSION_INVALID, sourceType, sourceId, postingVersion);
+        }
+        return postingVersion;
+    }
+
+    private static BigDecimal scaleAmount(BigDecimal amount) {
+        return amount.setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
     }
 
     @Override

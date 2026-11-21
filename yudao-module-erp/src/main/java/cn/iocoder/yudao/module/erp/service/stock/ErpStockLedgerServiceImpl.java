@@ -65,6 +65,7 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
     private static final int AMOUNT_SCALE = 6;
     private static final String DIRECTION_IN = "IN";
     private static final String DIRECTION_OUT = "OUT";
+    private static final String OWNER_TYPE_A = "A";
 
     @Resource
     private ErpStockMapper stockMapper;
@@ -481,12 +482,14 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
                 cmd.getProjectId(), cmd.getWarehouseId()) == null) {
             throw exception(STOCK_BATCH_WAREHOUSE_INVALID, cmd.getWarehouseId(), cmd.getProjectId());
         }
-        ErpBoqItemDO boqItem = boqItemService.validateStockItemForProject(
-                cmd.getBoqItemId(), cmd.getProjectId());
-        String unit = cmd.getUnit() != null ? cmd.getUnit() : boqItem.getStockUnit();
-        if (!Objects.equals(unit, boqItem.getStockUnit())) {
-            throw exception(STOCK_LEDGER_UNIT_MISMATCH, cmd.getBoqItemId(), unit,
-                    boqItem.getStockUnit());
+        // 消耗/更正按 ownerType 分流：A 走甲供规则，B 走乙供规则（项目级放宽）
+        ErpBoqItemDO boqItem = boqItemService.validateStockConsumptionItem(
+                cmd.getBoqItemId(), cmd.getProjectId(), cmd.getOwnerType());
+        // WORK 项无 stock_unit 时回退 unit，禁止直接读 getStockUnit()
+        String stockUnit = boqItemService.resolveEffectiveStockUnit(boqItem);
+        String unit = cmd.getUnit() != null ? cmd.getUnit() : stockUnit;
+        if (!Objects.equals(unit, stockUnit)) {
+            throw exception(STOCK_LEDGER_UNIT_MISMATCH, cmd.getBoqItemId(), unit, stockUnit);
         }
         cmd.setUnit(unit);
         if (cmd.getItemCode() == null) {
@@ -559,14 +562,22 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
                     || item.getQuantity() == null || item.getQuantity().signum() <= 0) {
                 throw exception(STOCK_LEDGER_SOURCE_ITEM_INVALID, item.getSourceItemId());
             }
-            // 计量/进度消耗只要求材料属于本项目；采购/退货还要求合同匹配或项目级材料
-            ErpBoqItemDO boqItem = isProjectConsumptionSource(cmd.getSourceType())
-                    ? boqItemService.validateStockItemForProject(item.getBoqItemId(), cmd.getProjectId())
-                    : boqItemService.validateStockItem(item.getBoqItemId(), cmd.getProjectId(), contractId);
-            String unit = item.getUnit() != null ? item.getUnit() : boqItem.getStockUnit();
-            if (!Objects.equals(unit, boqItem.getStockUnit())) {
-                throw exception(STOCK_LEDGER_UNIT_MISMATCH, item.getBoqItemId(),
-                        unit, boqItem.getStockUnit());
+            // 按来源/货主分流校验：计量消耗 A→甲供、B→乙供；甲供入退→甲供；采购入退→乙供
+            ErpBoqItemDO boqItem;
+            if (isProjectConsumptionSource(cmd.getSourceType())) {
+                boqItem = boqItemService.validateStockConsumptionItem(
+                        item.getBoqItemId(), cmd.getProjectId(), cmd.getOwnerType());
+            } else if (isOwnerSuppliedSource(cmd.getSourceType()) && OWNER_TYPE_A.equals(cmd.getOwnerType())) {
+                boqItem = boqItemService.validateStockItemForOwnerA(item.getBoqItemId(), cmd.getProjectId());
+            } else {
+                boqItem = boqItemService.validateStockItemForPurchaseB(
+                        item.getBoqItemId(), cmd.getProjectId(), contractId);
+            }
+            // WORK 项无 stock_unit 时回退 unit，禁止直接读 getStockUnit()
+            String stockUnit = boqItemService.resolveEffectiveStockUnit(boqItem);
+            String unit = item.getUnit() != null ? item.getUnit() : stockUnit;
+            if (!Objects.equals(unit, stockUnit)) {
+                throw exception(STOCK_LEDGER_UNIT_MISMATCH, item.getBoqItemId(), unit, stockUnit);
             }
             item.setUnit(unit);
             if (item.getItemCode() == null) {
@@ -583,6 +594,11 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
     private static boolean isProjectConsumptionSource(String sourceType) {
         return ErpStockSourceTypeEnum.MEASUREMENT.getType().equals(sourceType)
                 || ErpStockSourceTypeEnum.PROGRESS.getType().equals(sourceType);
+    }
+
+    private static boolean isOwnerSuppliedSource(String sourceType) {
+        return ErpStockSourceTypeEnum.OWNER_SUPPLIED.getType().equals(sourceType)
+                || ErpStockSourceTypeEnum.OWNER_RETURN.getType().equals(sourceType);
     }
 
     private BigDecimal updateStockCount(ErpStockDO stock, BigDecimal delta) {

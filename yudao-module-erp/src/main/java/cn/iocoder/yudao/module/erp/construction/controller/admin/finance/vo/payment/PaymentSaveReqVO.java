@@ -16,7 +16,7 @@ public class PaymentSaveReqVO {
     @Schema(description = "付款单编号", example = "1024")
     private Long id;
 
-    @Schema(description = "付款类型：SALARY/REIMBURSE/LOAN/SUBCONTRACT/PREPAY/TAX/OTHER", requiredMode = Schema.RequiredMode.REQUIRED, example = "SALARY")
+    @Schema(description = "付款类型：SALARY/REIMBURSE/LOAN/SUBCONTRACT/PREPAY/TAX/OTHER/PURCHASE/MACHINE", requiredMode = Schema.RequiredMode.REQUIRED, example = "PURCHASE")
     @NotEmpty(message = "付款类型不能为空")
     private String paymentType;
 

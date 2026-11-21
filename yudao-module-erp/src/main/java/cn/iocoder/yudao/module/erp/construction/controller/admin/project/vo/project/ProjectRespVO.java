@@ -26,13 +26,6 @@ public class ProjectRespVO {
     @ExcelProperty("项目名称")
     private String name;
 
-    @Schema(description = "业主编号", example = "1024")
-    private Long customerId;
-
-    @Schema(description = "业主名称", example = "某某建设集团")
-    @ExcelProperty("客户")
-    private String customerName;
-
     @Schema(description = "项目状态", example = "10")
     @ExcelProperty("项目状态")
     private Integer status;

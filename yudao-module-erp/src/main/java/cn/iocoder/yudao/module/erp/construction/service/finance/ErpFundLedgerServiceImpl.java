@@ -4,8 +4,15 @@ import cn.hutool.core.collection.CollUtil;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpAccountDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpFinancePaymentDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpFinancePaymentItemDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseReturnDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.customer.ErpCustomerDO;
+import cn.iocoder.yudao.module.erp.dal.mysql.finance.ErpFinancePaymentItemMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseReturnMapper;
+import cn.iocoder.yudao.module.erp.enums.common.ErpBizTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.fundledger.FundAccountBalanceRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.fundledger.FundAccountOpeningRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.fundledger.FundAccountOpeningSaveReqVO;
@@ -20,6 +27,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinOth
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinOwnerReceiptDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpTeamDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
@@ -29,6 +37,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAccountT
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinOtherEntryMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinOwnerReceiptMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemProjectMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectDocMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.PayeeTypeEnum;
@@ -40,6 +49,7 @@ import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectServic
 import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
 import cn.iocoder.yudao.module.system.service.user.AdminUserService;
 import jakarta.annotation.Resource;
+import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.Setter;
@@ -75,7 +85,9 @@ import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.
  *
  * 旧销售收款只读、不进入总账；采购付款只统计 status=20（已审核）；
  * 施工收款只统计已过账 CASH，施工付款只统计 status=20（已过账）。
- * 项目筛选：ERP 单据通过 erp_project_doc 关联，erp 收付款直接按 project_id。
+ * 项目筛选：新统一付款优先按单头 project_id，其次按 erp_fin_payment_item_project 分摊；
+ * 历史 erp_finance_payment 按付款明细反查采购入/退项目拆算，无明细回退 erp_project_doc，
+ * 仍无归属的金额在汇总区单列「未归属项目历史采购付款」。
  */
 @Service
 @Validated
@@ -91,6 +103,7 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
     private static final String SOURCE_PROJECT_RECEIPT = "PROJECT_RECEIPT";
     private static final String SOURCE_SALARY = "SALARY";
     private static final String SOURCE_REIMBURSE = "REIMBURSE";
+    private static final String SOURCE_MACHINE_PAYMENT = "MACHINE_PAYMENT";
     private static final String SOURCE_PROJECT_PAYMENT = "PROJECT_PAYMENT";
     private static final String SOURCE_TRANSFER_IN = "TRANSFER_IN";
     private static final String SOURCE_TRANSFER_OUT = "TRANSFER_OUT";
@@ -118,12 +131,20 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
     private static final int SOURCE_PRIORITY_OTHER = 2;
     private static final int SOURCE_PRIORITY_BUSINESS = 3;
 
+    /**
+     * 付款分摊依据：精确归属 / 按源单明细净额占比固化 / 历史付款按明细 payment_price 拆算
+     */
+    private static final String ALLOCATION_BASIS_EXACT = "EXACT";
+    private static final String ALLOCATION_BASIS_PROPORTIONAL = "PROPORTIONAL";
+    private static final String ALLOCATION_BASIS_HISTORICAL_SPLIT = "HISTORICAL_SPLIT";
+
     private static final Map<String, String> SOURCE_NAMES = Map.ofEntries(
             Map.entry(SOURCE_OPENING, "期初余额"),
             Map.entry(SOURCE_PURCHASE_PAYMENT, "采购付款"),
             Map.entry(SOURCE_PROJECT_RECEIPT, "项目收款"),
             Map.entry(SOURCE_SALARY, "工资付款"),
             Map.entry(SOURCE_REIMBURSE, "报销付款"),
+            Map.entry(SOURCE_MACHINE_PAYMENT, "机械付款"),
             Map.entry(SOURCE_PROJECT_PAYMENT, "项目付款"),
             Map.entry(SOURCE_TRANSFER_IN, "转账转入"),
             Map.entry(SOURCE_TRANSFER_OUT, "转账转出"),
@@ -150,6 +171,14 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
     private ErpFinPaymentMapper paymentMapper;
     @Resource
     private ErpFinPaymentItemMapper paymentItemMapper;
+    @Resource
+    private ErpFinPaymentItemProjectMapper paymentItemProjectMapper;
+    @Resource
+    private ErpFinancePaymentItemMapper financePaymentItemMapper;
+    @Resource
+    private ErpPurchaseInMapper purchaseInMapper;
+    @Resource
+    private ErpPurchaseReturnMapper purchaseReturnMapper;
     @Resource
     private ErpProjectDocMapper projectErpDocMapper;
     @Resource
@@ -201,24 +230,20 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
                 reqVO.getAccountId(), beginTime, endTime);
         List<ErpFinOwnerReceiptDO> constructionReceipts = ownerReceiptMapper.selectListForLedger(
                 reqVO.getAccountId(), reqVO.getProjectId(), reqVO.getBeginDate(), reqVO.getEndDate());
+        // 施工付款不再按单头 project_id 过滤：跨项目付款需通过分摊表归属到筛选项目
         List<ErpFinPaymentDO> constructionPayments = paymentMapper.selectListForLedger(
-                reqVO.getAccountId(), reqVO.getProjectId(), reqVO.getBeginDate(), reqVO.getEndDate());
-        // 3.1 项目筛选：按项目 ERP 单据关联过滤
-        List<ErpProjectDocDO> erpDocs = reqVO.getProjectId() != null
-                ? projectErpDocMapper.selectListByProjectId(reqVO.getProjectId())
-                : Collections.emptyList();
-        Set<Long> paymentIds = convertSet(erpDocs, doc ->
-                PAYMENT_DOC_TYPES.contains(doc.getBizType()) ? doc.getBizId() : null);
-        if (reqVO.getProjectId() != null) {
-            erpPayments = erpPayments.stream().filter(payment -> paymentIds.contains(payment.getId())).toList();
-        }
-        respVO.setErpPaymentAmount(sumErpPaymentAmount(erpPayments));
+                reqVO.getAccountId(), null, reqVO.getBeginDate(), reqVO.getEndDate());
+        ErpPaymentAmounts erpPaymentAmounts = resolveErpPaymentAmounts(
+                erpPayments, reqVO.getProjectId());
+        respVO.setErpPaymentAmount(erpPaymentAmounts.getAmount());
+        respVO.setUnattributedHistoricalPaymentAmount(erpPaymentAmounts.getUnattributedAmount());
         respVO.setConstructionReceiptAmount(sumConstructionReceiptAmount(constructionReceipts));
-        respVO.setConstructionPaymentAmount(sumSuccessfulPaymentAmount(constructionPayments));
+        respVO.setConstructionPaymentAmount(resolveConstructionPaymentAmount(
+                constructionPayments, reqVO.getProjectId()));
         // 4. 余额统一由总账行计算：与 /page、/account-balances 使用同一批资金来源
         //    （含转账与其他收支，按期初日期/endDate 截断）；项目筛选只影响上方展示金额，不影响余额。
         respVO.setBalance(normalizeAmount(
-                sumSignedAmount(buildLedgerLines(reqVO.getAccountId(), reqVO.getEndDate()))));
+                sumSignedAmount(buildLedgerLines(reqVO.getAccountId(), reqVO.getEndDate(), null))));
         return respVO;
     }
 
@@ -232,7 +257,8 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
             throw exception(FIN_LEDGER_DATE_RANGE_INVALID);
         }
         // 2. 构建截至 endDate 的全部资金来源（含期初），按账户计算 Running Balance
-        List<LedgerLine> lines = buildLedgerLines(pageReqVO.getAccountId(), pageReqVO.getEndDate());
+        List<LedgerLine> lines = buildLedgerLines(pageReqVO.getAccountId(), pageReqVO.getEndDate(),
+                pageReqVO.getProjectId());
         lines.sort(LEDGER_ORDER);
         Map<Long, BigDecimal> closingBalanceByAccount = applyRunningBalance(lines);
         resolveLineNames(lines);
@@ -240,6 +266,9 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
         List<LedgerLine> displayLines = lines.stream()
                 .filter(line -> matchesDisplayFilter(line, pageReqVO))
                 .toList();
+        // 3.1 项目筛选：仅按分摊归属命中的行，展示金额收敛为本项目分摊额（余额仍为全账真实余额）
+        displayLines = applyProjectAllocatedAmount(displayLines, pageReqVO.getProjectId());
+        resolveMissingProjectNames(displayLines);
         // 4. 汇总
         FundLedgerPageRespVO respVO = new FundLedgerPageRespVO();
         respVO.setTotal((long) displayLines.size());
@@ -267,6 +296,11 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
         respVO.setTotalExpense(normalizeAmount(totalExpense));
         respVO.setTransferInAmount(normalizeAmount(transferInAmount));
         respVO.setTransferOutAmount(normalizeAmount(transferOutAmount));
+        // 4.1 项目筛选：历史采购付款未归属部分单列，避免静默遗漏
+        if (pageReqVO.getProjectId() != null) {
+            respVO.setUnattributedHistoricalPaymentAmount(
+                    sumUnattributedHistoricalPaymentAmount(lines, pageReqVO));
+        }
         // 5. 校验：总账期末余额 = 各账户期末余额合计
         BigDecimal closingBalanceSum = closingBalanceByAccount.values().stream()
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -285,7 +319,7 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
             return Collections.emptyList();
         }
         // 2. 构建全部历史流水（已剔除各账户期初日之前的流水）
-        List<LedgerLine> lines = buildLedgerLines(accountId, null);
+        List<LedgerLine> lines = buildLedgerLines(accountId, null, null);
         Map<Long, LocalDate> openingDateByAccount = new HashMap<>();
         Map<Long, BigDecimal> openingBalanceByAccount = new HashMap<>();
         Map<Long, BigDecimal> incomeByAccount = new HashMap<>();
@@ -341,8 +375,11 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
      * 构建资金来源流水：期初、ERP 收付款、施工 CASH 收款、施工付款、账户转账、其他收支。
      *
      * 已按账户期初日过滤：有期初的账户只统计期初日（含）之后的流水，避免与期初余额重复。
+     *
+     * @param projectIdFilter 项目筛选，非空时为新付款加载分摊表金额、为历史采购付款按明细拆算项目归属；
+     *                        为空时保持单头一行、不产生额外查询
      */
-    private List<LedgerLine> buildLedgerLines(Long accountId, LocalDate endDate) {
+    private List<LedgerLine> buildLedgerLines(Long accountId, LocalDate endDate, Long projectIdFilter) {
         // 1. 期初（每账户最多一条）
         List<ErpFinAccountOpeningDO> openings;
         if (accountId != null) {
@@ -379,13 +416,17 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
         LocalDateTime endTime = endDate != null ? endDate.plusDays(1).atStartOfDay() : null;
         List<ErpFinancePaymentDO> erpPayments = erpAdapter.getApprovedPaymentList(accountId, null, endTime);
         Map<String, Long> erpDocProjectMap = loadErpDocProjectMap(erpPayments);
+        // 历史采购付款按明细反查原采购入/退项目并按 payment_price 拆算；无明细回退手工归属。
+        // 单项目且全额归属时在未筛选视图展示项目；跨项目/部分未归属保持 projectId=null，由筛选视图按分摊行展示。
+        HistoricalPaymentAttribution historicalAttribution =
+                resolveHistoricalPaymentAttribution(erpPayments, erpDocProjectMap);
         for (ErpFinancePaymentDO payment : erpPayments) {
             LocalDate bizDate = payment.getPaymentTime() != null
                     ? payment.getPaymentTime().toLocalDate() : null;
             if (isBeforeOpeningDate(bizDate, payment.getAccountId(), openingDateByAccount)) {
                 continue;
             }
-            lines.add(LedgerLine.builder()
+            LedgerLine line = LedgerLine.builder()
                     .sourceType(SOURCE_PURCHASE_PAYMENT)
                     .sourceId(payment.getId())
                     .lineNo(1)
@@ -395,13 +436,28 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
                     .accountId(payment.getAccountId())
                     .direction(DIRECTION_OUT)
                     .amount(normalizeAmount(payment.getPaymentPrice()))
-                    .projectId(resolveErpDocProjectId(erpDocProjectMap, PAYMENT_DOC_TYPES, payment.getId()))
+                    .projectId(historicalAttribution.fullyAttributedProject(payment.getId(),
+                            payment.getPaymentPrice()))
                     .counterpartyType(COUNTERPARTY_SUPPLIER)
                     .counterpartyId(payment.getSupplierId())
                     .remark(payment.getRemark())
                     .internal(false)
                     .sourcePriority(SOURCE_PRIORITY_BUSINESS)
-                    .build());
+                    .build();
+            if (projectIdFilter != null) {
+                BigDecimal allocatedAmount = historicalAttribution.amountFor(
+                        payment.getId(), projectIdFilter);
+                if (allocatedAmount.signum() != 0) {
+                    line.setProjectAllocatedAmount(allocatedAmount);
+                    line.setAllocationBasis(ALLOCATION_BASIS_HISTORICAL_SPLIT);
+                    line.setProjectAllocationEstimated(false);
+                }
+            }
+            BigDecimal unattributedAmount = historicalAttribution.unattributedAmountFor(payment.getId());
+            if (unattributedAmount.signum() != 0) {
+                line.setHistoricalUnattributedAmount(unattributedAmount);
+            }
+            lines.add(line);
         }
         // 3. 施工已过账 CASH 收款（Mapper 已过滤 status=10、settlement_type=CASH）
         List<ErpFinOwnerReceiptDO> constructionReceipts =
@@ -429,11 +485,14 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
                     .sourcePriority(SOURCE_PRIORITY_BUSINESS)
                     .build());
         }
-        // 4. 施工已过账/部分失败付款：单头一行，金额取成功明细合计
+        // 4. 施工已过账/部分失败付款：无项目筛选时单头一行；项目筛选时优先单头 project_id，
+        //    否则读取 erp_fin_payment_item_project 中该项目的 EXACT/PROPORTIONAL 分摊金额。
         List<ErpFinPaymentDO> constructionPayments =
                 paymentMapper.selectListForLedger(accountId, null, null, endDate);
         Map<Long, BigDecimal> successfulAmountByPayment =
                 sumSuccessfulPaymentAmounts(constructionPayments);
+        Map<Long, ProjectAllocation> constructionPaymentAllocations = projectIdFilter != null
+                ? loadPaymentItemProjectAllocations(projectIdFilter) : Collections.emptyMap();
         for (ErpFinPaymentDO payment : constructionPayments) {
             BigDecimal amount = successfulAmountByPayment.get(payment.getId());
             if (amount == null || amount.signum() <= 0) {
@@ -443,7 +502,7 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
                     openingDateByAccount)) {
                 continue;
             }
-            lines.add(LedgerLine.builder()
+            LedgerLine line = LedgerLine.builder()
                     .sourceType(resolvePaymentSourceType(payment.getPaymentType()))
                     .sourceId(payment.getId())
                     .lineNo(1)
@@ -459,7 +518,15 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
                     .remark(payment.getRemark())
                     .internal(false)
                     .sourcePriority(SOURCE_PRIORITY_BUSINESS)
-                    .build());
+                    .build();
+            ProjectAllocation allocation = constructionPaymentAllocations.get(payment.getId());
+            if (projectIdFilter != null && allocation != null
+                    && !Objects.equals(projectIdFilter, payment.getProjectId())) {
+                line.setProjectAllocatedAmount(allocation.getAmount());
+                line.setAllocationBasis(allocation.getAllocationBasis());
+                line.setProjectAllocationEstimated(allocation.isEstimated());
+            }
+            lines.add(line);
         }
         // 5. 账户转账：一条单据拆转出/转入两行
         List<ErpFinAccountTransferDO> transfers = accountTransferMapper.selectListForLedger(accountId, endDate);
@@ -529,6 +596,9 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
                     .direction(entry.getDirection())
                     .amount(normalizeAmount(entry.getAmount()))
                     .projectId(entry.getProjectId())
+                    .includeInCost(entry.getIncludeInCost())
+                    .costType(entry.getCostType())
+                    .bizType(entry.getBizType())
                     .counterpartyName(entry.getCounterparty())
                     .remark(entry.getRemark())
                     .internal(false)
@@ -677,7 +747,9 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
                 && (line.getBizDate() == null || line.getBizDate().isAfter(reqVO.getEndDate()))) {
             return false;
         }
-        if (reqVO.getProjectId() != null && !Objects.equals(reqVO.getProjectId(), line.getProjectId())) {
+        if (reqVO.getProjectId() != null
+                && !Objects.equals(reqVO.getProjectId(), line.getProjectId())
+                && line.getProjectAllocatedAmount() == null) {
             return false;
         }
         if (reqVO.getDirection() != null && !reqVO.getDirection().equals(line.getDirection())) {
@@ -714,6 +786,257 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
         return value != null && value.toLowerCase(Locale.ROOT).contains(lowerCaseKeyword);
     }
 
+    /**
+     * 项目筛选：仅命中该项目的分摊归属行，展示金额收敛为本项目分摊额；
+     * 行余额与总账期末余额已在全量流水上计算，保持 D-027「Running Balance 不断裂」铁律。
+     */
+    private static List<LedgerLine> applyProjectAllocatedAmount(List<LedgerLine> lines, Long projectId) {
+        if (projectId == null || CollUtil.isEmpty(lines)) {
+            return lines;
+        }
+        List<LedgerLine> result = new ArrayList<>(lines.size());
+        for (LedgerLine line : lines) {
+            if (line.getProjectAllocatedAmount() == null
+                    || Objects.equals(projectId, line.getProjectId())) {
+                result.add(line);
+                continue;
+            }
+            // 单头项目与筛选项目不一致，但存在分摊归属：复制一行并替换为本项目分摊金额
+            result.add(LedgerLine.builder()
+                    .sourceType(line.getSourceType())
+                    .sourceId(line.getSourceId())
+                    .lineNo(line.getLineNo())
+                    .bizNo(line.getBizNo())
+                    .bizDate(line.getBizDate())
+                    .occurTime(line.getOccurTime())
+                    .accountId(line.getAccountId())
+                    .accountName(line.getAccountName())
+                    .direction(line.getDirection())
+                    .amount(line.getProjectAllocatedAmount())
+                    .balance(line.getBalance())
+                    .projectId(projectId)
+                    .counterpartyName(line.getCounterpartyName())
+                    .counterpartyType(line.getCounterpartyType())
+                    .counterpartyId(line.getCounterpartyId())
+                    .remark(line.getRemark())
+                    .internal(line.isInternal())
+                    .sourcePriority(line.getSourcePriority())
+                    .projectAllocatedAmount(line.getProjectAllocatedAmount())
+                    .allocationBasis(line.getAllocationBasis())
+                    .projectAllocationEstimated(line.isProjectAllocationEstimated())
+                    .build());
+        }
+        return result;
+    }
+
+    /**
+     * 为项目分摊复制行补齐项目名称。
+     */
+    private void resolveMissingProjectNames(List<LedgerLine> lines) {
+        Set<Long> projectIds = new LinkedHashSet<>();
+        for (LedgerLine line : lines) {
+            if (line.getProjectId() != null && line.getProjectName() == null) {
+                projectIds.add(line.getProjectId());
+            }
+        }
+        if (projectIds.isEmpty()) {
+            return;
+        }
+        Map<Long, ErpProjectDO> projectMap = convertMap(
+                projectService.getProjectList(projectIds), ErpProjectDO::getId);
+        for (LedgerLine line : lines) {
+            ErpProjectDO project = projectMap.get(line.getProjectId());
+            if (project != null) {
+                line.setProjectName(project.getName());
+            }
+        }
+    }
+
+    /**
+     * 历史 ERP 采购付款项目归属汇总：项目筛选时有值，未归属部分单列。
+     */
+    private ErpPaymentAmounts resolveErpPaymentAmounts(List<ErpFinancePaymentDO> payments, Long projectId) {
+        if (CollUtil.isEmpty(payments)) {
+            return new ErpPaymentAmounts(zero(), zero());
+        }
+        if (projectId == null) {
+            return new ErpPaymentAmounts(sumErpPaymentAmount(payments), zero());
+        }
+        Map<String, Long> erpDocProjectMap = loadErpDocProjectMap(payments);
+        HistoricalPaymentAttribution attribution =
+                resolveHistoricalPaymentAttribution(payments, erpDocProjectMap);
+        BigDecimal amount = zero();
+        BigDecimal unattributedAmount = zero();
+        for (ErpFinancePaymentDO payment : payments) {
+            amount = amount.add(attribution.amountFor(payment.getId(), projectId));
+            unattributedAmount = unattributedAmount.add(
+                    attribution.unattributedAmountFor(payment.getId()));
+        }
+        return new ErpPaymentAmounts(normalizeAmount(amount), normalizeAmount(unattributedAmount));
+    }
+
+    /**
+     * 新统一付款按项目筛选：优先单头 project_id，否则取 erp_fin_payment_item_project 的项目分摊金额。
+     */
+    private BigDecimal resolveConstructionPaymentAmount(List<ErpFinPaymentDO> payments, Long projectId) {
+        if (CollUtil.isEmpty(payments)) {
+            return zero();
+        }
+        Map<Long, BigDecimal> successfulAmountByPayment = sumSuccessfulPaymentAmounts(payments);
+        if (projectId == null) {
+            return normalizeAmount(successfulAmountByPayment.values().stream()
+                    .reduce(BigDecimal.ZERO, BigDecimal::add));
+        }
+        Map<Long, ProjectAllocation> allocations = loadPaymentItemProjectAllocations(projectId);
+        BigDecimal totalAmount = BigDecimal.ZERO;
+        for (ErpFinPaymentDO payment : payments) {
+            BigDecimal cashAmount = successfulAmountByPayment.get(payment.getId());
+            if (cashAmount == null || cashAmount.signum() <= 0) {
+                continue;
+            }
+            if (projectId.equals(payment.getProjectId())) {
+                totalAmount = totalAmount.add(cashAmount);
+                continue;
+            }
+            ProjectAllocation allocation = allocations.get(payment.getId());
+            if (allocation != null) {
+                totalAmount = totalAmount.add(allocation.getAmount());
+            }
+        }
+        return normalizeAmount(totalAmount);
+    }
+
+    /**
+     * 读取指定项目的付款分摊行，按付款单归集金额并标记是否存在按比例分摊。
+     */
+    private Map<Long, ProjectAllocation> loadPaymentItemProjectAllocations(Long projectId) {
+        if (projectId == null) {
+            return Collections.emptyMap();
+        }
+        List<ErpFinPaymentItemProjectDO> allocations =
+                paymentItemProjectMapper.selectListByProjectId(projectId);
+        if (CollUtil.isEmpty(allocations)) {
+            return Collections.emptyMap();
+        }
+        Map<Long, BigDecimal> amountByPayment = new HashMap<>();
+        Map<Long, Boolean> proportionalByPayment = new HashMap<>();
+        for (ErpFinPaymentItemProjectDO allocation : allocations) {
+            if (allocation.getPaymentId() == null) {
+                continue;
+            }
+            amountByPayment.merge(allocation.getPaymentId(),
+                    normalizeAmount(allocation.getAmount()), BigDecimal::add);
+            proportionalByPayment.merge(allocation.getPaymentId(),
+                    ALLOCATION_BASIS_PROPORTIONAL.equals(allocation.getAllocationBasis()),
+                    Boolean::logicalOr);
+        }
+        Map<Long, ProjectAllocation> result = new HashMap<>(amountByPayment.size());
+        for (Map.Entry<Long, BigDecimal> entry : amountByPayment.entrySet()) {
+            if (entry.getValue().signum() == 0) {
+                continue;
+            }
+            boolean estimated = Boolean.TRUE.equals(proportionalByPayment.get(entry.getKey()));
+            result.put(entry.getKey(), new ProjectAllocation(entry.getValue(),
+                    estimated ? ALLOCATION_BASIS_PROPORTIONAL : ALLOCATION_BASIS_EXACT, estimated));
+        }
+        return result;
+    }
+
+    /**
+     * 历史 erp_finance_payment(status=20) 项目归属：
+     * ① 付款明细 biz_type=PURCHASE_IN/PURCHASE_RETURN 反查原采购入/退单 project_id，按明细 payment_price 拆算；
+     * ② 无明细关联或原单无项目时回退 erp_project_doc 手工归属；
+     * ③ 仍无归属的金额保留为未归属，汇总区单列「未归属项目历史采购付款」。
+     */
+    private HistoricalPaymentAttribution resolveHistoricalPaymentAttribution(
+            List<ErpFinancePaymentDO> payments, Map<String, Long> manualDocProjectMap) {
+        if (CollUtil.isEmpty(payments)) {
+            return HistoricalPaymentAttribution.empty();
+        }
+        Set<Long> paymentIds = convertSet(payments, ErpFinancePaymentDO::getId);
+        List<ErpFinancePaymentItemDO> items =
+                financePaymentItemMapper.selectListByPaymentIds(paymentIds);
+        Map<Long, List<ErpFinancePaymentItemDO>> itemsByPayment = new HashMap<>();
+        Set<Long> purchaseInIds = new HashSet<>();
+        Set<Long> purchaseReturnIds = new HashSet<>();
+        if (CollUtil.isNotEmpty(items)) {
+            for (ErpFinancePaymentItemDO item : items) {
+                if (item.getPaymentId() == null) {
+                    continue;
+                }
+                itemsByPayment.computeIfAbsent(item.getPaymentId(), key -> new ArrayList<>()).add(item);
+                if (item.getBizId() == null) {
+                    continue;
+                }
+                if (ErpBizTypeEnum.PURCHASE_IN.getType().equals(item.getBizType())) {
+                    purchaseInIds.add(item.getBizId());
+                } else if (ErpBizTypeEnum.PURCHASE_RETURN.getType().equals(item.getBizType())) {
+                    purchaseReturnIds.add(item.getBizId());
+                }
+            }
+        }
+        Map<Long, Long> purchaseInProjectMap = new HashMap<>();
+        if (!purchaseInIds.isEmpty()) {
+            for (ErpPurchaseInDO purchaseIn : purchaseInMapper.selectByIds(purchaseInIds)) {
+                purchaseInProjectMap.put(purchaseIn.getId(), purchaseIn.getProjectId());
+            }
+        }
+        Map<Long, Long> purchaseReturnProjectMap = new HashMap<>();
+        if (!purchaseReturnIds.isEmpty()) {
+            for (ErpPurchaseReturnDO purchaseReturn : purchaseReturnMapper.selectByIds(purchaseReturnIds)) {
+                purchaseReturnProjectMap.put(purchaseReturn.getId(), purchaseReturn.getProjectId());
+            }
+        }
+        Map<Long, Map<Long, BigDecimal>> amountByPaymentProject = new HashMap<>();
+        Map<Long, BigDecimal> unattributedAmountByPayment = new HashMap<>();
+        for (ErpFinancePaymentDO payment : payments) {
+            List<ErpFinancePaymentItemDO> paymentItems =
+                    itemsByPayment.getOrDefault(payment.getId(), Collections.emptyList());
+            Map<Long, BigDecimal> amountByProject = new HashMap<>();
+            BigDecimal unresolvedAmount = BigDecimal.ZERO;
+            BigDecimal itemAmountSum = BigDecimal.ZERO;
+            for (ErpFinancePaymentItemDO item : paymentItems) {
+                BigDecimal itemAmount = normalizeAmount(item.getPaymentPrice());
+                itemAmountSum = itemAmountSum.add(itemAmount);
+                Long projectId = null;
+                if (ErpBizTypeEnum.PURCHASE_IN.getType().equals(item.getBizType())) {
+                    projectId = purchaseInProjectMap.get(item.getBizId());
+                } else if (ErpBizTypeEnum.PURCHASE_RETURN.getType().equals(item.getBizType())) {
+                    projectId = purchaseReturnProjectMap.get(item.getBizId());
+                }
+                if (projectId != null) {
+                    amountByProject.merge(projectId, itemAmount, BigDecimal::add);
+                } else {
+                    unresolvedAmount = unresolvedAmount.add(itemAmount);
+                }
+            }
+            // 单头金额与明细金额的差额同样视为未归属部分，避免总额静默丢失
+            BigDecimal remainderAmount = normalizeAmount(payment.getPaymentPrice())
+                    .subtract(itemAmountSum);
+            if (remainderAmount.signum() > 0) {
+                unresolvedAmount = unresolvedAmount.add(remainderAmount);
+            }
+            // 无明细关联或原单无项目：回退 erp_project_doc 手工归属
+            if (unresolvedAmount.signum() > 0) {
+                Long manualProjectId = resolveErpDocProjectId(
+                        manualDocProjectMap, PAYMENT_DOC_TYPES, payment.getId());
+                if (manualProjectId != null) {
+                    amountByProject.merge(manualProjectId, unresolvedAmount, BigDecimal::add);
+                    unresolvedAmount = BigDecimal.ZERO;
+                }
+            }
+            amountByProject.entrySet().removeIf(entry -> entry.getValue().signum() == 0);
+            if (!amountByProject.isEmpty()) {
+                amountByPaymentProject.put(payment.getId(), amountByProject);
+            }
+            if (unresolvedAmount.signum() > 0) {
+                unattributedAmountByPayment.put(payment.getId(), normalizeAmount(unresolvedAmount));
+            }
+        }
+        return new HistoricalPaymentAttribution(amountByPaymentProject, unattributedAmountByPayment);
+    }
+
+
     private static List<LedgerLine> paginateLines(List<LedgerLine> lines,
                                                   FundLedgerLinePageReqVO reqVO) {
         int pageNo = reqVO.getPageNo() != null && reqVO.getPageNo() > 0 ? reqVO.getPageNo() : 1;
@@ -743,6 +1066,11 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
             vo.setBalance(line.getBalance());
             vo.setProjectId(line.getProjectId());
             vo.setProjectName(line.getProjectName());
+            vo.setAllocationBasis(line.getAllocationBasis());
+            vo.setProjectAllocationEstimated(line.isProjectAllocationEstimated());
+            vo.setIncludeInCost(line.getIncludeInCost());
+            vo.setCostType(line.getCostType());
+            vo.setBizType(line.getBizType());
             vo.setCounterpartyName(line.getCounterpartyName());
             vo.setRemark(line.getRemark());
             vo.setInternal(line.isInternal());
@@ -750,6 +1078,22 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
             list.add(vo);
         }
         return list;
+    }
+
+    /**
+     * 汇总查询区间内（beginDate~endDate）历史采购付款的未归属金额。
+     */
+    private static BigDecimal sumUnattributedHistoricalPaymentAmount(List<LedgerLine> lines,
+                                                                      FundLedgerLinePageReqVO reqVO) {
+        return normalizeAmount(lines.stream()
+                .filter(line -> SOURCE_PURCHASE_PAYMENT.equals(line.getSourceType()))
+                .filter(line -> line.getHistoricalUnattributedAmount() != null)
+                .filter(line -> reqVO.getBeginDate() == null
+                        || (line.getBizDate() != null && !line.getBizDate().isBefore(reqVO.getBeginDate())))
+                .filter(line -> reqVO.getEndDate() == null
+                        || (line.getBizDate() != null && !line.getBizDate().isAfter(reqVO.getEndDate())))
+                .map(LedgerLine::getHistoricalUnattributedAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add));
     }
 
     private static BigDecimal sumSignedAmountBefore(List<LedgerLine> lines, LocalDate beginDate) {
@@ -830,7 +1174,8 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
     }
 
     /**
-     * 付款类型映射：SALARY→SALARY、REIMBURSE→REIMBURSE，其余→PROJECT_PAYMENT。
+     * 付款类型映射：SALARY→SALARY、REIMBURSE→REIMBURSE、PURCHASE→PURCHASE_PAYMENT、
+     * MACHINE→MACHINE_PAYMENT，其余（TAX/OTHER/历史类型）→PROJECT_PAYMENT。
      */
     private static String resolvePaymentSourceType(String paymentType) {
         if (PaymentTypeEnum.SALARY.getType().equals(paymentType)) {
@@ -838,6 +1183,12 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
         }
         if (PaymentTypeEnum.REIMBURSE.getType().equals(paymentType)) {
             return SOURCE_REIMBURSE;
+        }
+        if (PaymentTypeEnum.PURCHASE.getType().equals(paymentType)) {
+            return SOURCE_PURCHASE_PAYMENT;
+        }
+        if (PaymentTypeEnum.MACHINE.getType().equals(paymentType)) {
+            return SOURCE_MACHINE_PAYMENT;
         }
         return SOURCE_PROJECT_PAYMENT;
     }
@@ -892,6 +1243,34 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
         private BigDecimal balance;
         private Long projectId;
         private String projectName;
+        /**
+         * 项目筛选命中的分摊金额；非空表示该行通过 erp_fin_payment_item_project / 历史明细拆算归属到筛选项目
+         */
+        private BigDecimal projectAllocatedAmount;
+        /**
+         * 分摊依据：EXACT / PROPORTIONAL / HISTORICAL_SPLIT
+         */
+        private String allocationBasis;
+        /**
+         * 是否为按比例估算的项目分摊金额
+         */
+        private boolean projectAllocationEstimated;
+        /**
+         * 其他收支：是否计入项目成本
+         */
+        private Boolean includeInCost;
+        /**
+         * 其他收支：计入成本的类型
+         */
+        private String costType;
+        /**
+         * 其他收支：关联业务类型
+         */
+        private String bizType;
+        /**
+         * 历史采购付款中无法归属到任何项目的金额（仅历史付款行）
+         */
+        private BigDecimal historicalUnattributedAmount;
         private String counterpartyName;
         private String counterpartyType;
         private Long counterpartyId;
@@ -906,6 +1285,78 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
         String getLineKey() {
             return sourceType + ":" + sourceId + ":" + lineNo;
         }
+
+    }
+
+    /**
+     * 单个付款单在指定筛选项目下的分摊金额与依据。
+     */
+    @Getter
+    @AllArgsConstructor
+    private static class ProjectAllocation {
+
+        private final BigDecimal amount;
+        private final String allocationBasis;
+        private final boolean estimated;
+
+    }
+
+    /**
+     * 历史 ERP 采购付款的项目归属结果。
+     */
+    @Getter
+    private static class HistoricalPaymentAttribution {
+
+        private final Map<Long, Map<Long, BigDecimal>> amountByPaymentProject;
+        private final Map<Long, BigDecimal> unattributedAmountByPayment;
+
+        private HistoricalPaymentAttribution(Map<Long, Map<Long, BigDecimal>> amountByPaymentProject,
+                                             Map<Long, BigDecimal> unattributedAmountByPayment) {
+            this.amountByPaymentProject = amountByPaymentProject;
+            this.unattributedAmountByPayment = unattributedAmountByPayment;
+        }
+
+        static HistoricalPaymentAttribution empty() {
+            return new HistoricalPaymentAttribution(Collections.emptyMap(), Collections.emptyMap());
+        }
+
+        BigDecimal amountFor(Long paymentId, Long projectId) {
+            Map<Long, BigDecimal> amountByProject = amountByPaymentProject.get(paymentId);
+            if (amountByProject == null || projectId == null) {
+                return BigDecimal.ZERO;
+            }
+            return amountByProject.getOrDefault(projectId, BigDecimal.ZERO);
+        }
+
+        /**
+         * 单项目且全额归属时返回该项目，供未筛选视图展示；跨项目或存在未归属部分返回 null。
+         */
+        Long fullyAttributedProject(Long paymentId, BigDecimal paymentAmount) {
+            Map<Long, BigDecimal> amountByProject = amountByPaymentProject.get(paymentId);
+            if (amountByProject == null || amountByProject.size() != 1
+                    || unattributedAmountByPayment.getOrDefault(paymentId, BigDecimal.ZERO).signum() != 0) {
+                return null;
+            }
+            Map.Entry<Long, BigDecimal> entry = amountByProject.entrySet().iterator().next();
+            return normalizeAmount(entry.getValue()).compareTo(normalizeAmount(paymentAmount)) == 0
+                    ? entry.getKey() : null;
+        }
+
+        BigDecimal unattributedAmountFor(Long paymentId) {
+            return unattributedAmountByPayment.getOrDefault(paymentId, BigDecimal.ZERO);
+        }
+
+    }
+
+    /**
+     * 历史 ERP 采购付款按项目汇总结果。
+     */
+    @Getter
+    @AllArgsConstructor
+    private static class ErpPaymentAmounts {
+
+        private final BigDecimal amount;
+        private final BigDecimal unattributedAmount;
 
     }
 
@@ -978,18 +1429,6 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
                 vo.setAccountName(account.getName());
             }
         });
-    }
-
-    private BigDecimal sumSuccessfulPaymentAmount(List<ErpFinPaymentDO> payments) {
-        if (CollUtil.isEmpty(payments)) {
-            return zero();
-        }
-        Set<Long> paymentIds = convertSet(payments, ErpFinPaymentDO::getId);
-        List<ErpFinPaymentItemDO> items = paymentItemMapper.selectListSuccessByPaymentIds(paymentIds);
-        return items.stream()
-                .map(item -> nullToZero(item.getAmount()))
-                .reduce(BigDecimal.ZERO, BigDecimal::add)
-                .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
     }
 
     /**

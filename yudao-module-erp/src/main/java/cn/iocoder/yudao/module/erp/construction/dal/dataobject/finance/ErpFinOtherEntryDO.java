@@ -62,6 +62,31 @@ public class ErpFinOtherEntryDO extends BaseDO {
      */
     private Long projectId;
     /**
+     * 是否计入项目成本
+     *
+     * 仅支出（direction=OUT）且指定项目时生效，生效时写入 erp_project_cost。
+     */
+    private Boolean includeInCost;
+    /**
+     * 计入成本的类型
+     *
+     * 枚举 {@link cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum}，
+     * 仅允许 LABOR/MATERIAL/MACHINE/EXPENSE/TAX/OTHER。
+     */
+    private String costType;
+    /**
+     * 关联业务类型
+     *
+     * PURCHASE_RETURN 采购退货现金退款；REWORK_CLAIM 返工赔款（阶段三预留）。
+     */
+    private String bizType;
+    /**
+     * 关联业务单据编号
+     *
+     * PURCHASE_RETURN 时为 erp_purchase_return.id
+     */
+    private Long bizId;
+    /**
      * 对方名称
      */
     private String counterparty;

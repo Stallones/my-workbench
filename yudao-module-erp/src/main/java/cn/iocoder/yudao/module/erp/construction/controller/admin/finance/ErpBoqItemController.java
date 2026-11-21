@@ -94,4 +94,22 @@ public class ErpBoqItemController {
         return success(boqItemService.getMaterialList(projectId, contractId, status));
     }
 
+    @GetMapping("/stock-selectable-list")
+    @Operation(summary = "获得库存业务可选清单项（A/B 料范围对齐）")
+    @Parameter(name = "projectId", description = "项目编号", required = true, example = "4096")
+    @Parameter(name = "contractId", description = "合同编号，可为空", example = "2048")
+    @Parameter(name = "ownerType", description = "货主类型：A 甲供 / B 乙供", required = true, example = "B")
+    @Parameter(name = "includeWork", description = "是否包含 WORK 叶子项；A 默认 true，B 默认 false",
+            example = "false")
+    @PreAuthorize("@ss.hasAnyPermissions('erp:purchase-order:query','erp:owner-supplied:query',"
+            + "'erp:owner-return:query','erp:stock:query',"
+            + "'erp:measurement:query','erp:boq:query')")
+    public CommonResult<List<BoqItemSimpleRespVO>> getStockSelectableList(
+            @RequestParam("projectId") Long projectId,
+            @RequestParam(value = "contractId", required = false) Long contractId,
+            @RequestParam("ownerType") String ownerType,
+            @RequestParam(value = "includeWork", required = false) Boolean includeWork) {
+        return success(boqItemService.getStockSelectableList(projectId, contractId, ownerType, includeWork));
+    }
+
 }

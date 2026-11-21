@@ -19,7 +19,6 @@ public interface ErpProjectMapper extends BaseMapperX<ErpProjectDO> {
         return selectPage(reqVO, new LambdaQueryWrapperX<ErpProjectDO>()
                 .likeIfPresent(ErpProjectDO::getNo, reqVO.getNo())
                 .likeIfPresent(ErpProjectDO::getName, reqVO.getName())
-                .eqIfPresent(ErpProjectDO::getCustomerId, reqVO.getCustomerId())
                 .eqIfPresent(ErpProjectDO::getStatus, reqVO.getStatus())
                 .eqIfPresent(ErpProjectDO::getManagerUserId, reqVO.getManagerUserId())
                 .betweenIfPresent(ErpProjectDO::getCreateTime, reqVO.getCreateTime())

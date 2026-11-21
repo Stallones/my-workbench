@@ -35,8 +35,20 @@ public class FundOtherEntrySaveReqVO {
     @NotNull(message = "金额不能为空")
     private BigDecimal amount;
 
-    @Schema(description = "项目编号（可为空）", example = "4096")
+    @Schema(description = "项目编号（可为空；计入成本时必填）", example = "4096")
     private Long projectId;
+
+    @Schema(description = "是否计入项目成本（仅支出有效）", example = "false")
+    private Boolean includeInCost;
+
+    @Schema(description = "计入成本的类型：LABOR/MATERIAL/MACHINE/EXPENSE/TAX/OTHER", example = "EXPENSE")
+    private String costType;
+
+    @Schema(description = "关联业务类型：PURCHASE_RETURN 采购退货现金退款 / REWORK_CLAIM 返工赔款", example = "PURCHASE_RETURN")
+    private String bizType;
+
+    @Schema(description = "关联业务单据编号（退货现金退款时为采购退货单编号）", example = "8192")
+    private Long bizId;
 
     @Schema(description = "对方名称", example = "某某单位")
     private String counterparty;

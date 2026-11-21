@@ -66,6 +66,10 @@ public interface ErpPurchaseInMapper extends BaseMapperX<ErpPurchaseInDO> {
         return selectOne(ErpPurchaseInDO::getNo, no);
     }
 
+    default ErpPurchaseInDO selectByIdForUpdate(Long id) {
+        return selectOneForUpdate(ErpPurchaseInDO::getId, id);
+    }
+
     default List<ErpPurchaseInDO> selectListByOrderId(Long orderId) {
         return selectList(ErpPurchaseInDO::getOrderId, orderId);
     }

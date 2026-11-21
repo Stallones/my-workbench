@@ -3,7 +3,6 @@ package cn.iocoder.yudao.module.erp.construction.service.project;
 import cn.hutool.core.collection.CollUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
-import cn.iocoder.yudao.module.erp.dal.dataobject.customer.ErpCustomerDO;
 import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
 import cn.iocoder.yudao.module.system.service.user.AdminUserService;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.project.vo.project.ProjectPageReqVO;
@@ -16,7 +15,6 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectMapp
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.enums.ProjectStatusEnum;
-import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,7 +25,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertMap;
@@ -48,8 +45,6 @@ public class ErpProjectServiceImpl implements ErpProjectService {
     @Resource
     private ErpWorkLogMapper workLogMapper;
     @Resource
-    private ErpMasterDataAdapter erpAdapter;
-    @Resource
     private AdminUserService adminUserService;
     @Resource
     private ErpDocumentEventService documentEventService;
@@ -58,11 +53,8 @@ public class ErpProjectServiceImpl implements ErpProjectService {
 
     @Override
     public Long createProject(ProjectSaveReqVO createReqVO) {
-        // 1. 校验项目状态、业主
+        // 1. 校验项目状态
         validateProjectStatus(createReqVO.getStatus());
-        if (createReqVO.getCustomerId() != null) {
-            erpAdapter.validateCustomer(createReqVO.getCustomerId());
-        }
         // 2. 插入：编号由后端生成，忽略请求传入值
         ErpProjectDO project = BeanUtils.toBean(createReqVO, ErpProjectDO.class);
         project.setNo(noRedisDAO.generate(ErpNoRedisDAO.PROJECT_NO_PREFIX));
@@ -73,12 +65,9 @@ public class ErpProjectServiceImpl implements ErpProjectService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateProject(ProjectSaveReqVO updateReqVO) {
-        // 1. 校验存在、状态、业主
+        // 1. 校验存在、状态
         ErpProjectDO oldProject = validateProjectExists(updateReqVO.getId());
         validateProjectStatus(updateReqVO.getStatus());
-        if (updateReqVO.getCustomerId() != null) {
-            erpAdapter.validateCustomer(updateReqVO.getCustomerId());
-        }
         // 2. 更新：编号不允许修改，置空后 updateById 会保留数据库原值
         ErpProjectDO updateObj = BeanUtils.toBean(updateReqVO, ErpProjectDO.class);
         updateObj.setNo(null);
@@ -145,7 +134,7 @@ public class ErpProjectServiceImpl implements ErpProjectService {
     }
 
     /**
-     * 将项目 DO 列表转换为 VO，并批量填工业主名称、项目经理昵称
+     * 将项目 DO 列表转换为 VO，并批量填充项目经理昵称
      *
      * @param list 项目列表
      * @return 项目 VO 列表
@@ -154,20 +143,12 @@ public class ErpProjectServiceImpl implements ErpProjectService {
         if (CollUtil.isEmpty(list)) {
             return Collections.emptyList();
         }
-        // 1. 批量加载业主
-        Set<Long> customerIds = convertSet(list, ErpProjectDO::getCustomerId);
-        Map<Long, ErpCustomerDO> customerMap = CollUtil.isEmpty(customerIds)
-                ? Collections.emptyMap() : erpAdapter.getCustomerMap(customerIds);
-        // 2. 批量加载项目经理
+        // 1. 批量加载项目经理
         Map<Long, AdminUserDO> userMap = convertMap(
                 adminUserService.getUserList(convertSet(list, ErpProjectDO::getManagerUserId)),
                 AdminUserDO::getId);
-        // 3. 转换并填充
+        // 2. 转换并填充
         return BeanUtils.toBean(list, ProjectRespVO.class, vo -> {
-            ErpCustomerDO customer = customerMap.get(vo.getCustomerId());
-            if (customer != null) {
-                vo.setCustomerName(customer.getName());
-            }
             AdminUserDO user = userMap.get(vo.getManagerUserId());
             if (user != null) {
                 vo.setManagerUserName(user.getNickname());

@@ -65,6 +65,10 @@ public interface ErpPurchaseReturnMapper extends BaseMapperX<ErpPurchaseReturnDO
         return selectOne(ErpPurchaseReturnDO::getNo, no);
     }
 
+    default ErpPurchaseReturnDO selectByIdForUpdate(Long id) {
+        return selectOneForUpdate(ErpPurchaseReturnDO::getId, id);
+    }
+
     default List<ErpPurchaseReturnDO> selectListByOrderId(Long orderId) {
         return selectList(ErpPurchaseReturnDO::getOrderId, orderId);
     }

@@ -34,7 +34,7 @@ public class FundLedgerLinePageReqVO extends PageParam {
     @Schema(description = "方向：IN 收入 / OUT 支出", example = "IN")
     private String direction;
 
-    @Schema(description = "来源类型：OPENING/SALES_RECEIPT/PURCHASE_PAYMENT/PROJECT_RECEIPT/SALARY/REIMBURSE/PROJECT_PAYMENT/TRANSFER/OTHER；TRANSFER 匹配转入+转出，OTHER 匹配其他收入+其他支出", example = "TRANSFER")
+    @Schema(description = "来源类型：OPENING/PURCHASE_PAYMENT/PROJECT_RECEIPT/SALARY/REIMBURSE/MACHINE_PAYMENT/PROJECT_PAYMENT/TRANSFER/OTHER；TRANSFER 匹配转入+转出，OTHER 匹配其他收入+其他支出", example = "TRANSFER")
     private String sourceType;
 
     @Schema(description = "关键字，匹配单号/来源名称/对方/备注", example = "SK20261118")

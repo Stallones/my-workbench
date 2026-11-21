@@ -25,6 +25,9 @@ public class FundLedgerSummaryRespVO {
     @Schema(description = "ERP 已审核付款合计，单位：元", example = "2000.000000")
     private BigDecimal erpPaymentAmount;
 
+    @Schema(description = "未归属项目的历史采购付款合计，单位：元（仅项目筛选时有值）", example = "500.000000")
+    private BigDecimal unattributedHistoricalPaymentAmount;
+
     @Schema(description = "施工业务已过账 CASH 收款合计，单位：元", example = "3000.000000")
     private BigDecimal constructionReceiptAmount;
 

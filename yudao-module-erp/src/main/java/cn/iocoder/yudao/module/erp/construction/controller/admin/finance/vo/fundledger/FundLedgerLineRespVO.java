@@ -53,6 +53,21 @@ public class FundLedgerLineRespVO {
     @Schema(description = "项目名称", example = "某某工程")
     private String projectName;
 
+    @Schema(description = "项目分摊依据：EXACT 精确归属 / PROPORTIONAL 按比例分摊 / HISTORICAL_SPLIT 历史付款按明细拆算", example = "PROPORTIONAL")
+    private String allocationBasis;
+
+    @Schema(description = "是否为按比例估算的项目分摊金额", example = "true")
+    private Boolean projectAllocationEstimated;
+
+    @Schema(description = "其他收支是否计入项目成本（仅其他收支行）", example = "true")
+    private Boolean includeInCost;
+
+    @Schema(description = "计入成本的类型（仅其他收支行），如 MATERIAL", example = "MATERIAL")
+    private String costType;
+
+    @Schema(description = "关联业务类型（仅其他收支行），如 PURCHASE_RETURN", example = "PURCHASE_RETURN")
+    private String bizType;
+
     @Schema(description = "对方名称", example = "某某建设集团")
     private String counterpartyName;
 

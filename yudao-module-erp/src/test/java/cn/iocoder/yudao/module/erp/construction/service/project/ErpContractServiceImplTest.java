@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.erp.construction.service.project;
 
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.project.vo.contract.ContractSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
@@ -16,6 +17,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -69,6 +71,75 @@ class ErpContractServiceImplTest {
                 ArgumentCaptor.forClass(ErpContractDO.class);
         verify(contractMapper).insert(captor.capture());
         assertThat(captor.getValue().getPaymentDays()).isEqualTo(30);
+    }
+
+    @Test
+    void createContract_ownerWithoutParty() {
+        when(noRedisDAO.generate(ErpNoRedisDAO.CONTRACT_NO_PREFIX))
+                .thenReturn("HT20261118000003");
+        ContractSaveReqVO createReqVO = buildReqVO("HANDMADE004");
+        // 业主合同：甲方即项目主体，不传相对方
+        createReqVO.setPartyType(null);
+        createReqVO.setPartyId(null);
+
+        contractService.createContract(createReqVO);
+
+        ArgumentCaptor<ErpContractDO> captor =
+                ArgumentCaptor.forClass(ErpContractDO.class);
+        verify(contractMapper).insert(captor.capture());
+        assertThat(captor.getValue().getPartyType()).isNull();
+        assertThat(captor.getValue().getPartyId()).isNull();
+    }
+
+    @Test
+    void createContract_supplementWithoutParty() {
+        when(noRedisDAO.generate(ErpNoRedisDAO.CONTRACT_NO_PREFIX))
+                .thenReturn("HT20261118000006");
+        ContractSaveReqVO createReqVO = buildReqVO("HANDMADE006");
+        // 补充合同：甲方即项目主体，不传相对方
+        createReqVO.setContractType(ContractTypeEnum.SUPPLEMENT.getType());
+        createReqVO.setPartyType(null);
+        createReqVO.setPartyId(null);
+
+        contractService.createContract(createReqVO);
+
+        ArgumentCaptor<ErpContractDO> captor =
+                ArgumentCaptor.forClass(ErpContractDO.class);
+        verify(contractMapper).insert(captor.capture());
+        assertThat(captor.getValue().getPartyType()).isNull();
+        assertThat(captor.getValue().getPartyId()).isNull();
+    }
+
+    @Test
+    void createContract_subcontractWithOtherParty() {
+        when(noRedisDAO.generate(ErpNoRedisDAO.CONTRACT_NO_PREFIX))
+                .thenReturn("HT20261118000007");
+        ContractSaveReqVO createReqVO = buildReqVO("HANDMADE007");
+        // 分包合同：相对方类型固定 OTHER，不传 partyId
+        createReqVO.setContractType(ContractTypeEnum.SUBCONTRACT.getType());
+        createReqVO.setPartyType(ContractPartyTypeEnum.OTHER.getPartyType());
+        createReqVO.setPartyId(null);
+
+        contractService.createContract(createReqVO);
+
+        ArgumentCaptor<ErpContractDO> captor =
+                ArgumentCaptor.forClass(ErpContractDO.class);
+        verify(contractMapper).insert(captor.capture());
+        assertThat(captor.getValue().getPartyType())
+                .isEqualTo(ContractPartyTypeEnum.OTHER.getPartyType());
+        assertThat(captor.getValue().getPartyId()).isNull();
+    }
+
+    @Test
+    void createContract_supplierWithoutSupplier() {
+        ContractSaveReqVO createReqVO = buildReqVO("HANDMADE005");
+        createReqVO.setContractType(ContractTypeEnum.SUPPLIER.getType());
+        createReqVO.setPartyType(ContractPartyTypeEnum.SUPPLIER.getPartyType());
+        createReqVO.setPartyId(null);
+
+        assertThatThrownBy(() -> contractService.createContract(createReqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasMessage("供应商合同必须选择供应商");
     }
 
     @Test

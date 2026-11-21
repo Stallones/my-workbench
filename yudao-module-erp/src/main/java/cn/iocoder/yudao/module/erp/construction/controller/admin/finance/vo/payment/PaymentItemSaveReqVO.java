@@ -11,7 +11,7 @@ import java.math.BigDecimal;
 @Data
 public class PaymentItemSaveReqVO {
 
-    @Schema(description = "业务类型：PAYROLL/REIMBURSE/LOAN/SUBCONTRACT_SETTLEMENT/PREPAY/TAX/OTHER", requiredMode = Schema.RequiredMode.REQUIRED, example = "PAYROLL")
+    @Schema(description = "业务类型：PAYROLL/REIMBURSE/TAX/OTHER/PURCHASE_IN/PURCHASE_RETURN；采购退货金额为负", requiredMode = Schema.RequiredMode.REQUIRED, example = "PURCHASE_IN")
     @NotEmpty(message = "业务类型不能为空")
     private String bizType;
 

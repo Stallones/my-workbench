@@ -38,7 +38,7 @@ public class ContractRespVO {
     @ExcelProperty("合同类型")
     private String contractType;
 
-    @Schema(description = "相对方类型", requiredMode = Schema.RequiredMode.REQUIRED, example = "CUSTOMER")
+    @Schema(description = "相对方类型，业主合同为空", example = "SUPPLIER")
     @ExcelProperty("相对方类型")
     private String partyType;
 

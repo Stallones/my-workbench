@@ -14,6 +14,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinOth
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinOwnerReceiptDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDocDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAccountOpeningMapper;
@@ -21,15 +22,24 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAccountT
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinOtherEntryMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinOwnerReceiptMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemProjectMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectDocMapper;
+import cn.iocoder.yudao.module.erp.construction.enums.PaymentTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpTeamService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpWorkerService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpAccountDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpFinancePaymentDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpFinancePaymentItemDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseReturnDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
+import cn.iocoder.yudao.module.erp.dal.mysql.finance.ErpFinancePaymentItemMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseReturnMapper;
+import cn.iocoder.yudao.module.erp.enums.common.ErpBizTypeEnum;
 import cn.iocoder.yudao.module.system.service.user.AdminUserService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -80,6 +90,14 @@ class ErpFundLedgerServiceImplTest {
     private ErpFinPaymentMapper paymentMapper;
     @Mock
     private ErpFinPaymentItemMapper paymentItemMapper;
+    @Mock
+    private ErpFinPaymentItemProjectMapper paymentItemProjectMapper;
+    @Mock
+    private ErpFinancePaymentItemMapper financePaymentItemMapper;
+    @Mock
+    private ErpPurchaseInMapper purchaseInMapper;
+    @Mock
+    private ErpPurchaseReturnMapper purchaseReturnMapper;
     @Mock
     private ErpProjectDocMapper projectErpDocMapper;
     @Mock
@@ -143,8 +161,8 @@ class ErpFundLedgerServiceImplTest {
         reqVO.setProjectId(9L);
         when(accountOpeningMapper.selectByAccountId(ACCOUNT_ID)).thenReturn(opening("0.000000"));
         when(erpAdapter.getAccount(ACCOUNT_ID)).thenReturn(account());
-        when(projectErpDocMapper.selectListByProjectId(9L)).thenReturn(List.of(
-                erpDoc("PAYMENT", 2L)));
+        when(projectErpDocMapper.selectListByBizTypesAndBizIds(anyCollection(), anyCollection()))
+                .thenReturn(List.of(erpDoc("PAYMENT", 2L, 9L)));
         ErpFinancePaymentDO purchasePayment = ledgerPurchasePayment(2L, "FKD001",
                 LocalDateTime.of(2026, 11, 7, 10, 0), "50.000000");
         ErpFinancePaymentDO otherPurchasePayment = ledgerPurchasePayment(7L, "FKD007",
@@ -153,12 +171,13 @@ class ErpFundLedgerServiceImplTest {
                 BEGIN_DATE, "100.000000");
         ErpFinPaymentDO constructionPayment = constructionPayment(4L, "FK001",
                 LocalDate.of(2026, 11, 10), "10.000000", "OTHER");
+        constructionPayment.setProjectId(9L);
         when(erpAdapter.getApprovedPaymentList(ACCOUNT_ID, BEGIN_DATE.atStartOfDay(),
                 END_DATE.plusDays(1).atStartOfDay()))
                 .thenReturn(List.of(purchasePayment, otherPurchasePayment));
         when(ownerReceiptMapper.selectListForLedger(ACCOUNT_ID, 9L, BEGIN_DATE, END_DATE))
                 .thenReturn(List.of(constructionReceipt));
-        when(paymentMapper.selectListForLedger(ACCOUNT_ID, 9L, BEGIN_DATE, END_DATE))
+        when(paymentMapper.selectListForLedger(ACCOUNT_ID, null, BEGIN_DATE, END_DATE))
                 .thenReturn(List.of(constructionPayment));
         // 余额由总账行计算，项目筛选不影响余额（P0b 口径），因此返回全量历史流水
         // 余额只受本账户流水影响；另一笔采购付款不在本账户
@@ -178,6 +197,273 @@ class ErpFundLedgerServiceImplTest {
         assertThat(result.getConstructionPaymentAmount()).isEqualByComparingTo("10.000000");
         // 100 收款 - 50 采购付款 - 10 施工付款 = 40；无关采购付款 888 不计入
         assertThat(result.getBalance()).isEqualByComparingTo("40.000000");
+    }
+
+    @Test
+    void summary_newPaymentProjectFilter_usesAllocationTable() {
+        FundLedgerSummaryReqVO reqVO = summaryReq();
+        reqVO.setProjectId(9L);
+        when(accountOpeningMapper.selectByAccountId(ACCOUNT_ID)).thenReturn(opening("0.000000"));
+        when(erpAdapter.getAccount(ACCOUNT_ID)).thenReturn(account());
+        when(erpAdapter.getApprovedPaymentList(ACCOUNT_ID, BEGIN_DATE.atStartOfDay(),
+                END_DATE.plusDays(1).atStartOfDay())).thenReturn(List.of());
+        when(ownerReceiptMapper.selectListForLedger(ACCOUNT_ID, 9L, BEGIN_DATE, END_DATE))
+                .thenReturn(List.of());
+        ErpFinPaymentDO payment = constructionPayment(20L, "FK-PUR",
+                LocalDate.of(2026, 11, 12), "500.000000", PaymentTypeEnum.PURCHASE.getType());
+        when(paymentMapper.selectListForLedger(ACCOUNT_ID, null, BEGIN_DATE, END_DATE))
+                .thenReturn(List.of(payment));
+        when(paymentItemMapper.selectListSuccessByPaymentIds(anyCollection()))
+                .thenReturn(List.of(paymentItem(1L, 20L, "500.000000", 10)));
+        when(paymentItemProjectMapper.selectListByProjectId(9L)).thenReturn(List.of(
+                paymentItemProject(20L, 1L, 9L, "300.000000", "PROPORTIONAL")));
+        // 余额按全账计算
+        when(erpAdapter.getApprovedPaymentList(ACCOUNT_ID, null,
+                END_DATE.plusDays(1).atStartOfDay())).thenReturn(List.of());
+        when(ownerReceiptMapper.selectListForLedger(ACCOUNT_ID, null, null, END_DATE))
+                .thenReturn(List.of());
+        when(paymentMapper.selectListForLedger(ACCOUNT_ID, null, null, END_DATE))
+                .thenReturn(List.of(payment));
+
+        FundLedgerSummaryRespVO result = fundLedgerService.getFundLedgerSummary(reqVO);
+
+        assertThat(result.getConstructionPaymentAmount()).isEqualByComparingTo("300.000000");
+        // Running Balance 仍按全账：未归属项目部分不得从余额中消失
+        assertThat(result.getBalance()).isEqualByComparingTo("-500.000000");
+    }
+
+    @Test
+    void summary_historicalPaymentProjectFilter_itemLevelSplitAndUnattributed() {
+        FundLedgerSummaryReqVO reqVO = summaryReq();
+        reqVO.setProjectId(9L);
+        when(accountOpeningMapper.selectByAccountId(ACCOUNT_ID)).thenReturn(opening("0.000000"));
+        when(erpAdapter.getAccount(ACCOUNT_ID)).thenReturn(account());
+        ErpFinancePaymentDO splitPayment = ledgerPurchasePayment(30L, "FKD030",
+                LocalDateTime.of(2026, 11, 7, 10, 0), "300.000000");
+        ErpFinancePaymentDO unattributedPayment = ledgerPurchasePayment(31L, "FKD031",
+                LocalDateTime.of(2026, 11, 9, 10, 0), "50.000000");
+        when(erpAdapter.getApprovedPaymentList(ACCOUNT_ID, BEGIN_DATE.atStartOfDay(),
+                END_DATE.plusDays(1).atStartOfDay()))
+                .thenReturn(List.of(splitPayment, unattributedPayment));
+        when(ownerReceiptMapper.selectListForLedger(ACCOUNT_ID, 9L, BEGIN_DATE, END_DATE))
+                .thenReturn(List.of());
+        when(paymentMapper.selectListForLedger(ACCOUNT_ID, null, BEGIN_DATE, END_DATE))
+                .thenReturn(List.of());
+        when(financePaymentItemMapper.selectListByPaymentIds(anyCollection())).thenReturn(List.of(
+                financePaymentItem(30L, ErpBizTypeEnum.PURCHASE_IN.getType(), 101L, "120.000000"),
+                financePaymentItem(30L, ErpBizTypeEnum.PURCHASE_RETURN.getType(), 102L, "80.000000")));
+        when(purchaseInMapper.selectByIds(anyCollection())).thenReturn(List.of(
+                ErpPurchaseInDO.builder().id(101L).projectId(9L).build()));
+        when(purchaseReturnMapper.selectByIds(anyCollection())).thenReturn(List.of(
+                ErpPurchaseReturnDO.builder().id(102L).projectId(10L).build()));
+        // 余额按全账历史
+        when(erpAdapter.getApprovedPaymentList(ACCOUNT_ID, null,
+                END_DATE.plusDays(1).atStartOfDay()))
+                .thenReturn(List.of(splitPayment, unattributedPayment));
+        when(ownerReceiptMapper.selectListForLedger(ACCOUNT_ID, null, null, END_DATE))
+                .thenReturn(List.of());
+        when(paymentMapper.selectListForLedger(ACCOUNT_ID, null, null, END_DATE))
+                .thenReturn(List.of());
+
+        FundLedgerSummaryRespVO result = fundLedgerService.getFundLedgerSummary(reqVO);
+
+        // 项目 9 仅归属 120；30 号单剩余 100（300-120-80）与 31 号单 50 均未归属
+        assertThat(result.getErpPaymentAmount()).isEqualByComparingTo("120.000000");
+        assertThat(result.getUnattributedHistoricalPaymentAmount()).isEqualByComparingTo("150.000000");
+        assertThat(result.getBalance()).isEqualByComparingTo("-350.000000");
+    }
+
+    @Test
+    void summary_historicalPaymentProjectFilter_fallsBackToProjectDoc() {
+        FundLedgerSummaryReqVO reqVO = summaryReq();
+        reqVO.setProjectId(9L);
+        when(accountOpeningMapper.selectByAccountId(ACCOUNT_ID)).thenReturn(opening("0.000000"));
+        when(erpAdapter.getAccount(ACCOUNT_ID)).thenReturn(account());
+        ErpFinancePaymentDO payment = ledgerPurchasePayment(40L, "FKD040",
+                LocalDateTime.of(2026, 11, 7, 10, 0), "100.000000");
+        when(erpAdapter.getApprovedPaymentList(ACCOUNT_ID, BEGIN_DATE.atStartOfDay(),
+                END_DATE.plusDays(1).atStartOfDay())).thenReturn(List.of(payment));
+        when(ownerReceiptMapper.selectListForLedger(ACCOUNT_ID, 9L, BEGIN_DATE, END_DATE))
+                .thenReturn(List.of());
+        when(paymentMapper.selectListForLedger(ACCOUNT_ID, null, BEGIN_DATE, END_DATE))
+                .thenReturn(List.of());
+        when(projectErpDocMapper.selectListByBizTypesAndBizIds(anyCollection(), anyCollection()))
+                .thenReturn(List.of(erpDoc("PAYMENT", 40L, 9L)));
+        when(erpAdapter.getApprovedPaymentList(ACCOUNT_ID, null,
+                END_DATE.plusDays(1).atStartOfDay())).thenReturn(List.of(payment));
+        when(ownerReceiptMapper.selectListForLedger(ACCOUNT_ID, null, null, END_DATE))
+                .thenReturn(List.of());
+        when(paymentMapper.selectListForLedger(ACCOUNT_ID, null, null, END_DATE))
+                .thenReturn(List.of());
+
+        FundLedgerSummaryRespVO result = fundLedgerService.getFundLedgerSummary(reqVO);
+
+        assertThat(result.getErpPaymentAmount()).isEqualByComparingTo("100.000000");
+        assertThat(result.getUnattributedHistoricalPaymentAmount()).isEqualByComparingTo("0.000000");
+    }
+
+    @Test
+    void summary_historicalPaymentProjectFilter_noAttributionListedSeparately() {
+        FundLedgerSummaryReqVO reqVO = summaryReq();
+        reqVO.setProjectId(9L);
+        when(accountOpeningMapper.selectByAccountId(ACCOUNT_ID)).thenReturn(opening("0.000000"));
+        when(erpAdapter.getAccount(ACCOUNT_ID)).thenReturn(account());
+        ErpFinancePaymentDO payment = ledgerPurchasePayment(50L, "FKD050",
+                LocalDateTime.of(2026, 11, 7, 10, 0), "70.000000");
+        when(erpAdapter.getApprovedPaymentList(ACCOUNT_ID, BEGIN_DATE.atStartOfDay(),
+                END_DATE.plusDays(1).atStartOfDay())).thenReturn(List.of(payment));
+        when(ownerReceiptMapper.selectListForLedger(ACCOUNT_ID, 9L, BEGIN_DATE, END_DATE))
+                .thenReturn(List.of());
+        when(paymentMapper.selectListForLedger(ACCOUNT_ID, null, BEGIN_DATE, END_DATE))
+                .thenReturn(List.of());
+        when(erpAdapter.getApprovedPaymentList(ACCOUNT_ID, null,
+                END_DATE.plusDays(1).atStartOfDay())).thenReturn(List.of(payment));
+        when(ownerReceiptMapper.selectListForLedger(ACCOUNT_ID, null, null, END_DATE))
+                .thenReturn(List.of());
+        when(paymentMapper.selectListForLedger(ACCOUNT_ID, null, null, END_DATE))
+                .thenReturn(List.of());
+
+        FundLedgerSummaryRespVO result = fundLedgerService.getFundLedgerSummary(reqVO);
+
+        assertThat(result.getErpPaymentAmount()).isEqualByComparingTo("0.000000");
+        assertThat(result.getUnattributedHistoricalPaymentAmount()).isEqualByComparingTo("70.000000");
+    }
+
+    @Test
+    void ledgerPage_mapsPurchaseAndMachinePaymentTypes() {
+        FundLedgerLinePageReqVO reqVO = ledgerPageReq();
+        reqVO.setProjectId(null);
+        when(accountOpeningMapper.selectByAccountId(ACCOUNT_ID)).thenReturn(opening("0.000000"));
+        when(erpAdapter.getApprovedPaymentList(ACCOUNT_ID, null,
+                END_DATE.plusDays(1).atStartOfDay())).thenReturn(List.of());
+        when(ownerReceiptMapper.selectListForLedger(ACCOUNT_ID, null, null, END_DATE))
+                .thenReturn(List.of());
+        ErpFinPaymentDO purchasePayment = constructionPayment(21L, "FK-PUR",
+                LocalDate.of(2026, 11, 10), "100.000000", PaymentTypeEnum.PURCHASE.getType());
+        ErpFinPaymentDO machinePayment = constructionPayment(22L, "FK-MAC",
+                LocalDate.of(2026, 11, 11), "50.000000", PaymentTypeEnum.MACHINE.getType());
+        when(paymentMapper.selectListForLedger(ACCOUNT_ID, null, null, END_DATE))
+                .thenReturn(List.of(purchasePayment, machinePayment));
+        when(paymentItemMapper.selectListSuccessByPaymentIds(anyCollection())).thenReturn(List.of(
+                paymentItem(1L, 21L, "100.000000", 10),
+                paymentItem(2L, 22L, "50.000000", 10)));
+        when(accountTransferMapper.selectListForLedger(ACCOUNT_ID, END_DATE)).thenReturn(List.of());
+        when(otherEntryMapper.selectListForLedger(ACCOUNT_ID, END_DATE)).thenReturn(List.of());
+        when(erpAdapter.getAccountMap(anyCollection())).thenReturn(Map.of(ACCOUNT_ID, account()));
+
+        FundLedgerPageRespVO result = fundLedgerService.getFundLedgerPage(reqVO);
+
+        assertThat(result.getList()).extracting(FundLedgerLineRespVO::getSourceType)
+                .containsExactly("OPENING", "PURCHASE_PAYMENT", "MACHINE_PAYMENT");
+        assertThat(result.getList()).extracting(FundLedgerLineRespVO::getSourceName)
+                .containsExactly("期初余额", "采购付款", "机械付款");
+        assertThat(result.getEndBalance()).isEqualByComparingTo("-150.000000");
+    }
+
+    @Test
+    void ledgerPage_projectFilter_usesAllocationAndMarksProportional() {
+        FundLedgerLinePageReqVO reqVO = ledgerPageReq();
+        reqVO.setProjectId(9L);
+        when(accountOpeningMapper.selectByAccountId(ACCOUNT_ID)).thenReturn(opening("0.000000"));
+        when(erpAdapter.getApprovedPaymentList(ACCOUNT_ID, null,
+                END_DATE.plusDays(1).atStartOfDay())).thenReturn(List.of());
+        when(ownerReceiptMapper.selectListForLedger(ACCOUNT_ID, null, null, END_DATE))
+                .thenReturn(List.of());
+        ErpFinPaymentDO payment = constructionPayment(23L, "FK-RB",
+                LocalDate.of(2026, 11, 10), "500.000000", PaymentTypeEnum.REIMBURSE.getType());
+        when(paymentMapper.selectListForLedger(ACCOUNT_ID, null, null, END_DATE))
+                .thenReturn(List.of(payment));
+        when(paymentItemMapper.selectListSuccessByPaymentIds(anyCollection()))
+                .thenReturn(List.of(paymentItem(1L, 23L, "500.000000", 10)));
+        when(paymentItemProjectMapper.selectListByProjectId(9L)).thenReturn(List.of(
+                paymentItemProject(23L, 1L, 9L, "300.000000", "PROPORTIONAL")));
+        when(accountTransferMapper.selectListForLedger(ACCOUNT_ID, END_DATE)).thenReturn(List.of());
+        when(otherEntryMapper.selectListForLedger(ACCOUNT_ID, END_DATE)).thenReturn(List.of());
+        when(projectService.getProjectList(anyCollection())).thenReturn(List.of(project(9L, "项目A")));
+        when(erpAdapter.getAccountMap(anyCollection())).thenReturn(Map.of(ACCOUNT_ID, account()));
+
+        FundLedgerPageRespVO result = fundLedgerService.getFundLedgerPage(reqVO);
+
+        assertThat(result.getList()).hasSize(1);
+        FundLedgerLineRespVO line = result.getList().get(0);
+        assertThat(line.getSourceType()).isEqualTo("REIMBURSE");
+        assertThat(line.getProjectId()).isEqualTo(9L);
+        assertThat(line.getProjectName()).isEqualTo("项目A");
+        assertThat(line.getAmount()).isEqualByComparingTo("300.000000");
+        assertThat(line.getAllocationBasis()).isEqualTo("PROPORTIONAL");
+        assertThat(line.getProjectAllocationEstimated()).isTrue();
+        // 全账余额仍为 500 支出，不因项目筛选而断裂
+        assertThat(line.getBalance()).isEqualByComparingTo("-500.000000");
+        assertThat(result.getEndBalance()).isEqualByComparingTo("-500.000000");
+        assertThat(result.getTotalExpense()).isEqualByComparingTo("300.000000");
+    }
+
+    @Test
+    void ledgerPage_projectFilter_headerProjectWinsOverAllocation() {
+        FundLedgerLinePageReqVO reqVO = ledgerPageReq();
+        reqVO.setProjectId(9L);
+        when(accountOpeningMapper.selectByAccountId(ACCOUNT_ID)).thenReturn(opening("0.000000"));
+        when(erpAdapter.getApprovedPaymentList(ACCOUNT_ID, null,
+                END_DATE.plusDays(1).atStartOfDay())).thenReturn(List.of());
+        when(ownerReceiptMapper.selectListForLedger(ACCOUNT_ID, null, null, END_DATE))
+                .thenReturn(List.of());
+        ErpFinPaymentDO payment = constructionPayment(24L, "FK-HEAD",
+                LocalDate.of(2026, 11, 10), "500.000000", PaymentTypeEnum.SALARY.getType());
+        payment.setProjectId(9L);
+        when(paymentMapper.selectListForLedger(ACCOUNT_ID, null, null, END_DATE))
+                .thenReturn(List.of(payment));
+        when(paymentItemMapper.selectListSuccessByPaymentIds(anyCollection()))
+                .thenReturn(List.of(paymentItem(1L, 24L, "500.000000", 10)));
+        when(paymentItemProjectMapper.selectListByProjectId(9L)).thenReturn(List.of(
+                paymentItemProject(24L, 1L, 9L, "300.000000", "PROPORTIONAL")));
+        when(accountTransferMapper.selectListForLedger(ACCOUNT_ID, END_DATE)).thenReturn(List.of());
+        when(otherEntryMapper.selectListForLedger(ACCOUNT_ID, END_DATE)).thenReturn(List.of());
+        when(projectService.getProjectList(anyCollection())).thenReturn(List.of(project(9L, "项目A")));
+        when(erpAdapter.getAccountMap(anyCollection())).thenReturn(Map.of(ACCOUNT_ID, account()));
+
+        FundLedgerPageRespVO result = fundLedgerService.getFundLedgerPage(reqVO);
+
+        assertThat(result.getList()).hasSize(1);
+        assertThat(result.getList().get(0).getAmount()).isEqualByComparingTo("500.000000");
+        assertThat(result.getList().get(0).getAllocationBasis()).isNull();
+        assertThat(result.getList().get(0).getBalance()).isEqualByComparingTo("-500.000000");
+    }
+
+    @Test
+    void ledgerPage_historicalPaymentProjectFilter_splitByPaymentPrice() {
+        FundLedgerLinePageReqVO reqVO = ledgerPageReq();
+        reqVO.setProjectId(9L);
+        when(accountOpeningMapper.selectByAccountId(ACCOUNT_ID)).thenReturn(opening("0.000000"));
+        ErpFinancePaymentDO payment = ledgerPurchasePayment(60L, "FKD060",
+                LocalDateTime.of(2026, 11, 10, 9, 0), "300.000000");
+        when(erpAdapter.getApprovedPaymentList(ACCOUNT_ID, null,
+                END_DATE.plusDays(1).atStartOfDay())).thenReturn(List.of(payment));
+        when(financePaymentItemMapper.selectListByPaymentIds(anyCollection())).thenReturn(List.of(
+                financePaymentItem(60L, ErpBizTypeEnum.PURCHASE_IN.getType(), 101L, "120.000000"),
+                financePaymentItem(60L, ErpBizTypeEnum.PURCHASE_IN.getType(), 103L, "80.000000")));
+        when(purchaseInMapper.selectByIds(anyCollection())).thenReturn(List.of(
+                ErpPurchaseInDO.builder().id(101L).projectId(9L).build(),
+                ErpPurchaseInDO.builder().id(103L).projectId(10L).build()));
+        when(ownerReceiptMapper.selectListForLedger(ACCOUNT_ID, null, null, END_DATE))
+                .thenReturn(List.of());
+        when(paymentMapper.selectListForLedger(ACCOUNT_ID, null, null, END_DATE))
+                .thenReturn(List.of());
+        when(accountTransferMapper.selectListForLedger(ACCOUNT_ID, END_DATE)).thenReturn(List.of());
+        when(otherEntryMapper.selectListForLedger(ACCOUNT_ID, END_DATE)).thenReturn(List.of());
+        when(projectService.getProjectList(anyCollection())).thenReturn(List.of(project(9L, "项目A")));
+        when(erpAdapter.getAccountMap(anyCollection())).thenReturn(Map.of(ACCOUNT_ID, account()));
+
+        FundLedgerPageRespVO result = fundLedgerService.getFundLedgerPage(reqVO);
+
+        assertThat(result.getList()).hasSize(1);
+        FundLedgerLineRespVO line = result.getList().get(0);
+        assertThat(line.getSourceType()).isEqualTo("PURCHASE_PAYMENT");
+        assertThat(line.getProjectId()).isEqualTo(9L);
+        assertThat(line.getAmount()).isEqualByComparingTo("120.000000");
+        assertThat(line.getAllocationBasis()).isEqualTo("HISTORICAL_SPLIT");
+        assertThat(line.getProjectAllocationEstimated()).isFalse();
+        assertThat(line.getBalance()).isEqualByComparingTo("-300.000000");
+        assertThat(result.getUnattributedHistoricalPaymentAmount()).isEqualByComparingTo("100.000000");
     }
 
     @Test
@@ -743,10 +1029,33 @@ class ErpFundLedgerServiceImplTest {
                 .build();
     }
 
-    private static ErpProjectDocDO erpDoc(String bizType, Long bizId) {
+    private static ErpProjectDocDO erpDoc(String bizType, Long bizId, Long projectId) {
         return ErpProjectDocDO.builder()
                 .bizType(bizType)
                 .bizId(bizId)
+                .projectId(projectId)
+                .build();
+    }
+
+    private static ErpFinPaymentItemProjectDO paymentItemProject(Long paymentId, Long paymentItemId,
+                                                                Long projectId, String amount,
+                                                                String allocationBasis) {
+        return ErpFinPaymentItemProjectDO.builder()
+                .paymentId(paymentId)
+                .paymentItemId(paymentItemId)
+                .projectId(projectId)
+                .amount(new BigDecimal(amount))
+                .allocationBasis(allocationBasis)
+                .build();
+    }
+
+    private static ErpFinancePaymentItemDO financePaymentItem(Long paymentId, Integer bizType,
+                                                              Long bizId, String paymentPrice) {
+        return ErpFinancePaymentItemDO.builder()
+                .paymentId(paymentId)
+                .bizType(bizType)
+                .bizId(bizId)
+                .paymentPrice(new BigDecimal(paymentPrice))
                 .build();
     }
 

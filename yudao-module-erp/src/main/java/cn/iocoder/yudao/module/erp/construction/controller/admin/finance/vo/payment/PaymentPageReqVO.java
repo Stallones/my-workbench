@@ -20,7 +20,7 @@ public class PaymentPageReqVO extends PageParam {
     @Schema(description = "付款单号", example = "FK20261118000001")
     private String no;
 
-    @Schema(description = "付款类型：SALARY/REIMBURSE/LOAN/SUBCONTRACT/PREPAY/TAX/OTHER", example = "SALARY")
+    @Schema(description = "付款类型：SALARY/REIMBURSE/LOAN/SUBCONTRACT/PREPAY/TAX/OTHER/PURCHASE/MACHINE", example = "PURCHASE")
     private String paymentType;
 
     @Schema(description = "收款对象类型：WORKER/TEAM/EMPLOYEE/SUPPLIER/SUBCONTRACTOR/OTHER", example = "WORKER")

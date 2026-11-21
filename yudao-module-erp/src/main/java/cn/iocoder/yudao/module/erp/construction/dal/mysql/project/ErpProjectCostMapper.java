@@ -12,6 +12,12 @@ import java.util.List;
 
 /**
  * erp 项目成本台账 Mapper
+ *
+ * 版本化口径（V33）：
+ * 1. 原业务分录：reversal_of IS NULL，包含 direction = 1（正常成本）与 direction = -1（退货/冲减）；
+ *    唯一性由 (source_type, source_id, source_item_id, cost_code_id, project_id, posting_version) 保证；
+ * 2. 反向分录：reversal_of IS NOT NULL，每条原分录最多一条有效反向分录；
+ * 3. 查询一律不再硬编码 direction = 1，避免漏查负向原分录。
  */
 @Mapper
 public interface ErpProjectCostMapper extends BaseMapperX<ErpProjectCostDO> {
@@ -30,18 +36,49 @@ public interface ErpProjectCostMapper extends BaseMapperX<ErpProjectCostDO> {
                 .orderByDesc(ErpProjectCostDO::getId));
     }
 
-    default ErpProjectCostDO selectBySource(String sourceType, Long sourceId,
-                                                  Long sourceItemId, Long costCodeId) {
+    /**
+     * 按 6 键查询原业务分录（reversal_of IS NULL）
+     *
+     * 用于 addCost / addOffsetCost 幂等：同一来源、明细、成本科目、项目、过账版本只允许一条原分录。
+     * 注意：不限定 direction，负向退货/冲减原分录同样参与幂等匹配。
+     *
+     * @param sourceType     来源类型
+     * @param sourceId       来源单据编号
+     * @param sourceItemId   来源明细编号，0 表示无明细
+     * @param costCodeId     成本科目编号，0 表示未指定
+     * @param projectId      项目编号
+     * @param postingVersion 过账版本
+     * @return 原业务分录；不存在时返回 null
+     */
+    default ErpProjectCostDO selectOriginByKey(String sourceType, Long sourceId, Long sourceItemId,
+                                               Long costCodeId, Long projectId, Integer postingVersion) {
         return selectOne(new LambdaQueryWrapperX<ErpProjectCostDO>()
                 .eq(ErpProjectCostDO::getSourceType, sourceType)
                 .eq(ErpProjectCostDO::getSourceId, sourceId)
                 .eq(ErpProjectCostDO::getSourceItemId, sourceItemId)
                 .eq(ErpProjectCostDO::getCostCodeId, costCodeId)
-                .eq(ErpProjectCostDO::getDirection, 1)
-                // 已反冲的正向成本不再视为已入账，允许失败重发后重新入账
-                .notInSql(ErpProjectCostDO::getId,
-                        "SELECT reversal_of FROM erp_project_cost "
-                                + "WHERE reversal_of IS NOT NULL AND deleted = 0"));
+                .eq(ErpProjectCostDO::getProjectId, projectId)
+                .eq(ErpProjectCostDO::getPostingVersion, postingVersion)
+                .isNull(ErpProjectCostDO::getReversalOf));
+    }
+
+    /**
+     * 旧版按来源查询原分录（无 projectId / postingVersion 入参）
+     *
+     * 兼容历史调用：仅匹配 v0 原分录，不限定 direction，仍排除已被反冲的原分录。
+     *
+     * @deprecated 请改用 {@link #selectOriginByKey(String, Long, Long, Long, Long, Integer)}
+     */
+    @Deprecated
+    default ErpProjectCostDO selectBySource(String sourceType, Long sourceId,
+                                            Long sourceItemId, Long costCodeId) {
+        return selectOne(new LambdaQueryWrapperX<ErpProjectCostDO>()
+                .eq(ErpProjectCostDO::getSourceType, sourceType)
+                .eq(ErpProjectCostDO::getSourceId, sourceId)
+                .eq(ErpProjectCostDO::getSourceItemId, sourceItemId)
+                .eq(ErpProjectCostDO::getCostCodeId, costCodeId)
+                .eq(ErpProjectCostDO::getPostingVersion, 0)
+                .isNull(ErpProjectCostDO::getReversalOf));
     }
 
     default Long selectCountByCostCodeId(Long costCodeId) {
@@ -49,48 +86,62 @@ public interface ErpProjectCostMapper extends BaseMapperX<ErpProjectCostDO> {
     }
 
     /**
-     * 查询指定来源中尚未被反冲的正向成本
+     * 查询指定来源中尚未被反冲的原业务分录（含正向与负向原分录）
      *
-     * 反向分录的 reversal_of 指向原成本，因此排除已被任何反向分录指向的正向成本即可保证幂等。
+     * 反向分录的 reversal_of 指向原分录，因此排除已被任何反向分录指向的原分录即可保证幂等。
      *
      * @param sourceType 来源类型
      * @param sourceId   来源单据编号
-     * @return 未被反冲的正向成本列表
+     * @return 未被反冲的原业务分录列表
      */
     default List<ErpProjectCostDO> selectListUnreversedBySource(String sourceType, Long sourceId) {
         return selectList(new LambdaQueryWrapperX<ErpProjectCostDO>()
                 .eq(ErpProjectCostDO::getSourceType, sourceType)
                 .eq(ErpProjectCostDO::getSourceId, sourceId)
-                .eq(ErpProjectCostDO::getDirection, 1)
-                .notInSql(ErpProjectCostDO::getId,
-                        "SELECT reversal_of FROM erp_project_cost "
-                                + "WHERE reversal_of IS NOT NULL AND deleted = 0"));
+                .isNull(ErpProjectCostDO::getReversalOf));
     }
 
     /**
-     * 查询指定来源单据 + 明细中尚未被反冲的正向成本
+     * 查询指定来源 + 过账版本中尚未被反冲的原业务分录
+     *
+     * 用于单据反审核：只反冲审核时写入的那个版本，不能误冲其他版本。
+     *
+     * @param sourceType     来源类型
+     * @param sourceId       来源单据编号
+     * @param postingVersion 过账版本
+     * @return 未被反冲的原业务分录列表
+     */
+    default List<ErpProjectCostDO> selectListUnreversedBySource(String sourceType, Long sourceId,
+                                                                Integer postingVersion) {
+        return selectList(new LambdaQueryWrapperX<ErpProjectCostDO>()
+                .eq(ErpProjectCostDO::getSourceType, sourceType)
+                .eq(ErpProjectCostDO::getSourceId, sourceId)
+                .eq(ErpProjectCostDO::getPostingVersion, postingVersion)
+                .isNull(ErpProjectCostDO::getReversalOf));
+    }
+
+    /**
+     * 查询指定来源单据 + 明细中尚未被反冲的原业务分录
      *
      * @param sourceType   来源类型
      * @param sourceId     来源单据编号
      * @param sourceItemId 来源明细编号
-     * @return 未被反冲的正向成本列表
+     * @return 未被反冲的原业务分录列表
      */
     default List<ErpProjectCostDO> selectListUnreversedBySourceItem(String sourceType, Long sourceId,
-                                                                         Long sourceItemId) {
+                                                                    Long sourceItemId) {
         return selectList(new LambdaQueryWrapperX<ErpProjectCostDO>()
                 .eq(ErpProjectCostDO::getSourceType, sourceType)
                 .eq(ErpProjectCostDO::getSourceId, sourceId)
                 .eq(ErpProjectCostDO::getSourceItemId, sourceItemId)
-                .eq(ErpProjectCostDO::getDirection, 1)
-                .notInSql(ErpProjectCostDO::getId,
-                        "SELECT reversal_of FROM erp_project_cost "
-                                + "WHERE reversal_of IS NOT NULL AND deleted = 0"));
+                .isNull(ErpProjectCostDO::getReversalOf));
     }
 
     /**
-     * 重新激活指定来源单据 + 明细的成本：逻辑删除其反向分录，使原正向成本重新成为未反冲
+     * 重新激活指定来源单据 + 明细的成本：逻辑删除其反向分录，使原分录重新成为未反冲
      *
      * 用于付款失败重发前清理上一次的反冲记录，避免唯一索引冲突。
+     * 仅删除 reversal_of IS NOT NULL 的反向分录，绝不能误删负向原业务分录。
      *
      * @param sourceType   来源类型
      * @param sourceId     来源单据编号
@@ -102,7 +153,7 @@ public interface ErpProjectCostMapper extends BaseMapperX<ErpProjectCostDO> {
                 .eq(ErpProjectCostDO::getSourceType, sourceType)
                 .eq(ErpProjectCostDO::getSourceId, sourceId)
                 .eq(ErpProjectCostDO::getSourceItemId, sourceItemId)
-                .eq(ErpProjectCostDO::getDirection, -1));
+                .isNotNull(ErpProjectCostDO::getReversalOf));
     }
 
 }

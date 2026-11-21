@@ -21,11 +21,17 @@ public class BoqItemPageReqVO extends PageParam {
     @Schema(description = "清单项类型：WORK/MATERIAL", example = "MATERIAL")
     private String itemType;
 
+    @Schema(description = "合同清单分类", example = "LOW_PRESSURE")
+    private String category;
+
     @Schema(description = "清单编码，模糊匹配", example = "0101")
     private String itemCode;
 
     @Schema(description = "清单名称，模糊匹配", example = "土方开挖")
     private String itemName;
+
+    @Schema(description = "材质，模糊匹配", example = "20#")
+    private String material;
 
     @Schema(description = "状态：0 启用，20 停用", example = "0")
     private Integer status;

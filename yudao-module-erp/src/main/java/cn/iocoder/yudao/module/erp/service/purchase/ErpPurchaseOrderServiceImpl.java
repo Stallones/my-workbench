@@ -179,14 +179,15 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
             if (!boqItemIds.add(reqItem.getBoqItemId())) {
                 throw exception(PURCHASE_ORDER_ITEM_BOQ_DUPLICATE, reqItem.getBoqItemId());
             }
-            // 2. 校验材料项：启用、MATERIAL、同项目、合同匹配或项目级
-            ErpBoqItemDO boqItem = boqItemService.validateStockItem(
+            // 2. 校验材料项：启用、MATERIAL 或 WORK 叶子、同项目、合同匹配或项目级
+            ErpBoqItemDO boqItem = boqItemService.validateStockItemForPurchaseB(
                     reqItem.getBoqItemId(), projectId, contractId);
             // 3. 转化为订单项，单位/编码/名称以材料项为准
             ErpPurchaseOrderItemDO item = BeanUtils.toBean(reqItem, ErpPurchaseOrderItemDO.class);
             item.setProductId(null);
             item.setProductUnitId(null);
-            item.setUnit(boqItem.getStockUnit());
+            // WORK 项回退 unit，MATERIAL 取 stockUnit
+            item.setUnit(boqItemService.resolveEffectiveStockUnit(boqItem));
             item.setItemCode(boqItem.getItemCode());
             item.setItemName(boqItem.getItemName());
             BigDecimal purchasePrice = reqItem.getPurchasePrice() != null

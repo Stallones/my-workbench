@@ -34,6 +34,9 @@ public class FundLedgerPageRespVO {
     @Schema(description = "本期转出（展示的转账转出行），单位：元", example = "1000.000000")
     private BigDecimal transferOutAmount;
 
+    @Schema(description = "未归属项目的历史采购付款合计，单位：元（仅项目筛选时有值）", example = "500.000000")
+    private BigDecimal unattributedHistoricalPaymentAmount;
+
     @Schema(description = "总账期末余额与各账户期末余额合计是否一致", example = "true")
     private Boolean balanced;
 

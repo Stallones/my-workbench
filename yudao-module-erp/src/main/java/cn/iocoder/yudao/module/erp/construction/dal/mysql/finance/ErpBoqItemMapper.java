@@ -24,11 +24,21 @@ public interface ErpBoqItemMapper extends BaseMapperX<ErpBoqItemDO> {
                 .eqIfPresent(ErpBoqItemDO::getProjectId, reqVO.getProjectId())
                 .eqIfPresent(ErpBoqItemDO::getContractId, reqVO.getContractId())
                 .eqIfPresent(ErpBoqItemDO::getItemType, reqVO.getItemType())
+                .eqIfPresent(ErpBoqItemDO::getCategory, reqVO.getCategory())
                 .likeIfPresent(ErpBoqItemDO::getItemCode, reqVO.getItemCode())
                 .likeIfPresent(ErpBoqItemDO::getItemName, reqVO.getItemName())
+                .likeIfPresent(ErpBoqItemDO::getMaterial, reqVO.getMaterial())
                 .eqIfPresent(ErpBoqItemDO::getStatus, reqVO.getStatus())
-                .orderByAsc(ErpBoqItemDO::getSort)
-                .orderByAsc(ErpBoqItemDO::getId));
+                // 分类按字典顺序（低压→中压→非金属→电气仪表→其他→设备），再按导入行序、编号升序；
+                // 分页必须由数据库排序，才能保证跨页顺序与 Excel 一致。SQL 为静态常量，无注入风险。
+                .last("ORDER BY CASE category" +
+                        " WHEN 'LOW_PRESSURE' THEN 0" +
+                        " WHEN 'MID_PRESSURE' THEN 1" +
+                        " WHEN 'NON_METAL' THEN 2" +
+                        " WHEN 'ELECTRIC_INSTRUMENT' THEN 3" +
+                        " WHEN 'OTHER' THEN 4" +
+                        " WHEN 'EQUIPMENT' THEN 5" +
+                        " ELSE 6 END ASC, sort ASC, id ASC"));
     }
 
     default ErpBoqItemDO selectByIdForUpdate(Long id) {
@@ -73,6 +83,17 @@ public interface ErpBoqItemMapper extends BaseMapperX<ErpBoqItemDO> {
         return selectList(new LambdaQueryWrapperX<ErpBoqItemDO>()
                 .eq(ErpBoqItemDO::getProjectId, projectId)
                 .eq(ErpBoqItemDO::getItemType, itemType)
+                .eqIfPresent(ErpBoqItemDO::getStatus, status)
+                .orderByAsc(ErpBoqItemDO::getSort)
+                .orderByAsc(ErpBoqItemDO::getId));
+    }
+
+    /**
+     * 查询项目下指定状态的清单项，供 A/B 料选品接口使用
+     */
+    default List<ErpBoqItemDO> selectListByProjectIdAndStatus(Long projectId, Integer status) {
+        return selectList(new LambdaQueryWrapperX<ErpBoqItemDO>()
+                .eq(ErpBoqItemDO::getProjectId, projectId)
                 .eqIfPresent(ErpBoqItemDO::getStatus, status)
                 .orderByAsc(ErpBoqItemDO::getSort)
                 .orderByAsc(ErpBoqItemDO::getId));
