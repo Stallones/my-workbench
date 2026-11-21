@@ -20,9 +20,13 @@ import { $t } from '#/locales';
 
 import { useGridColumns, useGridFormSchema } from './data';
 import Form from './modules/form.vue';
+import OrderItemSubTable from './modules/order-item-sub-table.vue';
 
-/** ERP 采购订单列表 */
+/** ERP 采购订单：表头列表 + 明细子表 */
 defineOptions({ name: 'ErpPurchaseOrder' });
+
+const selectedOrder = ref<ErpPurchaseOrderApi.PurchaseOrder>();
+const itemSubTableRef = ref<InstanceType<typeof OrderItemSubTable>>();
 
 const [FormModal, formModalApi] = useVbenModal({
   connectedComponent: Form,
@@ -32,6 +36,7 @@ const [FormModal, formModalApi] = useVbenModal({
 /** 刷新表格 */
 function handleRefresh() {
   gridApi.query();
+  void itemSubTableRef.value?.refresh();
 }
 
 /** 导出表格 */
@@ -40,14 +45,16 @@ async function handleExport() {
   downloadFileFromBlobPart({ fileName: '采购订单.xls', source: data });
 }
 
-/** 新增采购订单 */
+/** 新增采购订单（仅表头，明细在下方子表维护） */
 function handleCreate() {
   formModalApi.setData({ formType: 'create' }).open();
 }
 
-/** 编辑采购订单 */
+/** 编辑采购订单表头 */
 function handleEdit(row: ErpPurchaseOrderApi.PurchaseOrder) {
-  formModalApi.setData({ formType: 'edit', id: row.id }).open();
+  formModalApi
+    .setData({ formType: row.status === 20 ? 'detail' : 'edit', id: row.id })
+    .open();
 }
 
 /** 删除采购订单 */
@@ -60,6 +67,15 @@ async function handleDelete(ids: number[]) {
     await deletePurchaseOrder(ids);
     message.success($t('ui.actionMessage.deleteSuccess'));
     handleRefresh();
+  } catch (error: unknown) {
+    const text =
+      error !== null &&
+      typeof error === 'object' &&
+      'message' in error &&
+      typeof error.message === 'string'
+        ? error.message
+        : '删除采购订单失败';
+    message.error(text);
   } finally {
     hideLoading();
   }
@@ -78,6 +94,15 @@ async function handleUpdateStatus(
     await updatePurchaseOrderStatus(row.id!, status);
     message.success(`${status === 20 ? '审批' : '反审批'}成功`);
     handleRefresh();
+  } catch (error: unknown) {
+    const text =
+      error !== null &&
+      typeof error === 'object' &&
+      'message' in error &&
+      typeof error.message === 'string'
+        ? error.message
+        : '操作失败';
+    message.error(text);
   } finally {
     hideLoading();
   }
@@ -92,18 +117,13 @@ function handleRowCheckboxChange({
   checkedIds.value = records.map((item) => item.id!);
 }
 
-/** 查看详情 */
-function handleDetail(row: ErpPurchaseOrderApi.PurchaseOrder) {
-  formModalApi.setData({ formType: 'detail', id: row.id }).open();
-}
-
 const [Grid, gridApi] = useVbenVxeGrid({
   formOptions: {
     schema: useGridFormSchema(),
   },
   gridOptions: {
     columns: useGridColumns(),
-    height: 'auto',
+    height: '360px',
     keepSource: true,
     proxyConfig: {
       ajax: {
@@ -119,6 +139,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
     rowConfig: {
       keyField: 'id',
       isHover: true,
+      isCurrent: true,
     },
     toolbarConfig: {
       refresh: true,
@@ -128,6 +149,31 @@ const [Grid, gridApi] = useVbenVxeGrid({
   gridEvents: {
     checkboxAll: handleRowCheckboxChange,
     checkboxChange: handleRowCheckboxChange,
+    cellClick: ({ row }: { row: ErpPurchaseOrderApi.PurchaseOrder }) => {
+      selectedOrder.value = row;
+    },
+    dataChange: ({
+      visibleData,
+    }: {
+      visibleData?: ErpPurchaseOrderApi.PurchaseOrder[];
+    }) => {
+      const rows = visibleData ?? [];
+      const selectedId = selectedOrder.value?.id;
+      const currentRow = selectedId
+        ? rows.find((row) => row.id === selectedId)
+        : undefined;
+      if (currentRow) {
+        selectedOrder.value = currentRow;
+        return;
+      }
+      const firstRow = rows[0];
+      if (!firstRow?.id) {
+        selectedOrder.value = undefined;
+        return;
+      }
+      gridApi.grid?.setCurrentRow?.(firstRow);
+      selectedOrder.value = firstRow;
+    },
   },
 });
 </script>
@@ -142,85 +188,85 @@ const [Grid, gridApi] = useVbenVxeGrid({
     </template>
 
     <FormModal @success="handleRefresh" />
-    <Grid table-title="采购订单列表">
-      <template #toolbar-tools>
-        <TableAction
-          :actions="[
-            {
-              label: $t('ui.actionTitle.create', ['采购订单']),
-              type: 'primary',
-              icon: ACTION_ICON.ADD,
-              auth: ['erp:purchase-order:create'],
-              onClick: handleCreate,
-            },
-            {
-              label: $t('ui.actionTitle.export'),
-              type: 'primary',
-              icon: ACTION_ICON.DOWNLOAD,
-              auth: ['erp:purchase-order:export'],
-              onClick: handleExport,
-            },
-            {
-              label: '批量删除',
-              type: 'primary',
-              danger: true,
-              disabled: isEmpty(checkedIds),
-              icon: ACTION_ICON.DELETE,
-              auth: ['erp:purchase-order:delete'],
-              popConfirm: {
-                title: `是否删除所选中数据？`,
-                confirm: handleDelete.bind(null, checkedIds),
+    <div>
+      <Grid table-title="采购订单列表">
+        <template #toolbar-tools>
+          <TableAction
+            :actions="[
+              {
+                label: '新增订单表头',
+                type: 'primary',
+                icon: ACTION_ICON.ADD,
+                auth: ['erp:purchase-order:create'],
+                onClick: handleCreate,
               },
-            },
-          ]"
-        />
-      </template>
-      <template #actions="{ row }">
-        <TableAction
-          :actions="[
-            {
-              label: $t('common.detail'),
-              type: 'link',
-              icon: ACTION_ICON.VIEW,
-              auth: ['erp:purchase-order:query'],
-              onClick: handleDetail.bind(null, row),
-            },
-            {
-              label: $t('common.edit'),
-              type: 'link',
-              icon: ACTION_ICON.EDIT,
-              auth: ['erp:purchase-order:update'],
-              ifShow: () => row.status !== 20,
-              onClick: handleEdit.bind(null, row),
-            },
-            {
-              label: row.status === 10 ? '审批' : '反审批',
-              type: 'link',
-              icon: ACTION_ICON.AUDIT,
-              auth: ['erp:purchase-order:update-status'],
-              popConfirm: {
-                title: `确认${row.status === 10 ? '审批' : '反审批'}${row.no}吗？`,
-                confirm: handleUpdateStatus.bind(
-                  null,
-                  row,
-                  row.status === 10 ? 20 : 10,
-                ),
+              {
+                label: $t('ui.actionTitle.export'),
+                type: 'primary',
+                icon: ACTION_ICON.DOWNLOAD,
+                auth: ['erp:purchase-order:export'],
+                onClick: handleExport,
               },
-            },
-            {
-              label: $t('common.delete'),
-              type: 'link',
-              danger: true,
-              icon: ACTION_ICON.DELETE,
-              auth: ['erp:purchase-order:delete'],
-              popConfirm: {
-                title: $t('ui.actionMessage.deleteConfirm', [row.no]),
-                confirm: handleDelete.bind(null, [row.id!]),
+              {
+                label: '批量删除',
+                type: 'primary',
+                danger: true,
+                disabled: isEmpty(checkedIds),
+                icon: ACTION_ICON.DELETE,
+                auth: ['erp:purchase-order:delete'],
+                popConfirm: {
+                  title: `是否删除所选中数据？`,
+                  confirm: handleDelete.bind(null, checkedIds),
+                },
               },
-            },
-          ]"
-        />
-      </template>
-    </Grid>
+            ]"
+          />
+        </template>
+        <template #actions="{ row }">
+          <TableAction
+            :actions="[
+              {
+                label: row.status === 20 ? '查看' : '编辑表头',
+                type: 'link',
+                icon: ACTION_ICON.EDIT,
+                auth: ['erp:purchase-order:query'],
+                onClick: handleEdit.bind(null, row),
+              },
+              {
+                label: row.status === 10 ? '审批' : '反审批',
+                type: 'link',
+                icon: ACTION_ICON.AUDIT,
+                auth: ['erp:purchase-order:update-status'],
+                popConfirm: {
+                  title: `确认${row.status === 10 ? '审批' : '反审批'}${row.no}吗？`,
+                  confirm: handleUpdateStatus.bind(
+                    null,
+                    row,
+                    row.status === 10 ? 20 : 10,
+                  ),
+                },
+              },
+              {
+                label: $t('common.delete'),
+                type: 'link',
+                danger: true,
+                icon: ACTION_ICON.DELETE,
+                auth: ['erp:purchase-order:delete'],
+                ifShow: () => row.status !== 20,
+                popConfirm: {
+                  title: $t('ui.actionMessage.deleteConfirm', [row.no]),
+                  confirm: handleDelete.bind(null, [row.id!]),
+                },
+              },
+            ]"
+          />
+        </template>
+      </Grid>
+      <OrderItemSubTable
+        ref="itemSubTableRef"
+        :order="selectedOrder"
+        @refresh="handleRefresh"
+      />
+    </div>
   </Page>
 </template>

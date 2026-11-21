@@ -14,6 +14,7 @@ import {
   updateMachine,
 } from '#/api/erp/construction/machine';
 import { $t } from '#/locales';
+import SupplierSelect from '#/views/erp/purchase/supplier/modules/supplier-select.vue';
 
 import { getErrorMessage, useFormSchema } from '../data';
 
@@ -133,6 +134,10 @@ const [Modal, modalApi] = useVbenModal({
 
 <template>
   <Modal :title="getTitle" class="w-3/5">
-    <Form class="mx-4" />
+    <Form class="mx-4">
+      <template #supplierId="{ componentProps }">
+        <SupplierSelect v-bind="componentProps" supplier-type="MACHINE" />
+      </template>
+    </Form>
   </Modal>
 </template>

@@ -3,7 +3,7 @@ import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 
 import { DICT_TYPE } from '@vben/constants';
 import { getDictOptions } from '@vben/hooks';
-import { erpPriceInputFormatter } from '@vben/utils';
+import { erpNumberFormatter, erpPriceInputFormatter } from '@vben/utils';
 
 import { z } from '#/adapter/form';
 import { getOwnerContractsByProjectId } from '#/api/erp/construction/owner-finance';
@@ -16,6 +16,14 @@ import { getRangePickerDefaultProps } from '#/utils';
 
 /** 表单类型 */
 export type FormType = 'create' | 'detail' | 'edit';
+
+/** 发票类型字典 */
+export const PURCHASE_INVOICE_DICT = 'erp_invoice_type';
+
+/** 发票类型下拉 */
+export function getInvoiceTypeOptions() {
+  return getDictOptions(PURCHASE_INVOICE_DICT, 'string');
+}
 
 /** 项目合同下拉（仅业主/补充且生效，含项目级 0 选项） */
 function getContractSelectProps(projectId?: number) {
@@ -37,9 +45,13 @@ function getContractSelectProps(projectId?: number) {
   };
 }
 
-/** 表单的配置项 */
-export function useFormSchema(formType: FormType): VbenFormSchema[] {
+/** 表头表单（项目/合同/现场仓/供应商在已有明细时锁定） */
+export function useFormSchema(
+  formType: FormType,
+  headerLocked = false,
+): VbenFormSchema[] {
   const disabled = formType === 'detail';
+  const lockHeader = headerLocked || disabled;
   return [
     {
       fieldName: 'id',
@@ -76,7 +88,7 @@ export function useFormSchema(formType: FormType): VbenFormSchema[] {
       label: '项目',
       component: 'ApiSelect',
       componentProps: {
-        disabled,
+        disabled: lockHeader,
         placeholder: '请选择项目',
         allowClear: true,
         showSearch: true,
@@ -84,7 +96,7 @@ export function useFormSchema(formType: FormType): VbenFormSchema[] {
         labelField: 'name',
         valueField: 'id',
       },
-      rules: 'required',
+      rules: 'selectRequired',
     },
     {
       fieldName: 'contractId',
@@ -92,16 +104,22 @@ export function useFormSchema(formType: FormType): VbenFormSchema[] {
       component: 'ApiSelect',
       dependencies: {
         triggerFields: ['projectId'],
-        componentProps: (values) => getContractSelectProps(values.projectId),
+        componentProps: (values) => ({
+          ...getContractSelectProps(values.projectId),
+          disabled: lockHeader,
+        }),
       },
-      componentProps: getContractSelectProps(),
+      componentProps: {
+        ...getContractSelectProps(),
+        disabled: lockHeader,
+      },
     },
     {
       fieldName: 'warehouseId',
       label: '现场仓',
       component: 'ApiSelect',
       componentProps: {
-        disabled,
+        disabled: lockHeader,
         placeholder: '请选择现场仓',
         allowClear: true,
         showSearch: true,
@@ -109,22 +127,44 @@ export function useFormSchema(formType: FormType): VbenFormSchema[] {
         labelField: 'name',
         valueField: 'id',
       },
-      rules: 'required',
+      rules: 'selectRequired',
     },
     {
       label: '供应商',
       fieldName: 'supplierId',
       component: 'ApiSelect',
       componentProps: {
-        disabled,
+        disabled: lockHeader,
         placeholder: '请选择供应商',
         allowClear: true,
         showSearch: true,
-        api: getSupplierSimpleList,
-        labelField: 'name',
-        valueField: 'id',
       },
-      rules: 'required',
+      rules: 'selectRequired',
+    },
+    {
+      fieldName: 'invoiceType',
+      label: '发票类型',
+      component: 'Select',
+      componentProps: {
+        disabled,
+        placeholder: '请选择发票类型',
+        options: getInvoiceTypeOptions(),
+      },
+      rules: z.string().default('NONE'),
+    },
+    {
+      fieldName: 'defaultTaxPercent',
+      label: '默认税率(%)',
+      component: 'InputNumber',
+      componentProps: {
+        class: '!w-full',
+        disabled,
+        placeholder: '明细未填税率时的回退值',
+        min: 0,
+        max: 100,
+        precision: 2,
+      },
+      rules: z.number().min(0).max(100).default(0),
     },
     {
       fieldName: 'arrivalDate',
@@ -145,6 +185,94 @@ export function useFormSchema(formType: FormType): VbenFormSchema[] {
         disabled,
         placeholder: '请输入车号',
         allowClear: true,
+      },
+    },
+    {
+      fieldName: 'accountId',
+      label: '结算账户',
+      component: 'ApiSelect',
+      componentProps: {
+        disabled,
+        placeholder: '请选择结算账户',
+        allowClear: true,
+        showSearch: true,
+        api: getAccountSimpleList,
+        labelField: 'name',
+        valueField: 'id',
+      },
+    },
+    {
+      fieldName: 'discountPercent',
+      label: '优惠率(%)',
+      component: 'InputNumber',
+      componentProps: {
+        class: '!w-full',
+        disabled,
+        placeholder: '请输入优惠率',
+        min: 0,
+        max: 100,
+        precision: 2,
+      },
+      rules: z.number().min(0).max(100).optional(),
+    },
+    {
+      fieldName: 'depositPrice',
+      label: '支付订金',
+      component: 'InputNumber',
+      componentProps: {
+        class: '!w-full',
+        disabled,
+        placeholder: '请输入支付订金',
+        precision: 2,
+        min: 0,
+      },
+      rules: z.number().min(0).optional(),
+    },
+    {
+      fieldName: 'totalCount',
+      label: '明细数量',
+      component: 'InputNumber',
+      componentProps: {
+        class: '!w-full',
+        placeholder: '明细自动汇总',
+        precision: 3,
+        disabled: true,
+      },
+    },
+    {
+      fieldName: 'totalProductPrice',
+      label: '未税合计',
+      component: 'InputNumber',
+      componentProps: {
+        class: '!w-full',
+        placeholder: '明细自动汇总',
+        precision: 2,
+        formatter: erpPriceInputFormatter,
+        disabled: true,
+      },
+    },
+    {
+      fieldName: 'totalTaxPrice',
+      label: '税额合计',
+      component: 'InputNumber',
+      componentProps: {
+        class: '!w-full',
+        placeholder: '明细自动汇总',
+        precision: 2,
+        formatter: erpPriceInputFormatter,
+        disabled: true,
+      },
+    },
+    {
+      fieldName: 'totalPrice',
+      label: '价税合计（优惠后）',
+      component: 'InputNumber',
+      componentProps: {
+        class: '!w-full',
+        placeholder: '明细自动汇总',
+        precision: 2,
+        formatter: erpPriceInputFormatter,
+        disabled: true,
       },
     },
     {
@@ -181,156 +309,109 @@ export function useFormSchema(formType: FormType): VbenFormSchema[] {
       },
       formItemClass: 'col-span-3',
     },
-    {
-      fieldName: 'items',
-      label: '采购材料清单',
-      component: 'Input',
-      formItemClass: 'col-span-3',
-    },
-    {
-      fieldName: 'discountPercent',
-      label: '优惠率(%)',
-      component: 'InputNumber',
-      componentProps: {
-        class: '!w-full',
-        disabled,
-        placeholder: '请输入优惠率',
-        min: 0,
-        max: 100,
-        precision: 2,
-      },
-      rules: z.number().min(0).optional(),
-    },
-    {
-      fieldName: 'discountPrice',
-      label: '付款优惠',
-      component: 'InputNumber',
-      componentProps: {
-        class: '!w-full',
-        placeholder: '付款优惠',
-        precision: 2,
-        formatter: erpPriceInputFormatter,
-        disabled: true,
-      },
-    },
-    {
-      fieldName: 'totalPrice',
-      label: '优惠后金额',
-      component: 'InputNumber',
-      componentProps: {
-        class: '!w-full',
-        placeholder: '优惠后金额',
-        precision: 2,
-        formatter: erpPriceInputFormatter,
-        disabled: true,
-      },
-    },
-    {
-      fieldName: 'accountId',
-      label: '结算账户',
-      component: 'ApiSelect',
-      componentProps: {
-        disabled,
-        placeholder: '请选择结算账户',
-        allowClear: true,
-        showSearch: true,
-        api: getAccountSimpleList,
-        labelField: 'name',
-        valueField: 'id',
-      },
-    },
-    {
-      component: 'InputNumber',
-      componentProps: {
-        class: '!w-full',
-        disabled,
-        placeholder: '请输入支付订金',
-        precision: 2,
-        min: 0,
-      },
-      fieldName: 'depositPrice',
-      label: '支付订金',
-      rules: z.number().min(0).optional(),
-    },
   ];
 }
 
-/** 表单的明细表格列 */
-export function useFormItemColumns(
-  disabled: boolean,
-): VxeTableGridOptions['columns'] {
+/** 采购明细只读列（主子表下方子表） */
+export function useItemGridColumns(): VxeTableGridOptions['columns'] {
   return [
-    { type: 'seq', title: '序号', minWidth: 50, fixed: 'left' },
+    { type: 'seq', title: '序号', width: 55, fixed: 'left' },
     {
-      field: 'boqItemId',
-      title: '材料名称',
-      minWidth: 220,
-      slots: { default: 'boqItemId' },
+      field: 'category',
+      title: '分类',
+      width: 100,
+      cellRender: {
+        name: 'CellDict',
+        props: { type: 'erp_boq_category' },
+      },
     },
     {
       field: 'itemCode',
       title: '材料编码',
-      minWidth: 120,
+      width: 150,
+    },
+    {
+      field: 'itemName',
+      title: '材料名称',
+      minWidth: 180,
+    },
+    {
+      field: 'spec',
+      title: '规格型号',
+      minWidth: 140,
+      showOverflow: 'tooltip',
     },
     {
       field: 'unit',
       title: '单位',
-      minWidth: 80,
-    },
-    {
-      field: 'remark',
-      title: '备注',
-      minWidth: 150,
-      slots: { default: 'remark' },
+      width: 80,
     },
     {
       field: 'count',
       title: '数量',
-      minWidth: 120,
-      fixed: 'right',
-      slots: { default: 'count' },
+      width: 100,
+      align: 'right',
+      formatter: 'formatAmount3',
     },
     {
       field: 'purchasePrice',
-      title: '采购单价',
-      minWidth: 120,
-      fixed: 'right',
-      slots: { default: 'purchasePrice' },
+      title: '未税单价',
+      width: 110,
+      align: 'right',
+      formatter: ({ cellValue }) => erpNumberFormatter(cellValue, 4),
+    },
+    {
+      field: 'grossUnitPrice',
+      title: '含税单价',
+      width: 110,
+      align: 'right',
+      formatter: ({ cellValue }) => erpNumberFormatter(cellValue, 4),
     },
     {
       field: 'totalProductPrice',
-      title: '金额',
-      minWidth: 120,
-      fixed: 'right',
+      title: '未税金额',
+      width: 120,
+      align: 'right',
       formatter: 'formatAmount2',
     },
     {
       field: 'taxPercent',
       title: '税率(%)',
-      minWidth: 105,
-      fixed: 'right',
-      slots: { default: 'taxPercent' },
+      width: 90,
+      align: 'right',
     },
     {
       field: 'taxPrice',
       title: '税额',
-      minWidth: 120,
-      fixed: 'right',
+      width: 110,
+      align: 'right',
       formatter: 'formatAmount2',
     },
     {
-      field: 'totalPrice',
+      field: 'totalPriceTaxIncl',
       title: '含税金额',
-      minWidth: 120,
-      fixed: 'right',
+      width: 120,
+      align: 'right',
       formatter: 'formatAmount2',
+    },
+    {
+      field: 'inCount',
+      title: '已入库',
+      width: 100,
+      align: 'right',
+      formatter: 'formatAmount3',
+    },
+    {
+      field: 'remark',
+      title: '备注',
+      minWidth: 120,
+      showOverflow: 'tooltip',
     },
     {
       title: '操作',
-      width: 50,
+      width: 120,
       fixed: 'right',
       slots: { default: 'actions' },
-      visible: !disabled,
     },
   ];
 }
@@ -368,7 +449,7 @@ export function useGridFormSchema(): VbenFormSchema[] {
         placeholder: '请选择供应商',
         allowClear: true,
         showSearch: true,
-        api: getSupplierSimpleList,
+        api: () => getSupplierSimpleList('MATERIAL'),
         labelField: 'name',
         valueField: 'id',
       },
@@ -379,6 +460,16 @@ export function useGridFormSchema(): VbenFormSchema[] {
       component: 'RangePicker',
       componentProps: {
         ...getRangePickerDefaultProps(),
+        allowClear: true,
+      },
+    },
+    {
+      fieldName: 'invoiceType',
+      label: '发票类型',
+      component: 'Select',
+      componentProps: {
+        options: getInvoiceTypeOptions(),
+        placeholder: '请选择发票类型',
         allowClear: true,
       },
     },
@@ -468,7 +559,7 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
     {
       field: 'supplierName',
       title: '供应商',
-      minWidth: 120,
+      minWidth: 140,
     },
     {
       field: 'orderTime',
@@ -477,31 +568,46 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
       formatter: 'formatDate',
     },
     {
+      field: 'invoiceType',
+      title: '发票类型',
+      width: 110,
+      cellRender: {
+        name: 'CellDict',
+        props: { type: PURCHASE_INVOICE_DICT },
+      },
+    },
+    {
       field: 'creatorName',
       title: '创建人',
-      minWidth: 120,
+      minWidth: 110,
+    },
+    {
+      field: 'itemCount',
+      title: '明细行数',
+      width: 90,
+      align: 'right',
     },
     {
       field: 'totalCount',
       title: '总数量',
       formatter: 'formatAmount3',
-      minWidth: 120,
+      minWidth: 110,
     },
     {
       field: 'inCount',
       title: '入库数量',
       formatter: 'formatAmount3',
-      minWidth: 120,
+      minWidth: 110,
     },
     {
       field: 'returnCount',
       title: '退货数量',
       formatter: 'formatAmount3',
-      minWidth: 120,
+      minWidth: 110,
     },
     {
       field: 'totalProductPrice',
-      title: '金额合计',
+      title: '未税金额',
       formatter: 'formatAmount2',
       minWidth: 120,
     },
@@ -515,12 +621,12 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
       field: 'depositPrice',
       title: '支付订金',
       formatter: 'formatAmount2',
-      minWidth: 120,
+      minWidth: 110,
     },
     {
       field: 'status',
       title: '状态',
-      minWidth: 120,
+      minWidth: 110,
       cellRender: {
         name: 'CellDict',
         props: { type: DICT_TYPE.ERP_AUDIT_STATUS },

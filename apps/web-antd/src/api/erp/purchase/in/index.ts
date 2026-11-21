@@ -3,6 +3,12 @@ import type { PageParam, PageResult } from '@vben/request';
 import { requestClient } from '#/api/request';
 
 export namespace ErpPurchaseInApi {
+  /** 发票类型 */
+  export type InvoiceType = 'NONE' | 'NORMAL' | 'SPECIAL';
+
+  /** 收票状态 */
+  export type InvoiceStatus = 'NOT_REQUIRED' | 'RECEIVED' | 'UNRECEIVED';
+
   /** 采购入库信息 */
   export interface PurchaseIn {
     id?: number; // 入库编号
@@ -20,6 +26,11 @@ export namespace ErpPurchaseInApi {
     postingVersion?: number; // 过账版本
     orderId?: number; // 采购订单编号
     orderNo?: string; // 采购订单号
+    invoiceType?: InvoiceType; // 发票类型
+    invoiceStatus?: InvoiceStatus; // 收票状态
+    invoiceNo?: string; // 发票号码
+    invoiceDate?: string; // 开票日期
+    invoiceFileUrl?: string; // 发票附件
     totalCount?: number; // 合计数量
     totalPrice?: number; // 含税金额合计
     paymentPrice?: number; // 已付款金额
@@ -55,6 +66,23 @@ export namespace ErpPurchaseInApi {
     totalProductPrice?: number; // 未税金额
     remark?: string; // 备注
   }
+
+  /** 采购入库票税汇总 */
+  export interface InvoiceSummary {
+    totalAmount: number; // 已审核入库单含税总额
+    deductibleTax: number; // 专票可抵扣进项税合计
+    pendingInvoiceAmount: number; // 待收票金额
+  }
+
+  /** 登记收票请求 */
+  export interface RegisterInvoiceReq {
+    id: number; // 入库单编号
+    invoiceType?: InvoiceType; // 发票类型
+    invoiceStatus?: InvoiceStatus; // 收票状态
+    invoiceNo?: string; // 发票号码
+    invoiceDate?: string; // 开票日期
+    invoiceFileUrl?: string; // 发票附件
+  }
 }
 
 /** 查询采购入库分页 */
@@ -64,6 +92,14 @@ export function getPurchaseInPage(params: PageParam) {
     {
       params,
     },
+  );
+}
+
+/** 查询采购入库票税汇总（按当前筛选条件） */
+export function getPurchaseInSummary(params: PageParam) {
+  return requestClient.get<ErpPurchaseInApi.InvoiceSummary>(
+    '/erp/purchase-in/summary',
+    { params },
   );
 }
 
@@ -101,6 +137,13 @@ export function deletePurchaseIn(ids: number[]) {
       ids: ids.join(','),
     },
   });
+}
+
+/** 已审核入库单登记收票（仅票税字段，不改库存/成本） */
+export function registerPurchaseInInvoice(
+  data: ErpPurchaseInApi.RegisterInvoiceReq,
+) {
+  return requestClient.post('/erp/purchase-in/register-invoice', data);
 }
 
 /** 导出采购入库 Excel */

@@ -164,7 +164,7 @@ export function useFormSchema(): VbenFormSchema[] {
           values.ownershipType === 'LEASED' ? 'selectRequired' : null,
       },
       componentProps: {
-        api: getSupplierSimpleList,
+        api: () => getSupplierSimpleList('MACHINE'),
         labelField: 'name',
         valueField: 'id',
         allowClear: true,
@@ -285,7 +285,7 @@ export function useGridFormSchema(): VbenFormSchema[] {
       label: '供应商',
       component: 'ApiSelect',
       componentProps: {
-        api: getSupplierSimpleList,
+        api: () => getSupplierSimpleList('MACHINE'),
         labelField: 'name',
         valueField: 'id',
         allowClear: true,

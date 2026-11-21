@@ -18,6 +18,7 @@ import {
   getPurchaseIn,
   updatePurchaseIn,
 } from '#/api/erp/purchase/in';
+import { getPurchaseOrder } from '#/api/erp/purchase/order';
 
 import { useFormSchema } from '../data';
 import ItemForm from './item-form.vue';
@@ -127,6 +128,10 @@ const handleUpdateOrder = (order: ErpPurchaseOrderApi.PurchaseOrder) => {
     warehouseId: order.warehouseId,
     arrivalDate: order.arrivalDate,
     truckNo: order.truckNo,
+    invoiceType: order.invoiceType,
+    invoiceNo: '',
+    invoiceDate: undefined,
+    invoiceFileUrl: '',
     remark: order.remark!,
     discountPercent: order.discountPercent!,
     fileUrl: order.fileUrl!,
@@ -171,7 +176,12 @@ const [Modal, modalApi] = useVbenModal({
 
     modalApi.lock();
     // 提交表单
-    const data = (await formApi.getValues()) as ErpPurchaseInApi.PurchaseIn;
+    const values = (await formApi.getValues()) as Record<string, any>;
+    if (Array.isArray(values.invoiceFileUrl)) {
+      values.invoiceFileUrl =
+        values.invoiceFileUrl.length > 0 ? values.invoiceFileUrl[0] : '';
+    }
+    const data = values as ErpPurchaseInApi.PurchaseIn;
     try {
       await (formType.value === 'create'
         ? createPurchaseIn(data)
@@ -190,7 +200,11 @@ const [Modal, modalApi] = useVbenModal({
       return;
     }
     // 加载数据
-    const data = modalApi.getData() as { formType: FormType; id?: number };
+    const data = modalApi.getData() as {
+      formType: FormType;
+      id?: number;
+      orderId?: number;
+    };
     formType.value = data.formType;
     formApi.setDisabled(formType.value === 'detail');
     formApi.updateSchema(useFormSchema(formType.value));
@@ -200,6 +214,16 @@ const [Modal, modalApi] = useVbenModal({
       const defaultAccount = accountList.find((item) => item.defaultStatus);
       if (defaultAccount) {
         await formApi.setValues({ accountId: defaultAccount.id });
+      }
+      // 采购订单“一键入库”：带入订单表头与可入库明细
+      if (data?.orderId) {
+        modalApi.lock();
+        try {
+          const order = await getPurchaseOrder(data.orderId);
+          handleUpdateOrder(order);
+        } finally {
+          modalApi.unlock();
+        }
       }
       return;
     }

@@ -6,6 +6,14 @@ import { getDictOptions } from '@vben/hooks';
 
 import { z } from '#/adapter/form';
 
+/** 供应商类型字典 */
+export const SUPPLIER_TYPE_DICT = 'erp_supplier_type';
+
+/** 供应商类型下拉选项 */
+export function getSupplierTypeOptions() {
+  return getDictOptions(SUPPLIER_TYPE_DICT, 'string');
+}
+
 /** 新增/修改的表单 */
 export function useFormSchema(): VbenFormSchema[] {
   return [
@@ -25,6 +33,17 @@ export function useFormSchema(): VbenFormSchema[] {
       componentProps: {
         placeholder: '请输入供应商名称',
       },
+    },
+    {
+      fieldName: 'supplierType',
+      label: '供应商类型',
+      component: 'Select',
+      componentProps: {
+        options: getSupplierTypeOptions(),
+        placeholder: '请选择供应商类型',
+        allowClear: true,
+      },
+      rules: z.string().default('BOTH'),
     },
     {
       fieldName: 'contact',
@@ -156,6 +175,16 @@ export function useGridFormSchema(): VbenFormSchema[] {
       },
     },
     {
+      fieldName: 'supplierType',
+      label: '供应商类型',
+      component: 'Select',
+      componentProps: {
+        options: getSupplierTypeOptions(),
+        placeholder: '请选择供应商类型',
+        allowClear: true,
+      },
+    },
+    {
       fieldName: 'mobile',
       label: '手机号码',
       component: 'Input',
@@ -183,6 +212,15 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
       field: 'name',
       title: '供应商名称',
       minWidth: 150,
+    },
+    {
+      field: 'supplierType',
+      title: '类型',
+      width: 110,
+      cellRender: {
+        name: 'CellDict',
+        props: { type: SUPPLIER_TYPE_DICT },
+      },
     },
     {
       field: 'contact',

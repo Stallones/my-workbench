@@ -3,10 +3,14 @@ import type { PageParam, PageResult } from '@vben/request';
 import { requestClient } from '#/api/request';
 
 export namespace ErpSupplierApi {
+  /** 供应商类型：材料商 / 机械租赁商 / 综合 */
+  export type SupplierType = 'BOTH' | 'MACHINE' | 'MATERIAL';
+
   /** 供应商信息 */
   export interface Supplier {
     id?: number; // 供应商编号
     name: string; // 供应商名称
+    supplierType?: SupplierType; // 供应商类型
     contact: string; // 联系人
     mobile: string; // 手机号码
     telephone: string; // 联系电话
@@ -21,6 +25,15 @@ export namespace ErpSupplierApi {
     bankAccount: string; // 开户账号
     bankAddress: string; // 开户地址
   }
+
+  /** 供应商快捷建档请求 */
+  export interface SupplierQuickCreateReq {
+    name: string; // 供应商名称
+    supplierType?: SupplierType; // 供应商类型
+    contact?: string; // 联系人
+    mobile?: string; // 手机号码
+    taxPercent?: number; // 税率
+  }
 }
 
 /** 查询供应商分页 */
@@ -31,10 +44,13 @@ export function getSupplierPage(params: PageParam) {
   );
 }
 
-/** 获得供应商精简列表 */
-export function getSupplierSimpleList() {
+/** 获得供应商精简列表（可按供应商类型过滤） */
+export function getSupplierSimpleList(
+  supplierType?: ErpSupplierApi.SupplierType,
+) {
   return requestClient.get<ErpSupplierApi.Supplier[]>(
     '/erp/supplier/simple-list',
+    { params: supplierType ? { supplierType } : undefined },
   );
 }
 
@@ -48,6 +64,13 @@ export function getSupplier(id: number) {
 /** 新增供应商 */
 export function createSupplier(data: ErpSupplierApi.Supplier) {
   return requestClient.post('/erp/supplier/create', data);
+}
+
+/** 供应商快捷建档：名称必填，同名直接复用已有供应商 */
+export function quickCreateSupplier(
+  data: ErpSupplierApi.SupplierQuickCreateReq,
+) {
+  return requestClient.post<number>('/erp/supplier/quick-create', data);
 }
 
 /** 修改供应商 */

@@ -7,7 +7,7 @@ import { computed, ref } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 
-import { message } from 'ant-design-vue';
+import { Alert, message } from 'ant-design-vue';
 
 import { useVbenForm } from '#/adapter/form';
 import { getAccountSimpleList } from '#/api/erp/finance/account';
@@ -17,24 +17,23 @@ import {
   updatePurchaseOrder,
 } from '#/api/erp/purchase/order';
 import { $t } from '#/locales';
+import SupplierSelect from '#/views/erp/purchase/supplier/modules/supplier-select.vue';
 
 import { useFormSchema } from '../data';
-import PurchaseOrderItemForm from './item-form.vue';
 
 const emit = defineEmits(['success']);
-const formData = ref<Partial<ErpPurchaseOrderApi.PurchaseOrder>>();
-const formType = ref<FormType>('create'); // 表单类型：'create' | 'edit' | 'detail'
-const itemFormRef = ref<InstanceType<typeof PurchaseOrderItemForm>>();
-const initializing = ref(false); // 回显时避免联动清空合同
+
+const formData = ref<ErpPurchaseOrderApi.PurchaseOrder>();
+const formType = ref<FormType>('create');
+const headerLocked = ref(false);
 
 const getTitle = computed(() => {
   if (formType.value === 'create') {
     return $t('ui.actionTitle.create', ['采购订单']);
   } else if (formType.value === 'edit') {
     return $t('ui.actionTitle.edit', ['采购订单']);
-  } else {
-    return '采购订单详情';
   }
+  return '采购订单详情';
 });
 
 const [Form, formApi] = useVbenForm({
@@ -46,89 +45,61 @@ const [Form, formApi] = useVbenForm({
   },
   wrapperClass: 'grid-cols-3',
   layout: 'vertical',
-  schema: useFormSchema(formType.value),
+  schema: useFormSchema('create'),
   showDefaultActions: false,
-  handleValuesChange: (values, changedFields) => {
-    // 目的：同步到 item-form 组件，触发整体的价格计算 / 材料列表加载
-    if (!formData.value) {
-      formData.value = {};
-    }
-    if (changedFields.includes('discountPercent')) {
-      formData.value.discountPercent = values.discountPercent;
-    }
-    if (changedFields.includes('projectId')) {
-      formData.value.projectId = values.projectId;
-      if (!initializing.value) {
-        // 项目变更后合同需重新选择，避免沿用其它项目的合同
-        formData.value.contractId = undefined;
-        void formApi.setValues({ contractId: undefined });
-      }
-    }
-    if (changedFields.includes('contractId')) {
-      formData.value.contractId = values.contractId;
-    }
-  },
 });
 
-/** 更新采购订单项 */
-function handleUpdateItems(items: ErpPurchaseOrderApi.PurchaseOrderItem[]) {
-  formData.value = { ...formData.value, items };
-  formApi.setValues({
-    items,
-  });
+function getErrorMessage(error: unknown) {
+  if (
+    error !== null &&
+    typeof error === 'object' &&
+    'message' in error &&
+    typeof error.message === 'string' &&
+    error.message
+  ) {
+    return error.message;
+  }
+  return formType.value === 'create' ? '创建采购订单失败' : '保存采购订单失败';
 }
 
-/** 更新优惠金额 */
-function handleUpdateDiscountPrice(discountPrice: number) {
-  formApi.setValues({
-    discountPrice,
-  });
-}
-
-/** 更新总金额 */
-function handleUpdateTotalPrice(totalPrice: number) {
-  formApi.setValues({
-    totalPrice,
-  });
-}
-
-/** 创建或更新采购订单 */
 const [Modal, modalApi] = useVbenModal({
   async onConfirm() {
     const { valid } = await formApi.validate();
     if (!valid) {
       return;
     }
-    const itemFormInstance = Array.isArray(itemFormRef.value)
-      ? itemFormRef.value[0]
-      : itemFormRef.value;
-    try {
-      itemFormInstance.validate();
-    } catch (error: any) {
-      message.error(error.message || '子表单验证失败');
-      return;
+    const values = (await formApi.getValues()) as Record<string, any>;
+    let fileUrl = values.fileUrl;
+    if (Array.isArray(fileUrl)) {
+      fileUrl = fileUrl.length > 0 ? fileUrl[0] : '';
     }
-
+    const data: ErpPurchaseOrderApi.PurchaseOrder = {
+      id: formData.value?.id,
+      orderTime: values.orderTime,
+      projectId: values.projectId,
+      contractId: values.contractId,
+      warehouseId: values.warehouseId,
+      supplierId: values.supplierId,
+      invoiceType: values.invoiceType ?? 'NONE',
+      defaultTaxPercent: values.defaultTaxPercent ?? 0,
+      arrivalDate: values.arrivalDate,
+      truckNo: values.truckNo,
+      accountId: values.accountId,
+      discountPercent: values.discountPercent ?? 0,
+      depositPrice: values.depositPrice ?? 0,
+      remark: values.remark,
+      fileUrl,
+    };
     modalApi.lock();
-    // 提交表单
-    const data =
-      (await formApi.getValues()) as ErpPurchaseOrderApi.PurchaseOrder;
-    data.items = formData.value?.items?.map((item) => ({
-      ...item,
-      id: formType.value === 'create' ? undefined : item.id, // 新增时不提交明细编号，编辑时保留已有编号
-    }));
-    // 将文件数组转换为字符串
-    if (data.fileUrl && Array.isArray(data.fileUrl)) {
-      data.fileUrl = data.fileUrl.length > 0 ? data.fileUrl[0] : '';
-    }
     try {
-      await (formType.value === 'create'
-        ? createPurchaseOrder(data)
-        : updatePurchaseOrder(data));
-      // 关闭并提示
+      await (formData.value?.id
+        ? updatePurchaseOrder(data)
+        : createPurchaseOrder(data));
       await modalApi.close();
       emit('success');
       message.success($t('ui.actionMessage.operationSuccess'));
+    } catch (error: unknown) {
+      message.error(getErrorMessage(error));
     } finally {
       modalApi.unlock();
     }
@@ -136,37 +107,72 @@ const [Modal, modalApi] = useVbenModal({
   async onOpenChange(isOpen: boolean) {
     if (!isOpen) {
       formData.value = undefined;
+      headerLocked.value = false;
       return;
     }
-    // 加载数据
     const data = modalApi.getData() as { formType: FormType; id?: number };
     formType.value = data.formType;
+    formData.value = undefined;
+    headerLocked.value = false;
     formApi.setDisabled(formType.value === 'detail');
     formApi.updateSchema(useFormSchema(formType.value));
-    if (!data || !data.id) {
-      // 新增时，默认选中账户
+    await formApi.reset();
+    if (!data?.id) {
       const accountList = await getAccountSimpleList();
       const defaultAccount = accountList.find((item) => item.defaultStatus);
-      if (defaultAccount) {
-        await formApi.setValues({ accountId: defaultAccount.id });
-      }
+      await formApi.setValues({
+        orderTime: Date.now(),
+        invoiceType: 'NONE',
+        defaultTaxPercent: 0,
+        discountPercent: 0,
+        depositPrice: 0,
+        totalCount: 0,
+        totalProductPrice: 0,
+        totalTaxPrice: 0,
+        totalPrice: 0,
+        ...(defaultAccount ? { accountId: defaultAccount.id } : {}),
+      });
       return;
     }
     modalApi.lock();
     try {
-      formData.value = await getPurchaseOrder(data.id);
-      // 设置到 values
-      initializing.value = true;
-      try {
-        await formApi.setValues(formData.value);
-      } finally {
-        initializing.value = false;
-      }
+      const order = await getPurchaseOrder(data.id);
+      formData.value = order;
+      headerLocked.value =
+        Number(order.itemCount ?? order.items?.length ?? 0) > 0;
+      formApi.updateSchema(useFormSchema(formType.value, headerLocked.value));
+      await formApi.setValues({
+        id: order.id,
+        no: order.no,
+        orderTime: order.orderTime,
+        projectId: order.projectId,
+        contractId: order.contractId,
+        warehouseId: order.warehouseId,
+        supplierId: order.supplierId,
+        invoiceType: order.invoiceType ?? 'NONE',
+        defaultTaxPercent: Number(order.defaultTaxPercent ?? 0),
+        arrivalDate: order.arrivalDate,
+        truckNo: order.truckNo,
+        accountId: order.accountId,
+        discountPercent: Number(order.discountPercent ?? 0),
+        depositPrice: Number(order.depositPrice ?? 0),
+        totalCount: Number(order.totalCount ?? 0),
+        totalProductPrice: Number(order.totalProductPrice ?? 0),
+        totalTaxPrice: Number(order.totalTaxPrice ?? 0),
+        totalPrice: Number(order.totalPrice ?? 0),
+        remark: order.remark,
+        fileUrl: order.fileUrl,
+      });
+    } catch (error: unknown) {
+      message.error(getErrorMessage(error));
+      await modalApi.close();
     } finally {
       modalApi.unlock();
     }
   },
 });
+
+defineExpose({ modalApi });
 </script>
 
 <template>
@@ -175,18 +181,19 @@ const [Modal, modalApi] = useVbenModal({
     class="w-3/4"
     :show-confirm-button="formType !== 'detail'"
   >
-    <Form class="mx-3">
-      <template #items>
-        <PurchaseOrderItemForm
-          ref="itemFormRef"
-          :items="formData?.items"
-          :contract-id="formData?.contractId"
-          :disabled="formType === 'detail'"
-          :discount-percent="formData?.discountPercent ?? 0"
-          :project-id="formData?.projectId"
-          @update:items="handleUpdateItems"
-          @update:discount-price="handleUpdateDiscountPrice"
-          @update:total-price="handleUpdateTotalPrice"
+    <Alert
+      v-if="headerLocked && formType !== 'detail'"
+      class="mx-4 mb-2"
+      type="info"
+      show-icon
+      message="该订单已有明细：项目、合同、现场仓、供应商已锁定。如需变更，请先在下方明细子表中删除全部明细。"
+    />
+    <Form class="mx-4">
+      <template #supplierId="{ componentProps }">
+        <SupplierSelect
+          v-bind="componentProps"
+          supplier-type="MATERIAL"
+          placeholder="请选择供应商"
         />
       </template>
     </Form>

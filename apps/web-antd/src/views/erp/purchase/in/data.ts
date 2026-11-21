@@ -16,6 +16,22 @@ import { getRangePickerDefaultProps } from '#/utils';
 /** 表单类型 */
 export type FormType = 'create' | 'detail' | 'edit';
 
+/** 发票类型字典 */
+export const PURCHASE_INVOICE_TYPE_DICT = 'erp_invoice_type';
+
+/** 收票状态字典 */
+export const PURCHASE_INVOICE_STATUS_DICT = 'erp_invoice_status';
+
+/** 发票类型下拉 */
+export function getInvoiceTypeOptions() {
+  return getDictOptions(PURCHASE_INVOICE_TYPE_DICT, 'string');
+}
+
+/** 收票状态下拉 */
+export function getInvoiceStatusOptions() {
+  return getDictOptions(PURCHASE_INVOICE_STATUS_DICT, 'string');
+}
+
 /** 表单的配置项 */
 export function useFormSchema(formType: FormType): VbenFormSchema[] {
   const disabled = formType === 'detail';
@@ -120,11 +136,57 @@ export function useFormSchema(formType: FormType): VbenFormSchema[] {
         placeholder: '请选择供应商',
         allowClear: true,
         showSearch: true,
-        api: getSupplierSimpleList,
+        api: () => getSupplierSimpleList('MATERIAL'),
         labelField: 'name',
         valueField: 'id',
       },
       rules: 'required',
+    },
+    {
+      fieldName: 'invoiceType',
+      label: '发票类型',
+      component: 'Select',
+      componentProps: {
+        disabled,
+        placeholder: '默认继承采购订单',
+        options: getInvoiceTypeOptions(),
+        allowClear: true,
+      },
+    },
+    {
+      fieldName: 'invoiceNo',
+      label: '发票号码',
+      component: 'Input',
+      componentProps: {
+        disabled,
+        placeholder: '请输入发票号码',
+        maxlength: 128,
+        allowClear: true,
+      },
+    },
+    {
+      fieldName: 'invoiceDate',
+      label: '开票日期',
+      component: 'DatePicker',
+      componentProps: {
+        disabled,
+        placeholder: '选择开票日期',
+        format: 'YYYY-MM-DD',
+        valueFormat: 'YYYY-MM-DD',
+      },
+    },
+    {
+      fieldName: 'invoiceFileUrl',
+      label: '发票附件',
+      component: 'FileUpload',
+      componentProps: {
+        maxNumber: 1,
+        maxSize: 10,
+        accept: ['pdf', 'jpg', 'jpeg', 'png'],
+        showDescription: !disabled,
+        disabled,
+      },
+      formItemClass: 'col-span-3',
     },
     {
       fieldName: 'remark',
@@ -397,7 +459,7 @@ export function useGridFormSchema(): VbenFormSchema[] {
         placeholder: '请选择供应商',
         allowClear: true,
         showSearch: true,
-        api: getSupplierSimpleList,
+        api: () => getSupplierSimpleList('MATERIAL'),
         labelField: 'name',
         valueField: 'id',
       },
@@ -434,6 +496,26 @@ export function useGridFormSchema(): VbenFormSchema[] {
       component: 'Input',
       componentProps: {
         placeholder: '请输入关联订单号',
+        allowClear: true,
+      },
+    },
+    {
+      fieldName: 'invoiceType',
+      label: '发票类型',
+      component: 'Select',
+      componentProps: {
+        options: getInvoiceTypeOptions(),
+        placeholder: '请选择发票类型',
+        allowClear: true,
+      },
+    },
+    {
+      fieldName: 'invoiceStatus',
+      label: '收票状态',
+      component: 'Select',
+      componentProps: {
+        options: getInvoiceStatusOptions(),
+        placeholder: '请选择收票状态',
         allowClear: true,
       },
     },
@@ -512,6 +594,29 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
       minWidth: 120,
     },
     {
+      field: 'invoiceType',
+      title: '发票类型',
+      width: 110,
+      cellRender: {
+        name: 'CellDict',
+        props: { type: PURCHASE_INVOICE_TYPE_DICT },
+      },
+    },
+    {
+      field: 'invoiceStatus',
+      title: '收票状态',
+      width: 110,
+      cellRender: {
+        name: 'CellDict',
+        props: { type: PURCHASE_INVOICE_STATUS_DICT },
+      },
+    },
+    {
+      field: 'invoiceNo',
+      title: '发票号码',
+      minWidth: 150,
+    },
+    {
       field: 'inTime',
       title: '入库时间',
       width: 160,
@@ -559,7 +664,7 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
     },
     {
       title: '操作',
-      width: 260,
+      width: 300,
       fixed: 'right',
       slots: { default: 'actions' },
     },

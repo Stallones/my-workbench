@@ -5,7 +5,11 @@ import type { ErpPurchaseInApi } from '#/api/erp/purchase/in';
 import { ref } from 'vue';
 
 import { DocAlert, Page, useVbenModal } from '@vben/common-ui';
-import { downloadFileFromBlobPart, isEmpty } from '@vben/utils';
+import {
+  downloadFileFromBlobPart,
+  erpNumberFormatter,
+  isEmpty,
+} from '@vben/utils';
 
 import { message } from 'ant-design-vue';
 
@@ -14,12 +18,14 @@ import {
   deletePurchaseIn,
   exportPurchaseIn,
   getPurchaseInPage,
+  getPurchaseInSummary,
   updatePurchaseInStatus,
 } from '#/api/erp/purchase/in';
 import { $t } from '#/locales';
 
 import { useGridColumns, useGridFormSchema } from './data';
 import Form from './modules/form.vue';
+import RegisterInvoiceForm from './modules/register-invoice-modal.vue';
 
 /** ERP 采购入库列表 */
 defineOptions({ name: 'ErpPurchaseIn' });
@@ -29,9 +35,42 @@ const [FormModal, formModalApi] = useVbenModal({
   destroyOnClose: true,
 });
 
+const [RegisterInvoiceModal, registerInvoiceModalApi] = useVbenModal({
+  connectedComponent: RegisterInvoiceForm,
+  destroyOnClose: true,
+});
+
+/** 票税汇总 */
+const summary = ref({
+  totalAmount: 0,
+  deductibleTax: 0,
+  pendingInvoiceAmount: 0,
+});
+
+async function loadSummary() {
+  try {
+    const result = await getPurchaseInSummary(
+      (await gridApi.formApi.getValues()) as Record<string, any>,
+    );
+    summary.value = {
+      totalAmount: Number(result.totalAmount ?? 0),
+      deductibleTax: Number(result.deductibleTax ?? 0),
+      pendingInvoiceAmount: Number(result.pendingInvoiceAmount ?? 0),
+    };
+  } catch {
+    // 汇总失败不影响列表主流程
+  }
+}
+
 /** 刷新表格 */
 function handleRefresh() {
   gridApi.query();
+  void loadSummary();
+}
+
+/** 登记收票 */
+function handleRegisterInvoice(row: ErpPurchaseInApi.PurchaseIn) {
+  registerInvoiceModalApi.setData(row).open();
 }
 
 /** 导出表格 */
@@ -128,6 +167,9 @@ const [Grid, gridApi] = useVbenVxeGrid({
   gridEvents: {
     checkboxAll: handleRowCheckboxChange,
     checkboxChange: handleRowCheckboxChange,
+    dataChange: () => {
+      void loadSummary();
+    },
   },
 });
 </script>
@@ -142,6 +184,27 @@ const [Grid, gridApi] = useVbenVxeGrid({
     </template>
 
     <FormModal @success="handleRefresh" />
+    <RegisterInvoiceModal @success="handleRefresh" />
+    <div class="mb-3 grid grid-cols-3 gap-3">
+      <div class="rounded border border-border bg-card px-4 py-2">
+        <div class="text-muted-foreground text-xs">已审核含税总额</div>
+        <div class="text-lg font-semibold">
+          ¥{{ erpNumberFormatter(summary.totalAmount, 2) }}
+        </div>
+      </div>
+      <div class="rounded border border-border bg-card px-4 py-2">
+        <div class="text-muted-foreground text-xs">专票可抵扣进项税</div>
+        <div class="text-lg font-semibold text-green-600">
+          ¥{{ erpNumberFormatter(summary.deductibleTax, 2) }}
+        </div>
+      </div>
+      <div class="rounded border border-border bg-card px-4 py-2">
+        <div class="text-muted-foreground text-xs">待收票金额</div>
+        <div class="text-lg font-semibold text-orange-600">
+          ¥{{ erpNumberFormatter(summary.pendingInvoiceAmount, 2) }}
+        </div>
+      </div>
+    </div>
     <Grid table-title="采购入库列表">
       <template #toolbar-tools>
         <TableAction
@@ -206,6 +269,13 @@ const [Grid, gridApi] = useVbenVxeGrid({
                   row.status === 10 ? 20 : 10,
                 ),
               },
+            },
+            {
+              label: '登记收票',
+              type: 'link',
+              auth: ['erp:purchase-in:register-invoice'],
+              ifShow: () => row.status === 20,
+              onClick: handleRegisterInvoice.bind(null, row),
             },
             {
               label: $t('common.delete'),
