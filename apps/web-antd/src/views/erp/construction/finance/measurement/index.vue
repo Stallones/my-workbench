@@ -22,6 +22,7 @@ import {
   useGridFormSchema,
 } from './data';
 import ApproveForm from './modules/approve-form.vue';
+import ConsumptionForm from './modules/consumption-form.vue';
 import Detail from './modules/detail.vue';
 import Form from './modules/form.vue';
 
@@ -40,6 +41,11 @@ const [ApproveModal, approveModalApi] = useVbenModal({
 
 const [DetailModal, detailModalApi] = useVbenModal({
   connectedComponent: Detail,
+  destroyOnClose: true,
+});
+
+const [ConsumptionModal, consumptionModalApi] = useVbenModal({
+  connectedComponent: ConsumptionForm,
   destroyOnClose: true,
 });
 
@@ -66,6 +72,11 @@ function handleDetail(row: ErpConstructionOwnerFinanceApi.Measurement) {
 /** 审定 */
 function handleApprove(row: ErpConstructionOwnerFinanceApi.Measurement) {
   approveModalApi.setData(row).open();
+}
+
+/** 材料消耗维护（草稿/已申报） */
+function handleConsumptions(row: ErpConstructionOwnerFinanceApi.Measurement) {
+  consumptionModalApi.setData({ id: row.id }).open();
 }
 
 /** 提交计量单 */
@@ -155,6 +166,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
     <FormModal @success="handleRefresh" />
     <ApproveModal @success="handleRefresh" />
     <DetailModal />
+    <ConsumptionModal @success="handleRefresh" />
     <Grid table-title="月度计量">
       <template #expand_content="{ row }">
         <div class="mx-4 my-2 grid grid-cols-4 gap-3">
@@ -228,6 +240,16 @@ const [Grid, gridApi] = useVbenVxeGrid({
               auth: ['erp:measurement:approve'],
               ifShow: () => row.status === MEASUREMENT_STATUS.DECLARED,
               onClick: handleApprove.bind(null, row),
+            },
+            {
+              label: '材料消耗',
+              type: 'link',
+              icon: ACTION_ICON.EDIT,
+              auth: ['erp:measurement:update-consumption'],
+              ifShow: () =>
+                row.status === MEASUREMENT_STATUS.DRAFT ||
+                row.status === MEASUREMENT_STATUS.DECLARED,
+              onClick: handleConsumptions.bind(null, row),
             },
             {
               label: '作废',

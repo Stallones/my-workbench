@@ -438,7 +438,7 @@ export function voidEngChangeOrder(id: number) {
 export function getEngChangeOrderAttachmentList(bizId: number) {
   return requestClient.get<ErpConstructionEngineeringApi.EngAttachment[]>(
     '/erp/eng-change-order/attachment/list',
-    { params: { bizId } },
+    { params: { changeOrderId: bizId } },
   );
 }
 
@@ -540,7 +540,7 @@ export function linkEngReworkDeduct(
 export function getEngReworkAttachmentList(bizId: number) {
   return requestClient.get<ErpConstructionEngineeringApi.EngAttachment[]>(
     '/erp/eng-rework/attachment/list',
-    { params: { bizId } },
+    { params: { reworkId: bizId } },
   );
 }
 

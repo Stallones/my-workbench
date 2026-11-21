@@ -53,7 +53,7 @@ export namespace ErpOwnerSuppliedInApi {
     projectId: number;
     contractId?: number;
     warehouseId: number;
-    customerId: number;
+    customerId?: number;
     inTime: string;
     arrivalDate?: string;
     truckNo?: string;

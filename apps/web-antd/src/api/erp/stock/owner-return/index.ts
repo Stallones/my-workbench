@@ -53,7 +53,7 @@ export namespace ErpOwnerReturnApi {
     projectId: number;
     contractId?: number;
     warehouseId: number;
-    customerId: number;
+    customerId?: number;
     outTime: string;
     fileUrl?: string;
     remark?: string;

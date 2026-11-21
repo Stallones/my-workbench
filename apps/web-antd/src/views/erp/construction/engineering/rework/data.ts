@@ -54,7 +54,7 @@ export const LIABILITY_TAB_OPTIONS = [
 
 /** 关联扣款/赔款来源类型 */
 export const DEDUCT_SOURCE_OPTIONS = [
-  { label: '其他收支单', value: 'OTHER_ENTRY' },
+  // OTHER_ENTRY 只能由其他收支单的「返工赔款」系统联动登记，禁止手工伪造
   { label: '工资单扣款', value: 'PAYROLL' },
   { label: '采购退货', value: 'PURCHASE_RETURN' },
   { label: '其他', value: 'OTHER' },

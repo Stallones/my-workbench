@@ -2,11 +2,11 @@
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionOwnerFinanceApi } from '#/api/erp/construction/owner-finance';
 
-import { nextTick, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 
-import { Descriptions, message, Table, Tag } from 'ant-design-vue';
+import { Button, Descriptions, message, Table, Tag } from 'ant-design-vue';
 
 import { useVbenForm, z } from '#/adapter/form';
 import { TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
@@ -27,6 +27,7 @@ import {
   getWorkCategoryLabel,
   MEASUREMENT_WORK_CATEGORY_COLORS,
 } from '../data';
+import ConsumptionForm from './consumption-form.vue';
 
 const CONSUMPTION_STATUS_LABELS: Record<number, string> = {
   0: '草稿',
@@ -59,6 +60,32 @@ const consumptionColumns = [
 const measurement = ref<ErpConstructionOwnerFinanceApi.Measurement>();
 const correctingConsumption =
   ref<ErpConstructionOwnerFinanceApi.MeasurementConsumption>();
+
+const canMaintainConsumption = computed(
+  () =>
+    measurement.value?.status === MEASUREMENT_STATUS.DRAFT ||
+    measurement.value?.status === MEASUREMENT_STATUS.DECLARED,
+);
+
+const [ConsumptionModal, consumptionModalApi] = useVbenModal({
+  connectedComponent: ConsumptionForm,
+  destroyOnClose: true,
+});
+
+/** 打开材料消耗维护抽屉（草稿/已申报） */
+function handleMaintainConsumption() {
+  if (!measurement.value?.id) {
+    return;
+  }
+  consumptionModalApi.setData({ id: measurement.value.id }).open();
+}
+
+/** 消耗保存后刷新详情 */
+function handleConsumptionSuccess() {
+  if (measurement.value?.id) {
+    void loadDetail(measurement.value.id);
+  }
+}
 
 function getAmountClass(value?: number) {
   const amount = Number(value ?? 0);
@@ -376,6 +403,17 @@ const [Modal, modalApi] = useVbenModal({
         </Descriptions.Item>
       </Descriptions>
 
+      <div
+        v-if="canMaintainConsumption"
+        class="mb-2 flex items-center justify-end gap-2"
+      >
+        <span class="text-xs text-gray-500">
+          草稿/已申报状态可维护材料消耗，审定后仅能逐行更正。
+        </span>
+        <Button type="primary" @click="handleMaintainConsumption">
+          材料消耗维护
+        </Button>
+      </div>
       <Grid table-title="计量明细">
         <template #expand_content="{ row }">
           <div class="mx-4 my-2">
@@ -456,6 +494,8 @@ const [Modal, modalApi] = useVbenModal({
           </span>
         </template>
       </Grid>
+
+      <ConsumptionModal @success="handleConsumptionSuccess" />
 
       <CorrectModal title="材料消耗更正（管理员）" class="w-1/2">
         <div class="text-warning mx-4 mb-3 text-sm">

@@ -78,11 +78,16 @@ export function getCostDirectionLabel(value?: null | number) {
   return '增加成本';
 }
 
-/** 带方向符号的金额 */
+/**
+ * 带符号金额
+ *
+ * 后端落库时已把 direction = -1 的分录存为负值 amount，
+ * 前端不得再次乘 direction，否则冲减/反冲会被负负得正。
+ */
 export function getSignedCostAmount(
   row: ErpConstructionFinanceApi.ProjectCost,
 ) {
-  return (row.amount ?? 0) * (row.direction ?? 1);
+  return row.amount ?? 0;
 }
 
 /** 项目成本台账搜索表单 */

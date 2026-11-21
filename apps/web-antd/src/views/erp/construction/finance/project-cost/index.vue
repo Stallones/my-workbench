@@ -77,15 +77,22 @@ const [Grid] = useVbenVxeGrid({
             </Tag>
           </template>
           <template #amount="{ row }">
-            <span :class="getSignedCostAmount(row) < 0 ? 'text-red-500' : ''">
+            <span
+              :class="
+                getSignedCostAmount(row) < 0 ||
+                Number(row.direction ?? 1) === -1
+                  ? 'text-red-500'
+                  : ''
+              "
+            >
               {{ formatMoney(getSignedCostAmount(row)) }}
             </span>
           </template>
         </Grid>
       </div>
       <div class="shrink-0 px-3 pb-2 text-xs text-gray-500">
-        底部「本页净成本合计」为当前页前端 reduce（金额 ×
-        方向）；全量核对请结合项目/成本类型/日期筛选。
+        底部「本页净成本合计」为当前页前端
+        reduce（金额已带方向符号，不再二次乘方向）；全量核对请结合项目/成本类型/日期筛选。
         历史返工（REWORK）/分包（SUBCONTRACT）成本仍会回显，但不属于本阶段 6
         类有效成本筛选口径。
       </div>
