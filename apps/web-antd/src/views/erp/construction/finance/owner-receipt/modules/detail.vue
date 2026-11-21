@@ -132,8 +132,17 @@ const [Modal, modalApi] = useVbenModal({
         <Descriptions.Item label="银行流水号">
           {{ receipt.bankTxnNo || '-' }}
         </Descriptions.Item>
-        <Descriptions.Item label="收款金额">
+        <Descriptions.Item label="收款毛额">
           {{ formatMoney(receipt.amount) }}
+        </Descriptions.Item>
+        <Descriptions.Item label="净现金到账">
+          {{ formatMoney(receipt.netCashAmount) }}
+        </Descriptions.Item>
+        <Descriptions.Item label="资质扣税">
+          {{ formatMoney(receipt.qualTaxDeductAmount) }}
+        </Descriptions.Item>
+        <Descriptions.Item label="资质管理费">
+          {{ formatMoney(receipt.qualMgmtFeeAmount) }}
         </Descriptions.Item>
         <Descriptions.Item label="已分配">
           {{ formatMoney(receipt.allocatedAmount) }}

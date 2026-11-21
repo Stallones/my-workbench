@@ -7,7 +7,56 @@ export const ERP_FINANCE_DICT = {
   PAYMENT_ITEM_BIZ_TYPE: 'erp_payment_item_biz_type',
   EXPENSE_CATEGORY: 'erp_expense_category',
   COST_TYPE: 'erp_cost_type',
+  INVOICE_DIRECTION: 'erp_fin_invoice_direction',
+  INVOICE_RECEIVER_TYPE: 'erp_fin_invoice_receiver_type',
+  INVOICE_STATUS: 'erp_fin_invoice_status',
 } as const;
+
+/** 发票方向（字典 erp_fin_invoice_direction 兜底） */
+export const INVOICE_DIRECTION_OPTIONS = [
+  { label: '资质开给甲方', value: 'QUAL_TO_OWNER' },
+  { label: '个体开给资质', value: 'SELF_TO_QUAL' },
+  { label: '供应商进项票', value: 'SUPPLIER_IN' },
+];
+
+/** 发票受票方（字典 erp_fin_invoice_receiver_type 兜底） */
+export const INVOICE_RECEIVER_TYPE_OPTIONS = [
+  { label: '甲方', value: 'OWNER' },
+  { label: '资质公司', value: 'QUAL_COMPANY' },
+  { label: '我方个体', value: 'SELF' },
+];
+
+/** 发票状态值 */
+export const INVOICE_STATUS = {
+  ACTIVE: 20,
+  VOID: 40,
+} as const;
+
+/** 发票方向默认受票方（与后端 FinInvoiceDirectionEnum 对齐） */
+export const INVOICE_DIRECTION_DEFAULT_RECEIVER: Record<string, string> = {
+  QUAL_TO_OWNER: 'OWNER',
+  SELF_TO_QUAL: 'QUAL_COMPANY',
+  SUPPLIER_IN: 'QUAL_COMPANY',
+};
+
+/** 发票方向展示标签 */
+export function getInvoiceDirectionLabel(value?: null | string) {
+  return (
+    INVOICE_DIRECTION_OPTIONS.find((option) => option.value === value)?.label ??
+    value ??
+    ''
+  );
+}
+
+/** 发票受票方展示标签 */
+export function getInvoiceReceiverTypeLabel(value?: null | string) {
+  return (
+    INVOICE_RECEIVER_TYPE_OPTIONS.find((option) => option.value === value)
+      ?.label ??
+    value ??
+    ''
+  );
+}
 
 /** 报销状态值 */
 export const REIMBURSE_STATUS = {

@@ -50,7 +50,16 @@ interface AllocationRow {
 
 const emit = defineEmits(['success']);
 const receipt = ref<ErpConstructionOwnerFinanceApi.OwnerReceipt>();
-const receiptAmount = ref(0);
+const netCashAmount = ref(0);
+const qualTaxDeductAmount = ref(0);
+const qualMgmtFeeAmount = ref(0);
+// 收款毛额 = 净现金到账 + 资质扣税 + 资质管理费（冲抵应收）
+const receiptAmount = computed(
+  () =>
+    Number(netCashAmount.value ?? 0) +
+    Number(qualTaxDeductAmount.value ?? 0) +
+    Number(qualMgmtFeeAmount.value ?? 0),
+);
 const initializing = ref(false);
 const rows = ref<AllocationRow[]>([]);
 const receivables = ref<ErpConstructionOwnerFinanceApi.ReceivableUnreceived[]>(
@@ -235,8 +244,14 @@ const [Form, formApi] = useVbenForm({
   schema: useReceiptFormSchema(),
   showDefaultActions: false,
   handleValuesChange: (values, changedFields) => {
-    if (changedFields.includes('amount')) {
-      receiptAmount.value = Number(values.amount ?? 0);
+    if (changedFields.includes('netCashAmount')) {
+      netCashAmount.value = Number(values.netCashAmount ?? 0);
+    }
+    if (changedFields.includes('qualTaxDeductAmount')) {
+      qualTaxDeductAmount.value = Number(values.qualTaxDeductAmount ?? 0);
+    }
+    if (changedFields.includes('qualMgmtFeeAmount')) {
+      qualMgmtFeeAmount.value = Number(values.qualMgmtFeeAmount ?? 0);
     }
     if (initializing.value) {
       return;
@@ -290,7 +305,10 @@ const [Modal, modalApi] = useVbenModal({
             ? values.accountId
             : undefined,
         receiptDate: values.receiptDate,
-        amount: Number(values.amount ?? 0),
+        // 毛额由后端按净额 + 资质扣税 + 管理费强校验并推导
+        netCashAmount: Number(values.netCashAmount ?? 0),
+        qualTaxDeductAmount: Number(values.qualTaxDeductAmount ?? 0),
+        qualMgmtFeeAmount: Number(values.qualMgmtFeeAmount ?? 0),
         bankTxnNo: values.bankTxnNo,
         remark: values.remark,
         allocations: rows.value.map((row) => ({
@@ -319,7 +337,9 @@ const [Modal, modalApi] = useVbenModal({
   async onOpenChange(isOpen: boolean) {
     if (!isOpen) {
       receipt.value = undefined;
-      receiptAmount.value = 0;
+      netCashAmount.value = 0;
+      qualTaxDeductAmount.value = 0;
+      qualMgmtFeeAmount.value = 0;
       rows.value = [];
       receivables.value = [];
       receivableToAdd.value = undefined;
@@ -328,7 +348,9 @@ const [Modal, modalApi] = useVbenModal({
     const data = (modalApi.getData() as ReceiptFormData) ?? {};
     if (!data.id) {
       receipt.value = undefined;
-      receiptAmount.value = 0;
+      netCashAmount.value = 0;
+      qualTaxDeductAmount.value = 0;
+      qualMgmtFeeAmount.value = 0;
       initializing.value = true;
       try {
         await formApi.reset();
@@ -336,7 +358,9 @@ const [Modal, modalApi] = useVbenModal({
           receiptType: 'PROGRESS',
           settlementType: SETTLEMENT_TYPE_CASH,
           receiptDate: dayjs().format('YYYY-MM-DD'),
-          amount: 0,
+          netCashAmount: 0,
+          qualTaxDeductAmount: 0,
+          qualMgmtFeeAmount: 0,
         });
       } finally {
         initializing.value = false;
@@ -350,7 +374,14 @@ const [Modal, modalApi] = useVbenModal({
     modalApi.lock();
     try {
       receipt.value = await getOwnerReceipt(data.id);
-      receiptAmount.value = Number(receipt.value.amount ?? 0);
+      // 历史收款单未拆分净额/扣费时，净额回退为毛额
+      netCashAmount.value = Number(
+        receipt.value.netCashAmount ?? receipt.value.amount ?? 0,
+      );
+      qualTaxDeductAmount.value = Number(
+        receipt.value.qualTaxDeductAmount ?? 0,
+      );
+      qualMgmtFeeAmount.value = Number(receipt.value.qualMgmtFeeAmount ?? 0);
       initializing.value = true;
       await formApi.reset();
       await formApi.setValues({
@@ -362,7 +393,9 @@ const [Modal, modalApi] = useVbenModal({
         settlementType: receipt.value.settlementType,
         accountId: receipt.value.accountId,
         receiptDate: toDateString(receipt.value.receiptDate),
-        amount: Number(receipt.value.amount ?? 0),
+        netCashAmount: netCashAmount.value,
+        qualTaxDeductAmount: qualTaxDeductAmount.value,
+        qualMgmtFeeAmount: qualMgmtFeeAmount.value,
         bankTxnNo: receipt.value.bankTxnNo,
         remark: receipt.value.remark,
       });
@@ -459,7 +492,7 @@ const [Modal, modalApi] = useVbenModal({
           </template>
         </ItemGrid>
         <Descriptions :column="3" bordered size="small" class="mt-3">
-          <Descriptions.Item label="收款金额">
+          <Descriptions.Item label="收款毛额（净额+扣税+管理费）">
             {{ formatMoney(receiptAmount) }}
           </Descriptions.Item>
           <Descriptions.Item label="已分配">

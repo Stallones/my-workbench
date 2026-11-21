@@ -451,7 +451,10 @@ export namespace ErpConstructionOwnerFinanceApi {
     accountId?: number; // 收款账户编号（仅 CASH）
     accountName?: string; // 收款账户名称
     receiptDate?: string; // 收款日期
-    amount?: number; // 收款金额
+    amount?: number; // 收款金额（毛额 = 净现金 + 资质扣税 + 资质管理费）
+    qualTaxDeductAmount?: number; // 资质方扣税金额（甲方直接扣留）
+    qualMgmtFeeAmount?: number; // 资质方管理费金额（甲方直接扣留）
+    netCashAmount?: number; // 净现金到账金额
     allocatedAmount?: number; // 已分配金额
     unallocatedAmount?: number; // 未分配金额
     bankTxnNo?: string; // 银行流水号
@@ -491,7 +494,10 @@ export namespace ErpConstructionOwnerFinanceApi {
     settlementType: string;
     accountId?: number;
     receiptDate: string;
-    amount: number;
+    amount?: number; // 收款毛额（不传时按净额 + 扣税 + 管理费推导）
+    qualTaxDeductAmount?: number; // 资质方扣税金额
+    qualMgmtFeeAmount?: number; // 资质方管理费金额
+    netCashAmount?: number; // 净现金到账金额
     bankTxnNo?: string;
     remark?: string;
     allocations?: ReceiptAllocationSaveReq[];

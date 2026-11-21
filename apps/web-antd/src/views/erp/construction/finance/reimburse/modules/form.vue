@@ -1,19 +1,24 @@
 <script lang="ts" setup>
+import type { UploadRequestOption } from 'ant-design-vue/es/vc-upload/interface';
+
 import type { ErpConstructionFinanceApi } from '#/api/erp/construction/finance';
 
 import { computed, ref } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 
-import { message } from 'ant-design-vue';
+import { Image, message, Upload } from 'ant-design-vue';
 import dayjs from 'dayjs';
 
 import { useVbenForm } from '#/adapter/form';
 import {
   createReimburse,
+  deleteReimburseAttachment,
   getReimburse,
+  getReimburseAttachmentList,
   updateReimburse,
 } from '#/api/erp/construction/finance';
+import { uploadFile } from '#/api/infra/file';
 import { $t } from '#/locales';
 
 import { toDateString } from '../../owner-constants';
@@ -33,6 +38,49 @@ const initializing = ref(false);
 const payWithSalary = ref(false);
 const initialItems = ref<ErpConstructionFinanceApi.ReimburseItem[]>([]);
 const itemGridRef = ref<InstanceType<typeof ItemGrid>>();
+// 付款截图凭证：id 存在表示已落库附件，保存时只提交新增（无 id）的附件
+const attachments = ref<ErpConstructionFinanceApi.ReimburseAttachment[]>([]);
+const uploading = ref(false);
+
+/** 上传付款截图凭证（先传 OSS，随单保存附件记录） */
+async function handleUpload(options: UploadRequestOption) {
+  const file = options.file as File;
+  uploading.value = true;
+  try {
+    const res = await uploadFile({ file });
+    if (!res?.url) {
+      throw new Error('上传失败：未返回文件地址');
+    }
+    attachments.value.push({
+      fileId: res.id,
+      fileUrl: res.url,
+      fileName: res.name || file.name,
+      fileSize: res.size > 0 ? res.size : file.size,
+    });
+    options.onSuccess?.(res);
+  } catch (error) {
+    message.error((error as Error).message || '上传失败');
+    options.onError?.(error as Error);
+  } finally {
+    uploading.value = false;
+  }
+}
+
+/** 移除附件：已落库的草稿附件立即删除，新增附件仅从列表移除 */
+async function removeAttachment(index: number) {
+  const item = attachments.value[index];
+  if (!item) {
+    return;
+  }
+  if (item.id) {
+    try {
+      await deleteReimburseAttachment(item.id);
+    } catch {
+      return;
+    }
+  }
+  attachments.value.splice(index, 1);
+}
 
 const getTitle = computed(() => {
   return formData.value?.id
@@ -105,6 +153,15 @@ const [Modal, modalApi] = useVbenModal({
         loanOffsetAmount: 0,
         remark: values.remark,
         items,
+        // 已落库附件不重复提交，仅提交本次新上传的截图
+        attachments: attachments.value
+          .filter((item) => !item.id)
+          .map((item) => ({
+            fileId: item.fileId,
+            fileUrl: item.fileUrl,
+            fileName: item.fileName,
+            fileSize: item.fileSize,
+          })),
       };
       if (formData.value?.id) {
         data.id = formData.value.id;
@@ -124,6 +181,7 @@ const [Modal, modalApi] = useVbenModal({
       formData.value = undefined;
       config.value = {};
       initialItems.value = [];
+      attachments.value = [];
       payWithSalary.value = false;
       return;
     }
@@ -166,6 +224,7 @@ const [Modal, modalApi] = useVbenModal({
         reimburseDate: toDateString(formData.value.reimburseDate),
       });
       initialItems.value = formData.value.items ?? [];
+      attachments.value = await getReimburseAttachmentList(data.id);
       payWithSalary.value = Boolean(formData.value.payWithSalary);
     } finally {
       initializing.value = false;
@@ -187,5 +246,54 @@ const [Modal, modalApi] = useVbenModal({
         />
       </template>
     </Form>
+    <div class="mx-3 mt-2">
+      <div class="mb-2 text-sm font-medium">
+        付款截图凭证<span class="ml-1 text-red-500">*</span>
+        <span class="ml-1 text-xs font-normal text-gray-400">
+          审批前必传，支持多张
+        </span>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <Image.PreviewGroup>
+          <div
+            v-for="(item, index) in attachments"
+            :key="item.id ?? item.fileUrl"
+            class="group relative h-20 w-20 overflow-hidden rounded-md border border-gray-200"
+          >
+            <Image
+              :height="80"
+              :src="item.fileUrl"
+              :width="80"
+              class="object-cover"
+            />
+            <div
+              class="absolute inset-0 hidden items-center justify-center bg-black/40 group-hover:flex"
+            >
+              <a
+                class="text-xs text-white"
+                @click.stop="removeAttachment(index)"
+              >
+                删除
+              </a>
+            </div>
+          </div>
+        </Image.PreviewGroup>
+        <Upload
+          accept="image/*"
+          :custom-request="handleUpload"
+          :disabled="uploading"
+          :show-upload-list="false"
+        >
+          <div
+            class="flex h-20 w-20 cursor-pointer flex-col items-center justify-center rounded-md border border-dashed border-gray-300 text-gray-400 hover:border-primary hover:text-primary"
+          >
+            <span class="text-2xl leading-none">+</span>
+            <span class="mt-1 text-xs">{{
+              uploading ? '上传中' : '上传'
+            }}</span>
+          </div>
+        </Upload>
+      </div>
+    </div>
   </Modal>
 </template>

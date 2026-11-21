@@ -1,19 +1,37 @@
 <script lang="ts" setup>
 import type { ErpConstructionFinanceApi } from '#/api/erp/construction/finance';
 
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 
-import { message } from 'ant-design-vue';
+import { Image, message } from 'ant-design-vue';
 
 import { useVbenForm, z } from '#/adapter/form';
-import { approveReimburse, getReimburse } from '#/api/erp/construction/finance';
+import {
+  approveReimburse,
+  getReimburse,
+  getReimburseAttachmentList,
+} from '#/api/erp/construction/finance';
 
 import { formatMoney } from '../../constants';
 
 const emit = defineEmits(['success']);
 const reimburse = ref<ErpConstructionFinanceApi.Reimburse>();
+const attachments = ref<ErpConstructionFinanceApi.ReimburseAttachment[]>([]);
+
+/** 图片类附件（png/jpg/webp/gif 等），其余按普通文件展示下载 */
+const imageAttachments = computed(() =>
+  attachments.value.filter((item) => isImageUrl(item.fileUrl, item.fileName)),
+);
+const fileAttachments = computed(() =>
+  attachments.value.filter((item) => !isImageUrl(item.fileUrl, item.fileName)),
+);
+
+function isImageUrl(url?: string, fileName?: string) {
+  const text = `${url ?? ''} ${fileName ?? ''}`.toLowerCase();
+  return /\.(bmp|gif|jpe?g|png|svg|webp)(\?|#|\s|$)/i.test(text);
+}
 
 const [Form, formApi] = useVbenForm({
   commonConfig: {
@@ -55,6 +73,10 @@ const [Form, formApi] = useVbenForm({
 
 const [Modal, modalApi] = useVbenModal({
   async onConfirm() {
+    if (attachments.value.length === 0) {
+      message.error('请先在编辑页补传付款截图凭证后再审批');
+      return;
+    }
     const { valid } = await formApi.validate();
     if (!valid || !reimburse.value?.id) {
       return;
@@ -84,6 +106,7 @@ const [Modal, modalApi] = useVbenModal({
   async onOpenChange(isOpen: boolean) {
     if (!isOpen) {
       reimburse.value = undefined;
+      attachments.value = [];
       return;
     }
     const data = modalApi.getData() as ErpConstructionFinanceApi.Reimburse;
@@ -93,6 +116,9 @@ const [Modal, modalApi] = useVbenModal({
     modalApi.lock();
     try {
       reimburse.value = await getReimburse(data.id);
+      attachments.value = await getReimburseAttachmentList(data.id);
+      // 无付款截图凭证时禁止审批（后端同样强校验）
+      modalApi.setState({ confirmDisabled: attachments.value.length === 0 });
       await formApi.reset();
       await formApi.setValues({
         approvedAmount: Number(reimburse.value.totalAmount ?? 0),
@@ -114,6 +140,44 @@ const [Modal, modalApi] = useVbenModal({
       申请人：{{ reimburse.applicantName || '-' }}；报销金额：
       {{ formatMoney(reimburse.totalAmount) }}；随工资发放：
       {{ reimburse.payWithSalary ? '是' : '否' }}
+    </div>
+    <div class="mx-3 mb-3">
+      <div class="mb-2 text-sm font-medium">付款截图凭证</div>
+      <template v-if="attachments.length > 0">
+        <Image.PreviewGroup v-if="imageAttachments.length > 0">
+          <div class="flex flex-wrap gap-2">
+            <Image
+              v-for="item in imageAttachments"
+              :key="item.id ?? item.fileUrl"
+              :height="80"
+              :src="item.fileUrl"
+              :width="80"
+              class="rounded-md border border-gray-200 object-cover"
+            />
+          </div>
+        </Image.PreviewGroup>
+        <div
+          v-if="fileAttachments.length > 0"
+          class="mt-2 flex flex-wrap gap-3"
+        >
+          <a
+            v-for="item in fileAttachments"
+            :key="item.id ?? item.fileUrl"
+            :href="item.fileUrl"
+            class="text-sm"
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            {{ item.fileName || '查看附件' }}
+          </a>
+        </div>
+      </template>
+      <div
+        v-else
+        class="rounded border border-red-300 bg-red-50 p-2 text-sm text-red-500"
+      >
+        该报销单没有付款截图凭证，请先在编辑页补传后再审批。
+      </div>
     </div>
     <Form class="mx-3" />
   </Modal>

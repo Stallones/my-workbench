@@ -74,6 +74,7 @@ export namespace ErpConstructionFinanceApi {
     loanOffsetAmount?: number;
     remark?: string;
     items: ReimburseItem[];
+    attachments?: ReimburseAttachmentSaveReq[]; // 附件（付款截图凭证，审批前必填）
   }
 
   /** 报销单审批请求 */
@@ -99,7 +100,7 @@ export namespace ErpConstructionFinanceApi {
 
   /** 报销附件新增请求 */
   export interface ReimburseAttachmentSaveReq {
-    bizId: number;
+    bizId?: number; // 报销单编号（随单提交时可空）
     fileId?: number;
     fileUrl: string;
     fileName?: string;

@@ -158,8 +158,29 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionOwnerFinanc
     },
     {
       field: 'amount',
-      title: '金额',
+      title: '收款毛额',
       minWidth: 120,
+      align: 'right',
+      formatter: ({ cellValue }) => formatMoney(cellValue),
+    },
+    {
+      field: 'netCashAmount',
+      title: '净现金到账',
+      minWidth: 120,
+      align: 'right',
+      formatter: ({ cellValue }) => formatMoney(cellValue),
+    },
+    {
+      field: 'qualTaxDeductAmount',
+      title: '资质扣税',
+      minWidth: 110,
+      align: 'right',
+      formatter: ({ cellValue }) => formatMoney(cellValue),
+    },
+    {
+      field: 'qualMgmtFeeAmount',
+      title: '资质管理费',
+      minWidth: 110,
       align: 'right',
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
@@ -274,10 +295,12 @@ export function useReceiptFormSchema(): VbenFormSchema[] {
       label: '收款账户',
       component: 'ApiSelect',
       dependencies: {
-        triggerFields: ['settlementType'],
+        triggerFields: ['settlementType', 'netCashAmount'],
         show: (values) => values.settlementType === SETTLEMENT_TYPE_CASH,
+        // 仅现金结算且净现金到账 > 0 时账户必填；全额抵扣无现金进卡可不填
         rules: (values) =>
-          values.settlementType === SETTLEMENT_TYPE_CASH
+          values.settlementType === SETTLEMENT_TYPE_CASH &&
+          Number(values.netCashAmount ?? 0) > 0
             ? 'selectRequired'
             : null,
       },
@@ -287,7 +310,7 @@ export function useReceiptFormSchema(): VbenFormSchema[] {
         valueField: 'id',
         allowClear: true,
         showSearch: true,
-        placeholder: '现金结算必填',
+        placeholder: '现金结算且净现金到账时必填',
       },
     },
     {
@@ -302,20 +325,52 @@ export function useReceiptFormSchema(): VbenFormSchema[] {
       rules: 'required',
     },
     {
-      fieldName: 'amount',
-      label: '收款金额',
+      fieldName: 'netCashAmount',
+      label: '净现金到账',
       component: 'InputNumber',
       componentProps: {
         class: '!w-full',
         min: 0,
         precision: 2,
         step: 0.01,
-        placeholder: '请输入收款金额，单位：元',
+        placeholder: '银行实际到账净额，单位：元',
       },
       defaultValue: 0,
       rules: z
-        .number({ message: '收款金额不能为空' })
-        .gt(0, '收款金额必须大于 0'),
+        .number({ message: '净现金到账不能为空' })
+        .min(0, '净现金到账不能小于 0'),
+    },
+    {
+      fieldName: 'qualTaxDeductAmount',
+      label: '资质扣税',
+      component: 'InputNumber',
+      componentProps: {
+        class: '!w-full',
+        min: 0,
+        precision: 2,
+        step: 0.01,
+        placeholder: '甲方直接扣留的资质税差，单位：元',
+      },
+      defaultValue: 0,
+      rules: z
+        .number({ message: '资质扣税不能为空' })
+        .min(0, '资质扣税不能小于 0'),
+    },
+    {
+      fieldName: 'qualMgmtFeeAmount',
+      label: '资质管理费',
+      component: 'InputNumber',
+      componentProps: {
+        class: '!w-full',
+        min: 0,
+        precision: 2,
+        step: 0.01,
+        placeholder: '甲方直接扣留的资质管理费，单位：元',
+      },
+      defaultValue: 0,
+      rules: z
+        .number({ message: '资质管理费不能为空' })
+        .min(0, '资质管理费不能小于 0'),
     },
     {
       fieldName: 'bankTxnNo',
