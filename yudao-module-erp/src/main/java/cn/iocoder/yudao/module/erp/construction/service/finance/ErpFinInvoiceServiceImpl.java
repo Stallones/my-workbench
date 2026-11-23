@@ -134,26 +134,33 @@ public class ErpFinInvoiceServiceImpl implements ErpFinInvoiceService {
         if (!Objects.equals(oldInvoice.getStatus(), FinInvoiceStatusEnum.ACTIVE.getStatus())) {
             throw exception(FIN_INVOICE_STATUS_INVALID, updateReqVO.getId());
         }
-        // 2. 采购入库同步发票：只允许修改抬头归属，金额/票号必须回到采购入库操作
+        // 2. 全字段校验：先归一化缺省税额与空合同，避免同步发票表单未回传计算字段时误报变更
+        ValidatedInvoice values = validateInvoiceFields(updateReqVO);
+        // 3. 采购入库同步发票：只允许修改抬头归属，金额/票号必须回到采购入库操作
         if (DocumentBizTypeConstants.PURCHASE_IN.equals(oldInvoice.getSourceBizType())) {
-            if (!isSyncedContentUnchanged(oldInvoice, updateReqVO)) {
+            if (!isSyncedContentUnchanged(oldInvoice, values)) {
                 throw exception(FIN_INVOICE_SYNCED_LOCKED, oldInvoice.getNo());
             }
-            ValidatedInvoice values = validateInvoiceFields(updateReqVO);
             invoiceMapper.update(null, new LambdaUpdateWrapper<ErpFinInvoiceDO>()
                     .eq(ErpFinInvoiceDO::getId, oldInvoice.getId())
+                    .eq(ErpFinInvoiceDO::getStatus, FinInvoiceStatusEnum.ACTIVE.getStatus())
                     .set(ErpFinInvoiceDO::getReceiverType, values.receiverType())
                     .set(ErpFinInvoiceDO::getReceiverName, values.receiverName()));
+            documentEventService.record(DocumentBizTypeConstants.FIN_INVOICE, oldInvoice.getId(),
+                    "UPDATE_RECEIVER", oldInvoice.getStatus(), oldInvoice.getStatus(),
+                    null, values.receiverType(), null);
             return;
         }
-        // 3. 手工发票：全字段校验与更新
-        ValidatedInvoice values = validateInvoiceFields(updateReqVO);
+        // 4. 手工发票：全字段更新；contractId 为空时显式置 NULL
         ErpFinInvoiceDO updateObj = new ErpFinInvoiceDO();
         updateObj.setId(oldInvoice.getId());
         fillInvoice(updateObj, values);
         updateObj.setStatus(FinInvoiceStatusEnum.ACTIVE.getStatus());
-        invoiceMapper.updateById(updateObj);
-        // 4. 成本重算：先反冲旧版本，再以新版本写入（若新发票不计成本则保持已反冲）
+        invoiceMapper.update(updateObj, new LambdaUpdateWrapper<ErpFinInvoiceDO>()
+                .eq(ErpFinInvoiceDO::getId, oldInvoice.getId())
+                .eq(ErpFinInvoiceDO::getStatus, FinInvoiceStatusEnum.ACTIVE.getStatus())
+                .set(values.contractId() == null, ErpFinInvoiceDO::getContractId, null));
+        // 5. 成本重算：先反冲旧版本，再以新版本写入（若新发票不计成本则保持已反冲）
         projectCostService.reverseCost(DocumentBizTypeConstants.FIN_INVOICE, oldInvoice.getId());
         postSelfTaxCost(oldInvoice.getId(), values);
         documentEventService.record(DocumentBizTypeConstants.FIN_INVOICE, oldInvoice.getId(), "UPDATE",
@@ -196,8 +203,7 @@ public class ErpFinInvoiceServiceImpl implements ErpFinInvoiceService {
     @Transactional(rollbackFor = Exception.class)
     public void updateReceiverType(FinInvoiceReceiverTypeReqVO reqVO) {
         ErpFinInvoiceDO invoice = validateInvoiceForUpdate(reqVO.getId());
-        if (!Objects.equals(invoice.getStatus(), FinInvoiceStatusEnum.ACTIVE.getStatus())
-                && !Objects.equals(invoice.getStatus(), FinInvoiceStatusEnum.VOID.getStatus())) {
+        if (!Objects.equals(invoice.getStatus(), FinInvoiceStatusEnum.ACTIVE.getStatus())) {
             throw exception(FIN_INVOICE_STATUS_INVALID, reqVO.getId());
         }
         FinInvoiceDirectionEnum direction = FinInvoiceDirectionEnum.find(invoice.getDirection());
@@ -207,7 +213,11 @@ public class ErpFinInvoiceServiceImpl implements ErpFinInvoiceService {
         validateReceiverType(direction, reqVO.getReceiverType());
         invoiceMapper.update(null, new LambdaUpdateWrapper<ErpFinInvoiceDO>()
                 .eq(ErpFinInvoiceDO::getId, invoice.getId())
+                .eq(ErpFinInvoiceDO::getStatus, FinInvoiceStatusEnum.ACTIVE.getStatus())
                 .set(ErpFinInvoiceDO::getReceiverType, reqVO.getReceiverType()));
+        documentEventService.record(DocumentBizTypeConstants.FIN_INVOICE, invoice.getId(),
+                "UPDATE_RECEIVER", invoice.getStatus(), invoice.getStatus(),
+                null, reqVO.getReceiverType(), null);
     }
 
     // ==================== 采购入库自动同步 ====================
@@ -234,9 +244,11 @@ public class ErpFinInvoiceServiceImpl implements ErpFinInvoiceService {
             invoice.setReceiverType(FinInvoiceReceiverTypeEnum.QUAL_COMPANY.getReceiverType());
             invoice.setReceiverName("");
         }
-        // 金额按票税字段同步：含税总额 = 入库最终合计价，税额 = 合计税额
+        // 金额按票税字段同步：含税总额 = 入库最终合计价，税额 = 合计税额（钳位到 [0, totalPrice]）
         BigDecimal taxAmount = normalizeAmount(purchaseIn.getTotalTaxPrice());
-        if (taxAmount.compareTo(totalPrice) > 0) {
+        if (taxAmount.signum() < 0) {
+            taxAmount = zero();
+        } else if (taxAmount.compareTo(totalPrice) > 0) {
             taxAmount = totalPrice;
         }
         BigDecimal amountTaxExcl = totalPrice.subtract(taxAmount);
@@ -245,8 +257,9 @@ public class ErpFinInvoiceServiceImpl implements ErpFinInvoiceService {
         LocalDate invoiceDate = purchaseIn.getInvoiceDate() != null
                 ? purchaseIn.getInvoiceDate()
                 : purchaseIn.getArrivalDate() != null ? purchaseIn.getArrivalDate() : LocalDate.now();
+        Long contractId = normalizeContractId(purchaseIn.getContractId());
         invoice.setProjectId(purchaseIn.getProjectId());
-        invoice.setContractId(purchaseIn.getContractId());
+        invoice.setContractId(contractId);
         invoice.setDirection(FinInvoiceDirectionEnum.SUPPLIER_IN.getDirection());
         invoice.setIssuerName(resolveSupplierName(purchaseIn.getSupplierId()));
         invoice.setInvoiceType(invoiceType);
@@ -256,10 +269,14 @@ public class ErpFinInvoiceServiceImpl implements ErpFinInvoiceService {
         invoice.setAmountTaxIncl(totalPrice);
         invoice.setTaxAmount(taxAmount);
         invoice.setAmountTaxExcl(amountTaxExcl);
-        invoice.setTaxPercent(amountTaxExcl.signum() > 0
+        BigDecimal rawTaxPercent = amountTaxExcl.signum() > 0
                 ? taxAmount.multiply(BigDecimal.valueOf(100))
                         .divide(amountTaxExcl, PERCENT_SCALE, RoundingMode.HALF_UP)
-                : BigDecimal.ZERO.setScale(PERCENT_SCALE, RoundingMode.HALF_UP));
+                : BigDecimal.ZERO;
+        invoice.setTaxPercent(rawTaxPercent
+                .min(BigDecimal.valueOf(100))
+                .max(BigDecimal.ZERO)
+                .setScale(PERCENT_SCALE, RoundingMode.HALF_UP));
         invoice.setSelfTaxPaid(zero());
         invoice.setIncludeInCost(false);
         invoice.setSourceBizType(DocumentBizTypeConstants.PURCHASE_IN);
@@ -270,7 +287,10 @@ public class ErpFinInvoiceServiceImpl implements ErpFinInvoiceService {
         if (existing == null) {
             invoiceMapper.insert(invoice);
         } else {
-            invoiceMapper.updateById(invoice);
+            // contractId 为空时显式置 NULL，避免旧同步行重同步清空合同时遗留旧值
+            invoiceMapper.update(invoice, new LambdaUpdateWrapper<ErpFinInvoiceDO>()
+                    .eq(ErpFinInvoiceDO::getId, existing.getId())
+                    .set(contractId == null, ErpFinInvoiceDO::getContractId, null));
         }
     }
 
@@ -299,6 +319,7 @@ public class ErpFinInvoiceServiceImpl implements ErpFinInvoiceService {
         }
         Collection<Long> projectFilter = reqVO.getProjectId() != null
                 ? Collections.singletonList(reqVO.getProjectId()) : null;
+        boolean cumulative = StrUtil.isBlank(periodYm);
         // 1. 各类聚合
         List<ErpFinInvoiceMapper.InvoiceSumRow> invoiceSums =
                 invoiceMapper.selectProjectInvoiceSums(projectFilter, periodYm);
@@ -306,8 +327,11 @@ public class ErpFinInvoiceServiceImpl implements ErpFinInvoiceService {
                 invoiceMapper.selectApprovedOutputAmounts(projectFilter, periodYm);
         List<ErpFinInvoiceMapper.ReceiptQualSumRow> receiptSums =
                 invoiceMapper.selectReceiptQualSums(projectFilter, periodYm);
-        List<ErpFinInvoiceMapper.ProjectAmountRow> taxCostAmounts =
-                invoiceMapper.selectTaxCostAmounts(projectFilter, periodYm);
+        List<ErpFinInvoiceMapper.ProjectAmountRow> otherTaxCostAmounts =
+                invoiceMapper.selectOtherTaxCostAmounts(projectFilter, periodYm);
+        List<ErpFinInvoiceMapper.ProjectAmountRow> taxCostAmounts = cumulative
+                ? invoiceMapper.selectTaxCostAmounts(projectFilter, periodYm)
+                : Collections.emptyList();
         // 2. 汇总涉及的项目
         Set<Long> projectIds = new LinkedHashSet<>();
         if (reqVO.getProjectId() != null) {
@@ -318,6 +342,8 @@ public class ErpFinInvoiceServiceImpl implements ErpFinInvoiceService {
         outputAmounts.stream().map(ErpFinInvoiceMapper.ProjectAmountRow::getProjectId).filter(Objects::nonNull)
                 .forEach(projectIds::add);
         receiptSums.stream().map(ErpFinInvoiceMapper.ReceiptQualSumRow::getProjectId).filter(Objects::nonNull)
+                .forEach(projectIds::add);
+        otherTaxCostAmounts.stream().map(ErpFinInvoiceMapper.ProjectAmountRow::getProjectId).filter(Objects::nonNull)
                 .forEach(projectIds::add);
         taxCostAmounts.stream().map(ErpFinInvoiceMapper.ProjectAmountRow::getProjectId).filter(Objects::nonNull)
                 .forEach(projectIds::add);
@@ -381,11 +407,23 @@ public class ErpFinInvoiceServiceImpl implements ErpFinInvoiceService {
                     qualMgmtFee = qualMgmtFee.add(normalizeAmount(row.getQualMgmtFeeAmount()));
                 }
             }
-            BigDecimal totalTaxCost = zero();
-            for (ErpFinInvoiceMapper.ProjectAmountRow row : taxCostAmounts) {
+            BigDecimal otherTaxCost = zero();
+            for (ErpFinInvoiceMapper.ProjectAmountRow row : otherTaxCostAmounts) {
                 if (Objects.equals(row.getProjectId(), projectId)) {
-                    totalTaxCost = totalTaxCost.add(normalizeAmount(row.getAmount()));
+                    otherTaxCost = otherTaxCost.add(normalizeAmount(row.getAmount()));
                 }
+            }
+            BigDecimal totalTaxCost;
+            if (cumulative) {
+                totalTaxCost = zero();
+                for (ErpFinInvoiceMapper.ProjectAmountRow row : taxCostAmounts) {
+                    if (Objects.equals(row.getProjectId(), projectId)) {
+                        totalTaxCost = totalTaxCost.add(normalizeAmount(row.getAmount()));
+                    }
+                }
+            } else {
+                // 按月查询时发票按 period_ym 归集、成本按 business_date 归集，按分项求和避免跨月倒减出负值或错归为其他税金
+                totalTaxCost = selfTaxPaid.add(qualTaxDeduct).add(otherTaxCost);
             }
             // 4.2 派生指标
             vo.setApprovedOutputAmount(approvedOutput);
@@ -401,9 +439,8 @@ public class ErpFinInvoiceServiceImpl implements ErpFinInvoiceService {
             vo.setSelfTaxPaidAmount(selfTaxPaid);
             vo.setQualTaxDeductAmount(qualTaxDeduct);
             vo.setQualMgmtFeeAmount(qualMgmtFee);
-            // other = 全部 TAX 成本 - 个体实缴税 - 资质扣税；total 与毛利表 TAX 列对齐
             vo.setTotalTaxCostAmount(totalTaxCost);
-            vo.setOtherTaxCostAmount(totalTaxCost.subtract(selfTaxPaid).subtract(qualTaxDeduct));
+            vo.setOtherTaxCostAmount(otherTaxCost);
             result.add(vo);
         }
         result.sort((a, b) -> Long.compare(a.getProjectId(), b.getProjectId()));
@@ -423,10 +460,11 @@ public class ErpFinInvoiceServiceImpl implements ErpFinInvoiceService {
     private ValidatedInvoice validateInvoiceFields(FinInvoiceSaveReqVO reqVO) {
         // 1. 项目/合同
         projectService.validateProjectExists(reqVO.getProjectId());
-        if (reqVO.getContractId() != null) {
-            ErpContractDO contract = contractMapper.selectById(reqVO.getContractId());
+        Long contractId = normalizeContractId(reqVO.getContractId());
+        if (contractId != null) {
+            ErpContractDO contract = contractMapper.selectById(contractId);
             if (contract == null || !Objects.equals(contract.getProjectId(), reqVO.getProjectId())) {
-                throw exception(FIN_INVOICE_CONTRACT_MISMATCH, reqVO.getContractId());
+                throw exception(FIN_INVOICE_CONTRACT_MISMATCH, contractId);
             }
         }
         // 2. 方向与受票方
@@ -494,7 +532,7 @@ public class ErpFinInvoiceServiceImpl implements ErpFinInvoiceService {
                 || !FinInvoiceDirectionEnum.SELF_TO_QUAL.getDirection().equals(direction.getDirection()))) {
             throw exception(FIN_INVOICE_COST_FLAG_INVALID);
         }
-        return new ValidatedInvoice(reqVO.getProjectId(), reqVO.getContractId(),
+        return new ValidatedInvoice(reqVO.getProjectId(), contractId,
                 direction.getDirection(), receiverType,
                 StrUtil.trimToEmpty(reqVO.getIssuerName()), StrUtil.trimToEmpty(reqVO.getReceiverName()),
                 invoiceType, StrUtil.trimToEmpty(reqVO.getInvoiceNo()), reqVO.getInvoiceDate(), periodYm,
@@ -540,18 +578,17 @@ public class ErpFinInvoiceServiceImpl implements ErpFinInvoiceService {
     /**
      * 校验采购入库同步发票的非抬头字段未被手工修改。
      */
-    private static boolean isSyncedContentUnchanged(ErpFinInvoiceDO oldInvoice, FinInvoiceSaveReqVO reqVO) {
-        return Objects.equals(oldInvoice.getProjectId(), reqVO.getProjectId())
-                && Objects.equals(oldInvoice.getContractId(), reqVO.getContractId())
-                && Objects.equals(oldInvoice.getDirection(), reqVO.getDirection())
-                && Objects.equals(oldInvoice.getInvoiceType(), reqVO.getInvoiceType())
+    private static boolean isSyncedContentUnchanged(ErpFinInvoiceDO oldInvoice, ValidatedInvoice values) {
+        return Objects.equals(oldInvoice.getProjectId(), values.projectId())
+                && Objects.equals(normalizeContractId(oldInvoice.getContractId()),
+                        normalizeContractId(values.contractId()))
+                && Objects.equals(oldInvoice.getDirection(), values.direction())
+                && Objects.equals(oldInvoice.getInvoiceType(), values.invoiceType())
                 && Objects.equals(StrUtil.trimToEmpty(oldInvoice.getInvoiceNo()),
-                        StrUtil.trimToEmpty(reqVO.getInvoiceNo()))
-                && Objects.equals(oldInvoice.getInvoiceDate(), reqVO.getInvoiceDate())
-                && normalizeAmount(oldInvoice.getAmountTaxIncl()).compareTo(
-                        normalizeAmount(reqVO.getAmountTaxIncl())) == 0
-                && normalizeAmount(oldInvoice.getTaxAmount()).compareTo(
-                        normalizeAmount(reqVO.getTaxAmount())) == 0;
+                        StrUtil.trimToEmpty(values.invoiceNo()))
+                && Objects.equals(oldInvoice.getInvoiceDate(), values.invoiceDate())
+                && normalizeAmount(oldInvoice.getAmountTaxIncl()).compareTo(values.amountTaxIncl()) == 0
+                && normalizeAmount(oldInvoice.getTaxAmount()).compareTo(values.taxAmount()) == 0;
     }
 
     // ==================== 成本过账 ====================
@@ -650,6 +687,10 @@ public class ErpFinInvoiceServiceImpl implements ErpFinInvoiceService {
     }
 
     // ==================== 工具 ====================
+
+    private static Long normalizeContractId(Long contractId) {
+        return (contractId != null && contractId > 0) ? contractId : null;
+    }
 
     private static BigDecimal normalizeAmount(BigDecimal value) {
         return (value != null ? value : BigDecimal.ZERO).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);

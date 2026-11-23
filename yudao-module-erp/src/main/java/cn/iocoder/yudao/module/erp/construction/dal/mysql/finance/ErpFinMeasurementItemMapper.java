@@ -75,4 +75,20 @@ public interface ErpFinMeasurementItemMapper extends BaseMapperX<ErpFinMeasureme
             + "WHERE i.deleted = 0 AND m.status <> 40 AND i.boq_item_id = #{boqItemId}")
     Long selectCountActiveByBoqItemId(@Param("boqItemId") Long boqItemId);
 
+    /**
+     * 统计定额被未作废计量单引用的明细行数（用于定额删除与项目/合同锁定保护）
+     *
+     * @param quotaId 定额编号
+     * @return 明细行数
+     */
+    @Select("SELECT COUNT(1) FROM erp_fin_measurement_item i "
+            + "JOIN erp_fin_measurement m ON m.id = i.measurement_id AND m.deleted = 0 "
+            + "WHERE i.deleted = 0 AND m.status <> 40 AND i.quota_id = #{quotaId}")
+    Long selectCountActiveByQuotaId(@Param("quotaId") Long quotaId);
+
+    @Select("SELECT COUNT(1) FROM erp_fin_measurement_item i "
+            + "JOIN erp_fin_measurement m ON m.id = i.measurement_id AND m.deleted = 0 "
+            + "WHERE i.deleted = 0 AND m.status <> 40 AND i.pricing_item_id = #{pricingItemId}")
+    Long selectCountActiveByPricingItemId(@Param("pricingItemId") Long pricingItemId);
+
 }

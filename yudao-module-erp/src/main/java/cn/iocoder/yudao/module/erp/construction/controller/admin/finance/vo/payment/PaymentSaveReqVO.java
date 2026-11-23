@@ -27,8 +27,7 @@ public class PaymentSaveReqVO {
     @Schema(description = "收款对象编号", example = "2048")
     private Long payeeId;
 
-    @Schema(description = "付款账户编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "1024")
-    @NotNull(message = "付款账户编号不能为空")
+    @Schema(description = "付款账户编号；草稿可空，出纳确认过账前必须补齐", example = "1024")
     private Long accountId;
 
     @Schema(description = "付款方式：BANK/CASH/WECHAT/ALIPAY/OTHER", example = "BANK")

@@ -2,9 +2,11 @@ package cn.iocoder.yudao.module.erp.construction.service.finance;
 
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payment.PaymentFailReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payment.PaymentConfirmReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payment.PaymentPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payment.PaymentRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payment.PaymentSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cashsettlement.CashSettlementReturnReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
 import jakarta.validation.Valid;
 
@@ -98,5 +100,19 @@ public interface ErpFinPaymentService {
      * @param id 付款单编号
      */
     void voidPayment(Long id);
+
+    /**
+     * 出纳确认过账：补齐账户/日期/方式后，在同一事务内审批并过账
+     *
+     * @param confirmReqVO 确认信息
+     */
+    void confirmPostPayment(@Valid PaymentConfirmReqVO confirmReqVO);
+
+    /**
+     * 出纳退回待确认付款草稿：记录退回原因并作废
+     *
+     * @param returnReqVO 退回信息
+     */
+    void returnPayment(@Valid CashSettlementReturnReqVO returnReqVO);
 
 }

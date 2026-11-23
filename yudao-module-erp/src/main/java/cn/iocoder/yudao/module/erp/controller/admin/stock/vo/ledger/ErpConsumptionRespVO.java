@@ -16,6 +16,8 @@ public class ErpConsumptionRespVO {
     private Long sourceItemId;
     private Long projectId;
     private Long boqItemId;
+    private String itemSource;
+    private Long itemId;
     private String itemCode;
     private String itemName;
     private String ownerType;

@@ -1,11 +1,13 @@
 package cn.iocoder.yudao.module.erp.service.finance;
 
 import cn.hutool.core.collection.CollUtil;
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.erp.controller.admin.finance.vo.account.ErpAccountPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.finance.vo.account.ErpAccountSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.enums.AccountTypeEnum;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpAccountDO;
 import cn.iocoder.yudao.module.erp.dal.mysql.finance.ErpAccountMapper;
 import jakarta.annotation.Resource;
@@ -33,8 +35,11 @@ public class ErpAccountServiceImpl implements ErpAccountService {
 
     @Override
     public Long createAccount(ErpAccountSaveReqVO createReqVO) {
+        // 校验账户类型并归一化；私户必须能识别持有人
+        validateAccountType(createReqVO);
         // 插入
         ErpAccountDO account = BeanUtils.toBean(createReqVO, ErpAccountDO.class);
+        account.setAccountType(AccountTypeEnum.normalize(createReqVO.getAccountType()));
         accountMapper.insert(account);
         // 返回
         return account.getId();
@@ -44,9 +49,27 @@ public class ErpAccountServiceImpl implements ErpAccountService {
     public void updateAccount(ErpAccountSaveReqVO updateReqVO) {
         // 校验存在
         validateAccountExists(updateReqVO.getId());
+        // 校验账户类型
+        validateAccountType(updateReqVO);
         // 更新
         ErpAccountDO updateObj = BeanUtils.toBean(updateReqVO, ErpAccountDO.class);
+        updateObj.setAccountType(AccountTypeEnum.normalize(updateReqVO.getAccountType()));
         accountMapper.updateById(updateObj);
+    }
+
+    /**
+     * 账户类型校验：PUBLIC/PRIVATE；PRIVATE 必须填写持有人姓名。
+     * 余额规则：PRIVATE 私户允许负余额（累计垫付待公户补回），服务层不做余额拦截。
+     */
+    private static void validateAccountType(ErpAccountSaveReqVO reqVO) {
+        String accountType = AccountTypeEnum.normalize(reqVO.getAccountType());
+        if (!AccountTypeEnum.isValid(accountType)) {
+            throw exception(ACCOUNT_TYPE_INVALID, reqVO.getAccountType());
+        }
+        if (AccountTypeEnum.isPrivate(accountType)
+                && StrUtil.isBlank(reqVO.getHolderName())) {
+            throw exception(ACCOUNT_HOLDER_NAME_REQUIRED);
+        }
     }
 
     @Override

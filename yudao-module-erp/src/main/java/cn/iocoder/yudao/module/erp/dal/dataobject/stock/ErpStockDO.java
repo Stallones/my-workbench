@@ -35,9 +35,17 @@ public class ErpStockDO extends BaseDO {
      */
     private Long productId;
     /**
-     * BOQ 材料项编号；旧产品库存为空
+     * BOQ 材料项编号；旧口径兼容
      */
     private Long boqItemId;
+    /**
+     * 物料来源：PRICING 计价清单 / CATALOG 物料清单 / BOQ_LEGACY
+     */
+    private String itemSource;
+    /**
+     * 来源主键（erp_pricing_item.id 或 erp_purchase_catalog.id）
+     */
+    private Long itemId;
     /**
      * 项目编号
      */

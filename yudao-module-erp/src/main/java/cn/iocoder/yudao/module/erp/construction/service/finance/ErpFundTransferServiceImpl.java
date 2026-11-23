@@ -52,6 +52,8 @@ public class ErpFundTransferServiceImpl implements ErpFundTransferService {
     private ErpDocumentEventService documentEventService;
     @Resource
     private ErpNoRedisDAO noRedisDAO;
+    @Resource
+    private ErpFundBalanceGuard fundBalanceGuard;
 
     @Override
     public PageResult<FundAccountTransferRespVO> getAccountTransferPage(
@@ -75,6 +77,8 @@ public class ErpFundTransferServiceImpl implements ErpFundTransferService {
         // 2. 两个账户均存在且启用
         erpAdapter.validateAccount(createReqVO.getFromAccountId());
         erpAdapter.validateAccount(createReqVO.getToAccountId());
+        fundBalanceGuard.validateSufficient(createReqVO.getFromAccountId(), amount,
+                createReqVO.getTransferDate());
         // 3. 插入转账，保存即生效
         ErpFinAccountTransferDO transfer = new ErpFinAccountTransferDO();
         transfer.setNo(noRedisDAO.generate(ErpNoRedisDAO.ACCOUNT_TRANSFER_NO_PREFIX));

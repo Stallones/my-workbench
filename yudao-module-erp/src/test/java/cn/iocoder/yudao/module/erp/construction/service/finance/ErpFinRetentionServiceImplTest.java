@@ -5,6 +5,7 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.rete
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.retention.RetentionRateSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.retention.RetentionReleaseSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.retention.RetentionSettleReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.retention.RetentionQuickReleaseReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReceivableDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinRetentionAdjustmentDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinRetentionDO;
@@ -277,7 +278,20 @@ class ErpFinRetentionServiceImplTest {
     }
 
     @Test
-    void resolveMonthlyRetentionRate_enabledRateWins() {
+    void resolveMonthlyRetentionRate_contractWinsOverHistoricalRate() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(contract());
+
+        assertThat(retentionService.resolveMonthlyRetentionRate(PERIOD_YM, CONTRACT_ID))
+                .isEqualByComparingTo("0.050000");
+        verify(retentionRateMapper, never()).selectByPeriod(anyString());
+    }
+
+    @Test
+    void resolveMonthlyRetentionRate_contractWithoutRateFallsBackToHistoricalRate() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(ErpContractDO.builder()
+                .id(CONTRACT_ID)
+                .projectId(PROJECT_ID)
+                .build());
         when(retentionRateMapper.selectByPeriod(PERIOD_YM)).thenReturn(ErpFinRetentionRateDO.builder()
                 .periodYm(PERIOD_YM)
                 .rate(new BigDecimal("0.03"))
@@ -286,149 +300,41 @@ class ErpFinRetentionServiceImplTest {
 
         assertThat(retentionService.resolveMonthlyRetentionRate(PERIOD_YM, CONTRACT_ID))
                 .isEqualByComparingTo("0.030000");
-        verify(contractMapper, never()).selectById(any());
     }
 
     @Test
-    void resolveMonthlyRetentionRate_disabledRateFallsBackToContract() {
+    void resolveMonthlyRetentionRate_contractMissingAndRateDisabled_returnsZero() {
         when(retentionRateMapper.selectByPeriod(PERIOD_YM)).thenReturn(ErpFinRetentionRateDO.builder()
                 .periodYm(PERIOD_YM)
                 .rate(new BigDecimal("0.03"))
                 .status(20)
                 .build());
-        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(ErpContractDO.builder()
-                .id(CONTRACT_ID)
-                .retentionRate(new BigDecimal("0.05"))
-                .build());
 
         assertThat(retentionService.resolveMonthlyRetentionRate(PERIOD_YM, CONTRACT_ID))
-                .isEqualByComparingTo("0.050000");
+                .isEqualByComparingTo("0.000000");
+        verify(contractMapper).selectById(CONTRACT_ID);
     }
 
     // ========== 竣工结算 ==========
 
     @Test
-    void settleRetention_positiveAdjustment_createsSettlementDraft() {
-        ErpFinRetentionDO retention = retention("1000", "0", "0");
+    void settleRetention_directlyWritesAdjustmentAndSettlesLedger() {
+        ErpFinRetentionDO retention = retention("6000", "0", "0");
         when(retentionMapper.selectByIdForUpdate(RETENTION_ID)).thenReturn(retention);
-        when(noRedisDAO.generate(ErpNoRedisDAO.RETENTION_ADJUSTMENT_NO_PREFIX)).thenReturn(ADJUSTMENT_NO);
-        when(retentionAdjustmentMapper.insert(any(ErpFinRetentionAdjustmentDO.class)))
-                .thenAnswer(invocation -> {
-                    ErpFinRetentionAdjustmentDO entity = invocation.getArgument(0);
-                    entity.setId(ADJUSTMENT_ID);
-                    return 1;
-                });
 
-        Long adjustmentId = retentionService.settleRetention(settleReq("100000", "0.05", null));
+        Long id = retentionService.settleRetention(settleReq("100000", "0.05", "多扣退还"));
 
-        assertThat(adjustmentId).isEqualTo(ADJUSTMENT_ID);
+        assertThat(id).isEqualTo(RETENTION_ID);
         assertThat(retention.getFinalSettlementAmount()).isEqualByComparingTo("100000.000000");
         assertThat(retention.getContractRetentionRate()).isEqualByComparingTo("0.050000");
         assertThat(retention.getTargetAmount()).isEqualByComparingTo("5000.000000");
-        assertThat(retention.getStatus()).isEqualTo(RetentionStatusEnum.SETTLED.getStatus());
-        assertThat(retention.getSettledDate()).isNotNull();
-        ArgumentCaptor<ErpFinRetentionAdjustmentDO> captor =
-                ArgumentCaptor.forClass(ErpFinRetentionAdjustmentDO.class);
-        verify(retentionAdjustmentMapper).insert(captor.capture());
-        ErpFinRetentionAdjustmentDO draft = captor.getValue();
-        assertThat(draft.getNo()).isEqualTo(ADJUSTMENT_NO);
-        assertThat(draft.getRetentionId()).isEqualTo(RETENTION_ID);
-        assertThat(draft.getProjectId()).isEqualTo(PROJECT_ID);
-        assertThat(draft.getContractId()).isEqualTo(CONTRACT_ID);
-        assertThat(draft.getAdjustmentType())
-                .isEqualTo(RetentionAdjustmentTypeEnum.SETTLEMENT.getAdjustmentType());
-        assertThat(draft.getAmount()).isEqualByComparingTo("4000.000000");
-        assertThat(draft.getReason()).isEqualTo("竣工结算多退少补");
-        assertThat(draft.getStatus()).isEqualTo(RetentionDocStatusEnum.DRAFT.getStatus());
-        verify(documentEventService).record(eq(DocumentBizTypeConstants.RETENTION_ADJUSTMENT),
-                eq(ADJUSTMENT_ID), eq("CREATE"), isNull(), eq(RetentionDocStatusEnum.DRAFT.getStatus()),
-                isNull(), anyString(), isNull());
-    }
-
-    @Test
-    void settleRetention_negativeAdjustment_createsNegativeSettlementDraft() {
-        ErpFinRetentionDO retention = retention("6000", "0", "0");
-        when(retentionMapper.selectByIdForUpdate(RETENTION_ID)).thenReturn(retention);
-        when(noRedisDAO.generate(ErpNoRedisDAO.RETENTION_ADJUSTMENT_NO_PREFIX)).thenReturn(ADJUSTMENT_NO);
-        when(retentionAdjustmentMapper.insert(any(ErpFinRetentionAdjustmentDO.class)))
-                .thenAnswer(invocation -> {
-                    ErpFinRetentionAdjustmentDO entity = invocation.getArgument(0);
-                    entity.setId(ADJUSTMENT_ID);
-                    return 1;
-                });
-
-        Long adjustmentId = retentionService.settleRetention(settleReq("100000", "0.05", "多扣退还"));
-
-        assertThat(adjustmentId).isEqualTo(ADJUSTMENT_ID);
-        assertThat(retention.getTargetAmount()).isEqualByComparingTo("5000.000000");
-        assertThat(retention.getStatus()).isEqualTo(RetentionStatusEnum.SETTLED.getStatus());
-        ArgumentCaptor<ErpFinRetentionAdjustmentDO> captor =
-                ArgumentCaptor.forClass(ErpFinRetentionAdjustmentDO.class);
-        verify(retentionAdjustmentMapper).insert(captor.capture());
-        assertThat(captor.getValue().getAmount()).isEqualByComparingTo("-1000.000000");
-        assertThat(captor.getValue().getReason()).isEqualTo("多扣退还");
-    }
-
-    @Test
-    void settleRetention_negativeDraft_blocksReleaseUntilAdjustmentApproved() {
-        // 1. 结算：retained 6000、target 5000，生成 -1000 的 SETTLEMENT 草稿
-        ErpFinRetentionDO retention = retention("6000", "0", "0");
-        when(retentionMapper.selectByIdForUpdate(RETENTION_ID)).thenReturn(retention);
-        when(noRedisDAO.generate(ErpNoRedisDAO.RETENTION_ADJUSTMENT_NO_PREFIX)).thenReturn(ADJUSTMENT_NO);
-        when(retentionAdjustmentMapper.insert(any(ErpFinRetentionAdjustmentDO.class)))
-                .thenAnswer(invocation -> {
-                    ErpFinRetentionAdjustmentDO entity = invocation.getArgument(0);
-                    entity.setId(ADJUSTMENT_ID);
-                    return 1;
-                });
-
-        Long adjustmentId = retentionService.settleRetention(settleReq("100000", "0.05", null));
-
-        ArgumentCaptor<ErpFinRetentionAdjustmentDO> adjustmentCaptor =
-                ArgumentCaptor.forClass(ErpFinRetentionAdjustmentDO.class);
-        verify(retentionAdjustmentMapper).insert(adjustmentCaptor.capture());
-        ErpFinRetentionAdjustmentDO settlementDraft = adjustmentCaptor.getValue();
-        assertThat(settlementDraft.getAmount()).isEqualByComparingTo("-1000.000000");
-
-        // 2. 调整未审批：不能把 6000 全额提前释放
-        when(retentionMapper.selectById(RETENTION_ID)).thenReturn(retention);
-        when(retentionAdjustmentMapper.selectCountByRetentionIdAndTypeAndStatus(RETENTION_ID,
-                RetentionAdjustmentTypeEnum.SETTLEMENT.getAdjustmentType(),
-                RetentionDocStatusEnum.DRAFT.getStatus())).thenReturn(1L);
-        assertThatThrownBy(() -> retentionService.createRetentionRelease(
-                releaseReq(RetentionReleaseTypeEnum.FULL.getReleaseType(), "6000")))
-                .isInstanceOf(ServiceException.class)
-                .hasFieldOrPropertyWithValue("code", RETENTION_RELEASE_FAIL_SETTLEMENT_PENDING.getCode());
-        verify(retentionReleaseMapper, never()).insert(any(ErpFinRetentionReleaseDO.class));
-
-        // 3. 审批调整后 adjusted_amount 落账、余额降为 5000，状态保持已结算
-        when(retentionAdjustmentMapper.selectByIdForUpdate(ADJUSTMENT_ID)).thenReturn(settlementDraft);
-        retentionService.approveRetentionAdjustment(adjustmentId);
         assertThat(retention.getAdjustedAmount()).isEqualByComparingTo("-1000.000000");
         assertThat(retention.getBalanceAmount()).isEqualByComparingTo("5000.000000");
         assertThat(retention.getStatus()).isEqualTo(RetentionStatusEnum.SETTLED.getStatus());
-
-        // 4. 无待审批结算调整后，按调整后的余额释放成功
-        when(retentionAdjustmentMapper.selectCountByRetentionIdAndTypeAndStatus(RETENTION_ID,
-                RetentionAdjustmentTypeEnum.SETTLEMENT.getAdjustmentType(),
-                RetentionDocStatusEnum.DRAFT.getStatus())).thenReturn(0L);
-        when(noRedisDAO.generate(ErpNoRedisDAO.RETENTION_RELEASE_NO_PREFIX)).thenReturn(RELEASE_NO);
-        retentionService.createRetentionRelease(
-                releaseReq(RetentionReleaseTypeEnum.FULL.getReleaseType(), "5000"));
-        verify(retentionReleaseMapper).insert(any(ErpFinRetentionReleaseDO.class));
-    }
-
-    @Test
-    void settleRetention_zeroAdjustment_createsNoDraft() {
-        ErpFinRetentionDO retention = retention("5000", "0", "0");
-        when(retentionMapper.selectByIdForUpdate(RETENTION_ID)).thenReturn(retention);
-
-        Long adjustmentId = retentionService.settleRetention(settleReq("100000", "0.05", null));
-
-        assertThat(adjustmentId).isNull();
-        assertThat(retention.getTargetAmount()).isEqualByComparingTo("5000.000000");
-        assertThat(retention.getStatus()).isEqualTo(RetentionStatusEnum.SETTLED.getStatus());
+        assertThat(retention.getSettledDate()).isNotNull();
+        verify(retentionMapper).updateById(retention);
         verify(retentionAdjustmentMapper, never()).insert(any(ErpFinRetentionAdjustmentDO.class));
+        verifyNoInteractions(noRedisDAO);
     }
 
     @Test
@@ -440,45 +346,30 @@ class ErpFinRetentionServiceImplTest {
                 .projectId(PROJECT_ID)
                 .retentionRate(new BigDecimal("0.03"))
                 .build());
-        when(noRedisDAO.generate(ErpNoRedisDAO.RETENTION_ADJUSTMENT_NO_PREFIX)).thenReturn(ADJUSTMENT_NO);
-        when(retentionAdjustmentMapper.insert(any(ErpFinRetentionAdjustmentDO.class)))
-                .thenAnswer(invocation -> {
-                    ErpFinRetentionAdjustmentDO entity = invocation.getArgument(0);
-                    entity.setId(ADJUSTMENT_ID);
-                    return 1;
-                });
 
-        Long adjustmentId = retentionService.settleRetention(settleReq("100000", null, null));
+        Long id = retentionService.settleRetention(settleReq("100000", null, null));
 
-        assertThat(adjustmentId).isEqualTo(ADJUSTMENT_ID);
+        assertThat(id).isEqualTo(RETENTION_ID);
         assertThat(retention.getContractRetentionRate()).isEqualByComparingTo("0.030000");
         assertThat(retention.getTargetAmount()).isEqualByComparingTo("3000.000000");
-        ArgumentCaptor<ErpFinRetentionAdjustmentDO> captor =
-                ArgumentCaptor.forClass(ErpFinRetentionAdjustmentDO.class);
-        verify(retentionAdjustmentMapper).insert(captor.capture());
-        assertThat(captor.getValue().getAmount()).isEqualByComparingTo("3000.000000");
+        assertThat(retention.getAdjustedAmount()).isEqualByComparingTo("3000.000000");
+        assertThat(retention.getBalanceAmount()).isEqualByComparingTo("3000.000000");
+        assertThat(retention.getStatus()).isEqualTo(RetentionStatusEnum.SETTLED.getStatus());
+        verify(retentionAdjustmentMapper, never()).insert(any(ErpFinRetentionAdjustmentDO.class));
     }
 
     @Test
-    void settleRetention_invalidRate_throws() {
-        ErpFinRetentionDO retention = retention("1000", "0", "0");
-        when(retentionMapper.selectByIdForUpdate(RETENTION_ID)).thenReturn(retention);
-
-        assertThatThrownBy(() -> retentionService.settleRetention(settleReq("100000", "1.2", null)))
-                .isInstanceOf(ServiceException.class)
-                .hasFieldOrPropertyWithValue("code", RETENTION_RATE_INVALID.getCode());
-        verify(retentionMapper, never()).updateById(any(ErpFinRetentionDO.class));
-    }
-
-    @Test
-    void settleRetention_alreadySettled_throws() {
-        ErpFinRetentionDO retention = retention("5000", "0", "0",
+    void settleRetention_repeatedWhenSettledAndUnreleased_recalculates() {
+        ErpFinRetentionDO retention = retention("6000", "-1000", "0",
                 RetentionStatusEnum.SETTLED.getStatus(), LocalDate.of(2027, 1, 1));
         when(retentionMapper.selectByIdForUpdate(RETENTION_ID)).thenReturn(retention);
 
-        assertThatThrownBy(() -> retentionService.settleRetention(settleReq("100000", "0.05", null)))
-                .isInstanceOf(ServiceException.class)
-                .hasFieldOrPropertyWithValue("code", RETENTION_SETTLE_FAIL_STATUS.getCode());
+        Long id = retentionService.settleRetention(settleReq("100000", "0.05", null));
+
+        assertThat(id).isEqualTo(RETENTION_ID);
+        assertThat(retention.getAdjustedAmount()).isEqualByComparingTo("-1000.000000");
+        assertThat(retention.getBalanceAmount()).isEqualByComparingTo("5000.000000");
+        assertThat(retention.getStatus()).isEqualTo(RetentionStatusEnum.SETTLED.getStatus());
     }
 
     @Test
@@ -493,9 +384,18 @@ class ErpFinRetentionServiceImplTest {
     }
 
     @Test
+    void settleRetention_invalidRate_throws() {
+        when(retentionMapper.selectByIdForUpdate(RETENTION_ID)).thenReturn(retention("1000", "0", "0"));
+
+        assertThatThrownBy(() -> retentionService.settleRetention(settleReq("100000", "1.2", null)))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", RETENTION_RATE_INVALID.getCode());
+        verify(retentionMapper, never()).updateById(any(ErpFinRetentionDO.class));
+    }
+
+    @Test
     void settleRetention_finalAmountNotPositive_throws() {
-        ErpFinRetentionDO retention = retention("5000", "0", "0");
-        when(retentionMapper.selectByIdForUpdate(RETENTION_ID)).thenReturn(retention);
+        when(retentionMapper.selectByIdForUpdate(RETENTION_ID)).thenReturn(retention("5000", "0", "0"));
 
         assertThatThrownBy(() -> retentionService.settleRetention(settleReq("0", "0.05", null)))
                 .isInstanceOf(ServiceException.class)
@@ -503,6 +403,115 @@ class ErpFinRetentionServiceImplTest {
     }
 
     // ========== 质保金释放 ==========
+
+    @Test
+    void quickReleaseRetention_full_createsApprovedReleaseAndReceivable() {
+        ErpFinRetentionDO retention = settledRetention("5000", "0", "0");
+        when(retentionMapper.selectByIdForUpdate(RETENTION_ID)).thenReturn(retention);
+        when(noRedisDAO.generate(ErpNoRedisDAO.RETENTION_RELEASE_NO_PREFIX)).thenReturn(RELEASE_NO);
+        when(retentionReleaseMapper.insert(any(ErpFinRetentionReleaseDO.class)))
+                .thenAnswer(invocation -> {
+                    ErpFinRetentionReleaseDO entity = invocation.getArgument(0);
+                    entity.setId(RELEASE_ID);
+                    return 1;
+                });
+        when(receivableService.calculateDueDate(RELEASE_DATE, CONTRACT_ID)).thenReturn(DUE_DATE);
+        when(receivableService.createAutoReceivable(eq(ReceivableSourceTypeEnum.RETAINAGE), eq(RELEASE_ID),
+                eq(RELEASE_NO), eq(PROJECT_ID), eq(CONTRACT_ID), eq(RELEASE_DATE), any(BigDecimal.class),
+                isNull(), eq(DUE_DATE), eq(DueDateSourceEnum.TERMS), anyString()))
+                .thenReturn(receivable(RECEIVABLE_ID, "5000", "0",
+                        ReceivableStatusEnum.PENDING.getStatus()));
+
+        Long releaseId = retentionService.quickReleaseRetention(
+                quickReleaseReq(null, "质保期满释放"));
+
+        assertThat(releaseId).isEqualTo(RELEASE_ID);
+        ArgumentCaptor<ErpFinRetentionReleaseDO> captor =
+                ArgumentCaptor.forClass(ErpFinRetentionReleaseDO.class);
+        verify(retentionReleaseMapper).insert(captor.capture());
+        ErpFinRetentionReleaseDO release = captor.getValue();
+        assertThat(release.getReleaseType()).isEqualTo(RetentionReleaseTypeEnum.FULL.getReleaseType());
+        assertThat(release.getAmount()).isEqualByComparingTo("5000.000000");
+        assertThat(release.getStatus()).isEqualTo(RetentionDocStatusEnum.APPROVED.getStatus());
+        assertThat(release.getReceivableId()).isEqualTo(RECEIVABLE_ID);
+        assertThat(retention.getReleasedAmount()).isEqualByComparingTo("5000.000000");
+        assertThat(retention.getBalanceAmount()).isEqualByComparingTo("0.000000");
+        assertThat(retention.getStatus()).isEqualTo(RetentionStatusEnum.RELEASED.getStatus());
+        verify(retentionReleaseMapper).updateById(release);
+        verify(documentEventService).record(DocumentBizTypeConstants.RETENTION_RELEASE, RELEASE_ID,
+                "QUICK_RELEASE", null, RetentionDocStatusEnum.APPROVED.getStatus(),
+                null, "质保期满释放", null);
+    }
+
+    @Test
+    void quickReleaseRetention_partial_keepsLedgerSettled() {
+        ErpFinRetentionDO retention = settledRetention("5000", "0", "0");
+        when(retentionMapper.selectByIdForUpdate(RETENTION_ID)).thenReturn(retention);
+        when(noRedisDAO.generate(ErpNoRedisDAO.RETENTION_RELEASE_NO_PREFIX)).thenReturn(RELEASE_NO);
+        when(retentionReleaseMapper.insert(any(ErpFinRetentionReleaseDO.class)))
+                .thenAnswer(invocation -> {
+                    ErpFinRetentionReleaseDO entity = invocation.getArgument(0);
+                    entity.setId(RELEASE_ID);
+                    return 1;
+                });
+        when(receivableService.calculateDueDate(RELEASE_DATE, CONTRACT_ID)).thenReturn(DUE_DATE);
+        when(receivableService.createAutoReceivable(any(), eq(RELEASE_ID), eq(RELEASE_NO), eq(PROJECT_ID),
+                eq(CONTRACT_ID), eq(RELEASE_DATE), any(BigDecimal.class), isNull(), eq(DUE_DATE),
+                eq(DueDateSourceEnum.TERMS), anyString()))
+                .thenReturn(receivable(RECEIVABLE_ID, "2000", "0",
+                        ReceivableStatusEnum.PENDING.getStatus()));
+
+        retentionService.quickReleaseRetention(quickReleaseReq("2000", null));
+
+        ArgumentCaptor<ErpFinRetentionReleaseDO> captor =
+                ArgumentCaptor.forClass(ErpFinRetentionReleaseDO.class);
+        verify(retentionReleaseMapper).insert(captor.capture());
+        assertThat(captor.getValue().getReleaseType())
+                .isEqualTo(RetentionReleaseTypeEnum.PARTIAL.getReleaseType());
+        assertThat(captor.getValue().getAmount()).isEqualByComparingTo("2000.000000");
+        assertThat(retention.getReleasedAmount()).isEqualByComparingTo("2000.000000");
+        assertThat(retention.getBalanceAmount()).isEqualByComparingTo("3000.000000");
+        assertThat(retention.getStatus()).isEqualTo(RetentionStatusEnum.SETTLED.getStatus());
+    }
+
+    @Test
+    void quickReleaseRetention_notSettled_throws() {
+        when(retentionMapper.selectByIdForUpdate(RETENTION_ID)).thenReturn(retention("5000", "0", "0"));
+
+        assertThatThrownBy(() -> retentionService.quickReleaseRetention(
+                quickReleaseReq("2000", null)))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", RETENTION_RELEASE_FAIL_NOT_SETTLED.getCode());
+        verify(retentionReleaseMapper, never()).insert(any(ErpFinRetentionReleaseDO.class));
+    }
+
+    @Test
+    void quickReleaseRetention_settlementAdjustmentPending_throws() {
+        when(retentionMapper.selectByIdForUpdate(RETENTION_ID))
+                .thenReturn(settledRetention("5000", "0", "0"));
+        when(retentionAdjustmentMapper.selectCountByRetentionIdAndTypeAndStatus(RETENTION_ID,
+                RetentionAdjustmentTypeEnum.SETTLEMENT.getAdjustmentType(),
+                RetentionDocStatusEnum.DRAFT.getStatus())).thenReturn(1L);
+
+        assertThatThrownBy(() -> retentionService.quickReleaseRetention(
+                quickReleaseReq("2000", null)))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        RETENTION_RELEASE_FAIL_SETTLEMENT_PENDING.getCode());
+        verify(retentionReleaseMapper, never()).insert(any(ErpFinRetentionReleaseDO.class));
+    }
+
+    @Test
+    void quickReleaseRetention_amountExceedsBalance_throws() {
+        when(retentionMapper.selectByIdForUpdate(RETENTION_ID))
+                .thenReturn(settledRetention("1000", "0", "0"));
+
+        assertThatThrownBy(() -> retentionService.quickReleaseRetention(
+                quickReleaseReq("1000.000001", null)))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", RETENTION_RELEASE_EXCEED_BALANCE.getCode());
+        verify(retentionReleaseMapper, never()).insert(any(ErpFinRetentionReleaseDO.class));
+    }
 
     @Test
     void createRetentionRelease_partialValid_savesFromLedger() {
@@ -1259,6 +1268,15 @@ class ErpFinRetentionServiceImplTest {
         reqVO.setReleaseDate(RELEASE_DATE);
         reqVO.setReleaseType(releaseType);
         reqVO.setAmount(new BigDecimal(amount));
+        return reqVO;
+    }
+
+    private static RetentionQuickReleaseReqVO quickReleaseReq(String amount, String remark) {
+        RetentionQuickReleaseReqVO reqVO = new RetentionQuickReleaseReqVO();
+        reqVO.setRetentionId(RETENTION_ID);
+        reqVO.setAmount(amount != null ? new BigDecimal(amount) : null);
+        reqVO.setReleaseDate(RELEASE_DATE);
+        reqVO.setRemark(remark);
         return reqVO;
     }
 

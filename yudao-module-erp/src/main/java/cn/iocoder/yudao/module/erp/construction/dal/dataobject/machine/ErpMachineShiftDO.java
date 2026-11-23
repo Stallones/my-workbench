@@ -13,7 +13,7 @@ import java.time.LocalDateTime;
 /**
  * erp 机械台班记录 DO
  *
- * 仅外租机械可录；台班是作业证据，不写成本/应付/资金账。
+ * 仅外租机械可录；台班确认后直接写项目成本并进入统一应付池，付款时回写已付金额。
  * 同机同日累计超过 1 天时必须填写 overtimeConfirmed 与 overtimeReason。
  */
 @TableName("erp_machine_shift")
@@ -68,6 +68,10 @@ public class ErpMachineShiftDO extends BaseDO {
      * 台班金额 = round(shiftDays * dailyRate, 2)
      */
     private BigDecimal amount;
+    /**
+     * 已付金额（机械付款直接核销）
+     */
+    private BigDecimal paidAmount;
     /**
      * 同机同日累计超 1 天确认标志
      */

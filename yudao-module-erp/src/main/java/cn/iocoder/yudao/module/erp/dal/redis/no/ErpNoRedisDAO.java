@@ -159,6 +159,14 @@ public class ErpNoRedisDAO {
      * 发票台账编号前缀
      */
     public static final String FIN_INVOICE_NO_PREFIX = "FP";
+    /**
+     * 统一口径计价清单编号前缀
+     */
+    public static final String PRICING_ITEM_NO_PREFIX = "JJ";
+    /**
+     * 每日计量单编号前缀
+     */
+    public static final String DAILY_MEASURE_NO_PREFIX = "DJ";
 
     @Resource
     private StringRedisTemplate stringRedisTemplate;

@@ -14,6 +14,7 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.rete
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.retention.RetentionReleaseSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.retention.RetentionRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.retention.RetentionSettleReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.retention.RetentionQuickReleaseReqVO;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinRetentionService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -145,6 +146,14 @@ public class ErpFinRetentionController {
         return success(true);
     }
 
+    @PostMapping("/quick-release")
+    @Operation(summary = "快速释放质保金（直接生成已审批释放单与应收）")
+    @PreAuthorize("@ss.hasPermission('erp:retention:approve')")
+    public CommonResult<Long> quickReleaseRetention(
+            @Valid @RequestBody RetentionQuickReleaseReqVO reqVO) {
+        return success(retentionService.quickReleaseRetention(reqVO));
+    }
+
     // ========== 质保金调整 ==========
 
     @GetMapping("/adjustment/page")
@@ -209,7 +218,7 @@ public class ErpFinRetentionController {
     // ========== 竣工结算 ==========
 
     @PostMapping("/settle")
-    @Operation(summary = "质保金竣工结算确认（生成多退少补调整草稿）")
+    @Operation(summary = "质保金竣工结算确认（差额直接落账）")
     @PreAuthorize("@ss.hasPermission('erp:retention:approve')")
     public CommonResult<Long> settleRetention(@Valid @RequestBody RetentionSettleReqVO settleReqVO) {
         return success(retentionService.settleRetention(settleReqVO));

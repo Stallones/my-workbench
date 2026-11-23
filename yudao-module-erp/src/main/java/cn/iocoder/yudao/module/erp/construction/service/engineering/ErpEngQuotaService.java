@@ -46,7 +46,7 @@ public interface ErpEngQuotaService {
     List<EngQuotaSimpleRespVO> getQuotaSimpleList();
 
     /**
-     * 按项目 + 合同（含历史通用定额 contractId = 0）查询启用定额。
+     * 按项目 + 合同（含历史通用定额 projectId = 0, contractId = 0）查询启用定额。
      */
     List<EngQuotaSimpleRespVO> getQuotaSimpleList(Long projectId, Long contractId, String keyword);
 

@@ -3,14 +3,19 @@ package cn.iocoder.yudao.module.erp.service.purchase;
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpEngineeringConsumptionMapper;
+import cn.iocoder.yudao.module.erp.construction.enums.BoqCategoryEnum;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.catalog.ErpPurchaseCatalogPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.catalog.ErpPurchaseCatalogSaveReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseCatalogDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseOrderItemDO;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseCatalogMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseOrderItemMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.enums.purchase.ErpInvoiceTypeEnum;
+import cn.iocoder.yudao.module.erp.enums.stock.ErpStockItemSourceEnum;
 import jakarta.annotation.Resource;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -22,8 +27,11 @@ import java.time.LocalDate;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertMap;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.BOQ_ITEM_CATEGORY_INVALID;
 import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.*;
 
 /**
@@ -42,6 +50,12 @@ public class ErpPurchaseCatalogServiceImpl implements ErpPurchaseCatalogService 
     @Resource
     private ErpPurchaseOrderItemMapper purchaseOrderItemMapper;
     @Resource
+    private ErpPurchaseInItemMapper purchaseInItemMapper;
+    @Resource
+    private ErpStockMapper stockMapper;
+    @Resource
+    private ErpEngineeringConsumptionMapper consumptionMapper;
+    @Resource
     private ErpSupplierService supplierService;
     @Resource
     private ErpNoRedisDAO noRedisDAO;
@@ -52,10 +66,12 @@ public class ErpPurchaseCatalogServiceImpl implements ErpPurchaseCatalogService 
         String name = normalizeName(createReqVO.getName());
         String spec = normalizeSpec(createReqVO.getSpec());
         String unit = normalizeUnit(createReqVO.getUnit());
+        String category = normalizeAndValidateCategory(createReqVO.getCategory());
+        String invoiceType = ErpInvoiceTypeEnum.defaultType(StrUtil.trim(createReqVO.getDefaultInvoiceType()));
         validateSupplier(createReqVO.getSupplierId());
         validatePrice(createReqVO.getRefUnitPrice());
         validateTaxPercent(createReqVO.getDefaultTaxPercent());
-        validateInvoiceType(createReqVO.getDefaultInvoiceType());
+        validateInvoiceType(invoiceType);
         validateStatus(createReqVO.getStatus());
         if (purchaseCatalogMapper.selectBySupplierIdAndNameAndSpecAndUnit(
                 createReqVO.getSupplierId(), name, spec, unit) != null) {
@@ -67,9 +83,9 @@ public class ErpPurchaseCatalogServiceImpl implements ErpPurchaseCatalogService 
         catalog.setName(name);
         catalog.setSpec(spec);
         catalog.setUnit(unit);
-        catalog.setCategory(normalizeCategory(createReqVO.getCategory()));
+        catalog.setCategory(category);
         catalog.setRefUnitPrice(nullToZero(createReqVO.getRefUnitPrice()));
-        catalog.setDefaultInvoiceType(ErpInvoiceTypeEnum.defaultType(createReqVO.getDefaultInvoiceType()));
+        catalog.setDefaultInvoiceType(invoiceType);
         catalog.setDefaultTaxPercent(nullToZero(createReqVO.getDefaultTaxPercent()));
         catalog.setCumulativeCount(BigDecimal.ZERO);
         catalog.setCumulativeAmount(BigDecimal.ZERO);
@@ -90,10 +106,14 @@ public class ErpPurchaseCatalogServiceImpl implements ErpPurchaseCatalogService 
         String name = normalizeName(updateReqVO.getName());
         String spec = normalizeSpec(updateReqVO.getSpec());
         String unit = normalizeUnit(updateReqVO.getUnit());
+        String category = normalizeAndValidateCategory(updateReqVO.getCategory());
+        String invoiceType = StrUtil.isBlank(updateReqVO.getDefaultInvoiceType())
+                ? ErpInvoiceTypeEnum.defaultType(old.getDefaultInvoiceType())
+                : updateReqVO.getDefaultInvoiceType().trim();
         validateSupplier(updateReqVO.getSupplierId());
         validatePrice(updateReqVO.getRefUnitPrice());
         validateTaxPercent(updateReqVO.getDefaultTaxPercent());
-        validateInvoiceType(updateReqVO.getDefaultInvoiceType());
+        validateInvoiceType(invoiceType);
         validateStatus(updateReqVO.getStatus());
         ErpPurchaseCatalogDO duplicate = purchaseCatalogMapper.selectBySupplierIdAndNameAndSpecAndUnit(
                 updateReqVO.getSupplierId(), name, spec, unit);
@@ -106,9 +126,9 @@ public class ErpPurchaseCatalogServiceImpl implements ErpPurchaseCatalogService 
                 .setSpec(spec)
                 .setUnit(unit)
                 .setSupplierId(updateReqVO.getSupplierId())
-                .setCategory(normalizeCategory(updateReqVO.getCategory()))
+                .setCategory(category)
                 .setRefUnitPrice(updateReqVO.getRefUnitPrice())
-                .setDefaultInvoiceType(updateReqVO.getDefaultInvoiceType())
+                .setDefaultInvoiceType(invoiceType)
                 .setDefaultTaxPercent(updateReqVO.getDefaultTaxPercent())
                 .setStatus(updateReqVO.getStatus())
                 .setRemark(updateReqVO.getRemark());
@@ -123,7 +143,10 @@ public class ErpPurchaseCatalogServiceImpl implements ErpPurchaseCatalogService 
     public void deletePurchaseCatalog(Long id) {
         validateExists(id);
         Long referenced = purchaseOrderItemMapper.selectCount(ErpPurchaseOrderItemDO::getCatalogId, id);
-        if (referenced != null && referenced > 0) {
+        if ((referenced != null && referenced > 0)
+                || purchaseInItemMapper.selectCountByCatalogId(id) > 0
+                || stockMapper.selectCountByItemKey(ErpStockItemSourceEnum.CATALOG.getSource(), id) > 0
+                || consumptionMapper.selectCountActiveByItemKey(ErpStockItemSourceEnum.CATALOG.getSource(), id) > 0) {
             throw exception(PURCHASE_CATALOG_DELETE_FAIL_REFERENCED);
         }
         purchaseCatalogMapper.deleteById(id);
@@ -139,6 +162,23 @@ public class ErpPurchaseCatalogServiceImpl implements ErpPurchaseCatalogService 
     @Override
     public ErpPurchaseCatalogDO getPurchaseCatalog(Long id) {
         return validateExists(id);
+    }
+
+    @Override
+    public ErpPurchaseCatalogDO validatePurchaseCatalogUsable(Long id) {
+        ErpPurchaseCatalogDO catalog = validateExists(id);
+        if (!Integer.valueOf(STATUS_ENABLE).equals(catalog.getStatus())) {
+            throw exception(PURCHASE_CATALOG_DISABLED, id);
+        }
+        return catalog;
+    }
+
+    @Override
+    public Map<Long, ErpPurchaseCatalogDO> getPurchaseCatalogMap(Collection<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        return convertMap(purchaseCatalogMapper.selectListByIds(ids), ErpPurchaseCatalogDO::getId);
     }
 
     @Override
@@ -169,30 +209,33 @@ public class ErpPurchaseCatalogServiceImpl implements ErpPurchaseCatalogService 
         String normalizedName = normalizeName(name);
         String normalizedSpec = normalizeSpec(spec);
         String normalizedUnit = normalizeUnit(unit);
+        String normalizedCategory = normalizeAndValidateCategory(category);
+        String normalizedInvoiceType = StrUtil.isBlank(invoiceType) ? null : invoiceType.trim();
+        validateInvoiceType(normalizedInvoiceType);
         ErpPurchaseCatalogDO existing = purchaseCatalogMapper
                 .selectBySupplierIdAndNameAndSpecAndUnit(supplierId, normalizedName, normalizedSpec, normalizedUnit);
         if (existing != null) {
             // 复用现有清单：刷新最新参考价/票税；分类仅在原值为空/OTHER 时补充
             ErpPurchaseCatalogDO updateObj = new ErpPurchaseCatalogDO().setId(existing.getId())
                     .setRefUnitPrice(refUnitPrice)
-                    .setDefaultInvoiceType(invoiceType)
+                    .setDefaultInvoiceType(normalizedInvoiceType)
                     .setDefaultTaxPercent(taxPercent);
             if (StrUtil.isNotBlank(category) && (StrUtil.isBlank(existing.getCategory())
                     || "OTHER".equals(existing.getCategory()))) {
-                updateObj.setCategory(normalizeCategory(category));
+                updateObj.setCategory(normalizedCategory);
             }
             purchaseCatalogMapper.updateById(updateObj);
             return purchaseCatalogMapper.selectById(existing.getId());
         }
         ErpPurchaseCatalogDO catalog = new ErpPurchaseCatalogDO()
                 .setCode(noRedisDAO.generate(ErpNoRedisDAO.PURCHASE_CATALOG_NO_PREFIX))
-                .setCategory(normalizeCategory(category))
+                .setCategory(normalizedCategory)
                 .setName(normalizedName)
                 .setSpec(normalizedSpec)
                 .setUnit(normalizedUnit)
                 .setSupplierId(supplierId)
                 .setRefUnitPrice(nullToZero(refUnitPrice))
-                .setDefaultInvoiceType(ErpInvoiceTypeEnum.defaultType(invoiceType))
+                .setDefaultInvoiceType(ErpInvoiceTypeEnum.defaultType(normalizedInvoiceType))
                 .setDefaultTaxPercent(nullToZero(taxPercent))
                 .setCumulativeCount(BigDecimal.ZERO)
                 .setCumulativeAmount(BigDecimal.ZERO)
@@ -311,6 +354,14 @@ public class ErpPurchaseCatalogServiceImpl implements ErpPurchaseCatalogService 
     private static String normalizeSpec(String spec) {
         String value = StrUtil.trim(spec);
         return value != null ? value : "";
+    }
+
+    private static String normalizeAndValidateCategory(String category) {
+        String value = normalizeCategory(category);
+        if (!BoqCategoryEnum.isValid(value)) {
+            throw exception(BOQ_ITEM_CATEGORY_INVALID, category);
+        }
+        return value;
     }
 
     private static String normalizeCategory(String category) {

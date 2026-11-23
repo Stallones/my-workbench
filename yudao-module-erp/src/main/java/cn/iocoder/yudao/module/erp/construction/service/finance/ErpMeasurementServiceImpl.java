@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.erp.construction.service.finance;
 
 import cn.hutool.core.collection.CollUtil;
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
@@ -19,6 +20,8 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.meas
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.measurement.MeasurementSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngChangeOrderDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngChangeOrderItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngDailyMeasureDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngDailyMeasureItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngQuotaDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngReworkDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngReworkItemDO;
@@ -28,6 +31,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinMea
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinMeasurementItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentPlanDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReceivableDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpPricingItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectWarehouseDO;
@@ -48,16 +52,21 @@ import cn.iocoder.yudao.module.erp.construction.enums.DueDateSourceEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MeasurementPricingSourceEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MeasurementStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MeasurementWorkCategoryEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.PricingScopeTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ReceivableSourceTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ReceivableStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngChangeOrderService;
+import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngDailyMeasureService;
 import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngQuotaService;
 import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngReworkService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpDocumentEventService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseCatalogDO;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
+import cn.iocoder.yudao.module.erp.enums.stock.ErpStockItemSourceEnum;
 import cn.iocoder.yudao.module.erp.enums.stock.ErpStockRecordBizTypeEnum;
 import cn.iocoder.yudao.module.erp.enums.stock.ErpStockSourceTypeEnum;
+import cn.iocoder.yudao.module.erp.service.purchase.ErpPurchaseCatalogService;
 import cn.iocoder.yudao.module.erp.service.stock.ErpStockLedgerService;
 import cn.iocoder.yudao.module.erp.service.stock.bo.ErpStockConsumptionCorrectCmd;
 import cn.iocoder.yudao.module.erp.service.stock.bo.ErpStockPostCmd;
@@ -162,9 +171,15 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
     @Resource
     private ErpEngChangeOrderService engChangeOrderService;
     @Resource
+    private ErpEngDailyMeasureService engDailyMeasureService;
+    @Resource
     private ErpEngReworkService engReworkService;
     @Resource
     private ErpEngQuotaService engQuotaService;
+    @Resource
+    private ErpPricingItemService pricingItemService;
+    @Resource
+    private ErpPurchaseCatalogService purchaseCatalogService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -179,9 +194,10 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
         List<List<ErpEngineeringConsumptionDO>> consumptions = buildConsumptionRows(
                 createReqVO.getProjectId(), createReqVO.getItems() == null
                         ? Collections.emptyList() : createReqVO.getItems());
-        // 3. 来源单整单导入：读取变更单/甲方返工单明细（草稿态即可见，正式占用在单头插入后）
-        SourceDocBundle sourceDocs = loadSourceDocs(createReqVO.getChangeOrderIds(),
-                createReqVO.getReworkIds(), createReqVO.getContractId(), createReqVO.getProjectId(), null);
+        // 3. 来源单整单导入：读取每日计量/每日签证/历史返工明细（草稿态即可见，正式占用在单头插入后）
+        SourceDocBundle sourceDocs = loadSourceDocs(createReqVO.getDailyMeasureIds(),
+                createReqVO.getChangeOrderIds(), createReqVO.getReworkIds(),
+                createReqVO.getContractId(), createReqVO.getProjectId(), null);
         List<ErpFinMeasurementItemDO> items = new ArrayList<>(manualItems);
         items.addAll(sourceDocs.items());
         if (items.isEmpty()) {
@@ -191,7 +207,7 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
         if (declared.total().signum() < 0) {
             throw exception(MEASUREMENT_DECLARED_NEGATIVE, declared.total().toPlainString());
         }
-        if (declared.total().signum() == 0) {
+        if (declared.total().signum() == 0 && !hasChangeVisaItems(items)) {
             throw exception(MEASUREMENT_ITEM_EMPTY);
         }
         // 4. 插入单头
@@ -269,9 +285,9 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
         List<List<ErpEngineeringConsumptionDO>> consumptions = buildConsumptionRows(
                 updateReqVO.getProjectId(), updateReqVO.getItems() == null
                         ? Collections.emptyList() : updateReqVO.getItems());
-        SourceDocBundle sourceDocs = loadSourceDocs(updateReqVO.getChangeOrderIds(),
-                updateReqVO.getReworkIds(), updateReqVO.getContractId(), updateReqVO.getProjectId(),
-                updateReqVO.getId());
+        SourceDocBundle sourceDocs = loadSourceDocs(updateReqVO.getDailyMeasureIds(),
+                updateReqVO.getChangeOrderIds(), updateReqVO.getReworkIds(),
+                updateReqVO.getContractId(), updateReqVO.getProjectId(), updateReqVO.getId());
         List<ErpFinMeasurementItemDO> items = new ArrayList<>(manualItems);
         items.addAll(sourceDocs.items());
         if (items.isEmpty()) {
@@ -281,7 +297,7 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
         if (declared.total().signum() < 0) {
             throw exception(MEASUREMENT_DECLARED_NEGATIVE, declared.total().toPlainString());
         }
-        if (declared.total().signum() == 0) {
+        if (declared.total().signum() == 0 && !hasChangeVisaItems(items)) {
             throw exception(MEASUREMENT_ITEM_EMPTY);
         }
         // 4. 带状态条件更新单头，抢占并发提交/删除
@@ -390,7 +406,7 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
         if (declared.total().signum() < 0) {
             throw exception(MEASUREMENT_DECLARED_NEGATIVE, declared.total().toPlainString());
         }
-        if (declared.total().signum() == 0) {
+        if (declared.total().signum() == 0 && !hasChangeVisaItems(items)) {
             throw exception(MEASUREMENT_ITEM_EMPTY);
         }
         // 3. 快照当月质保金率，置已申报
@@ -492,8 +508,9 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
                     .add(item.getApprovedAmount())));
             boqItemMapper.updateById(boqItem);
         }
-        // 6.1 清单外/拆除定额行累计已审定计量（不占合同清单量）
+        // 6.1 清单外/拆除定额行累计已审定计量（不占合同清单量）；统一计价清单行同步累计
         accumulateQuotaMeasured(items, false);
+        accumulatePricingMeasured(items, false);
         for (ErpFinMeasurementItemDO item : items) {
             measurementItemMapper.updateById(item);
         }
@@ -624,8 +641,9 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
             boqItem.setMeasuredAmount(measuredAmount);
             boqItemMapper.updateById(boqItem);
         }
-        // 4.1 反扣定额已审定计量；回扣下限为 0
+        // 4.1 反扣定额与计价清单已审定计量；回扣下限为 0
         accumulateQuotaMeasured(items, true);
+        accumulatePricingMeasured(items, true);
         // 4.5 反冲材料消耗：按原批次精确回补，写 101 流水
         reverseMeasurementConsumptions(measurement);
         // 5. 反向扣减质保金，余额不得为负
@@ -764,6 +782,9 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
         }
         // 3. 只按差额补扣/退回原批次，写 104 流水
         int nextVersion = (row.getPostingVersion() != null ? row.getPostingVersion() : 0) + 1;
+        String effectiveSource = StrUtil.isNotBlank(row.getItemSource())
+                ? row.getItemSource() : ErpStockItemSourceEnum.resolveByOwnerType(row.getOwnerType());
+        Long effectiveItemId = row.getItemId() != null ? row.getItemId() : row.getBoqItemId();
         stockLedgerService.correctConsumption(ErpStockConsumptionCorrectCmd.builder()
                 .sourceType(CONSUMPTION_SOURCE_TYPE)
                 .sourceId(measurement.getId())
@@ -772,6 +793,8 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
                 .contractId(measurement.getContractId())
                 .warehouseId(row.getWarehouseId())
                 .ownerType(row.getOwnerType())
+                .itemSource(effectiveSource)
+                .itemId(effectiveItemId)
                 .boqItemId(row.getBoqItemId())
                 .consumptionId(row.getId())
                 .unit(row.getUnit())
@@ -813,8 +836,10 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
                     && !MeasurementWorkCategoryEnum.DEMOLITION.getCategory().equals(category)) {
                 throw exception(MEASUREMENT_WORK_CATEGORY_INVALID, category);
             }
-            String pricing = defaultString(item.getPricingSource(),
-                    MeasurementPricingSourceEnum.BOQ.getSource());
+            String defaultPricing = MeasurementWorkCategoryEnum.DEMOLITION.getCategory().equals(category)
+                    ? MeasurementPricingSourceEnum.QUOTA.getSource()
+                    : MeasurementPricingSourceEnum.BOQ.getSource();
+            String pricing = defaultString(item.getPricingSource(), defaultPricing);
             if (!MeasurementPricingSourceEnum.isValid(pricing)
                     || MeasurementPricingSourceEnum.NEGOTIATED.getSource().equals(pricing)) {
                 // 手工行只允许 BOQ / QUOTA；协商定价仅来自已确认的变更/返工单
@@ -822,9 +847,51 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
             }
             BigDecimal quantity = normalizeQuantity(item.getDeclaredQuantity());
             if (quantity.signum() < 0) {
-                throw exception(MEASUREMENT_ITEM_QUANTITY_INVALID, item.getBoqItemId(), quantity.toPlainString());
+                throw exception(MEASUREMENT_ITEM_QUANTITY_INVALID,
+                        item.getPricingItemId() != null ? item.getPricingItemId() : item.getBoqItemId(),
+                        quantity.toPlainString());
             }
-            if (MeasurementPricingSourceEnum.BOQ.getSource().equals(pricing)) {
+            if (item.getPricingItemId() != null) {
+                String pricingKey = category + "|PRICING|" + item.getPricingItemId();
+                if (!keys.add(pricingKey)) {
+                    throw exception(MEASUREMENT_ITEM_DUPLICATE, item.getPricingItemId());
+                }
+                ErpPricingItemDO pricingItem = pricingItemService.validatePricingItemUsable(
+                        item.getPricingItemId(), projectId, contractId);
+                boolean contractIn = PricingScopeTypeEnum.CONTRACT_IN.getScopeType()
+                        .equals(pricingItem.getScopeType());
+                String resolvedPricing = contractIn
+                        ? MeasurementPricingSourceEnum.BOQ.getSource()
+                        : MeasurementPricingSourceEnum.QUOTA.getSource();
+                if (!contractIn && item.getUnitPrice() != null
+                        && normalizeAmount(item.getUnitPrice()).signum() < 0) {
+                    throw exception(MEASUREMENT_ITEM_PRICE_NEGATIVE);
+                }
+                BigDecimal unitPrice = contractIn || item.getUnitPrice() == null
+                        ? normalizeAmount(pricingItem.getUnitPrice())
+                        : normalizeAmount(item.getUnitPrice());
+                result.add(ErpFinMeasurementItemDO.builder()
+                        .projectId(projectId)
+                        .workCategory(category)
+                        .pricingSource(resolvedPricing)
+                        .boqItemId(contractIn ? pricingItem.getBoqItemId() : null)
+                        .quotaId(contractIn ? null : pricingItem.getLegacyQuotaId())
+                        .pricingItemId(pricingItem.getId())
+                        .quotaCode(contractIn ? null : pricingItem.getCode())
+                        .itemCode(pricingItem.getCode())
+                        .itemName(pricingItem.getName())
+                        .spec(ErpPricingItemService.buildSnapshotSpec(pricingItem))
+                        .material(pricingItem.getMaterial())
+                        .unit(pricingItem.getUnit())
+                        .declaredQuantity(quantity)
+                        .approvedQuantity(zero())
+                        .unitPrice(unitPrice)
+                        .declaredAmount(roundMoney(quantity.multiply(unitPrice)))
+                        .approvedAmount(zero())
+                        .isActive(ACTIVE)
+                        .remark(item.getRemark())
+                        .build());
+            } else if (MeasurementPricingSourceEnum.BOQ.getSource().equals(pricing)) {
                 if (item.getBoqItemId() == null) {
                     throw exception(MEASUREMENT_ITEM_BOQ_OR_QUOTA_REQUIRED, item.getBoqItemId());
                 }
@@ -855,7 +922,7 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
                         .build());
             } else {
                 if (item.getQuotaId() == null) {
-                    throw exception(MEASUREMENT_ITEM_BOQ_OR_QUOTA_REQUIRED, item.getBoqItemId());
+                    throw exception(MEASUREMENT_ITEM_BOQ_OR_QUOTA_REQUIRED, item.getQuotaId());
                 }
                 String key = category + "|QUOTA|" + item.getQuotaId();
                 if (!keys.add(key)) {
@@ -893,18 +960,43 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
     }
 
     /**
-     * 读取变更单/返工单并展开成计量明细；整单全量导入，不允许半单拆分。
+     * 读取每日计量/每日签证（变更单）/历史返工单并展开成计量明细；整单全量导入，不允许半单拆分。
      *
      * @param currentMeasurementId 更新草稿时传入自身编号，允许沿用本单已占用的来源单
      */
-    private SourceDocBundle loadSourceDocs(List<Long> changeOrderIds, List<Long> reworkIds,
+    private SourceDocBundle loadSourceDocs(List<Long> dailyMeasureIds,
+                                           List<Long> changeOrderIds, List<Long> reworkIds,
                                            Long contractId, Long projectId,
                                            Long currentMeasurementId) {
         List<ErpFinMeasurementItemDO> items = new ArrayList<>();
+        List<Long> lockedDailyMeasures = new ArrayList<>();
         List<Long> lockedChangeOrders = new ArrayList<>();
         List<Long> lockedReworks = new ArrayList<>();
         // 按来源单编号升序先加行锁再读取明细；整个计量事务持有锁直到提交，
         // 避免读取后、占用前被并发确认/反确认/其他计量单导入（TOCTOU），并统一锁序防死锁。
+        if (CollUtil.isNotEmpty(dailyMeasureIds)) {
+            for (Long id : new TreeSet<>(dailyMeasureIds)) {
+                if (engDailyMeasureService == null) {
+                    throw exception(MEASUREMENT_SOURCE_DOC_LOCKED, DocumentBizTypeConstants.DAILY_MEASURE, id);
+                }
+                ErpEngDailyMeasureDO dm;
+                try {
+                    dm = engDailyMeasureService.lockForMeasurement(
+                            id, contractId, projectId, currentMeasurementId);
+                } catch (ServiceException ex) {
+                    throw mapSourceDocLockException(ex, DocumentBizTypeConstants.DAILY_MEASURE, id);
+                }
+                List<ErpEngDailyMeasureItemDO> dmItems = engDailyMeasureService.getDailyMeasureItems(id);
+                if (CollUtil.isEmpty(dmItems)) {
+                    throw exception(MEASUREMENT_SOURCE_DOC_ITEM_INVALID,
+                            DocumentBizTypeConstants.DAILY_MEASURE, id);
+                }
+                for (ErpEngDailyMeasureItemDO dmItem : dmItems) {
+                    items.add(buildDailyMeasureMeasurementItem(dm, dmItem, projectId));
+                }
+                lockedDailyMeasures.add(id);
+            }
+        }
         if (CollUtil.isNotEmpty(changeOrderIds)) {
             for (Long id : new TreeSet<>(changeOrderIds)) {
                 ErpEngChangeOrderDO order;
@@ -916,12 +1008,16 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
                             DocumentBizTypeConstants.CHANGE_ORDER, id);
                 }
                 List<ErpEngChangeOrderItemDO> orderItems = engChangeOrderService.getChangeOrderItems(id);
-                if (CollUtil.isEmpty(orderItems)) {
+                if (CollUtil.isNotEmpty(orderItems)) {
+                    for (ErpEngChangeOrderItemDO orderItem : orderItems) {
+                        items.add(buildChangeOrderMeasurementItem(order, orderItem, projectId));
+                    }
+                } else if (StrUtil.isNotBlank(order.getWorkContent())) {
+                    // 新式每日签证：无明细子行时，直接按签证单头生成 1 条 CHANGE_VISA 明细
+                    items.add(buildDailyVisaHeaderMeasurementItem(order, projectId));
+                } else {
                     throw exception(MEASUREMENT_SOURCE_DOC_ITEM_INVALID,
                             DocumentBizTypeConstants.CHANGE_ORDER, id);
-                }
-                for (ErpEngChangeOrderItemDO orderItem : orderItems) {
-                    items.add(buildChangeOrderMeasurementItem(order, orderItem, projectId));
                 }
                 lockedChangeOrders.add(id);
             }
@@ -948,7 +1044,8 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
         }
         // 来源单行补全定额编码快照
         fillQuotaCodes(items);
-        return new SourceDocBundle(lockedChangeOrders, lockedReworks, items, contractId, projectId);
+        return new SourceDocBundle(lockedDailyMeasures, lockedChangeOrders, lockedReworks,
+                items, contractId, projectId);
     }
 
     private void fillQuotaCodes(List<ErpFinMeasurementItemDO> items) {
@@ -982,6 +1079,7 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
                 .pricingSource(orderItem.getPricingSource())
                 .boqItemId(orderItem.getBoqItemId())
                 .quotaId(orderItem.getQuotaId())
+                .pricingItemId(orderItem.getPricingItemId())
                 .itemCode(orderItem.getItemCode())
                 .itemName(orderItem.getItemName())
                 .spec(orderItem.getSpec())
@@ -1010,6 +1108,7 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
                 .pricingSource(reworkItem.getPricingSource())
                 .boqItemId(reworkItem.getBoqItemId())
                 .quotaId(reworkItem.getQuotaId())
+                .pricingItemId(reworkItem.getPricingItemId())
                 .itemCode(reworkItem.getItemCode())
                 .itemName(reworkItem.getItemName())
                 .spec(reworkItem.getSpec())
@@ -1029,12 +1128,113 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
                 .build();
     }
 
+    private ErpFinMeasurementItemDO buildDailyMeasureMeasurementItem(ErpEngDailyMeasureDO dm,
+                                                                     ErpEngDailyMeasureItemDO dmItem,
+                                                                     Long projectId) {
+        String workCategory = MeasurementWorkCategoryEnum.DEMOLITION.getCategory().equals(dmItem.getWorkCategory())
+                ? MeasurementWorkCategoryEnum.DEMOLITION.getCategory()
+                : MeasurementWorkCategoryEnum.NEW_INSTALL.getCategory();
+        String pricingSource;
+        if ("CUSTOM".equals(dmItem.getSourceMode())) {
+            pricingSource = MeasurementPricingSourceEnum.NEGOTIATED.getSource();
+        } else if (dmItem.getBoqItemId() != null) {
+            pricingSource = MeasurementPricingSourceEnum.BOQ.getSource();
+        } else {
+            pricingSource = MeasurementPricingSourceEnum.QUOTA.getSource();
+        }
+        return ErpFinMeasurementItemDO.builder()
+                .projectId(projectId)
+                .workCategory(workCategory)
+                .pricingSource(pricingSource)
+                .boqItemId(dmItem.getBoqItemId())
+                .quotaId(null)
+                .pricingItemId(dmItem.getPricingItemId())
+                .itemCode(dmItem.getItemCode())
+                .itemName(dmItem.getItemName())
+                .spec(dmItem.getSpec())
+                .material(dmItem.getMaterial())
+                .unit(dmItem.getUnit())
+                .declaredQuantity(normalizeQuantity(dmItem.getQuantity()))
+                .approvedQuantity(zero())
+                .unitPrice(normalizeAmount(dmItem.getUnitPrice()))
+                .declaredAmount(normalizeAmount(dmItem.getAmount()))
+                .approvedAmount(zero())
+                .sourceDocType(DocumentBizTypeConstants.DAILY_MEASURE)
+                .sourceDocId(dm.getId())
+                .sourceDocNo(dm.getNo())
+                .sourceDocItemId(dmItem.getId())
+                .isActive(ACTIVE)
+                .remark(dmItem.getRemark())
+                .build();
+    }
+
+    private ErpFinMeasurementItemDO buildDailyVisaHeaderMeasurementItem(ErpEngChangeOrderDO order,
+                                                                         Long projectId) {
+        BigDecimal hours = order.getWorkHours() != null && order.getWorkHours().signum() > 0
+                ? order.getWorkHours() : null;
+        BigDecimal workers = order.getWorkerCount() != null && order.getWorkerCount().signum() > 0
+                ? order.getWorkerCount() : null;
+        List<String> specParts = new ArrayList<>(2);
+        if (workers != null) {
+            specParts.add(workers.stripTrailingZeros().toPlainString() + "人");
+        }
+        if (hours != null) {
+            specParts.add(hours.stripTrailingZeros().toPlainString() + "工时");
+        }
+        String spec = String.join(" · ", specParts);
+        BigDecimal declaredAmount = roundMoney(nullToZero(order.getTotalAmount()));
+        BigDecimal qty;
+        String unit;
+        BigDecimal unitPrice;
+        if (hours != null && order.getHourlyRate() != null
+                && roundMoney(hours.multiply(order.getHourlyRate())).compareTo(declaredAmount) == 0) {
+            qty = normalizeQuantity(hours);
+            unit = "工时";
+            unitPrice = normalizeAmount(order.getHourlyRate());
+        } else {
+            qty = BigDecimal.ONE.setScale(QUANTITY_SCALE, RoundingMode.HALF_UP);
+            unit = "项";
+            unitPrice = declaredAmount;
+        }
+        String itemName = StrUtil.blankToDefault(
+                StrUtil.trimToNull(order.getTitle()), StrUtil.subPre(order.getWorkContent(), 60));
+        return ErpFinMeasurementItemDO.builder()
+                .projectId(projectId)
+                .workCategory(MeasurementWorkCategoryEnum.CHANGE_VISA.getCategory())
+                .pricingSource(MeasurementPricingSourceEnum.NEGOTIATED.getSource())
+                .itemCode(order.getNo())
+                .itemName(itemName)
+                .spec(spec)
+                .material("")
+                .unit(unit)
+                .declaredQuantity(qty)
+                .approvedQuantity(zero())
+                .unitPrice(unitPrice)
+                .declaredAmount(declaredAmount)
+                .approvedAmount(zero())
+                .sourceDocType(DocumentBizTypeConstants.CHANGE_ORDER)
+                .sourceDocId(order.getId())
+                .sourceDocNo(order.getNo())
+                .sourceDocItemId(order.getId())
+                .isActive(ACTIVE)
+                .remark(StrUtil.blankToDefault(order.getWorkContent(), order.getRemark()))
+                .build();
+    }
+
+    private static boolean hasChangeVisaItems(List<ErpFinMeasurementItemDO> items) {
+        return items.stream().anyMatch(item ->
+                MeasurementWorkCategoryEnum.CHANGE_VISA.getCategory().equals(categoryOf(item)));
+    }
+
     /**
      * 来源单锁定校验异常统一转换为“来源单据不可导入”，避免向计量页面暴露内部单号状态码。
      */
     private static ServiceException mapSourceDocLockException(ServiceException ex, String docType, Long id) {
         int code = ex.getCode();
-        if (code == CHANGE_ORDER_STATUS_INVALID.getCode()
+        if (code == DAILY_MEASURE_STATUS_INVALID.getCode()
+                || code == DAILY_MEASURE_ALREADY_MEASURED.getCode()
+                || code == DAILY_MEASURE_CONTRACT_MISMATCH.getCode()
+                || code == CHANGE_ORDER_STATUS_INVALID.getCode()
                 || code == CHANGE_ORDER_ALREADY_MEASURED.getCode()
                 || code == CHANGE_ORDER_CONTRACT_MISMATCH.getCode()
                 || code == REWORK_STATUS_INVALID.getCode()
@@ -1047,6 +1247,18 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
     }
 
     private void claimSourceDocs(SourceDocBundle bundle, Long measurementId) {
+        for (Long dmId : new TreeSet<>(bundle.dailyMeasureIds())) {
+            try {
+                engDailyMeasureService.claimForMeasurement(dmId, measurementId,
+                        bundle.contractId(), bundle.projectId());
+            } catch (ServiceException ex) {
+                if (Objects.equals(ex.getCode(), DAILY_MEASURE_MEASUREMENT_CLAIM_FAILED.getCode())) {
+                    throw exception(MEASUREMENT_SOURCE_DOC_LOCKED,
+                            DocumentBizTypeConstants.DAILY_MEASURE, dmId);
+                }
+                throw ex;
+            }
+        }
         for (Long orderId : new TreeSet<>(bundle.changeOrderIds())) {
             try {
                 engChangeOrderService.claimForMeasurement(orderId, measurementId,
@@ -1074,6 +1286,9 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
     }
 
     private void releaseSourceDocs(Long measurementId) {
+        if (engDailyMeasureService != null) {
+            engDailyMeasureService.releaseForMeasurement(measurementId);
+        }
         engChangeOrderService.releaseForMeasurement(measurementId);
         engReworkService.releaseForMeasurement(measurementId);
     }
@@ -1087,7 +1302,26 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
                     .multiply(nullToZero(item.getUnitPrice()))));
             return;
         }
-        if (MeasurementPricingSourceEnum.QUOTA.getSource().equals(item.getPricingSource())) {
+        if (item.getPricingItemId() != null) {
+            ErpPricingItemDO pricingItem = pricingItemService.validatePricingItemUsable(
+                    item.getPricingItemId(), measurement.getProjectId(), measurement.getContractId());
+            boolean contractIn = PricingScopeTypeEnum.CONTRACT_IN.getScopeType()
+                    .equals(pricingItem.getScopeType());
+            item.setPricingSource(contractIn
+                    ? MeasurementPricingSourceEnum.BOQ.getSource()
+                    : MeasurementPricingSourceEnum.QUOTA.getSource());
+            item.setBoqItemId(contractIn ? pricingItem.getBoqItemId() : null);
+            item.setQuotaId(contractIn ? null : pricingItem.getLegacyQuotaId());
+            item.setQuotaCode(contractIn ? null : pricingItem.getCode());
+            item.setItemCode(pricingItem.getCode());
+            item.setItemName(pricingItem.getName());
+            item.setSpec(ErpPricingItemService.buildSnapshotSpec(pricingItem));
+            item.setMaterial(pricingItem.getMaterial());
+            item.setUnit(pricingItem.getUnit());
+            if (contractIn || item.getUnitPrice() == null) {
+                item.setUnitPrice(normalizeAmount(pricingItem.getUnitPrice()));
+            }
+        } else if (MeasurementPricingSourceEnum.QUOTA.getSource().equals(item.getPricingSource())) {
             ErpEngQuotaDO quota = validateQuota(item.getQuotaId(),
                     measurement.getProjectId(), measurement.getContractId());
             item.setQuotaCode(quota.getCode());
@@ -1162,16 +1396,30 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
 
     /**
      * 审定/作废时按定额编号升序累计或回扣 measured_*；同一定额多行合并后一次写入。
+     *
+     * <p>仅统计人工录入的清单外装新/拆除定额行（sourceDocId 为空且非负），
+     * 避免变更签证/返工来源行（尤其是核减负行）污染定额累计已计量台账。</p>
      */
     private void accumulateQuotaMeasured(List<ErpFinMeasurementItemDO> items, boolean reverse) {
         Map<Long, BigDecimal[]> deltas = new TreeMap<>();
         for (ErpFinMeasurementItemDO item : items) {
-            if (!MeasurementPricingSourceEnum.QUOTA.getSource().equals(item.getPricingSource())
-                    || item.getQuotaId() == null) {
+            if (item.getPricingItemId() != null
+                    || !MeasurementPricingSourceEnum.QUOTA.getSource().equals(item.getPricingSource())
+                    || item.getQuotaId() == null
+                    || item.getSourceDocId() != null
+                    || item.getSourceDocType() != null) {
+                continue;
+            }
+            String category = categoryOf(item);
+            if (!MeasurementWorkCategoryEnum.NEW_INSTALL.getCategory().equals(category)
+                    && !MeasurementWorkCategoryEnum.DEMOLITION.getCategory().equals(category)) {
                 continue;
             }
             BigDecimal quantityDelta = nullToZero(item.getApprovedQuantity());
             BigDecimal amountDelta = nullToZero(item.getApprovedAmount());
+            if (quantityDelta.signum() < 0 || amountDelta.signum() < 0) {
+                continue;
+            }
             if (reverse) {
                 quantityDelta = quantityDelta.negate();
                 amountDelta = amountDelta.negate();
@@ -1183,6 +1431,40 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
         }
         deltas.forEach((quotaId, delta) -> engQuotaService.accumulateMeasured(
                 quotaId, normalizeQuantity(delta[0]), normalizeAmount(delta[1])));
+    }
+
+    /**
+     * 审定/作废时按计价清单编号升序累计或回扣 measured_*（覆盖装新与拆除人工录入行）。
+     */
+    private void accumulatePricingMeasured(List<ErpFinMeasurementItemDO> items, boolean reverse) {
+        Map<Long, BigDecimal[]> deltas = new TreeMap<>();
+        for (ErpFinMeasurementItemDO item : items) {
+            if (item.getPricingItemId() == null
+                    || (item.getSourceDocType() != null
+                    && !DocumentBizTypeConstants.DAILY_MEASURE.equals(item.getSourceDocType()))) {
+                continue;
+            }
+            String category = categoryOf(item);
+            if (!MeasurementWorkCategoryEnum.NEW_INSTALL.getCategory().equals(category)
+                    && !MeasurementWorkCategoryEnum.DEMOLITION.getCategory().equals(category)) {
+                continue;
+            }
+            BigDecimal quantityDelta = nullToZero(item.getApprovedQuantity());
+            BigDecimal amountDelta = nullToZero(item.getApprovedAmount());
+            if (quantityDelta.signum() < 0 || amountDelta.signum() < 0) {
+                continue;
+            }
+            if (reverse) {
+                quantityDelta = quantityDelta.negate();
+                amountDelta = amountDelta.negate();
+            }
+            BigDecimal[] delta = deltas.computeIfAbsent(item.getPricingItemId(),
+                    key -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO});
+            delta[0] = delta[0].add(quantityDelta);
+            delta[1] = delta[1].add(amountDelta);
+        }
+        deltas.forEach((pricingItemId, delta) -> pricingItemService.accumulateMeasured(
+                pricingItemId, normalizeQuantity(delta[0]), normalizeAmount(delta[1])));
     }
 
     private static boolean isNewInstallBoq(ErpFinMeasurementItemDO item) {
@@ -1275,11 +1557,13 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
                     Long warehouseId = consumption.getWarehouseId() != null
                             ? consumption.getWarehouseId() : defaultWarehouseId;
                     ErpEngineeringConsumptionDO row = buildConsumptionRow(projectId, null,
-                            consumption.getBoqItemId(), consumption.getOwnerType(), warehouseId,
+                            consumption.getItemSource(), consumption.getItemId(), consumption.getBoqItemId(),
+                            consumption.getOwnerType(), warehouseId,
                             consumption.getQuantity(), consumption.getRemark());
-                    String key = row.getBoqItemId() + "|" + row.getOwnerType() + "|" + row.getWarehouseId();
+                    String key = row.getItemSource() + "|" + row.getItemId() + "|"
+                            + row.getOwnerType() + "|" + row.getWarehouseId();
                     if (!keys.add(key)) {
-                        throw exception(MEASUREMENT_CONSUMPTION_DUPLICATE, row.getBoqItemId());
+                        throw exception(MEASUREMENT_CONSUMPTION_DUPLICATE, row.getItemId());
                     }
                     sharedWarehouseId = ensureSameWarehouse(sharedWarehouseId, warehouseId);
                     rows.add(row);
@@ -1310,12 +1594,13 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
             Long warehouseId = consumption.getWarehouseId() != null
                     ? consumption.getWarehouseId() : defaultWarehouseId;
             ErpEngineeringConsumptionDO row = buildConsumptionRow(projectId, consumption.getSourceItemId(),
-                    consumption.getBoqItemId(), consumption.getOwnerType(), warehouseId,
+                    consumption.getItemSource(), consumption.getItemId(), consumption.getBoqItemId(),
+                    consumption.getOwnerType(), warehouseId,
                     consumption.getQuantity(), consumption.getRemark());
-            String key = row.getSourceItemId() + "|" + row.getBoqItemId() + "|"
+            String key = row.getSourceItemId() + "|" + row.getItemSource() + "|" + row.getItemId() + "|"
                     + row.getOwnerType() + "|" + row.getWarehouseId();
             if (!keys.add(key)) {
-                throw exception(MEASUREMENT_CONSUMPTION_DUPLICATE, row.getBoqItemId());
+                throw exception(MEASUREMENT_CONSUMPTION_DUPLICATE, row.getItemId());
             }
             sharedWarehouseId = ensureSameWarehouse(sharedWarehouseId, warehouseId);
             rows.add(row);
@@ -1323,30 +1608,59 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
         return rows;
     }
 
-    private ErpEngineeringConsumptionDO buildConsumptionRow(Long projectId, Long sourceItemId, Long boqItemId,
+    private ErpEngineeringConsumptionDO buildConsumptionRow(Long projectId, Long sourceItemId,
+                                                            String itemSource, Long itemId, Long boqItemId,
                                                             String ownerType, Long warehouseId,
                                                             BigDecimal quantity, String remark) {
-        if (boqItemId == null || quantity == null || quantity.signum() <= 0
+        Long effectiveId = itemId != null ? itemId : boqItemId;
+        String effectiveSource = StrUtil.isNotBlank(itemSource)
+                ? itemSource : ErpStockItemSourceEnum.resolveByOwnerType(ownerType);
+        if (effectiveId == null || !ErpStockItemSourceEnum.isValid(effectiveSource)
+                || quantity == null || quantity.signum() <= 0
                 || (!CONSUMPTION_OWNER_A.equals(ownerType) && !CONSUMPTION_OWNER_B.equals(ownerType))) {
             throw exception(MEASUREMENT_CONSUMPTION_ITEM_INVALID, sourceItemId);
         }
         if (projectWarehouseMapper.selectByProjectIdAndWarehouseId(projectId, warehouseId) == null) {
             throw exception(STOCK_BATCH_WAREHOUSE_INVALID, warehouseId, projectId);
         }
-        ErpBoqItemDO boqItem = boqItemService.validateStockConsumptionItem(
-                boqItemId, projectId, ownerType);
+        String itemCode;
+        String itemName;
+        String unit;
+        Long resolvedBoqItemId;
+        if (ErpStockItemSourceEnum.PRICING.getSource().equals(effectiveSource)) {
+            ErpPricingItemDO pricing = pricingItemService.validatePricingItemUsable(
+                    effectiveId, projectId, null);
+            itemCode = pricing.getCode();
+            itemName = pricing.getName();
+            unit = pricing.getUnit();
+            resolvedBoqItemId = pricing.getBoqItemId();
+        } else if (ErpStockItemSourceEnum.CATALOG.getSource().equals(effectiveSource)) {
+            ErpPurchaseCatalogDO catalog = purchaseCatalogService.validatePurchaseCatalogUsable(effectiveId);
+            itemCode = catalog.getCode();
+            itemName = catalog.getName();
+            unit = catalog.getUnit();
+            resolvedBoqItemId = null;
+        } else {
+            ErpBoqItemDO boqItem = boqItemService.validateStockConsumptionItem(
+                    effectiveId, projectId, ownerType);
+            itemCode = boqItem.getItemCode();
+            itemName = boqItem.getItemName();
+            unit = boqItemService.resolveEffectiveStockUnit(boqItem);
+            resolvedBoqItemId = boqItem.getId();
+        }
         return ErpEngineeringConsumptionDO.builder()
                 .sourceType(CONSUMPTION_SOURCE_TYPE)
                 .sourceItemId(sourceItemId)
                 .projectId(projectId)
-                .boqItemId(boqItem.getId())
-                .itemCode(boqItem.getItemCode())
-                .itemName(boqItem.getItemName())
+                .itemSource(effectiveSource)
+                .itemId(effectiveId)
+                .boqItemId(resolvedBoqItemId)
+                .itemCode(itemCode)
+                .itemName(itemName)
                 .ownerType(ownerType)
                 .warehouseId(warehouseId)
                 .quantity(normalizeQuantity(quantity))
-                // WORK 项回退 unit，MATERIAL 取 stockUnit
-                .unit(boqItemService.resolveEffectiveStockUnit(boqItem))
+                .unit(unit)
                 .status(CONSUMPTION_STATUS_DRAFT)
                 .postingVersion(0)
                 .remark(remark)
@@ -1465,6 +1779,8 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
                     .sourceId(measurementId)
                     .sourceItemId(sourceItemId)
                     .projectId(old.getProjectId())
+                    .itemSource(old.getItemSource())
+                    .itemId(old.getItemId())
                     .boqItemId(old.getBoqItemId())
                     .itemCode(old.getItemCode())
                     .itemName(old.getItemName())
@@ -1489,7 +1805,9 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
                 ? item.getWorkCategory() : MeasurementWorkCategoryEnum.NEW_INSTALL.getCategory();
         String pricing = item.getPricingSource() != null
                 ? item.getPricingSource() : MeasurementPricingSourceEnum.BOQ.getSource();
-        Long refId = item.getBoqItemId() != null ? item.getBoqItemId() : item.getQuotaId();
+        Long refId = item.getBoqItemId() != null
+                ? item.getBoqItemId()
+                : (item.getQuotaId() != null ? item.getQuotaId() : item.getPricingItemId());
         return category + "|" + pricing + "|" + refId;
     }
 
@@ -1556,8 +1874,13 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
                 throw exception(MEASUREMENT_CONSUMPTION_WAREHOUSE_MISMATCH,
                         warehouseId, row.getWarehouseId());
             }
+            String effectiveSource = StrUtil.isNotBlank(row.getItemSource())
+                    ? row.getItemSource() : ErpStockItemSourceEnum.resolveByOwnerType(row.getOwnerType());
+            Long effectiveItemId = row.getItemId() != null ? row.getItemId() : row.getBoqItemId();
             itemsByOwner.computeIfAbsent(row.getOwnerType(), key -> new ArrayList<>())
                     .add(ErpStockPostItem.builder()
+                            .itemSource(effectiveSource)
+                            .itemId(effectiveItemId)
                             .boqItemId(row.getBoqItemId())
                             .sourceItemId(row.getId())
                             .quantity(row.getQuantity())
@@ -1924,7 +2247,8 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
     /**
      * 来源单占用清单：claim 时需要合同/项目做二次校验。
      */
-    private record SourceDocBundle(List<Long> changeOrderIds, List<Long> reworkIds,
+    private record SourceDocBundle(List<Long> dailyMeasureIds,
+                                   List<Long> changeOrderIds, List<Long> reworkIds,
                                    List<ErpFinMeasurementItemDO> items,
                                    Long contractId, Long projectId) {
     }

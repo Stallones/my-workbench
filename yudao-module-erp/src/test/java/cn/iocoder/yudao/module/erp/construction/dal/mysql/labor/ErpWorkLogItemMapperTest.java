@@ -25,17 +25,23 @@ class ErpWorkLogItemMapperTest {
     private static final Integer CONFIRMED_STATUS = 10;
 
     @Test
-    void buildPageByWorkerIdQuery_withoutLogStatus_filtersWorkerOnly() {
+    void buildPageByWorkerIdQuery_withoutLogStatus_filtersDeletedParentLogOnly() {
         WorkLogItemPageReqVO reqVO = new WorkLogItemPageReqVO();
         reqVO.setWorkerId(WORKER_ID);
 
         LambdaQueryWrapper<ErpWorkLogItemDO> wrapper =
                 ErpWorkLogItemMapper.buildPageByWorkerIdQuery(reqVO);
 
+        // 不传状态时也要排除父记工单已逻辑删除的明细，但不能叠加状态条件
         assertThat(wrapper.getSqlSegment())
                 .contains("worker_id")
-                .doesNotContainIgnoringCase("exists");
-        assertThat(wrapper.getParamNameValuePairs()).containsValue(WORKER_ID);
+                .containsIgnoringCase("exists")
+                .contains("erp_work_log")
+                .contains("wl.deleted = 0")
+                .doesNotContain("wl.status");
+        assertThat(wrapper.getParamNameValuePairs())
+                .containsValue(WORKER_ID)
+                .doesNotContainValue(CONFIRMED_STATUS);
     }
 
     @Test

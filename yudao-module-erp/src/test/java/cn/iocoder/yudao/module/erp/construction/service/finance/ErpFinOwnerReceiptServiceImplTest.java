@@ -6,10 +6,12 @@ import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpAccountDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.customer.ErpCustomerDO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.OwnerReceiptPageReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.OwnerReceiptConfirmReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.OwnerReceiptRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.OwnerReceiptSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.ReceiptAllocationReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.ReceiptAllocationSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cashsettlement.CashSettlementReturnReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinOwnerReceiptDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReceiptAllocationDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReceivableDO;
@@ -193,15 +195,20 @@ class ErpFinOwnerReceiptServiceImplTest {
     }
 
     @Test
-    void createOwnerReceipt_cashWithoutAccount_throws() {
+    void createOwnerReceipt_cashWithoutAccount_allowedForTellerConfirmation() {
         when(contractMapper.selectById(CONTRACT_ID)).thenReturn(customerContract());
+        when(noRedisDAO.generate(ErpNoRedisDAO.OWNER_RECEIPT_NO_PREFIX))
+                .thenReturn("SK20261118000005");
         OwnerReceiptSaveReqVO reqVO = saveReq(SettlementTypeEnum.CASH.getSettlementType(), "1000");
         reqVO.setAccountId(null);
 
-        assertThatThrownBy(() -> ownerReceiptService.createOwnerReceipt(reqVO))
-                .isInstanceOf(ServiceException.class)
-                .hasFieldOrPropertyWithValue("code", OWNER_RECEIPT_ACCOUNT_REQUIRED.getCode());
-        verify(ownerReceiptMapper, never()).insert(any(ErpFinOwnerReceiptDO.class));
+        ownerReceiptService.createOwnerReceipt(reqVO);
+
+        ArgumentCaptor<ErpFinOwnerReceiptDO> captor =
+                ArgumentCaptor.forClass(ErpFinOwnerReceiptDO.class);
+        verify(ownerReceiptMapper).insert(captor.capture());
+        assertThat(captor.getValue().getAccountId()).isNull();
+        verify(erpAdapter, never()).validateAccount(any());
     }
 
     @Test
@@ -495,6 +502,23 @@ class ErpFinOwnerReceiptServiceImplTest {
     }
 
     @Test
+    void updateOwnerReceipt_cashDraftWithoutAccount_allowed() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(customerContract());
+        when(ownerReceiptMapper.selectByIdForUpdate(RECEIPT_ID)).thenReturn(draftReceipt());
+        when(ownerReceiptMapper.update(any(ErpFinOwnerReceiptDO.class),
+                any(LambdaUpdateWrapper.class))).thenReturn(1);
+        OwnerReceiptSaveReqVO reqVO = saveReq(SettlementTypeEnum.CASH.getSettlementType(), "50000");
+        reqVO.setId(RECEIPT_ID);
+        reqVO.setAccountId(null);
+
+        ownerReceiptService.updateOwnerReceipt(reqVO);
+
+        verify(ownerReceiptMapper).update(any(ErpFinOwnerReceiptDO.class),
+                any(LambdaUpdateWrapper.class));
+        verify(erpAdapter, never()).validateAccount(any());
+    }
+
+    @Test
     void deleteOwnerReceipt_draft_deletesHeaderAndAllocations() {
         when(ownerReceiptMapper.selectByIdForUpdate(RECEIPT_ID)).thenReturn(draftReceipt());
         when(ownerReceiptMapper.delete(any(LambdaQueryWrapper.class))).thenReturn(1);
@@ -678,6 +702,120 @@ class ErpFinOwnerReceiptServiceImplTest {
                 .isInstanceOf(ServiceException.class)
                 .hasFieldOrPropertyWithValue("code", OWNER_RECEIPT_POST_FAIL_STATUS.getCode());
         verifyNoInteractions(receivableService);
+    }
+
+    @Test
+    void postOwnerReceipt_cashWithoutAccount_stillThrows() {
+        ErpFinOwnerReceiptDO receipt = draftReceipt();
+        receipt.setAccountId(null);
+        when(ownerReceiptMapper.selectByIdForUpdate(RECEIPT_ID)).thenReturn(receipt);
+
+        assertThatThrownBy(() -> ownerReceiptService.postOwnerReceipt(RECEIPT_ID))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", OWNER_RECEIPT_ACCOUNT_REQUIRED.getCode());
+        verify(ownerReceiptMapper, never()).updateById(any(ErpFinOwnerReceiptDO.class));
+    }
+
+    // ========== 出纳确认 / 退回 ==========
+
+    @Test
+    void confirmPostOwnerReceipt_updatesTellerFieldsAndPosts() {
+        ErpFinOwnerReceiptDO receipt = draftReceipt();
+        when(ownerReceiptMapper.selectByIdForUpdate(RECEIPT_ID)).thenReturn(receipt);
+        when(receiptAllocationMapper.selectListByReceiptId(RECEIPT_ID))
+                .thenReturn(Collections.emptyList());
+        OwnerReceiptConfirmReqVO reqVO = confirmReq("3000", "2000");
+
+        ownerReceiptService.confirmPostOwnerReceipt(reqVO);
+
+        assertThat(receipt.getNetCashAmount()).isEqualByComparingTo("95000.000000");
+        assertThat(receipt.getQualTaxDeductAmount()).isEqualByComparingTo("3000.000000");
+        assertThat(receipt.getQualMgmtFeeAmount()).isEqualByComparingTo("2000.000000");
+        assertThat(receipt.getBankTxnNo()).isEqualTo("TXN20261124001");
+        assertThat(receipt.getStatus()).isEqualTo(OwnerReceiptStatusEnum.POSTED.getStatus());
+        verify(ownerReceiptMapper, times(2)).updateById(receipt);
+        verify(erpAdapter, times(2)).validateAccount(ACCOUNT_ID);
+        verify(documentEventService).record(DocumentBizTypeConstants.OWNER_RECEIPT, RECEIPT_ID,
+                "POST", OwnerReceiptStatusEnum.DRAFT.getStatus(),
+                OwnerReceiptStatusEnum.POSTED.getStatus(), null, null, null);
+    }
+
+    @Test
+    void confirmPostOwnerReceipt_notDraft_throws() {
+        when(ownerReceiptMapper.selectByIdForUpdate(RECEIPT_ID)).thenReturn(postedReceipt());
+
+        assertThatThrownBy(() -> ownerReceiptService.confirmPostOwnerReceipt(confirmReq("0", "0")))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        OWNER_RECEIPT_CONFIRM_POST_FAIL_STATUS.getCode());
+        verify(ownerReceiptMapper, never()).updateById(any(ErpFinOwnerReceiptDO.class));
+    }
+
+    @Test
+    void confirmPostOwnerReceipt_deductionsExceedAmount_throws() {
+        when(ownerReceiptMapper.selectByIdForUpdate(RECEIPT_ID)).thenReturn(draftReceipt());
+
+        assertThatThrownBy(() -> ownerReceiptService.confirmPostOwnerReceipt(
+                confirmReq("90000", "20000")))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", OWNER_RECEIPT_QUAL_DEDUCT_INVALID.getCode());
+        verify(ownerReceiptMapper, never()).updateById(any(ErpFinOwnerReceiptDO.class));
+        verifyNoInteractions(receivableService);
+    }
+
+    @Test
+    void confirmPostOwnerReceipt_cashWithoutAccount_throwsBeforePosting() {
+        ErpFinOwnerReceiptDO receipt = draftReceipt();
+        receipt.setAccountId(null);
+        when(ownerReceiptMapper.selectByIdForUpdate(RECEIPT_ID)).thenReturn(receipt);
+        OwnerReceiptConfirmReqVO reqVO = confirmReq("0", "0");
+        reqVO.setAccountId(null);
+
+        assertThatThrownBy(() -> ownerReceiptService.confirmPostOwnerReceipt(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", OWNER_RECEIPT_ACCOUNT_REQUIRED.getCode());
+        verify(ownerReceiptMapper, never()).updateById(any(ErpFinOwnerReceiptDO.class));
+    }
+
+    @Test
+    void returnOwnerReceipt_draft_voidsAllocationsAndRecordsReason() {
+        when(ownerReceiptMapper.selectByIdForUpdate(RECEIPT_ID)).thenReturn(draftReceipt());
+        when(receiptAllocationMapper.selectListByReceiptId(RECEIPT_ID)).thenReturn(List.of(
+                allocationDO(21L, R1, "60000")));
+        CashSettlementReturnReqVO reqVO = new CashSettlementReturnReqVO();
+        reqVO.setId(RECEIPT_ID);
+        reqVO.setReturnReason("账户信息不符");
+
+        ownerReceiptService.returnOwnerReceipt(reqVO);
+
+        ArgumentCaptor<ErpFinReceiptAllocationDO> allocationCaptor =
+                ArgumentCaptor.forClass(ErpFinReceiptAllocationDO.class);
+        verify(receiptAllocationMapper).updateById(allocationCaptor.capture());
+        assertThat(allocationCaptor.getValue().getStatus())
+                .isEqualTo(ReceiptAllocationStatusEnum.VOID.getStatus());
+        ArgumentCaptor<ErpFinOwnerReceiptDO> receiptCaptor =
+                ArgumentCaptor.forClass(ErpFinOwnerReceiptDO.class);
+        verify(ownerReceiptMapper).updateById(receiptCaptor.capture());
+        assertThat(receiptCaptor.getValue().getStatus())
+                .isEqualTo(OwnerReceiptStatusEnum.VOID.getStatus());
+        assertThat(receiptCaptor.getValue().getReturnReason()).isEqualTo("账户信息不符");
+        verifyNoInteractions(receivableService);
+        verify(documentEventService).record(DocumentBizTypeConstants.OWNER_RECEIPT, RECEIPT_ID,
+                "RETURN", OwnerReceiptStatusEnum.DRAFT.getStatus(),
+                OwnerReceiptStatusEnum.VOID.getStatus(), null, "账户信息不符", null);
+    }
+
+    @Test
+    void returnOwnerReceipt_notDraft_throws() {
+        when(ownerReceiptMapper.selectByIdForUpdate(RECEIPT_ID)).thenReturn(postedReceipt());
+        CashSettlementReturnReqVO reqVO = new CashSettlementReturnReqVO();
+        reqVO.setId(RECEIPT_ID);
+        reqVO.setReturnReason("账户信息不符");
+
+        assertThatThrownBy(() -> ownerReceiptService.returnOwnerReceipt(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", OWNER_RECEIPT_RETURN_FAIL_STATUS.getCode());
+        verify(ownerReceiptMapper, never()).updateById(any(ErpFinOwnerReceiptDO.class));
     }
 
     @Test
@@ -936,6 +1074,19 @@ class ErpFinOwnerReceiptServiceImplTest {
         ReceiptAllocationSaveReqVO reqVO = new ReceiptAllocationSaveReqVO();
         reqVO.setReceivableId(receivableId);
         reqVO.setAmount(new BigDecimal(amount));
+        return reqVO;
+    }
+
+    private static OwnerReceiptConfirmReqVO confirmReq(String taxDeduct, String mgmtFee) {
+        OwnerReceiptConfirmReqVO reqVO = new OwnerReceiptConfirmReqVO();
+        reqVO.setId(RECEIPT_ID);
+        reqVO.setAccountId(ACCOUNT_ID);
+        reqVO.setReceiptDate(RECEIPT_DATE);
+        reqVO.setSettlementType(SettlementTypeEnum.CASH.getSettlementType());
+        reqVO.setBankTxnNo("TXN20261124001");
+        reqVO.setQualTaxDeductAmount(new BigDecimal(taxDeduct));
+        reqVO.setQualMgmtFeeAmount(new BigDecimal(mgmtFee));
+        reqVO.setRemark("出纳核对无误");
         return reqVO;
     }
 

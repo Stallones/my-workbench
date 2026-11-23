@@ -51,6 +51,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -93,6 +94,8 @@ class ErpWorkLogServiceImplTest {
     private ErpNoRedisDAO noRedisDAO;
     @Mock
     private AdminUserService adminUserService;
+    @Mock
+    private ErpPayrollService payrollService;
 
     @InjectMocks
     private ErpWorkLogServiceImpl workLogService;
@@ -489,18 +492,34 @@ class ErpWorkLogServiceImplTest {
     }
 
     @Test
-    void voidWorkLog_payrollExists_throws() {
+    void voidWorkLog_payrollPaid_throws() {
         when(workLogMapper.selectByIdForUpdate(WORK_LOG_ID))
                 .thenReturn(buildWorkLog(WorkLogStatusEnum.CONFIRMED.getStatus()));
         ErpWorkLogItemDO item = buildItem(1L, 11L, "300.000000");
         item.setPayrollId(999L);
         when(workLogItemMapper.selectListByLogId(WORK_LOG_ID)).thenReturn(List.of(item));
+        doThrow(new ServiceException(PAYROLL_WORK_LOG_PAYROLL_LOCKED.getCode(), "locked"))
+                .when(payrollService).withdrawConfirmedWorkLog(any(), any());
 
         assertThatThrownBy(() -> workLogService.voidWorkLog(WORK_LOG_ID))
                 .isInstanceOf(ServiceException.class)
-                .hasFieldOrPropertyWithValue("code", WORK_LOG_VOID_FAIL_PAYROLL_EXISTS.getCode());
+                .hasFieldOrPropertyWithValue("code", PAYROLL_WORK_LOG_PAYROLL_LOCKED.getCode());
         verify(workLogMapper, never()).update(any(), any());
         verify(documentEventService, never()).record(any(), any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void confirmWorkLog_mergesIntoPayroll() {
+        when(workLogMapper.selectByIdForUpdate(WORK_LOG_ID))
+                .thenReturn(buildWorkLog(WorkLogStatusEnum.DRAFT.getStatus()));
+        List<ErpWorkLogItemDO> items = List.of(
+                buildItem(1L, 11L, "300.000000"), buildItem(2L, 12L, "350.000000"));
+        when(workLogItemMapper.selectListByLogId(WORK_LOG_ID)).thenReturn(items);
+        when(workLogMapper.update(isNull(), any())).thenReturn(1);
+
+        workLogService.confirmWorkLog(WORK_LOG_ID);
+
+        verify(payrollService).mergeConfirmedWorkLog(any(ErpWorkLogDO.class), eq(items));
     }
 
     // ========== 每日签到 ==========

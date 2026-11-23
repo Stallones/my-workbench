@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.erp.construction.service.engineering;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
+import cn.hutool.json.JSONUtil;
 import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
@@ -12,19 +13,30 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.changeorder.EngChangeOrderPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.changeorder.EngChangeOrderRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.changeorder.EngChangeOrderSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.changeorder.EngChangeOrderWorkerRespVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.changeorder.EngChangeOrderWorkerSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngChangeOrderDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngChangeOrderItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngChangeOrderWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngQuotaDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinAttachmentDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinMeasurementDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpPricingItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkTypeDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
+import cn.iocoder.yudao.module.erp.construction.enums.PricingScopeTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderWorkerMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngQuotaMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAttachmentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinMeasurementMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkTypeMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkerMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractTypeEnum;
@@ -44,6 +56,7 @@ import org.springframework.validation.annotation.Validated;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -87,11 +100,18 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
     private static final int MONEY_SCALE = 2;
     private static final int DIRECTION_ADD = 1;
     private static final int DIRECTION_SUBTRACT = -1;
+    private static final DateTimeFormatter PERIOD_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM");
 
     @Resource
     private ErpEngChangeOrderMapper changeOrderMapper;
     @Resource
     private ErpEngChangeOrderItemMapper changeOrderItemMapper;
+    @Resource
+    private ErpEngChangeOrderWorkerMapper changeOrderWorkerMapper;
+    @Resource
+    private ErpWorkerMapper workerMapper;
+    @Resource
+    private ErpWorkTypeMapper workTypeMapper;
     @Resource
     private ErpEngQuotaMapper quotaMapper;
     @Resource
@@ -100,6 +120,8 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
     private ErpFinMeasurementMapper measurementMapper;
     @Resource
     private ErpBoqItemService boqItemService;
+    @Resource
+    private ErpPricingItemService pricingItemService;
     @Resource
     private ErpProjectService projectService;
     @Resource
@@ -112,18 +134,23 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long createChangeOrder(EngChangeOrderSaveReqVO createReqVO) {
-        // 1. 校验项目/合同/明细并汇总带符号净额
         ErpEngChangeOrderDO order = buildChangeOrderDO(createReqVO);
-        List<ErpEngChangeOrderItemDO> items = buildChangeOrderItems(null, createReqVO.getProjectId(),
-                createReqVO.getContractId(), createReqVO.getItems());
-        order.setTotalAmount(sumItemAmounts(items));
+        List<ErpEngChangeOrderItemDO> items = Collections.emptyList();
+        List<ErpEngChangeOrderWorkerDO> workers = Collections.emptyList();
+        if (CollUtil.isNotEmpty(createReqVO.getItems())) {
+            items = buildChangeOrderItems(null, createReqVO.getProjectId(),
+                    createReqVO.getContractId(), createReqVO.getItems());
+            order.setTotalAmount(sumItemAmounts(items));
+        } else {
+            workers = buildChangeOrderWorkers(createReqVO.getProjectId(), createReqVO.getWorkers());
+            applyDailyVisaHeaderPriority(order, createReqVO, workers);
+        }
         order.setNo(noRedisDAO.generate(ErpNoRedisDAO.CHANGE_ORDER_NO_PREFIX));
         order.setStatus(EngChangeStatusEnum.DRAFT.getStatus());
         order.setConfirmedBy("");
-        // 2. 插入单头与明细
         changeOrderMapper.insert(order);
         saveChangeOrderItems(order.getId(), items);
-        // 3. 附件整体替换
+        saveChangeOrderWorkers(order.getId(), workers);
         replaceAttachments(order.getId(), createReqVO.getAttachments());
         return order.getId();
     }
@@ -139,7 +166,6 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateChangeOrder(EngChangeOrderSaveReqVO updateReqVO) {
-        // 1. 行锁并校验草稿
         ErpEngChangeOrderDO oldOrder = changeOrderMapper.selectByIdForUpdate(updateReqVO.getId());
         if (oldOrder == null) {
             throw exception(CHANGE_ORDER_NOT_EXISTS);
@@ -147,24 +173,32 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
         if (!EngChangeStatusEnum.DRAFT.getStatus().equals(oldOrder.getStatus())) {
             throw exception(CHANGE_ORDER_UPDATE_FAIL_STATUS, updateReqVO.getId());
         }
-        // 2. 校验项目/合同/明细并汇总
         ErpEngChangeOrderDO updateObj = buildChangeOrderDO(updateReqVO);
-        List<ErpEngChangeOrderItemDO> items = buildChangeOrderItems(updateReqVO.getId(),
-                updateReqVO.getProjectId(), updateReqVO.getContractId(), updateReqVO.getItems());
+        List<ErpEngChangeOrderItemDO> items = Collections.emptyList();
+        List<ErpEngChangeOrderWorkerDO> workers = Collections.emptyList();
+        if (CollUtil.isNotEmpty(updateReqVO.getItems())) {
+            items = buildChangeOrderItems(updateReqVO.getId(),
+                    updateReqVO.getProjectId(), updateReqVO.getContractId(), updateReqVO.getItems());
+            updateObj.setTotalAmount(sumItemAmounts(items));
+        } else {
+            workers = buildChangeOrderWorkers(updateReqVO.getProjectId(), updateReqVO.getWorkers());
+            applyDailyVisaHeaderPriority(updateObj, updateReqVO, workers);
+        }
         updateObj.setId(updateReqVO.getId());
         updateObj.setNo(null);
-        updateObj.setTotalAmount(sumItemAmounts(items));
-        // 3. 更新单头，整体替换明细与附件
         changeOrderMapper.updateById(updateObj);
         changeOrderItemMapper.deleteByChangeOrderId(updateReqVO.getId());
         saveChangeOrderItems(updateReqVO.getId(), items);
+        if (changeOrderWorkerMapper != null) {
+            changeOrderWorkerMapper.deleteByChangeOrderId(updateReqVO.getId());
+        }
+        saveChangeOrderWorkers(updateReqVO.getId(), workers);
         replaceAttachments(updateReqVO.getId(), updateReqVO.getAttachments());
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteChangeOrder(Long id) {
-        // 1. 行锁并校验草稿
         ErpEngChangeOrderDO order = changeOrderMapper.selectByIdForUpdate(id);
         if (order == null) {
             throw exception(CHANGE_ORDER_NOT_EXISTS);
@@ -172,16 +206,17 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
         if (!EngChangeStatusEnum.DRAFT.getStatus().equals(order.getStatus())) {
             throw exception(CHANGE_ORDER_DELETE_FAIL_STATUS, id);
         }
-        // 2. 逻辑删除单头、明细与附件
         changeOrderMapper.deleteById(id);
         changeOrderItemMapper.deleteByChangeOrderId(id);
+        if (changeOrderWorkerMapper != null) {
+            changeOrderWorkerMapper.deleteByChangeOrderId(id);
+        }
         attachmentMapper.deleteByBiz(DocumentBizTypeConstants.CHANGE_ORDER, id);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void confirmChangeOrder(Long id) {
-        // 1. 行锁并校验草稿
         ErpEngChangeOrderDO order = changeOrderMapper.selectByIdForUpdate(id);
         if (order == null) {
             throw exception(CHANGE_ORDER_NOT_EXISTS);
@@ -189,7 +224,7 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
         if (!EngChangeStatusEnum.DRAFT.getStatus().equals(order.getStatus())) {
             throw exception(CHANGE_ORDER_CONFIRM_FAIL_STATUS, id);
         }
-        if (CollUtil.isEmpty(getChangeOrderItems(id))) {
+        if (CollUtil.isEmpty(getChangeOrderItems(id)) && StrUtil.isBlank(order.getWorkContent())) {
             throw exception(CHANGE_ORDER_ITEMS_EMPTY);
         }
         // 2. 条件状态 0 -> 10，维护确认时间与确认人
@@ -267,6 +302,7 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
         List<ErpFinAttachmentDO> attachments = attachmentMapper.selectListByBiz(
                 DocumentBizTypeConstants.CHANGE_ORDER, id);
         EngChangeOrderRespVO respVO = BeanUtils.toBean(order, EngChangeOrderRespVO.class);
+        respVO.setImageUrls(parseImageUrls(order.getImageUrlsJson()));
         fillChangeOrderNames(respVO);
         ErpProjectDO project = projectService.getProjectList(Collections.singleton(order.getProjectId()))
                 .stream().findFirst().orElse(null);
@@ -276,6 +312,14 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
         ErpContractDO contract = contractMapper.selectById(order.getContractId());
         if (contract != null) {
             respVO.setContractNo(contract.getNo());
+            respVO.setContractName(contract.getName());
+        }
+        if (changeOrderWorkerMapper != null) {
+            respVO.setWorkers(BeanUtils.toBean(
+                    changeOrderWorkerMapper.selectListByChangeOrderId(id),
+                    EngChangeOrderWorkerRespVO.class));
+        } else {
+            respVO.setWorkers(Collections.emptyList());
         }
         respVO.setItems(buildChangeOrderItemRespVOList(items));
         respVO.setAttachments(BeanUtils.toBean(attachments, EngChangeOrderAttachmentRespVO.class));
@@ -426,21 +470,190 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
      * 校验项目、业主合同并构造单头字段（不含明细金额汇总）
      */
     private ErpEngChangeOrderDO buildChangeOrderDO(EngChangeOrderSaveReqVO reqVO) {
-        // 1. 项目必须存在
         projectService.validateProjectExists(reqVO.getProjectId());
-        // 2. 合同必须属于该项目、已生效且为业主合同/补充协议
         validateOwnerContract(reqVO.getProjectId(), reqVO.getContractId());
-        // 3. 单头字段
+        String changeType = StrUtil.blankToDefault(
+                StrUtil.trimToNull(reqVO.getChangeType()), EngChangeTypeEnum.SITE_VISA.getType());
+        String periodYm = StrUtil.isNotBlank(reqVO.getPeriodYm())
+                ? reqVO.getPeriodYm().trim()
+                : reqVO.getOccurDate().format(PERIOD_FORMATTER);
+        String workContent = StrUtil.trimToEmpty(reqVO.getWorkContent());
+        if (workContent.isEmpty()) {
+            workContent = StrUtil.blankToDefault(
+                    StrUtil.trimToNull(reqVO.getTitle()), StrUtil.trimToEmpty(reqVO.getReason()));
+        }
+        String title = StrUtil.trimToNull(reqVO.getTitle()) != null
+                ? reqVO.getTitle().trim()
+                : StrUtil.subPre(workContent, 60);
         return ErpEngChangeOrderDO.builder()
                 .projectId(reqVO.getProjectId())
                 .contractId(reqVO.getContractId())
-                .changeType(reqVO.getChangeType())
-                .title(StrUtil.blankToDefault(reqVO.getTitle(), ""))
+                .changeType(changeType)
+                .title(StrUtil.blankToDefault(title, ""))
                 .occurDate(reqVO.getOccurDate())
-                .periodYm(reqVO.getPeriodYm())
+                .periodYm(periodYm)
+                .workContent(workContent)
+                .imageUrlsJson(encodeImageUrls(reqVO.getImageUrls()))
                 .reason(StrUtil.blankToDefault(reqVO.getReason(), ""))
                 .remark(StrUtil.blankToDefault(reqVO.getRemark(), ""))
                 .build();
+    }
+
+    private List<ErpEngChangeOrderWorkerDO> buildChangeOrderWorkers(
+            Long projectId, List<EngChangeOrderWorkerSaveReqVO> reqWorkers) {
+        if (CollUtil.isEmpty(reqWorkers)) {
+            return Collections.emptyList();
+        }
+        Set<Long> workerIds = convertSet(reqWorkers, EngChangeOrderWorkerSaveReqVO::getWorkerId);
+        workerIds.remove(null);
+        Map<Long, ErpWorkerDO> workerMap = !workerIds.isEmpty() && workerMapper != null
+                ? convertMap(workerMapper.selectBatchIds(workerIds), ErpWorkerDO::getId)
+                : Collections.emptyMap();
+        Set<Long> workTypeIds = convertSet(workerMap.values(), ErpWorkerDO::getWorkTypeId);
+        workTypeIds.remove(null);
+        Map<Long, ErpWorkTypeDO> workTypeMap = !workTypeIds.isEmpty() && workTypeMapper != null
+                ? convertMap(workTypeMapper.selectBatchIds(workTypeIds), ErpWorkTypeDO::getId)
+                : Collections.emptyMap();
+
+        List<ErpEngChangeOrderWorkerDO> result = new ArrayList<>(reqWorkers.size());
+        for (EngChangeOrderWorkerSaveReqVO reqWorker : reqWorkers) {
+            ErpWorkerDO worker = reqWorker.getWorkerId() != null ? workerMap.get(reqWorker.getWorkerId()) : null;
+            String workerName = StrUtil.trimToNull(reqWorker.getWorkerName());
+            if (workerName == null && worker != null) {
+                workerName = worker.getName();
+            }
+            if (StrUtil.isBlank(workerName)) {
+                throw exception(CHANGE_ORDER_ITEM_INVALID, "工人姓名不能为空");
+            }
+            String workTypeName = StrUtil.trimToEmpty(reqWorker.getWorkTypeName());
+            if (workTypeName.isEmpty() && worker != null && worker.getWorkTypeId() != null) {
+                ErpWorkTypeDO workType = workTypeMap.get(worker.getWorkTypeId());
+                if (workType != null) {
+                    workTypeName = StrUtil.nullToEmpty(workType.getName());
+                }
+            }
+            BigDecimal hours = nullToZero(reqWorker.getWorkHours());
+            if (hours.signum() < 0) {
+                throw exception(CHANGE_ORDER_ITEM_INVALID, workerName);
+            }
+            BigDecimal rate = reqWorker.getHourlyRate();
+            if (rate != null && rate.signum() < 0) {
+                throw exception(CHANGE_ORDER_ITEM_INVALID, workerName);
+            }
+            BigDecimal amount = rate != null
+                    ? normalizeAmount(hours.multiply(rate).setScale(MONEY_SCALE, RoundingMode.HALF_UP))
+                    : BigDecimal.ZERO.setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
+            result.add(ErpEngChangeOrderWorkerDO.builder()
+                    .projectId(projectId)
+                    .workerId(reqWorker.getWorkerId())
+                    .workerName(workerName)
+                    .workTypeName(workTypeName)
+                    .workHours(hours.setScale(MONEY_SCALE, RoundingMode.HALF_UP))
+                    .hourlyRate(rate != null ? normalizeAmount(rate) : null)
+                    .amount(amount)
+                    .remark(StrUtil.blankToDefault(reqWorker.getRemark(), ""))
+                    .build());
+        }
+        return result;
+    }
+
+    /**
+     * 每日签证主表计量优先：工人数、总工时、金额优先取主表填写，空时再按子表兜底，3A 允许金额为 0。
+     */
+    private void applyDailyVisaHeaderPriority(ErpEngChangeOrderDO order,
+                                              EngChangeOrderSaveReqVO reqVO,
+                                              List<ErpEngChangeOrderWorkerDO> workers) {
+        if (StrUtil.isBlank(order.getWorkContent())) {
+            throw exception(CHANGE_ORDER_ITEM_INVALID, "每日签证工作内容不能为空");
+        }
+        if (reqVO.getWorkerCount() != null && reqVO.getWorkerCount().signum() < 0) {
+            throw exception(CHANGE_ORDER_ITEM_INVALID, "工人数不能为负");
+        }
+        if (reqVO.getWorkHours() != null && reqVO.getWorkHours().signum() < 0) {
+            throw exception(CHANGE_ORDER_ITEM_INVALID, "总工时不能为负");
+        }
+        if (reqVO.getHourlyRate() != null && reqVO.getHourlyRate().signum() < 0) {
+            throw exception(CHANGE_ORDER_ITEM_INVALID, "工时单价不能为负");
+        }
+
+        BigDecimal effectiveWorkerCount = reqVO.getWorkerCount() != null
+                ? reqVO.getWorkerCount().setScale(MONEY_SCALE, RoundingMode.HALF_UP)
+                : (CollUtil.isNotEmpty(workers)
+                        ? BigDecimal.valueOf(workers.size()).setScale(MONEY_SCALE, RoundingMode.HALF_UP)
+                        : null);
+        BigDecimal effectiveWorkHours = reqVO.getWorkHours() != null
+                ? reqVO.getWorkHours().setScale(MONEY_SCALE, RoundingMode.HALF_UP)
+                : (CollUtil.isNotEmpty(workers) ? sumWorkerHours(workers) : null);
+        BigDecimal effectiveHourlyRate = reqVO.getHourlyRate() != null
+                ? normalizeAmount(reqVO.getHourlyRate())
+                : null;
+
+        BigDecimal effectiveTotalAmount;
+        if (reqVO.getTotalAmount() != null) {
+            effectiveTotalAmount = normalizeAmount(reqVO.getTotalAmount());
+        } else if (effectiveWorkHours != null && effectiveHourlyRate != null) {
+            effectiveTotalAmount = normalizeAmount(
+                    effectiveWorkHours.multiply(effectiveHourlyRate).setScale(MONEY_SCALE, RoundingMode.HALF_UP));
+        } else if (CollUtil.isNotEmpty(workers)) {
+            effectiveTotalAmount = normalizeAmount(sumWorkerAmounts(workers));
+        } else {
+            effectiveTotalAmount = BigDecimal.ZERO.setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
+        }
+
+        order.setWorkerCount(effectiveWorkerCount);
+        order.setWorkHours(effectiveWorkHours);
+        order.setHourlyRate(effectiveHourlyRate);
+        order.setTotalAmount(effectiveTotalAmount);
+    }
+
+    private void saveChangeOrderWorkers(Long changeOrderId, List<ErpEngChangeOrderWorkerDO> workers) {
+        if (changeOrderWorkerMapper == null || CollUtil.isEmpty(workers)) {
+            return;
+        }
+        for (ErpEngChangeOrderWorkerDO worker : workers) {
+            worker.setId(null);
+            worker.setChangeOrderId(changeOrderId);
+            changeOrderWorkerMapper.insert(worker);
+        }
+    }
+
+    private static BigDecimal sumWorkerHours(List<ErpEngChangeOrderWorkerDO> workers) {
+        BigDecimal total = BigDecimal.ZERO.setScale(MONEY_SCALE, RoundingMode.HALF_UP);
+        for (ErpEngChangeOrderWorkerDO worker : workers) {
+            total = total.add(nullToZero(worker.getWorkHours()));
+        }
+        return total;
+    }
+
+    private static BigDecimal sumWorkerAmounts(List<ErpEngChangeOrderWorkerDO> workers) {
+        BigDecimal total = BigDecimal.ZERO.setScale(MONEY_SCALE, RoundingMode.HALF_UP);
+        for (ErpEngChangeOrderWorkerDO worker : workers) {
+            total = total.add(nullToZero(worker.getAmount()));
+        }
+        return total;
+    }
+
+    private static String encodeImageUrls(List<String> imageUrls) {
+        if (CollUtil.isEmpty(imageUrls)) {
+            return "[]";
+        }
+        List<String> clean = imageUrls.stream()
+                .filter(StrUtil::isNotBlank)
+                .map(String::trim)
+                .toList();
+        return clean.isEmpty() ? "[]" : JSONUtil.toJsonStr(clean);
+    }
+
+    private static List<String> parseImageUrls(String json) {
+        if (StrUtil.isBlank(json)) {
+            return Collections.emptyList();
+        }
+        try {
+            List<String> parsed = JSONUtil.toList(json, String.class);
+            return parsed != null ? parsed : Collections.emptyList();
+        } catch (Exception ignored) {
+            return Collections.emptyList();
+        }
     }
 
     /**
@@ -466,8 +679,10 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
             if (quantity.signum() <= 0) {
                 throw exception(CHANGE_ORDER_ITEM_INVALID, index);
             }
-            // 3. 计价来源与快照
-            String pricingSource = itemReqVO.getPricingSource();
+            // 3. 计价来源与快照（未指定默认 NEGOTIATED）
+            String pricingSource = StrUtil.blankToDefault(
+                    StrUtil.trimToNull(itemReqVO.getPricingSource()),
+                    MeasurementPricingSourceEnum.NEGOTIATED.getSource());
             String itemCode;
             String itemName;
             String spec;
@@ -476,7 +691,24 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
             BigDecimal unitPrice;
             Long boqItemId = null;
             Long quotaId = null;
-            if (MeasurementPricingSourceEnum.BOQ.getSource().equals(pricingSource)) {
+            Long pricingItemId = itemReqVO.getPricingItemId();
+            if (pricingItemId != null) {
+                ErpPricingItemDO pricingItem = pricingItemService.validatePricingItemUsable(
+                        pricingItemId, projectId, contractId);
+                if (PricingScopeTypeEnum.CONTRACT_IN.getScopeType().equals(pricingItem.getScopeType())) {
+                    pricingSource = MeasurementPricingSourceEnum.BOQ.getSource();
+                    boqItemId = pricingItem.getBoqItemId();
+                } else {
+                    pricingSource = MeasurementPricingSourceEnum.QUOTA.getSource();
+                    quotaId = pricingItem.getLegacyQuotaId();
+                }
+                itemCode = pricingItem.getCode();
+                itemName = pricingItem.getName();
+                spec = ErpPricingItemService.buildSnapshotSpec(pricingItem);
+                material = pricingItem.getMaterial();
+                unit = pricingItem.getUnit();
+                unitPrice = itemReqVO.getUnitPrice() == null ? pricingItem.getUnitPrice() : itemReqVO.getUnitPrice();
+            } else if (MeasurementPricingSourceEnum.BOQ.getSource().equals(pricingSource)) {
                 if (itemReqVO.getBoqItemId() == null) {
                     throw exception(CHANGE_ORDER_ITEM_INVALID, index);
                 }
@@ -521,12 +753,12 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
                     unitPrice = itemReqVO.getUnitPrice() == null ? quota.getUnitPrice() : itemReqVO.getUnitPrice();
                 }
             } else if (MeasurementPricingSourceEnum.NEGOTIATED.getSource().equals(pricingSource)) {
-                // 协商定价：不关联清单/定额，直接按工作内容 + 协商单价录入
+                // 协商定价：不关联清单/定额，直接按工作内容 + 协商单价录入；单位留空默认「项」
                 itemCode = itemReqVO.getItemCode();
                 itemName = itemReqVO.getItemName();
                 spec = itemReqVO.getSpec();
                 material = itemReqVO.getMaterial();
-                unit = itemReqVO.getUnit();
+                unit = StrUtil.blankToDefault(itemReqVO.getUnit(), "项");
                 unitPrice = itemReqVO.getUnitPrice();
             } else {
                 throw exception(CHANGE_ORDER_ITEM_INVALID, index);
@@ -550,6 +782,7 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
                     .pricingSource(pricingSource)
                     .boqItemId(boqItemId)
                     .quotaId(quotaId)
+                    .pricingItemId(pricingItemId)
                     .itemCode(StrUtil.blankToDefault(itemCode, ""))
                     .itemName(StrUtil.blankToDefault(itemName, ""))
                     .spec(StrUtil.blankToDefault(spec, ""))
@@ -616,18 +849,25 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
         Set<Long> measurementIds = convertSet(list, ErpEngChangeOrderDO::getMeasurementId);
         Map<Long, ErpFinMeasurementDO> measurementMap = measurementIds.isEmpty() ? Collections.emptyMap()
                 : convertMap(measurementMapper.selectBatchIds(measurementIds), ErpFinMeasurementDO::getId);
-        // 2. 按需批量加载明细
+        // 2. 按需批量加载明细与可选工人子表
+        Set<Long> orderIds = convertSet(list, ErpEngChangeOrderDO::getId);
         Map<Long, List<ErpEngChangeOrderItemDO>> itemMap = new HashMap<>();
         if (includeItems) {
-            for (ErpEngChangeOrderItemDO item : changeOrderItemMapper.selectListByChangeOrderIds(
-                    convertSet(list, ErpEngChangeOrderDO::getId))) {
+            for (ErpEngChangeOrderItemDO item : changeOrderItemMapper.selectListByChangeOrderIds(orderIds)) {
                 itemMap.computeIfAbsent(item.getChangeOrderId(), key -> new ArrayList<>()).add(item);
+            }
+        }
+        Map<Long, List<ErpEngChangeOrderWorkerDO>> workerMap = new HashMap<>();
+        if (changeOrderWorkerMapper != null && !orderIds.isEmpty()) {
+            for (ErpEngChangeOrderWorkerDO worker : changeOrderWorkerMapper.selectListByChangeOrderIds(orderIds)) {
+                workerMap.computeIfAbsent(worker.getChangeOrderId(), key -> new ArrayList<>()).add(worker);
             }
         }
         // 3. 组装 VO
         List<EngChangeOrderRespVO> result = new ArrayList<>(list.size());
         for (ErpEngChangeOrderDO order : list) {
             EngChangeOrderRespVO respVO = BeanUtils.toBean(order, EngChangeOrderRespVO.class);
+            respVO.setImageUrls(parseImageUrls(order.getImageUrlsJson()));
             fillChangeOrderNames(respVO);
             ErpProjectDO project = projectMap.get(order.getProjectId());
             if (project != null) {
@@ -636,11 +876,15 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
             ErpContractDO contract = contractMap.get(order.getContractId());
             if (contract != null) {
                 respVO.setContractNo(contract.getNo());
+                respVO.setContractName(contract.getName());
             }
             ErpFinMeasurementDO measurement = measurementMap.get(order.getMeasurementId());
             if (measurement != null) {
                 respVO.setMeasurementNo(measurement.getNo());
             }
+            respVO.setWorkers(BeanUtils.toBean(
+                    workerMap.getOrDefault(order.getId(), Collections.emptyList()),
+                    EngChangeOrderWorkerRespVO.class));
             if (includeItems) {
                 respVO.setItems(buildChangeOrderItemRespVOList(
                         itemMap.getOrDefault(order.getId(), Collections.emptyList())));

@@ -10,24 +10,30 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.paya
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payable.PayableUnpaidListReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimbursePurchaseInDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpTeamDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineShiftDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimbursePurchaseInMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineShiftMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineSettlementStatusEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.MachineShiftStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayeeTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayrollScopeTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayrollStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentItemBizTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.PurchaseSettlementModeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ReimburseStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpTeamService;
@@ -64,12 +70,13 @@ import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertMap;
+import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertSet;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYABLE_SOURCE_TYPE_INVALID;
 
 /**
  * erp 统一应付台账查询 Service 实现类
  *
- * 不建物理应付表，实时聚合采购入库、采购退货、工资单、报销单、机械月结；
+ * 不建物理应付表，实时聚合采购入库、采购退货、工资单、报销单、机械台班与历史机械月结；
  * 跨项目工资/报销/机械月结按源单明细项目净额占比估算，并在 VO 标注 projectAllocationEstimated=true。
  */
 @Service
@@ -88,7 +95,8 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
             PaymentItemBizTypeEnum.PURCHASE_RETURN.getBizType(),
             PaymentItemBizTypeEnum.PAYROLL.getBizType(),
             PaymentItemBizTypeEnum.REIMBURSE.getBizType(),
-            PaymentItemBizTypeEnum.MACHINE_SETTLEMENT.getBizType());
+            PaymentItemBizTypeEnum.MACHINE_SETTLEMENT.getBizType(),
+            PaymentItemBizTypeEnum.MACHINE_SHIFT.getBizType());
 
     @Resource
     private ErpPurchaseInMapper purchaseInMapper;
@@ -103,9 +111,13 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
     @Resource
     private ErpFinReimburseItemMapper reimburseItemMapper;
     @Resource
+    private ErpFinReimbursePurchaseInMapper reimbursePurchaseInMapper;
+    @Resource
     private ErpMachineSettlementMapper machineSettlementMapper;
     @Resource
     private ErpMachineSettlementItemMapper machineSettlementItemMapper;
+    @Resource
+    private ErpMachineShiftMapper machineShiftMapper;
     @Resource
     private ErpProjectService projectService;
     @Resource
@@ -130,6 +142,8 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
         List<PayableRespVO> rows = buildPayableRows(reqVO.getProjectId(), reqVO.getSourceType(),
                 reqVO.getSupplierId(), reqVO.getPayeeType(), reqVO.getPayeeId());
         return rows.stream()
+                // 私户垫付由报销侧形成实际应付，采购入库侧不能再次进入付款选源
+                .filter(row -> !isPrivateAdvancePurchaseIn(row))
                 .filter(row -> nullToZero(row.getUnpaidAmount()).signum() != 0)
                 .toList();
     }
@@ -141,6 +155,10 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
         rows = filterByStatus(rows, reqVO.getStatus());
         Map<String, PayableSummaryRespVO> summaryMap = new LinkedHashMap<>();
         for (PayableRespVO row : rows) {
+            // 私户垫付仅在明细保留“待私户报销”提示，金额不进入应付汇总
+            if (isPrivateAdvancePurchaseIn(row)) {
+                continue;
+            }
             String key = (row.getProjectId() == null ? "null" : row.getProjectId()) + ":" + row.getSourceType();
             PayableSummaryRespVO summary = summaryMap.computeIfAbsent(key, ignored -> {
                 PayableSummaryRespVO vo = new PayableSummaryRespVO();
@@ -175,9 +193,17 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
                 new LambdaQueryWrapper<ErpPurchaseInDO>()
                         .eq(ErpPurchaseInDO::getStatus, ErpAuditStatus.APPROVE.getStatus())
                         .in(ErpPurchaseInDO::getProjectId, projectIds));
+        Map<Long, BigDecimal> pendingPurchaseTransfers = resolvePendingReimbursePurchaseTransfers();
         for (ErpPurchaseInDO purchaseIn : purchaseIns) {
-            addAmount(result, purchaseIn.getProjectId(),
-                    scale(purchaseIn.getTotalPrice()).subtract(scale(purchaseIn.getPaymentPrice())));
+            // 与 getSummary 同口径：私户垫付的实际应付由报销行承担，采购入库侧不再计入
+            if (isPrivateAdvancePurchaseIn(purchaseIn)) {
+                continue;
+            }
+            BigDecimal unpaid = scale(purchaseIn.getTotalPrice())
+                    .subtract(scale(purchaseIn.getPaymentPrice()))
+                    .subtract(pendingPurchaseTransfers.getOrDefault(purchaseIn.getId(), zero()))
+                    .max(BigDecimal.ZERO);
+            addAmount(result, purchaseIn.getProjectId(), unpaid);
         }
         List<ErpPurchaseReturnDO> purchaseReturns = purchaseReturnMapper.selectList(
                 new LambdaQueryWrapper<ErpPurchaseReturnDO>()
@@ -258,6 +284,16 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
                 }
             }
         }
+        // 5. 机械台班：确认即进应付，不经过月结；按台班项目直接归集
+        List<ErpMachineShiftDO> shifts = machineShiftMapper.selectList(
+                new LambdaQueryWrapper<ErpMachineShiftDO>()
+                        .eq(ErpMachineShiftDO::getStatus, MachineShiftStatusEnum.CONFIRMED.getStatus())
+                        .isNull(ErpMachineShiftDO::getSettlementId)
+                        .in(ErpMachineShiftDO::getProjectId, projectIds));
+        for (ErpMachineShiftDO shift : shifts) {
+            addAmount(result, shift.getProjectId(),
+                    scale(shift.getAmount()).subtract(scale(shift.getPaidAmount())));
+        }
         return new UnpaidByProjectResult(result, estimatedProjectIds);
     }
 
@@ -269,8 +305,9 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
             throw exception(PAYABLE_SOURCE_TYPE_INVALID, sourceType);
         }
         List<PayableRespVO> rows = new ArrayList<>();
+        Map<Long, BigDecimal> pendingPurchaseTransfers = resolvePendingReimbursePurchaseTransfers();
         if (sourceType == null || PaymentItemBizTypeEnum.PURCHASE_IN.getBizType().equals(sourceType)) {
-            rows.addAll(buildPurchaseInRows(projectId));
+            rows.addAll(buildPurchaseInRows(projectId, pendingPurchaseTransfers));
         }
         if (sourceType == null || PaymentItemBizTypeEnum.PURCHASE_RETURN.getBizType().equals(sourceType)) {
             rows.addAll(buildPurchaseReturnRows(projectId));
@@ -283,6 +320,9 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
         }
         if (sourceType == null || PaymentItemBizTypeEnum.MACHINE_SETTLEMENT.getBizType().equals(sourceType)) {
             rows.addAll(buildMachineSettlementRows(projectId));
+        }
+        if (sourceType == null || PaymentItemBizTypeEnum.MACHINE_SHIFT.getBizType().equals(sourceType)) {
+            rows.addAll(buildMachineShiftRows(projectId));
         }
         // 1. 供应商/收款方筛选
         if (supplierId != null) {
@@ -306,19 +346,37 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
         return rows;
     }
 
-    private List<PayableRespVO> buildPurchaseInRows(Long projectId) {
+    private List<PayableRespVO> buildPurchaseInRows(Long projectId,
+                                                    Map<Long, BigDecimal> pendingPurchaseTransfers) {
         List<ErpPurchaseInDO> purchaseIns = purchaseInMapper.selectList(
                 new LambdaQueryWrapperX<ErpPurchaseInDO>()
                         .eq(ErpPurchaseInDO::getStatus, ErpAuditStatus.APPROVE.getStatus())
                         .eqIfPresent(ErpPurchaseInDO::getProjectId, projectId)
                         .orderByDesc(ErpPurchaseInDO::getId));
-        return purchaseIns.stream().map(purchaseIn -> buildRow(
-                PaymentItemBizTypeEnum.PURCHASE_IN.getBizType(), purchaseIn.getId(), purchaseIn.getNo(),
-                purchaseIn.getArrivalDate() != null ? purchaseIn.getArrivalDate()
-                        : (purchaseIn.getInTime() != null ? purchaseIn.getInTime().toLocalDate() : null),
-                purchaseIn.getProjectId(), UNASSIGNED_PROJECT_NAME,
-                PayeeTypeEnum.SUPPLIER.getType(), purchaseIn.getSupplierId(),
-                scale(purchaseIn.getTotalPrice()), scale(purchaseIn.getPaymentPrice()), false)).toList();
+        return purchaseIns.stream()
+                .map(purchaseIn -> {
+            // 已审批未结清的报销会转移部分供应商应付；已结清部分已体现在 payment_price 中。
+            BigDecimal pendingTransfer = pendingPurchaseTransfers.getOrDefault(
+                    purchaseIn.getId(), zero());
+            PayableRespVO row = buildRow(
+                    PaymentItemBizTypeEnum.PURCHASE_IN.getBizType(), purchaseIn.getId(), purchaseIn.getNo(),
+                    purchaseIn.getArrivalDate() != null ? purchaseIn.getArrivalDate()
+                            : (purchaseIn.getInTime() != null ? purchaseIn.getInTime().toLocalDate() : null),
+                    purchaseIn.getProjectId(), UNASSIGNED_PROJECT_NAME,
+                    PayeeTypeEnum.SUPPLIER.getType(), purchaseIn.getSupplierId(),
+                    scale(purchaseIn.getTotalPrice()),
+                    scale(purchaseIn.getPaymentPrice()).add(pendingTransfer), false);
+            row.setSettlementMode(purchaseIn.getSettlementMode());
+            row.setAdvancePayerName(purchaseIn.getAdvancePayerName());
+            // 私户垫付：供应商已由个人垫付，未结清部分由报销管理核销，应付台账单独标注
+            if (PurchaseSettlementModeEnum.isPrivateAdvance(purchaseIn.getSettlementMode())) {
+                row.setSourceTypeName("采购入库（私户垫付）");
+                if (row.getUnpaidAmount() != null && row.getUnpaidAmount().signum() > 0) {
+                    row.setStatusName("待私户报销");
+                }
+            }
+            return row;
+                }).toList();
     }
 
     private List<PayableRespVO> buildPurchaseReturnRows(Long projectId) {
@@ -492,6 +550,16 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
                     totalAmount, paidAmount, singleProjectId == null));
         }
         return rows;
+    }
+
+    private List<PayableRespVO> buildMachineShiftRows(Long projectId) {
+        return machineShiftMapper.selectPayableList(projectId).stream()
+                .map(shift -> buildRow(
+                        PaymentItemBizTypeEnum.MACHINE_SHIFT.getBizType(), shift.getId(), shift.getNo(),
+                        shift.getWorkDate(), shift.getProjectId(), UNASSIGNED_PROJECT_NAME,
+                        PayeeTypeEnum.SUPPLIER.getType(), shift.getSupplierId(),
+                        scale(shift.getAmount()), scale(shift.getPaidAmount()), false))
+                .toList();
     }
 
     private PayableRespVO buildRow(String sourceType, Long sourceId, String sourceNo, LocalDate sourceDate,
@@ -774,7 +842,53 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
         if (PaymentItemBizTypeEnum.MACHINE_SETTLEMENT.getBizType().equals(sourceType)) {
             return "机械月结";
         }
+        if (PaymentItemBizTypeEnum.MACHINE_SHIFT.getBizType().equals(sourceType)) {
+            return "机械台班";
+        }
         return sourceType;
+    }
+
+    private static boolean isPrivateAdvancePurchaseIn(PayableRespVO row) {
+        return PaymentItemBizTypeEnum.PURCHASE_IN.getBizType().equals(row.getSourceType())
+                && PurchaseSettlementModeEnum.isPrivateAdvance(row.getSettlementMode());
+    }
+
+    private static boolean isPrivateAdvancePurchaseIn(ErpPurchaseInDO purchaseIn) {
+        return PurchaseSettlementModeEnum.isPrivateAdvance(purchaseIn.getSettlementMode());
+    }
+
+    /**
+     * 已审批但尚未结清的关联采购，会把对应的供应商应付转移到报销人。
+     *
+     * 已结清（PAID）的金额已经回写为采购入库 payment_price，不能再重复扣减；
+     * 这里只计算 APPROVED 状态的待结清转移额，并按审批金额重分配，避免部分审批多扣。
+     */
+    private Map<Long, BigDecimal> resolvePendingReimbursePurchaseTransfers() {
+        List<ErpFinReimbursePurchaseInDO> links = reimbursePurchaseInMapper.selectListAll();
+        if (CollUtil.isEmpty(links)) {
+            return Collections.emptyMap();
+        }
+        Map<Long, List<ErpFinReimbursePurchaseInDO>> linksByReimburse = new LinkedHashMap<>();
+        links.forEach(link -> linksByReimburse.computeIfAbsent(link.getReimburseId(),
+                key -> new ArrayList<>()).add(link));
+        Set<Long> reimburseIds = linksByReimburse.keySet();
+        Map<Long, ErpFinReimburseDO> reimburseMap = convertMap(
+                reimburseMapper.selectBatchIds(reimburseIds), ErpFinReimburseDO::getId);
+        Map<Long, BigDecimal> result = new LinkedHashMap<>();
+        linksByReimburse.forEach((reimburseId, reimburseLinks) -> {
+            ErpFinReimburseDO reimburse = reimburseMap.get(reimburseId);
+            if (reimburse == null
+                    || !Objects.equals(reimburse.getStatus(), ReimburseStatusEnum.APPROVED.getStatus())) {
+                return;
+            }
+            ErpReimburseAllocator.allocatePurchaseIns(reimburseLinks, reimburse.getApprovedAmount())
+                    .forEach((purchaseInId, amount) -> {
+                        if (amount.signum() > 0) {
+                            result.merge(purchaseInId, amount, BigDecimal::add);
+                        }
+                    });
+        });
+        return result;
     }
 
     private static String statusName(Integer status) {

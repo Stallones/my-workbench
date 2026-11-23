@@ -2,18 +2,18 @@ package cn.iocoder.yudao.module.erp.service.purchase;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.ObjectUtil;
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.number.MoneyUtils;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostOffsetSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
 import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
-import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.returns.ErpPurchaseReturnPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.returns.ErpPurchaseReturnSaveReqVO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseCatalogDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInItemDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseOrderDO;
@@ -30,6 +30,7 @@ import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockBatchMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockRecordMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
+import cn.iocoder.yudao.module.erp.enums.stock.ErpStockItemSourceEnum;
 import cn.iocoder.yudao.module.erp.enums.stock.ErpStockRecordBizTypeEnum;
 import cn.iocoder.yudao.module.erp.enums.stock.ErpStockSourceTypeEnum;
 import cn.iocoder.yudao.module.erp.service.finance.ErpAccountService;
@@ -104,7 +105,7 @@ public class ErpPurchaseReturnServiceImpl implements ErpPurchaseReturnService {
     @Resource
     private ErpStockRecordMapper stockRecordMapper;
     @Resource
-    private ErpBoqItemService boqItemService;
+    private ErpPurchaseCatalogService purchaseCatalogService;
     @Resource
     private ErpProjectCostService projectCostService;
 
@@ -342,19 +343,23 @@ public class ErpPurchaseReturnServiceImpl implements ErpPurchaseReturnService {
             if (batch == null) {
                 throw exception(STOCK_BATCH_NOT_EXISTS, sourceItem.getInId());
             }
-            ErpStockBatchItemDO batchItem = stockBatchItemMapper.selectByBatchIdAndBoqItemId(
-                    batch.getId(), item.getBoqItemId());
+            Long catalogId = item.getCatalogId() != null ? item.getCatalogId() : sourceItem.getCatalogId();
+            ErpStockBatchItemDO batchItem = stockBatchItemMapper.selectByBatchIdAndItemKey(
+                    batch.getId(), ErpStockItemSourceEnum.CATALOG.getSource(), catalogId);
             if (batchItem == null) {
                 throw exception(STOCK_BATCH_NOT_EXISTS, batch.getId());
             }
             postItems.add(ErpStockPostItem.builder()
-                    .boqItemId(item.getBoqItemId())
+                    .itemSource(ErpStockItemSourceEnum.CATALOG.getSource())
+                    .itemId(catalogId)
+                    .boqItemId(null)
                     .sourceItemId(item.getId())
                     .quantity(item.getCount())
                     .unit(item.getUnit())
                     .batchItemId(batchItem.getId())
                     .itemCode(item.getItemCode())
                     .itemName(item.getItemName())
+                    .spec(item.getSpec())
                     .build());
         }
         stockLedgerService.post(ErpStockPostCmd.builder()
@@ -410,7 +415,7 @@ public class ErpPurchaseReturnServiceImpl implements ErpPurchaseReturnService {
         if (CollUtil.isEmpty(list)) {
             throw exception(PURCHASE_RETURN_ITEM_EMPTY);
         }
-        Set<Long> boqItemIds = new HashSet<>();
+        Set<Long> catalogIds = new HashSet<>();
         List<ErpPurchaseReturnItemDO> result = new ArrayList<>(list.size());
         for (ErpPurchaseReturnSaveReqVO.Item reqItem : list) {
             // 1. 原采购入库行必须存在且已审核
@@ -419,9 +424,11 @@ public class ErpPurchaseReturnServiceImpl implements ErpPurchaseReturnService {
                 throw exception(PURCHASE_RETURN_SOURCE_INVALID, reqItem.getSourcePurchaseInItemId());
             }
             ErpPurchaseInDO sourceIn = purchaseInService.validatePurchaseIn(sourceItem.getInId());
-            // 2. 订单、表头、材料项必须与原入库一致
+            // 2. 订单、表头、物料清单项必须与原入库一致
+            Long catalogId = sourceItem.getCatalogId();
             if (!Objects.equals(sourceIn.getOrderId(), purchaseOrder.getId())
-                    || !Objects.equals(sourceItem.getBoqItemId(), reqItem.getBoqItemId())) {
+                    || catalogId == null
+                    || (reqItem.getCatalogId() != null && !Objects.equals(catalogId, reqItem.getCatalogId()))) {
                 throw exception(PURCHASE_RETURN_SOURCE_INVALID, reqItem.getSourcePurchaseInItemId());
             }
             if (ObjectUtil.notEqual(projectId, sourceIn.getProjectId())
@@ -429,23 +436,27 @@ public class ErpPurchaseReturnServiceImpl implements ErpPurchaseReturnService {
                     || ObjectUtil.notEqual(warehouseId, sourceIn.getWarehouseId())) {
                 throw exception(PURCHASE_RETURN_HEADER_MISMATCH);
             }
-            if (!boqItemIds.add(reqItem.getBoqItemId())) {
-                throw exception(PURCHASE_RETURN_ITEM_BOQ_DUPLICATE, reqItem.getBoqItemId());
+            if (!catalogIds.add(catalogId)) {
+                throw exception(PURCHASE_RETURN_ITEM_BOQ_DUPLICATE, catalogId);
             }
-            // 3. 材料项仍为启用的 MATERIAL 或 WORK 叶子项，且属于本项目/合同
-            ErpBoqItemDO boqItem = boqItemService.validateStockItemForPurchaseB(
-                    sourceItem.getBoqItemId(), sourceIn.getProjectId(),
-                    normalizeContractId(sourceIn.getContractId()));
-            // 4. 转化为退货项，全部按原入库行快照；单位为空时回退有效库存单位
+            // 3. 物料清单仍为启用状态
+            ErpPurchaseCatalogDO catalog = purchaseCatalogService.validatePurchaseCatalogUsable(catalogId);
+            // 4. 转化为退货项，全部按原入库行快照
             ErpPurchaseReturnItemDO item = BeanUtils.toBean(reqItem, ErpPurchaseReturnItemDO.class);
             item.setOrderItemId(sourceItem.getOrderItemId());
+            item.setCatalogId(catalogId);
+            item.setBoqItemId(null);
             item.setWarehouseId(sourceIn.getWarehouseId());
             item.setProductId(null);
             item.setProductUnitId(null);
-            item.setUnit(sourceItem.getUnit() != null
-                    ? sourceItem.getUnit() : boqItemService.resolveEffectiveStockUnit(boqItem));
-            item.setItemCode(sourceItem.getItemCode());
-            item.setItemName(sourceItem.getItemName());
+            item.setUnit(StrUtil.isNotBlank(sourceItem.getUnit())
+                    ? sourceItem.getUnit() : StrUtil.nullToEmpty(catalog.getUnit()));
+            item.setItemCode(StrUtil.isNotBlank(sourceItem.getItemCode())
+                    ? sourceItem.getItemCode() : catalog.getCode());
+            item.setItemName(StrUtil.isNotBlank(sourceItem.getItemName())
+                    ? sourceItem.getItemName() : catalog.getName());
+            item.setSpec(StrUtil.subPre(StrUtil.isNotBlank(sourceItem.getSpec())
+                    ? sourceItem.getSpec() : StrUtil.nullToEmpty(catalog.getSpec()), 128));
             // 议价退货：请求显式填写采购单价/税率时以请求为准，未填写才回退原入库行快照
             BigDecimal purchasePrice = reqItem.getPurchasePrice() != null
                     ? reqItem.getPurchasePrice() : sourceItem.getPurchasePrice();

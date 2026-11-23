@@ -186,13 +186,13 @@ class ErpPurchaseReturnServiceImplTest {
                 eq(ErpAuditStatus.PROCESS.getStatus()), any())).thenReturn(1);
         // 80 流水扣减原入库批次
         ErpPurchaseInItemDO sourceItem = ErpPurchaseInItemDO.builder()
-                .id(SOURCE_IN_ITEM_ID).inId(IN_ID).boqItemId(1L).build();
+                .id(SOURCE_IN_ITEM_ID).inId(IN_ID).catalogId(1L).build();
         when(purchaseInItemMapper.selectById(SOURCE_IN_ITEM_ID)).thenReturn(sourceItem);
         when(stockBatchMapper.selectActiveBySource(
                 ErpStockSourceTypeEnum.PURCHASE_IN.getType(), IN_ID))
                 .thenReturn(ErpStockBatchDO.builder().id(5L).build());
-        when(stockBatchItemMapper.selectByBatchIdAndBoqItemId(5L, 1L))
-                .thenReturn(ErpStockBatchItemDO.builder().id(6L).boqItemId(1L).build());
+        when(stockBatchItemMapper.selectByBatchIdAndItemKey(5L, "CATALOG", 1L))
+                .thenReturn(ErpStockBatchItemDO.builder().id(6L).itemSource("CATALOG").itemId(1L).build());
         stubOrderReturnCountRecalculation();
         return purchaseReturn;
     }
@@ -225,7 +225,7 @@ class ErpPurchaseReturnServiceImplTest {
                 .id(21L)
                 .returnId(RETURN_ID)
                 .sourcePurchaseInItemId(SOURCE_IN_ITEM_ID)
-                .boqItemId(1L)
+                .catalogId(1L)
                 .unit("t")
                 .count(new BigDecimal("4"))
                 .purchasePrice(new BigDecimal("100"))

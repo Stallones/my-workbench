@@ -113,10 +113,10 @@ public class ErpEngChangeOrderController {
     }
 
     @GetMapping("/unmeasured-list")
-    @Operation(summary = "获得待计量变更签证单列表")
+    @Operation(summary = "获得待计量每日签证单列表")
     @Parameter(name = "contractId", description = "合同编号", example = "1024")
     @Parameter(name = "projectId", description = "项目编号", example = "2048")
-    @PreAuthorize("@ss.hasPermission('erp:change-order:query')")
+    @PreAuthorize("@ss.hasAnyPermissions('erp:change-order:query','erp:measurement:query','erp:measurement:create','erp:measurement:update')")
     public CommonResult<List<EngChangeOrderRespVO>> getUnmeasuredChangeOrderList(
             @RequestParam(value = "contractId", required = false) Long contractId,
             @RequestParam(value = "projectId", required = false) Long projectId) {

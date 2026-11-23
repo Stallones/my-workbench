@@ -21,9 +21,11 @@ import java.util.List;
 public interface ErpStockRecordMapper extends BaseMapperX<ErpStockRecordDO> {
 
     default PageResult<ErpStockRecordDO> selectLedgerPage(ErpStockLedgerRecordPageReqVO reqVO) {
+        Long effectiveItemId = reqVO.getItemId() != null ? reqVO.getItemId() : reqVO.getBoqItemId();
         return selectPage(reqVO, new LambdaQueryWrapperX<ErpStockRecordDO>()
                 .eqIfPresent(ErpStockRecordDO::getProjectId, reqVO.getProjectId())
-                .eqIfPresent(ErpStockRecordDO::getBoqItemId, reqVO.getBoqItemId())
+                .eqIfPresent(ErpStockRecordDO::getItemSource, reqVO.getItemSource())
+                .eqIfPresent(ErpStockRecordDO::getItemId, effectiveItemId)
                 .eqIfPresent(ErpStockRecordDO::getOwnerType, reqVO.getOwnerType())
                 .eqIfPresent(ErpStockRecordDO::getWarehouseId, reqVO.getWarehouseId())
                 .likeIfPresent(ErpStockRecordDO::getBatchNo, reqVO.getBatchNo())
@@ -61,18 +63,19 @@ public interface ErpStockRecordMapper extends BaseMapperX<ErpStockRecordDO> {
     }
 
     /**
-     * 单物料对账聚合：入库净额 70/90/71/91、退库净额 80/110/81/111、消耗净额 100/104/130 与反向。
+     * 单物料对账聚合：入库净额 70/90/120、退库净额 80/110、消耗净额 100/102/104/130 及各自作废反向流水。
      */
     @Select("SELECT "
-            + "COALESCE(SUM(CASE WHEN biz_type IN (70, 90, 71, 91) THEN count ELSE 0 END), 0) AS total_in_count, "
+            + "COALESCE(SUM(CASE WHEN biz_type IN (70, 90, 71, 91, 120, 121) THEN count ELSE 0 END), 0) AS total_in_count, "
             + "COALESCE(-SUM(CASE WHEN biz_type IN (80, 110, 81, 111) THEN count ELSE 0 END), 0) AS total_return_count, "
-            + "COALESCE(-SUM(CASE WHEN biz_type IN (100, 104, 130, 101, 105, 131) THEN count ELSE 0 END), 0) AS total_consume_count "
+            + "COALESCE(-SUM(CASE WHEN biz_type IN (100, 102, 104, 130, 140, 101, 103, 105, 131, 141) THEN count ELSE 0 END), 0) AS total_consume_count "
             + "FROM erp_stock_record WHERE deleted = 0 "
             + "AND project_id = #{projectId} AND warehouse_id = #{warehouseId} "
-            + "AND owner_type = #{ownerType} AND boq_item_id = #{boqItemId}")
+            + "AND owner_type = #{ownerType} AND item_source = #{itemSource} AND item_id = #{itemId}")
     ErpStockRecordAggregateDO selectAggregate(@Param("projectId") Long projectId,
                                               @Param("warehouseId") Long warehouseId,
                                               @Param("ownerType") String ownerType,
-                                              @Param("boqItemId") Long boqItemId);
+                                              @Param("itemSource") String itemSource,
+                                              @Param("itemId") Long itemId);
 
 }

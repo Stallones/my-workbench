@@ -8,6 +8,8 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.meas
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.measurement.MeasurementSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngChangeOrderDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngChangeOrderItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngDailyMeasureDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngDailyMeasureItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngQuotaDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngReworkDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngReworkItemDO;
@@ -17,6 +19,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinMea
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinMeasurementItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentPlanDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReceivableDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpPricingItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpBoqItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpEngineeringConsumptionMapper;
@@ -29,6 +32,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngQuot
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
 import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngChangeOrderService;
+import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngDailyMeasureService;
 import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngQuotaService;
 import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngReworkService;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
@@ -140,9 +144,13 @@ class ErpMeasurementServiceImplTest {
     @Mock
     private ErpEngChangeOrderService engChangeOrderService;
     @Mock
+    private ErpEngDailyMeasureService engDailyMeasureService;
+    @Mock
     private ErpEngReworkService engReworkService;
     @Mock
     private ErpEngQuotaService engQuotaService;
+    @Mock
+    private ErpPricingItemService pricingItemService;
 
     @InjectMocks
     private ErpMeasurementServiceImpl measurementService;
@@ -1111,6 +1119,248 @@ class ErpMeasurementServiceImplTest {
                 new BigDecimal("100.000000"), new BigDecimal("0.000000"));
         verify(receivableService, never()).createAutoReceivable(any(), any(), any(), any(), any(), any(), any(),
                 any(), any(), any(), any());
+    }
+
+    @Test
+    void createMeasurement_demolitionOmittedPricingSource_defaultsToQuota() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(ownerContract());
+        when(engQuotaMapper.selectById(21L)).thenReturn(ErpEngQuotaDO.builder()
+                .id(21L).projectId(0L).contractId(0L)
+                .code("DE-DEMO").name("旧件拆除").unit("台")
+                .unitPrice(new BigDecimal("100")).status(0).build());
+        when(noRedisDAO.generate(ErpNoRedisDAO.MEASUREMENT_NO_PREFIX)).thenReturn(MEASUREMENT_NO);
+        doAnswer(invocation -> {
+            ErpFinMeasurementDO measurement = invocation.getArgument(0);
+            measurement.setId(MEASUREMENT_ID);
+            return 1;
+        }).when(measurementMapper).insert(any(ErpFinMeasurementDO.class));
+
+        MeasurementSaveReqVO reqVO = buildSaveReqVO("HANDMADE002", "5");
+        MeasurementItemSaveReqVO demolition = new MeasurementItemSaveReqVO();
+        demolition.setWorkCategory("DEMOLITION");
+        demolition.setPricingSource(null);
+        demolition.setQuotaId(21L);
+        demolition.setDeclaredQuantity(new BigDecimal("5"));
+        reqVO.setItems(List.of(demolition));
+
+        measurementService.createMeasurement(reqVO);
+
+        ArgumentCaptor<ErpFinMeasurementItemDO> itemCaptor =
+                ArgumentCaptor.forClass(ErpFinMeasurementItemDO.class);
+        verify(measurementItemMapper).insert(itemCaptor.capture());
+        assertThat(itemCaptor.getValue().getWorkCategory()).isEqualTo("DEMOLITION");
+        assertThat(itemCaptor.getValue().getPricingSource()).isEqualTo("QUOTA");
+        assertThat(itemCaptor.getValue().getQuotaId()).isEqualTo(21L);
+        assertThat(itemCaptor.getValue().getDeclaredAmount()).isEqualByComparingTo("500.000000");
+    }
+
+    @Test
+    void createMeasurement_demolitionMissingQuotaId_throwsWithQuotaIdParam() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(ownerContract());
+        MeasurementSaveReqVO reqVO = buildSaveReqVO("HANDMADE003", "5");
+        MeasurementItemSaveReqVO demolition = new MeasurementItemSaveReqVO();
+        demolition.setWorkCategory("DEMOLITION");
+        demolition.setPricingSource(null);
+        demolition.setBoqItemId(BOQ_ITEM_ID);
+        demolition.setQuotaId(null);
+        demolition.setDeclaredQuantity(new BigDecimal("5"));
+        reqVO.setItems(List.of(demolition));
+
+        assertThatThrownBy(() -> measurementService.createMeasurement(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", MEASUREMENT_ITEM_BOQ_OR_QUOTA_REQUIRED.getCode())
+                .hasMessage("计量明细(null)必须选择合同清单项或定额");
+    }
+
+    @Test
+    void approveAndVoidMeasurement_negativeQuotaChangeOrder_doesNotPolluteQuotaMeasured() {
+        ErpFinMeasurementDO measurement = approvedCandidate();
+        measurement.setMonthlyRetentionRate(BigDecimal.ZERO);
+        when(measurementMapper.selectByIdForUpdate(MEASUREMENT_ID)).thenReturn(measurement);
+        ErpFinMeasurementItemDO manualQuotaItem = measurementItem(101L, null, "10", "100");
+        manualQuotaItem.setWorkCategory("DEMOLITION");
+        manualQuotaItem.setPricingSource("QUOTA");
+        manualQuotaItem.setQuotaId(21L);
+        ErpFinMeasurementItemDO negativeQuotaChange = measurementItem(102L, null, "-2", "150");
+        negativeQuotaChange.setWorkCategory("CHANGE_VISA");
+        negativeQuotaChange.setPricingSource("QUOTA");
+        negativeQuotaChange.setQuotaId(22L);
+        negativeQuotaChange.setSourceDocType("CHANGE_ORDER");
+        negativeQuotaChange.setSourceDocId(11L);
+        negativeQuotaChange.setSourceDocNo("BG20261121000001");
+        negativeQuotaChange.setSourceDocItemId(31L);
+        when(measurementItemMapper.selectListByMeasurementIdForUpdate(MEASUREMENT_ID))
+                .thenReturn(List.of(manualQuotaItem, negativeQuotaChange));
+        when(paymentPlanMapper.selectListPendingByContractAndStage(CONTRACT_ID, "PROGRESS", MEASURE_DATE))
+                .thenReturn(Collections.emptyList());
+        ErpFinReceivableDO receivable = receivable("0");
+        when(receivableService.createAutoReceivable(any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any())).thenReturn(receivable);
+
+        MeasurementApproveReqVO reqVO = new MeasurementApproveReqVO();
+        reqVO.setId(MEASUREMENT_ID);
+        MeasurementApproveItemReqVO approveManual = new MeasurementApproveItemReqVO();
+        approveManual.setId(101L);
+        approveManual.setApprovedQuantity(new BigDecimal("10"));
+        MeasurementApproveItemReqVO approveNegChange = new MeasurementApproveItemReqVO();
+        approveNegChange.setId(102L);
+        approveNegChange.setApprovedQuantity(new BigDecimal("-2"));
+        reqVO.setItems(List.of(approveManual, approveNegChange));
+        reqVO.setDeductAdvanceAmount(BigDecimal.ZERO);
+        reqVO.setDeductMaterialAmount(BigDecimal.ZERO);
+        reqVO.setDeductPenaltyAmount(BigDecimal.ZERO);
+        reqVO.setDeductOtherAmount(BigDecimal.ZERO);
+        reqVO.setDueDate(MANUAL_DUE_DATE);
+
+        measurementService.approveMeasurement(reqVO);
+
+        verify(engQuotaService).accumulateMeasured(21L,
+                new BigDecimal("10.000000"), new BigDecimal("1000.000000"));
+        verify(engQuotaService, never()).accumulateMeasured(eq(22L), any(), any());
+
+        when(receivableService.getReceivableBySource(
+                ReceivableSourceTypeEnum.MEASUREMENT.getSourceType(), MEASUREMENT_ID)).thenReturn(receivable);
+        when(receivableMapper.selectListByIdsForUpdate(List.of(RECEIVABLE_ID))).thenReturn(List.of(receivable));
+        when(receiptAllocationMapper.selectCountActiveByReceivableId(RECEIVABLE_ID)).thenReturn(0L);
+
+        measurementService.voidMeasurement(MEASUREMENT_ID);
+
+        verify(engQuotaService).accumulateMeasured(21L,
+                new BigDecimal("-10.000000"), new BigDecimal("-1000.000000"));
+        verify(engQuotaService, never()).accumulateMeasured(eq(22L), any(), any());
+    }
+
+    @Test
+    void createMeasurement_pricingItemUnifiedSelection() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(ownerContract());
+        when(noRedisDAO.generate(ErpNoRedisDAO.MEASUREMENT_NO_PREFIX)).thenReturn(MEASUREMENT_NO);
+        doAnswer(invocation -> {
+            ((ErpFinMeasurementDO) invocation.getArgument(0)).setId(MEASUREMENT_ID);
+            return 1;
+        }).when(measurementMapper).insert(any(ErpFinMeasurementDO.class));
+        when(pricingItemService.validatePricingItemUsable(901L, PROJECT_ID, CONTRACT_ID))
+                .thenReturn(ErpPricingItemDO.builder()
+                        .id(901L).scopeType("CONTRACT_IN").specMode("STANDARD").boqItemId(BOQ_ITEM_ID)
+                        .code("DY-0001").name("无缝钢管").material("碳钢").materialGrade("20#")
+                        .connMethod("电弧焊").dn("15mm").unit("米").unitPrice(new BigDecimal("5.19")).build());
+        when(pricingItemService.validatePricingItemUsable(902L, PROJECT_ID, CONTRACT_ID))
+                .thenReturn(ErpPricingItemDO.builder()
+                        .id(902L).scopeType("CONTRACT_OUT").specMode("CUSTOM").legacyQuotaId(null)
+                        .code("JJ001").name("管沟人工开挖").description("特殊工况管沟人工开挖")
+                        .material("碳钢").unit("米").unitPrice(new BigDecimal("40.00")).build());
+
+        MeasurementItemSaveReqVO inItem = new MeasurementItemSaveReqVO();
+        inItem.setWorkCategory("NEW_INSTALL");
+        inItem.setPricingItemId(901L);
+        inItem.setDeclaredQuantity(new BigDecimal("10"));
+        inItem.setUnitPrice(new BigDecimal("999")); // 合同内强制锁定单价
+
+        MeasurementItemSaveReqVO outItem = new MeasurementItemSaveReqVO();
+        outItem.setWorkCategory("DEMOLITION");
+        outItem.setPricingItemId(902L);
+        outItem.setDeclaredQuantity(new BigDecimal("5"));
+        outItem.setUnitPrice(new BigDecimal("45")); // 合同外支持申报微调
+
+        MeasurementSaveReqVO saveReqVO = new MeasurementSaveReqVO();
+        saveReqVO.setProjectId(PROJECT_ID);
+        saveReqVO.setContractId(CONTRACT_ID);
+        saveReqVO.setPeriodYm("2026-11");
+        saveReqVO.setMeasureDate(LocalDate.of(2026, 11, 22));
+        saveReqVO.setItems(List.of(inItem, outItem));
+
+        measurementService.createMeasurement(saveReqVO);
+
+        ArgumentCaptor<ErpFinMeasurementItemDO> itemCaptor = ArgumentCaptor.forClass(ErpFinMeasurementItemDO.class);
+        verify(measurementItemMapper, times(2)).insert(itemCaptor.capture());
+        List<ErpFinMeasurementItemDO> savedItems = itemCaptor.getAllValues();
+        assertThat(savedItems.get(0).getPricingItemId()).isEqualTo(901L);
+        assertThat(savedItems.get(0).getPricingSource()).isEqualTo("BOQ");
+        assertThat(savedItems.get(0).getUnitPrice()).isEqualByComparingTo("5.19");
+        assertThat(savedItems.get(0).getDeclaredAmount()).isEqualByComparingTo("51.90");
+        assertThat(savedItems.get(1).getPricingItemId()).isEqualTo(902L);
+        assertThat(savedItems.get(1).getPricingSource()).isEqualTo("QUOTA");
+        assertThat(savedItems.get(1).getUnitPrice()).isEqualByComparingTo("45.00");
+        assertThat(savedItems.get(1).getDeclaredAmount()).isEqualByComparingTo("225.00");
+    }
+
+    @Test
+    void createAndApproveAndVoid_dailyMeasureAndZeroAmountDailyVisa() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(ownerContract());
+        when(noRedisDAO.generate(ErpNoRedisDAO.MEASUREMENT_NO_PREFIX)).thenReturn(MEASUREMENT_NO);
+        doAnswer(invocation -> {
+            ((ErpFinMeasurementDO) invocation.getArgument(0)).setId(MEASUREMENT_ID);
+            return 1;
+        }).when(measurementMapper).insert(any(ErpFinMeasurementDO.class));
+
+        Long dmId = 701L;
+        Long visaId = 801L;
+        when(engDailyMeasureService.lockForMeasurement(dmId, CONTRACT_ID, PROJECT_ID, null))
+                .thenReturn(ErpEngDailyMeasureDO.builder()
+                        .id(dmId).no("DJ20261123000001").projectId(PROJECT_ID).contractId(CONTRACT_ID)
+                        .status(10).build());
+        when(engDailyMeasureService.getDailyMeasureItems(dmId)).thenReturn(List.of(
+                ErpEngDailyMeasureItemDO.builder()
+                        .id(7001L).dailyMeasureId(dmId).projectId(PROJECT_ID)
+                        .workCategory("NEW_INSTALL").sourceMode("PRICING")
+                        .pricingItemId(901L).boqItemId(null)
+                        .itemCode("JJ001").itemName("合同外阀门").unit("个")
+                        .quantity(new BigDecimal("2")).unitPrice(new BigDecimal("100"))
+                        .amount(new BigDecimal("200.00")).build(),
+                ErpEngDailyMeasureItemDO.builder()
+                        .id(7002L).dailyMeasureId(dmId).projectId(PROJECT_ID)
+                        .workCategory("DEMOLITION").sourceMode("CUSTOM")
+                        .itemCode("").itemName("旧管拆改").unit("项")
+                        .quantity(new BigDecimal("1")).unitPrice(new BigDecimal("50"))
+                        .amount(new BigDecimal("50.00")).build()));
+
+        when(engChangeOrderService.lockForMeasurement(visaId, CONTRACT_ID, PROJECT_ID, null))
+                .thenReturn(ErpEngChangeOrderDO.builder()
+                        .id(visaId).no("BG20261123000001").projectId(PROJECT_ID).contractId(CONTRACT_ID)
+                        .title("配合甲供吊装").workContent("配合甲供吊装")
+                        .workerCount(new BigDecimal("2")).workHours(new BigDecimal("16"))
+                        .totalAmount(BigDecimal.ZERO).status(10).build());
+        when(engChangeOrderService.getChangeOrderItems(visaId)).thenReturn(Collections.emptyList());
+
+        MeasurementSaveReqVO reqVO = new MeasurementSaveReqVO();
+        reqVO.setProjectId(PROJECT_ID);
+        reqVO.setContractId(CONTRACT_ID);
+        reqVO.setPeriodYm(PERIOD_YM);
+        reqVO.setMeasureDate(MEASURE_DATE);
+        reqVO.setDailyMeasureIds(List.of(dmId));
+        reqVO.setChangeOrderIds(List.of(visaId));
+
+        measurementService.createMeasurement(reqVO);
+
+        verify(engDailyMeasureService).claimForMeasurement(dmId, MEASUREMENT_ID, CONTRACT_ID, PROJECT_ID);
+        verify(engChangeOrderService).claimForMeasurement(visaId, MEASUREMENT_ID, CONTRACT_ID, PROJECT_ID);
+
+        ArgumentCaptor<ErpFinMeasurementItemDO> itemCaptor = ArgumentCaptor.forClass(ErpFinMeasurementItemDO.class);
+        verify(measurementItemMapper, times(3)).insert(itemCaptor.capture());
+        List<ErpFinMeasurementItemDO> inserted = itemCaptor.getAllValues();
+        assertThat(inserted.get(0).getSourceDocType()).isEqualTo(DocumentBizTypeConstants.DAILY_MEASURE);
+        assertThat(inserted.get(0).getPricingItemId()).isEqualTo(901L);
+        assertThat(inserted.get(0).getDeclaredAmount()).isEqualByComparingTo("200.00");
+        assertThat(inserted.get(1).getWorkCategory()).isEqualTo("DEMOLITION");
+        assertThat(inserted.get(2).getWorkCategory()).isEqualTo("CHANGE_VISA");
+        assertThat(inserted.get(2).getSpec()).isEqualTo("2人 · 16工时");
+        assertThat(inserted.get(2).getDeclaredAmount()).isEqualByComparingTo("0.00");
+
+        // 纯 0 元每日签证允许提交
+        ErpFinMeasurementDO visaOnlyHeader = measurement(MeasurementStatusEnum.DRAFT.getStatus());
+        when(measurementMapper.selectByIdForUpdate(MEASUREMENT_ID)).thenReturn(visaOnlyHeader);
+        ErpFinMeasurementItemDO visaItem = inserted.get(2);
+        visaItem.setId(99L);
+        when(measurementItemMapper.selectListByMeasurementId(MEASUREMENT_ID)).thenReturn(List.of(visaItem));
+        when(retentionService.resolveMonthlyRetentionRate(PERIOD_YM, CONTRACT_ID)).thenReturn(BigDecimal.ZERO);
+
+        measurementService.submitMeasurement(MEASUREMENT_ID);
+        assertThat(visaOnlyHeader.getStatus()).isEqualTo(MeasurementStatusEnum.DECLARED.getStatus());
+        assertThat(visaOnlyHeader.getDeclaredAmount()).isEqualByComparingTo("0");
+
+        // 草稿/已申报作废释放 dailyMeasure 与 changeOrder
+        measurementService.voidMeasurement(MEASUREMENT_ID);
+        verify(engDailyMeasureService).releaseForMeasurement(MEASUREMENT_ID);
+        verify(engChangeOrderService).releaseForMeasurement(MEASUREMENT_ID);
     }
 
     private static ErpEngChangeOrderItemDO changeOrderItem(Long id, Long changeOrderId, Integer direction,

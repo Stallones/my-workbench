@@ -98,6 +98,10 @@ public class ErpFinOwnerReceiptDO extends BaseDO {
      */
     private Integer status;
     /**
+     * 出纳退回原因
+     */
+    private String returnReason;
+    /**
      * 过账时间
      */
     private LocalDateTime postedTime;

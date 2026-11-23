@@ -52,5 +52,16 @@ public class ErpAccountDO extends BaseDO {
      * 是否默认
      */
     private Boolean defaultStatus;
+    /**
+     * 账户类型
+     *
+     * 枚举 {@link cn.iocoder.yudao.module.erp.construction.enums.AccountTypeEnum}
+     * PUBLIC 银行公户 / PRIVATE 私户（允许负余额，用于老板个人垫付、备用金借支户）
+     */
+    private String accountType;
+    /**
+     * 持有人姓名（私户标注，如「老板微信」「财务备用金」「张三借支户」）
+     */
+    private String holderName;
 
 }

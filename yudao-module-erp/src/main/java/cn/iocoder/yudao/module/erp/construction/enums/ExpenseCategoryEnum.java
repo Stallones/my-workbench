@@ -22,7 +22,13 @@ public enum ExpenseCategoryEnum implements ArrayValuable<String> {
     MATERIAL_MISC("MATERIAL_MISC", "材料杂费"),
     MACHINE_FUEL("MACHINE_FUEL", "机械油料"),
     MACHINE_REPAIR("MACHINE_REPAIR", "机械维修"),
-    MISC("MISC", "其他");
+    MISC("MISC", "其他"),
+    // V52 快捷报销类别（接地气口径）
+    FUEL("FUEL", "加油/车辆"),
+    PURCHASE_ADVANCE("PURCHASE_ADVANCE", "采购垫付"),
+    REPAIR("REPAIR", "机械维修/耗材"),
+    OFFICE("OFFICE", "办公/通讯"),
+    OTHER("OTHER", "其他杂费");
 
     public static final String[] ARRAYS = Arrays.stream(values()).map(ExpenseCategoryEnum::getCategory).toArray(String[]::new);
 

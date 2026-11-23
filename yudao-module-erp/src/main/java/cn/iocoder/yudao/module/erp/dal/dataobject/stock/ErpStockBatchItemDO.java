@@ -27,8 +27,11 @@ public class ErpStockBatchItemDO extends BaseDO {
     private Long id;
     private Long batchId;
     private Long boqItemId;
+    private String itemSource;
+    private Long itemId;
     private String itemCode;
     private String itemName;
+    private String spec;
     private String unit;
     /**
      * 采购入库行 / 甲供入库行 id

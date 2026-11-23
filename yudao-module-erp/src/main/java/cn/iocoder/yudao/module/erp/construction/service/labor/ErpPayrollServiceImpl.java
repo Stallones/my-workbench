@@ -59,6 +59,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -138,6 +139,7 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
             teamService.validateTeamExists(createReqVO.getScopeId());
             teamId = createReqVO.getScopeId();
         }
+        reimburseService.lockPayWithSalary();
         // 2. 查询范围内已确认、且尚未进入工资单的记工明细
         List<ErpWorkLogDO> workLogs = workLogMapper.selectListConfirmedByPeriod(begin, end, projectId, teamId);
         if (CollUtil.isEmpty(workLogs)) {
@@ -157,6 +159,14 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
         if (CollUtil.isEmpty(workLogItems)) {
             throw exception(PAYROLL_NO_WORK_LOG);
         }
+        // 2.2 项目范围内已有「月份 × 项目」草稿时，引导在草稿内补录，避免撞局部唯一索引
+        if (scopeType == PayrollScopeTypeEnum.PROJECT) {
+            payrollMapper.lockDraftScope(buildDraftLockKey(period.format(PERIOD_FORMATTER), projectId));
+            ErpPayrollDO draft = payrollMapper.selectDraftForUpdate(createReqVO.getPeriodYm(), projectId);
+            if (draft != null) {
+                throw exception(PAYROLL_DRAFT_EXISTS, draft.getNo());
+            }
+        }
         // 3. 按工人 × 项目汇总工时与工时金额
         Map<PayrollGroupKey, PayrollGroup> groups = new LinkedHashMap<>();
         for (ErpWorkLogItemDO workLogItem : workLogItems) {
@@ -175,9 +185,19 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
         }
         // 3.1 并入本期已审批、随工资发放的报销；按明细金额占比分摊审批金额后归集到工人 × 项目
         List<ErpFinReimburseDO> salaryReimburses = reimburseService.getApprovedSalaryReimburseList(
-                begin, end, projectId, teamId);
-        Map<PayrollGroupKey, BigDecimal> reimburseAmountByGroup = buildReimburseAmountByGroup(
-                groups.keySet(), salaryReimburses);
+                end, projectId, teamId);
+        Map<PayrollGroupKey, SalaryReimburseAllocation> reimburseAmountByGroup =
+                buildSalaryReimburseAllocations(salaryReimburses);
+        for (Map.Entry<PayrollGroupKey, SalaryReimburseAllocation> entry
+                : reimburseAmountByGroup.entrySet()) {
+            PayrollGroupKey key = entry.getKey();
+            SalaryReimburseAllocation allocation = entry.getValue();
+            validateSalaryReimburseScope(key, allocation, projectId, teamId);
+            if (!groups.containsKey(key)) {
+                groups.put(key, new PayrollGroup(key.workerId(), key.projectId(),
+                        allocation.teamId() != null ? allocation.teamId() : teamId, null));
+            }
+        }
         // 4. 加载工人快照
         Set<Long> workerIds = convertSet(groups.keySet(), PayrollGroupKey::workerId);
         Map<Long, ErpWorkerDO> workerMap = convertMap(workerService.getWorkerList(workerIds),
@@ -185,9 +205,14 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
         boolean taxEnabled = Boolean.TRUE.equals(createReqVO.getTaxEnabled());
         List<ErpPayrollItemDO> payrollItems = new ArrayList<>();
         for (PayrollGroup group : groups.values()) {
-            BigDecimal reimburseAmount = reimburseAmountByGroup.get(
+            SalaryReimburseAllocation allocation = reimburseAmountByGroup.get(
                     new PayrollGroupKey(group.workerId, group.projectId));
-            payrollItems.add(buildPayrollItem(group, workerMap.get(group.workerId), taxEnabled, reimburseAmount));
+            BigDecimal reimburseAmount = allocation != null ? allocation.amount() : null;
+            ErpWorkerDO worker = workerMap.get(group.workerId);
+            if (worker == null) {
+                throw exception(WORKER_NOT_EXISTS);
+            }
+            payrollItems.add(buildPayrollItem(group, worker, taxEnabled, reimburseAmount));
         }
         // 5. 插入工资单头
         ErpPayrollDO payroll = new ErpPayrollDO();
@@ -235,7 +260,7 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
     @Transactional(rollbackFor = Exception.class)
     public void updatePayroll(PayrollUpdateReqVO updateReqVO) {
         // 1. 校验存在且为草稿
-        ErpPayrollDO payroll = validatePayrollExists(updateReqVO.getId());
+        ErpPayrollDO payroll = getPayrollForUpdate(updateReqVO.getId());
         if (!Objects.equals(payroll.getStatus(), PayrollStatusEnum.DRAFT.getStatus())) {
             throw exception(PAYROLL_UPDATE_FAIL_NOT_DRAFT, updateReqVO.getId());
         }
@@ -342,6 +367,8 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deletePayroll(Long id) {
+        // 与随工资报销审批的“可用草稿”判断串行化，避免审批时草稿被并发删除后失去归集入口
+        reimburseService.lockPayWithSalary();
         // 1. 校验存在且为草稿
         ErpPayrollDO payroll = validatePayrollExists(id);
         if (!Objects.equals(payroll.getStatus(), PayrollStatusEnum.DRAFT.getStatus())) {
@@ -359,6 +386,251 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
         payrollItemMapper.deleteByPayrollId(id);
         // 4. 释放随工资发放的报销，避免 payroll_id 悬挂
         reimburseService.releasePayroll(id);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void mergeConfirmedWorkLog(ErpWorkLogDO workLog, List<ErpWorkLogItemDO> workLogItems) {
+        if (workLog.getProjectId() == null) {
+            throw exception(PROJECT_NOT_EXISTS);
+        }
+        if (CollUtil.isEmpty(workLogItems)) {
+            return;
+        }
+        // 1. 行锁查找或创建「月份 × 项目」草稿工资单
+        String periodYm = YearMonth.from(workLog.getWorkDate()).format(PERIOD_FORMATTER);
+        payrollMapper.lockDraftScope(buildDraftLockKey(periodYm, workLog.getProjectId()));
+        ErpPayrollDO payroll = payrollMapper.selectDraftForUpdate(periodYm, workLog.getProjectId());
+        boolean created = false;
+        if (payroll == null) {
+            payroll = new ErpPayrollDO();
+            payroll.setNo(noRedisDAO.generate(ErpNoRedisDAO.PAYROLL_NO_PREFIX));
+            payroll.setPeriodYm(periodYm);
+            payroll.setScopeType(PayrollScopeTypeEnum.PROJECT.getType());
+            payroll.setScopeId(workLog.getProjectId());
+            payroll.setStatus(PayrollStatusEnum.DRAFT.getStatus());
+            payroll.setTaxEnabled(false);
+            payroll.setTotalNormalHours(BigDecimal.ZERO.setScale(HOURS_SCALE, RoundingMode.HALF_UP));
+            payroll.setTotalOvertimeHours(BigDecimal.ZERO.setScale(HOURS_SCALE, RoundingMode.HALF_UP));
+            payroll.setTotalGrossAmount(BigDecimal.ZERO.setScale(AMOUNT_SCALE, RoundingMode.HALF_UP));
+            payroll.setTotalTaxAmount(BigDecimal.ZERO.setScale(AMOUNT_SCALE, RoundingMode.HALF_UP));
+            payroll.setTotalLoanOffsetAmount(BigDecimal.ZERO.setScale(AMOUNT_SCALE, RoundingMode.HALF_UP));
+            payroll.setTotalDeductionAmount(BigDecimal.ZERO.setScale(AMOUNT_SCALE, RoundingMode.HALF_UP));
+            payroll.setTotalNetAmount(BigDecimal.ZERO.setScale(AMOUNT_SCALE, RoundingMode.HALF_UP));
+            payroll.setPaidAmount(BigDecimal.ZERO.setScale(AMOUNT_SCALE, RoundingMode.HALF_UP));
+            payroll.setRemark("记工确认自动归集");
+            payrollMapper.insert(payroll);
+            created = true;
+        }
+        // 2. 按工人 × 项目汇总本次记工，增量并入既有明细或新建明细
+        boolean taxEnabled = Boolean.TRUE.equals(payroll.getTaxEnabled());
+        Map<Long, PayrollGroup> groups = buildWorkLogGroups(workLog, workLogItems);
+        Map<Long, ErpWorkerDO> workerMap = convertMap(
+                workerService.getWorkerList(groups.keySet()),
+                ErpWorkerDO::getId);
+        for (PayrollGroup group : groups.values()) {
+            ErpPayrollItemDO item = payrollItemMapper.selectByPayrollIdAndWorkerIdAndProjectId(
+                    payroll.getId(), group.workerId, group.projectId);
+            if (item != null) {
+                item.setNormalHours(nullToZero(item.getNormalHours()).add(group.normalHours)
+                        .setScale(HOURS_SCALE, RoundingMode.HALF_UP));
+                item.setOvertimeHours(nullToZero(item.getOvertimeHours()).add(group.overtimeHours)
+                        .setScale(HOURS_SCALE, RoundingMode.HALF_UP));
+                item.setWorkAmount(nullToZero(item.getWorkAmount()).add(group.workAmount)
+                        .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP));
+                recalculatePayrollItemWithOffsetCap(item, taxEnabled);
+                payrollItemMapper.updateById(item);
+            } else {
+                ErpPayrollItemDO newItem = buildPayrollItem(group,
+                        workerMap.get(group.workerId), taxEnabled, BigDecimal.ZERO);
+                newItem.setPayrollId(payroll.getId());
+                payrollItemMapper.insert(newItem);
+            }
+        }
+        // 3. 回填记工明细 payroll_id（必须全部抢占成功）
+        int claimedCount = 0;
+        for (PayrollGroup group : groups.values()) {
+            claimedCount += workLogItemMapper.updatePayrollId(group.workLogItemIds, payroll.getId());
+        }
+        if (claimedCount != workLogItems.size()) {
+            throw exception(PAYROLL_WORK_LOG_CHANGED);
+        }
+        // 4. 并入已审批的随工资报销，并重算单头合计
+        mergeApprovedSalaryReimburses(payroll, taxEnabled);
+        if (created) {
+            documentEventService.record(DocumentBizTypeConstants.PAYROLL, payroll.getId(), "CREATE",
+                    null, PayrollStatusEnum.DRAFT.getStatus(), null,
+                    "记工单 " + workLog.getNo() + " 确认自动归集", null);
+        }
+        documentEventService.record(DocumentBizTypeConstants.PAYROLL, payroll.getId(), "MERGE_WORK_LOG",
+                PayrollStatusEnum.DRAFT.getStatus(), PayrollStatusEnum.DRAFT.getStatus(),
+                null, "并入记工单 " + workLog.getNo(), null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void withdrawConfirmedWorkLog(ErpWorkLogDO workLog, List<ErpWorkLogItemDO> workLogItems) {
+        if (CollUtil.isEmpty(workLogItems)) {
+            return;
+        }
+        Map<Long, List<ErpWorkLogItemDO>> itemsByPayroll = new LinkedHashMap<>();
+        for (ErpWorkLogItemDO item : workLogItems) {
+            if (item.getPayrollId() != null) {
+                itemsByPayroll.computeIfAbsent(item.getPayrollId(),
+                        key -> new ArrayList<>()).add(item);
+            }
+        }
+        for (Map.Entry<Long, List<ErpWorkLogItemDO>> entry : itemsByPayroll.entrySet()) {
+            Long payrollId = entry.getKey();
+            List<ErpWorkLogItemDO> payrollWorkLogItems = entry.getValue();
+            ErpPayrollDO payroll = payrollMapper.selectByIdForUpdate(payrollId);
+            if (payroll == null) {
+                clearWorkLogPayrollIds(payrollWorkLogItems, payrollId);
+                continue;
+            }
+            if (Objects.equals(payroll.getStatus(), PayrollStatusEnum.PAID.getStatus())
+                    || nullToZero(payroll.getPaidAmount()).signum() > 0) {
+                throw exception(PAYROLL_WORK_LOG_PAYROLL_LOCKED, workLog.getId());
+            }
+            if (Objects.equals(payroll.getStatus(), PayrollStatusEnum.VOIDED.getStatus())) {
+                clearWorkLogPayrollIds(payrollWorkLogItems, payrollId);
+                continue;
+            }
+            // 已确认未付款：先退回草稿，反冲整单项目成本与借支冲销，后续重确认会重算
+            if (Objects.equals(payroll.getStatus(), PayrollStatusEnum.CONFIRMED.getStatus())) {
+                int updated = payrollMapper.update(null, new LambdaUpdateWrapper<ErpPayrollDO>()
+                        .eq(ErpPayrollDO::getId, payrollId)
+                        .eq(ErpPayrollDO::getStatus, PayrollStatusEnum.CONFIRMED.getStatus())
+                        .set(ErpPayrollDO::getStatus, PayrollStatusEnum.DRAFT.getStatus())
+                        .set(ErpPayrollDO::getConfirmUserId, null)
+                        .set(ErpPayrollDO::getConfirmTime, null));
+                if (updated == 0) {
+                    throw exception(PAYROLL_WORK_LOG_PAYROLL_LOCKED, workLog.getId());
+                }
+                projectCostService.reverseCost(DocumentBizTypeConstants.PAYROLL, payrollId);
+                finLoanService.reverseOffset(DocumentBizTypeConstants.PAYROLL, payrollId);
+                documentEventService.record(DocumentBizTypeConstants.PAYROLL, payrollId, "WITHDRAW_WORK_LOG",
+                        PayrollStatusEnum.CONFIRMED.getStatus(), PayrollStatusEnum.DRAFT.getStatus(),
+                        null, "记工单 " + workLog.getNo() + " 作废退出，工资单退回草稿", null);
+                payroll.setStatus(PayrollStatusEnum.DRAFT.getStatus());
+            }
+            if (!Objects.equals(payroll.getStatus(), PayrollStatusEnum.DRAFT.getStatus())) {
+                continue;
+            }
+            // 扣减本次记工对工人 × 项目明细的贡献
+            boolean taxEnabled = Boolean.TRUE.equals(payroll.getTaxEnabled());
+            Map<Long, PayrollGroup> groups = buildWorkLogGroups(workLog, payrollWorkLogItems);
+            for (PayrollGroup group : groups.values()) {
+                ErpPayrollItemDO item = payrollItemMapper.selectByPayrollIdAndWorkerIdAndProjectId(
+                        payrollId, group.workerId, group.projectId);
+                if (item == null) {
+                    continue;
+                }
+                item.setNormalHours(nullToZero(item.getNormalHours()).subtract(group.normalHours)
+                        .max(BigDecimal.ZERO).setScale(HOURS_SCALE, RoundingMode.HALF_UP));
+                item.setOvertimeHours(nullToZero(item.getOvertimeHours()).subtract(group.overtimeHours)
+                        .max(BigDecimal.ZERO).setScale(HOURS_SCALE, RoundingMode.HALF_UP));
+                item.setWorkAmount(nullToZero(item.getWorkAmount()).subtract(group.workAmount)
+                        .max(BigDecimal.ZERO).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP));
+                recalculatePayrollItemWithOffsetCap(item, taxEnabled);
+                if (nullToZero(item.getWorkAmount()).signum() <= 0
+                        && nullToZero(item.getReimburseAmount()).signum() <= 0) {
+                    payrollItemMapper.deleteById(item.getId());
+                } else {
+                    payrollItemMapper.updateById(item);
+                }
+            }
+            clearWorkLogPayrollIds(payrollWorkLogItems, payrollId);
+            // 明细清空则整单删除并释放随工资报销；否则重算合计
+            if (payrollItemMapper.selectListByPayrollId(payrollId).isEmpty()) {
+                int deleted = payrollMapper.delete(new LambdaQueryWrapper<ErpPayrollDO>()
+                        .eq(ErpPayrollDO::getId, payrollId)
+                        .eq(ErpPayrollDO::getStatus, PayrollStatusEnum.DRAFT.getStatus()));
+                if (deleted > 0) {
+                    reimburseService.releasePayroll(payrollId);
+                }
+            } else {
+                recalculatePayrollTotals(payrollId);
+            }
+        }
+    }
+
+    /**
+     * 按工人汇总本次记工的工时与金额；项目取记工单头项目。
+     */
+    private Map<Long, PayrollGroup> buildWorkLogGroups(ErpWorkLogDO workLog,
+                                                        List<ErpWorkLogItemDO> workLogItems) {
+        Map<Long, PayrollGroup> groups = new LinkedHashMap<>();
+        for (ErpWorkLogItemDO item : workLogItems) {
+            PayrollGroup group = groups.computeIfAbsent(item.getWorkerId(),
+                    key -> new PayrollGroup(item.getWorkerId(), workLog.getProjectId(),
+                            item.getTeamId(), item.getWorkTypeId()));
+            group.normalHours = group.normalHours.add(nullToZero(item.getNormalHours()));
+            group.overtimeHours = group.overtimeHours.add(nullToZero(item.getOvertimeHours()));
+            group.workAmount = group.workAmount.add(nullToZero(item.getAmount()));
+            group.workLogItemIds.add(item.getId());
+        }
+        return groups;
+    }
+
+    private void recalculatePayrollItemWithOffsetCap(ErpPayrollItemDO item, boolean taxEnabled) {
+        BigDecimal workAmount = nullToZero(item.getWorkAmount()).max(BigDecimal.ZERO)
+                .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
+        BigDecimal reimburseAmount = nullToZero(item.getReimburseAmount()).max(BigDecimal.ZERO)
+                .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
+        BigDecimal grossAmount = workAmount.add(reimburseAmount)
+                .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
+        String taxType = StrUtil.blankToDefault(item.getTaxType(), TaxTypeEnum.NONE.getType());
+        BigDecimal taxAmount = taxEnabled
+                ? ErpTaxCalculator.compute(taxType, grossAmount)
+                : BigDecimal.ZERO.setScale(TAX_SCALE, RoundingMode.HALF_UP);
+        BigDecimal availableAmount = grossAmount.subtract(taxAmount).max(BigDecimal.ZERO)
+                .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
+        BigDecimal loanOffsetAmount = nullToZero(item.getLoanOffsetAmount()).max(BigDecimal.ZERO)
+                .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP).min(availableAmount);
+        BigDecimal deductionAmount = nullToZero(item.getDeductionAmount()).max(BigDecimal.ZERO)
+                .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP)
+                .min(availableAmount.subtract(loanOffsetAmount));
+        BigDecimal netAmount = availableAmount.subtract(loanOffsetAmount).subtract(deductionAmount)
+                .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
+        item.setWorkAmount(workAmount);
+        item.setReimburseAmount(reimburseAmount);
+        item.setGrossAmount(grossAmount);
+        item.setTaxableAmount(grossAmount);
+        item.setTaxType(taxType);
+        item.setTaxAmount(taxAmount);
+        item.setLoanOffsetAmount(loanOffsetAmount);
+        item.setDeductionAmount(deductionAmount);
+        item.setNetAmount(netAmount);
+    }
+
+    /**
+     * 重算工资单头合计。
+     */
+    private void recalculatePayrollTotals(Long payrollId) {
+        List<ErpPayrollItemDO> items = payrollItemMapper.selectListByPayrollId(payrollId);
+        payrollMapper.update(null, new LambdaUpdateWrapper<ErpPayrollDO>()
+                .eq(ErpPayrollDO::getId, payrollId)
+                .set(ErpPayrollDO::getTotalNormalHours, sum(items, ErpPayrollItemDO::getNormalHours, HOURS_SCALE))
+                .set(ErpPayrollDO::getTotalOvertimeHours, sum(items, ErpPayrollItemDO::getOvertimeHours, HOURS_SCALE))
+                .set(ErpPayrollDO::getTotalGrossAmount, sum(items, ErpPayrollItemDO::getGrossAmount, AMOUNT_SCALE))
+                .set(ErpPayrollDO::getTotalTaxAmount, sum(items, ErpPayrollItemDO::getTaxAmount, AMOUNT_SCALE))
+                .set(ErpPayrollDO::getTotalLoanOffsetAmount,
+                        sum(items, ErpPayrollItemDO::getLoanOffsetAmount, AMOUNT_SCALE))
+                .set(ErpPayrollDO::getTotalDeductionAmount,
+                        sum(items, ErpPayrollItemDO::getDeductionAmount, AMOUNT_SCALE))
+                .set(ErpPayrollDO::getTotalNetAmount, sum(items, ErpPayrollItemDO::getNetAmount, AMOUNT_SCALE)));
+    }
+
+    private void clearWorkLogPayrollIds(List<ErpWorkLogItemDO> workLogItems, Long payrollId) {
+        List<Long> ids = workLogItems.stream().map(ErpWorkLogItemDO::getId).toList();
+        if (CollUtil.isEmpty(ids)) {
+            return;
+        }
+        workLogItemMapper.update(null, new LambdaUpdateWrapper<ErpWorkLogItemDO>()
+                .in(ErpWorkLogItemDO::getId, ids)
+                .eq(ErpWorkLogItemDO::getPayrollId, payrollId)
+                .set(ErpWorkLogItemDO::getPayrollId, null));
     }
 
     @Override
@@ -452,12 +724,15 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void confirmPayroll(Long id) {
-        // 1. 校验存在且为草稿
-        ErpPayrollDO payroll = validatePayrollExists(id);
+        // 1. 先锁工资结算，再锁工资单头，避免确认后新审批报销永久漏单
+        reimburseService.lockPayWithSalary();
+        ErpPayrollDO payroll = getPayrollForUpdate(id);
         if (!Objects.equals(payroll.getStatus(), PayrollStatusEnum.DRAFT.getStatus())) {
             throw exception(PAYROLL_CONFIRM_FAIL_STATUS, id);
         }
-        // 2. 带状态条件更新，抢占并发确认
+        // 2. 确认前补并晚审批的随工资报销，避免草稿未生成时漏单
+        mergeApprovedSalaryReimburses(payroll, Boolean.TRUE.equals(payroll.getTaxEnabled()));
+        // 3. 带状态条件更新，抢占并发确认
         int updated = payrollMapper.update(null, new LambdaUpdateWrapper<ErpPayrollDO>()
                 .eq(ErpPayrollDO::getId, id)
                 .eq(ErpPayrollDO::getStatus, PayrollStatusEnum.DRAFT.getStatus())
@@ -468,7 +743,7 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
             throw exception(PAYROLL_CONFIRM_FAIL_STATUS, id);
         }
         List<ErpPayrollItemDO> items = payrollItemMapper.selectListByPayrollId(id);
-        // 3. 按工人汇总借支冲销；按 workerId 升序加锁冲销，避免死锁
+        // 4. 按工人汇总借支冲销；按 workerId 升序加锁冲销，避免死锁
         Map<Long, BigDecimal> loanOffsetByWorker = new TreeMap<>();
         for (ErpPayrollItemDO item : items) {
             loanOffsetByWorker.merge(item.getWorkerId(),
@@ -481,7 +756,7 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
                         id, entry.getValue(), confirmDate);
             }
         }
-        // 4. 按明细写项目成本，业务日期取该月最后一天
+        // 5. 按明细写项目成本，业务日期取该月最后一天
         LocalDate businessDate = parsePeriod(payroll.getPeriodYm()).atEndOfMonth();
         for (ErpPayrollItemDO item : items) {
             BigDecimal workAmount = nullToZero(item.getWorkAmount());
@@ -498,9 +773,9 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
             costReqVO.setAmount(workAmount.setScale(AMOUNT_SCALE, RoundingMode.HALF_UP));
             costReqVO.setBusinessDate(businessDate);
             costReqVO.setRemark("工资单 " + payroll.getNo());
-            projectCostService.addCost(costReqVO);
+            projectCostService.repostCost(costReqVO);
         }
-        // 5. 记录单据事件
+        // 6. 记录单据事件
         documentEventService.record(DocumentBizTypeConstants.PAYROLL, id, "CONFIRM",
                 PayrollStatusEnum.DRAFT.getStatus(), PayrollStatusEnum.CONFIRMED.getStatus(),
                 null, null, null);
@@ -540,14 +815,15 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
     }
 
     /**
-     * 将随工资发放的报销按明细分摊后，归集到工人 × 项目分组
+     * 将随工资发放的报销按明细分摊后，归集到工人 × 项目分组。
      *
      * 可并入金额 = approvedAmount - loanOffsetAmount；按明细 amount 占比分摊、尾差落最后一条；
-     * 明细项目为空时回退报销单头项目；找不到对应工资明细时拒绝静默丢弃。
+     * 明细项目为空时回退报销单头项目。归集结果允许包含工资单中尚不存在的分组，
+     * 由调用方补零工时工资行，避免合法报销导致整张工资单回滚。
      */
-    private Map<PayrollGroupKey, BigDecimal> buildReimburseAmountByGroup(
-            Set<PayrollGroupKey> groupKeys, List<ErpFinReimburseDO> reimburses) {
-        Map<PayrollGroupKey, BigDecimal> result = new LinkedHashMap<>();
+    private Map<PayrollGroupKey, SalaryReimburseAllocation> buildSalaryReimburseAllocations(
+            List<ErpFinReimburseDO> reimburses) {
+        Map<PayrollGroupKey, SalaryReimburseAllocation> result = new LinkedHashMap<>();
         if (CollUtil.isEmpty(reimburses)) {
             return result;
         }
@@ -564,6 +840,24 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
             if (CollUtil.isEmpty(reimburseItems)) {
                 throw exception(REIMBURSE_ITEM_EMPTY);
             }
+            Set<Long> teamIds = new LinkedHashSet<>();
+            for (ErpFinReimburseItemDO item : reimburseItems) {
+                Long projectId = item.getProjectId() != null
+                        ? item.getProjectId() : reimburse.getProjectId();
+                if (item.getWorkerId() == null || projectId == null) {
+                    throw exception(PAYROLL_REIMBURSE_ITEM_NOT_MATCHED, reimburse.getNo(),
+                            item.getWorkerId(), projectId);
+                }
+                if (!Objects.equals(projectId, reimburse.getProjectId())) {
+                    throw exception(REIMBURSE_PAY_WITH_SALARY_PROJECT_MISMATCH,
+                            projectId, reimburse.getProjectId());
+                }
+                teamIds.add(item.getTeamId());
+            }
+            if (teamIds.size() > 1) {
+                throw exception(REIMBURSE_PAY_WITH_SALARY_TEAM_MISMATCH);
+            }
+            Long teamId = reimburseItems.get(0).getTeamId();
             BigDecimal payableAmount = ErpReimburseAllocator.calculatePayableAmount(
                     reimburse.getApprovedAmount(), reimburse.getLoanOffsetAmount());
             Map<Long, BigDecimal> allocatedAmounts = ErpReimburseAllocator.allocate(
@@ -571,14 +865,93 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
             for (ErpFinReimburseItemDO item : reimburseItems) {
                 Long projectId = item.getProjectId() != null ? item.getProjectId() : reimburse.getProjectId();
                 PayrollGroupKey key = new PayrollGroupKey(item.getWorkerId(), projectId);
-                if (item.getWorkerId() == null || projectId == null || !groupKeys.contains(key)) {
-                    throw exception(PAYROLL_REIMBURSE_ITEM_NOT_MATCHED, reimburse.getNo(),
-                            item.getWorkerId(), projectId);
-                }
-                result.merge(key, nullToZero(allocatedAmounts.get(item.getId())), BigDecimal::add);
+                SalaryReimburseAllocation allocated = new SalaryReimburseAllocation(
+                        nullToZero(allocatedAmounts.get(item.getId())), teamId);
+                result.merge(key, allocated, (left, right) -> new SalaryReimburseAllocation(
+                        left.amount().add(right.amount()),
+                        left.teamId() != null ? left.teamId() : right.teamId()));
             }
         }
         return result;
+    }
+
+    /**
+     * 将工资单范围内、已审批但尚未归集的随工资报销并入草稿。
+     *
+     * 由记工确认自动入单和工资确认各调用一次，分别覆盖“报销先审批”和“报销后审批”两种时序。
+     * 报销涉及的工人 × 项目没有工资明细时，自动补一条零工时工资行。
+     */
+    private void mergeApprovedSalaryReimburses(ErpPayrollDO payroll, boolean taxEnabled) {
+        List<ErpPayrollItemDO> items = payrollItemMapper.selectListByPayrollId(payroll.getId());
+        PayrollScopeTypeEnum scopeType = PayrollScopeTypeEnum.getByType(payroll.getScopeType());
+        if (scopeType == null) {
+            throw exception(PAYROLL_SCOPE_INVALID, payroll.getScopeType(), payroll.getScopeId());
+        }
+        if (scopeType != PayrollScopeTypeEnum.ALL && payroll.getScopeId() == null) {
+            throw exception(PAYROLL_SCOPE_INVALID, payroll.getScopeType(), null);
+        }
+        Long projectId = scopeType == PayrollScopeTypeEnum.PROJECT ? payroll.getScopeId() : null;
+        Long teamId = scopeType == PayrollScopeTypeEnum.TEAM ? payroll.getScopeId() : null;
+        YearMonth period = parsePeriod(payroll.getPeriodYm());
+        List<ErpFinReimburseDO> reimburses = reimburseService.getApprovedSalaryReimburseList(
+                period.atEndOfMonth(), projectId, teamId);
+        if (CollUtil.isEmpty(reimburses)) {
+            recalculatePayrollTotals(payroll.getId());
+            return;
+        }
+        Map<PayrollGroupKey, ErpPayrollItemDO> itemByGroup = new LinkedHashMap<>();
+        for (ErpPayrollItemDO item : items) {
+            if (item.getWorkerId() != null && item.getProjectId() != null) {
+                itemByGroup.putIfAbsent(
+                        new PayrollGroupKey(item.getWorkerId(), item.getProjectId()), item);
+            }
+        }
+        Map<PayrollGroupKey, SalaryReimburseAllocation> allocations =
+                buildSalaryReimburseAllocations(reimburses);
+        Set<Long> missingWorkerIds = convertSet(allocations.keySet(),
+                key -> itemByGroup.containsKey(key) ? null : key.workerId());
+        Map<Long, ErpWorkerDO> workerMap = convertMap(
+                workerService.getWorkerList(missingWorkerIds), ErpWorkerDO::getId);
+        allocations.forEach((key, allocation) -> {
+            validateSalaryReimburseScope(key, allocation, projectId, teamId);
+            BigDecimal amount = allocation.amount();
+            ErpPayrollItemDO item = itemByGroup.get(key);
+            if (amount.signum() <= 0) {
+                return;
+            }
+            if (item == null) {
+                ErpWorkerDO worker = workerMap.get(key.workerId());
+                if (worker == null) {
+                    throw exception(WORKER_NOT_EXISTS);
+                }
+                PayrollGroup group = new PayrollGroup(key.workerId(), key.projectId(),
+                        allocation.teamId() != null ? allocation.teamId() : teamId, null);
+                item = buildPayrollItem(group, worker, taxEnabled, amount);
+                item.setPayrollId(payroll.getId());
+                payrollItemMapper.insert(item);
+                itemByGroup.put(key, item);
+                return;
+            }
+            item.setReimburseAmount(nullToZero(item.getReimburseAmount()).add(amount)
+                    .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP));
+            recalculatePayrollItemWithOffsetCap(item, taxEnabled);
+            payrollItemMapper.updateById(item);
+        });
+        reimburseService.linkPayroll(convertSet(reimburses, ErpFinReimburseDO::getId), payroll.getId());
+        recalculatePayrollTotals(payroll.getId());
+    }
+
+    private static void validateSalaryReimburseScope(PayrollGroupKey key,
+                                                      SalaryReimburseAllocation allocation,
+                                                      Long projectId, Long teamId) {
+        if (projectId != null && !Objects.equals(key.projectId(), projectId)) {
+            throw exception(PAYROLL_REIMBURSE_SCOPE_NOT_MATCHED,
+                    key.workerId(), key.projectId(), allocation.teamId());
+        }
+        if (teamId != null && !Objects.equals(allocation.teamId(), teamId)) {
+            throw exception(PAYROLL_REIMBURSE_SCOPE_NOT_MATCHED,
+                    key.workerId(), key.projectId(), allocation.teamId());
+        }
     }
 
     private static BigDecimal requirePositiveAmount(BigDecimal amount) {
@@ -610,11 +983,15 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
         BigDecimal netAmount = grossAmount.subtract(taxAmount)
                 .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
         // 5. 工人银行卡快照（DO 已解密）
+        Long workTypeId = group.workTypeId;
+        if (workTypeId == null && worker != null) {
+            workTypeId = worker.getWorkTypeId();
+        }
         return ErpPayrollItemDO.builder()
                 .workerId(group.workerId)
                 .teamId(group.teamId)
                 .projectId(group.projectId)
-                .workTypeId(group.workTypeId)
+                .workTypeId(workTypeId)
                 .normalHours(normalHours)
                 .overtimeHours(overtimeHours)
                 .workAmount(workAmount)
@@ -651,6 +1028,11 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
 
     private static BigDecimal nullToZero(BigDecimal value) {
         return value != null ? value : BigDecimal.ZERO;
+    }
+
+    private static String buildDraftLockKey(String periodYm, Long projectId) {
+        return "erp_payroll_draft:" + PayrollScopeTypeEnum.PROJECT.getType()
+                + ":" + periodYm + ":" + projectId;
     }
 
     /**
@@ -729,6 +1111,9 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
     }
 
     private record PayrollGroupKey(Long workerId, Long projectId) {
+    }
+
+    private record SalaryReimburseAllocation(BigDecimal amount, Long teamId) {
     }
 
     private static class PayrollGroup {

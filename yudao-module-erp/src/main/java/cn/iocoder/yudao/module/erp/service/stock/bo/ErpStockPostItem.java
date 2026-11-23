@@ -17,6 +17,8 @@ import java.math.BigDecimal;
 public class ErpStockPostItem {
 
     private Long boqItemId;
+    private String itemSource;
+    private Long itemId;
     /**
      * 来源明细 id：采购入库行 / 甲供入库行 / 消耗行
      */
@@ -35,5 +37,6 @@ public class ErpStockPostItem {
 
     private String itemCode;
     private String itemName;
+    private String spec;
 
 }

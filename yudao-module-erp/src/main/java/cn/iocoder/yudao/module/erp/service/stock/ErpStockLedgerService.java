@@ -17,6 +17,7 @@ import cn.iocoder.yudao.module.erp.service.stock.bo.ErpStockPostCmd;
 import cn.iocoder.yudao.module.erp.service.stock.bo.ErpStockReverseCmd;
 
 import java.math.BigDecimal;
+import java.util.Collection;
 import java.util.List;
 
 /**
@@ -46,7 +47,14 @@ public interface ErpStockLedgerService {
     /**
      * 查询项目现场仓某材料/货主的可用数量。
      */
-    BigDecimal getAvailable(Long projectId, Long warehouseId, String ownerType, Long boqItemId);
+    BigDecimal getAvailable(Long projectId, Long warehouseId, String ownerType,
+                            String itemSource, Long itemId);
+
+    default BigDecimal getAvailable(Long projectId, Long warehouseId, String ownerType, Long boqItemId) {
+        return getAvailable(projectId, warehouseId, ownerType,
+                cn.iocoder.yudao.module.erp.enums.stock.ErpStockItemSourceEnum.resolveByOwnerType(ownerType),
+                boqItemId);
+    }
 
     // ==================== 查询 ====================
 
@@ -61,13 +69,22 @@ public interface ErpStockLedgerService {
      * 单行物料对账指标：累计入库/退库/消耗与结存估值。
      */
     ErpProjectStockMetricsRespVO getProjectStockMetrics(Long projectId, Long warehouseId,
-                                                        String ownerType, Long boqItemId);
+                                                        String ownerType, String itemSource, Long itemId);
+
+    default ErpProjectStockMetricsRespVO getProjectStockMetrics(Long projectId, Long warehouseId,
+                                                                String ownerType, Long boqItemId) {
+        return getProjectStockMetrics(projectId, warehouseId, ownerType,
+                cn.iocoder.yudao.module.erp.enums.stock.ErpStockItemSourceEnum.resolveByOwnerType(ownerType),
+                boqItemId);
+    }
 
     PageResult<ErpStockBatchDO> getBatchPage(ErpStockBatchPageReqVO reqVO);
 
     ErpStockBatchDO getBatch(Long id);
 
     List<ErpStockBatchItemDO> getBatchItemList(Long batchId);
+
+    List<ErpStockBatchItemDO> getBatchItemList(Collection<Long> batchIds);
 
     PageResult<ErpEngineeringConsumptionDO> getConsumptionPage(ErpConsumptionPageReqVO reqVO);
 

@@ -36,9 +36,13 @@ public class ErpStockRecordDO extends BaseDO {
      */
     private Long productId;
     /**
-     * BOQ 材料项编号；旧产品流水为空
+     * BOQ 材料项编号；旧口径兼容
      */
     private Long boqItemId;
+    private String itemSource;
+    private Long itemId;
+    private String itemCode;
+    private String itemName;
     private Long projectId;
     private String ownerType;
     private Long batchId;

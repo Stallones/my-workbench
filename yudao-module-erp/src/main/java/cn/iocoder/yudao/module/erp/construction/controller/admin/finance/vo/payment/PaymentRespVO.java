@@ -30,7 +30,7 @@ public class PaymentRespVO {
     @Schema(description = "收款对象名称", example = "张三")
     private String payeeName;
 
-    @Schema(description = "付款账户编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "1024")
+    @Schema(description = "付款账户编号；待确认草稿可为空", example = "1024")
     private Long accountId;
 
     @Schema(description = "付款账户名称", example = "基本户")
@@ -59,6 +59,9 @@ public class PaymentRespVO {
 
     @Schema(description = "过账时间")
     private LocalDateTime postedTime;
+
+    @Schema(description = "出纳退回原因", example = "账户信息不符，请核对后重发")
+    private String returnReason;
 
     @Schema(description = "备注", example = "备注")
     private String remark;

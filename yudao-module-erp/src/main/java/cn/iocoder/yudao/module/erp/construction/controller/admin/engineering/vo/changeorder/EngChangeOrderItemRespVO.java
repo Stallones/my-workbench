@@ -36,6 +36,9 @@ public class EngChangeOrderItemRespVO {
     @Schema(description = "定额编号", example = "16384")
     private Long quotaId;
 
+    @Schema(description = "统一计价清单编号", example = "32768")
+    private Long pricingItemId;
+
     @Schema(description = "清单编码/定额编码快照", example = "QD001")
     private String itemCode;
 

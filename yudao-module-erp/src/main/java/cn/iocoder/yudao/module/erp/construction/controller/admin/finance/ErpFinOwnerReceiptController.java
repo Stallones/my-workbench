@@ -6,6 +6,8 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.rece
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.OwnerReceiptRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.OwnerReceiptSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.ReceiptAllocationReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.OwnerReceiptConfirmReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cashsettlement.CashSettlementReturnReqVO;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinOwnerReceiptService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -27,7 +29,7 @@ import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 
 @Tag(name = "管理后台 - erp 甲方收款")
 @RestController
-@RequestMapping("/erp/owner-receipt")
+@RequestMapping({"/erp/owner-receipt", "/erp/fin-owner-receipt"})
 @Validated
 public class ErpFinOwnerReceiptController {
 
@@ -87,6 +89,24 @@ public class ErpFinOwnerReceiptController {
     @PreAuthorize("@ss.hasPermission('erp:owner-receipt:post')")
     public CommonResult<Boolean> postOwnerReceipt(@RequestParam("id") Long id) {
         ownerReceiptService.postOwnerReceipt(id);
+        return success(true);
+    }
+
+    @PostMapping("/confirm-post")
+    @Operation(summary = "出纳确认收款并过账")
+    @PreAuthorize("@ss.hasPermission('erp:owner-receipt:post')")
+    public CommonResult<Boolean> confirmPostOwnerReceipt(
+            @Valid @RequestBody OwnerReceiptConfirmReqVO reqVO) {
+        ownerReceiptService.confirmPostOwnerReceipt(reqVO);
+        return success(true);
+    }
+
+    @PostMapping("/return")
+    @Operation(summary = "出纳退回待确认收款")
+    @PreAuthorize("@ss.hasPermission('erp:owner-receipt:void')")
+    public CommonResult<Boolean> returnOwnerReceipt(
+            @Valid @RequestBody CashSettlementReturnReqVO reqVO) {
+        ownerReceiptService.returnOwnerReceipt(reqVO);
         return success(true);
     }
 

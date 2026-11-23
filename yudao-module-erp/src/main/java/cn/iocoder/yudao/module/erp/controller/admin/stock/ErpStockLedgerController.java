@@ -1,26 +1,36 @@
 package cn.iocoder.yudao.module.erp.controller.admin.stock;
 
+import cn.hutool.core.collection.CollUtil;
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpPricingItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
+import cn.iocoder.yudao.module.erp.construction.enums.BoqMaterialSourceEnum;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpConsumptionPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpConsumptionRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpProjectStockMetricsRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpProjectStockPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpProjectStockRespVO;
-import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpStockSummaryRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpStockBatchPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpStockBatchRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpStockLedgerRecordPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpStockLedgerRecordRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpStockReconciliationRespVO;
+import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpStockSummaryRespVO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseCatalogDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockBatchDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockBatchItemDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpWarehouseDO;
-import cn.iocoder.yudao.module.erp.construction.enums.BoqMaterialSourceEnum;
+import cn.iocoder.yudao.module.erp.enums.stock.ErpStockItemSourceEnum;
+import cn.iocoder.yudao.module.erp.service.purchase.ErpPurchaseCatalogService;
+import cn.iocoder.yudao.module.erp.service.purchase.ErpSupplierService;
 import cn.iocoder.yudao.module.erp.service.stock.ErpStockLedgerService;
 import cn.iocoder.yudao.module.erp.service.stock.ErpStockReconciliationService;
 import cn.iocoder.yudao.module.erp.service.stock.ErpWarehouseService;
@@ -38,10 +48,15 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertMap;
+import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertMultiMap;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertSet;
 
 @Tag(name = "管理后台 - 库存台账")
@@ -57,6 +72,12 @@ public class ErpStockLedgerController {
     @Resource
     private ErpBoqItemService boqItemService;
     @Resource
+    private ErpPricingItemService pricingItemService;
+    @Resource
+    private ErpPurchaseCatalogService purchaseCatalogService;
+    @Resource
+    private ErpSupplierService supplierService;
+    @Resource
     private ErpProjectService projectService;
     @Resource
     private ErpWarehouseService warehouseService;
@@ -71,10 +92,35 @@ public class ErpStockLedgerController {
         if (pageResult.getList().isEmpty()) {
             return success(pageResult);
         }
-        Map<Long, ErpBoqItemDO> boqItemMap = convertMap(
-                boqItemService.getBoqItemList(convertSet(pageResult.getList(),
-                        ErpProjectStockRespVO::getBoqItemId)),
-                ErpBoqItemDO::getId);
+        Set<Long> pricingIds = new java.util.HashSet<>();
+        Set<Long> catalogIds = new java.util.HashSet<>();
+        Set<Long> legacyBoqIds = new java.util.HashSet<>();
+        for (ErpProjectStockRespVO stock : pageResult.getList()) {
+            String source = StrUtil.isNotBlank(stock.getItemSource())
+                    ? stock.getItemSource()
+                    : ErpStockItemSourceEnum.resolveByOwnerType(stock.getOwnerType());
+            Long itemId = stock.getItemId() != null ? stock.getItemId() : stock.getBoqItemId();
+            stock.setItemSource(source);
+            stock.setItemId(itemId);
+            if (itemId == null) {
+                continue;
+            }
+            if (ErpStockItemSourceEnum.PRICING.getSource().equals(source)) {
+                pricingIds.add(itemId);
+            } else if (ErpStockItemSourceEnum.CATALOG.getSource().equals(source)) {
+                catalogIds.add(itemId);
+            } else {
+                legacyBoqIds.add(itemId);
+            }
+        }
+        Map<Long, ErpPricingItemDO> pricingMap = pricingIds.isEmpty() ? Collections.emptyMap()
+                : pricingItemService.getPricingItemMap(pricingIds);
+        Map<Long, ErpPurchaseCatalogDO> catalogMap = catalogIds.isEmpty() ? Collections.emptyMap()
+                : purchaseCatalogService.getPurchaseCatalogMap(catalogIds);
+        Map<Long, ErpSupplierDO> supplierMap = catalogMap.isEmpty() ? Collections.emptyMap()
+                : supplierService.getSupplierMap(convertSet(catalogMap.values(), ErpPurchaseCatalogDO::getSupplierId));
+        Map<Long, ErpBoqItemDO> boqItemMap = legacyBoqIds.isEmpty() ? Collections.emptyMap()
+                : convertMap(boqItemService.getBoqItemList(legacyBoqIds), ErpBoqItemDO::getId);
         Map<Long, ErpProjectDO> projectMap = convertMap(
                 projectService.getProjectList(convertSet(pageResult.getList(),
                         ErpProjectStockRespVO::getProjectId)),
@@ -82,15 +128,46 @@ public class ErpStockLedgerController {
         Map<Long, ErpWarehouseDO> warehouseMap = warehouseService.getWarehouseMap(
                 convertSet(pageResult.getList(), ErpProjectStockRespVO::getWarehouseId));
         pageResult.getList().forEach(stock -> {
-            ErpBoqItemDO boqItem = boqItemMap.get(stock.getBoqItemId());
-            if (boqItem != null) {
-                stock.setItemCode(boqItem.getItemCode());
-                stock.setItemName(boqItem.getItemName());
-                stock.setUnit(boqItem.getStockUnit() != null ? boqItem.getStockUnit() : boqItem.getUnit());
-                stock.setSpec(boqItem.getSpec());
-                stock.setMaterialSource(boqItem.getMaterialSource());
-                if (BoqMaterialSourceEnum.CONTRACT.getSource().equals(boqItem.getMaterialSource())) {
-                    stock.setContractQuantity(boqItem.getQuantity());
+            String source = stock.getItemSource();
+            Long itemId = stock.getItemId();
+            if (ErpStockItemSourceEnum.PRICING.getSource().equals(source) && itemId != null) {
+                ErpPricingItemDO pricing = pricingMap.get(itemId);
+                if (pricing != null) {
+                    stock.setItemCode(pricing.getCode());
+                    stock.setItemName(pricing.getName());
+                    stock.setUnit(pricing.getUnit());
+                    stock.setSpec(ErpPricingItemService.buildSnapshotSpec(pricing));
+                    stock.setCategory(pricing.getCategory());
+                    stock.setScopeType(pricing.getScopeType());
+                    stock.setMaterialSource("CONTRACT");
+                    stock.setContractQuantity(pricing.getQuantity());
+                }
+            } else if (ErpStockItemSourceEnum.CATALOG.getSource().equals(source) && itemId != null) {
+                ErpPurchaseCatalogDO catalog = catalogMap.get(itemId);
+                if (catalog != null) {
+                    stock.setItemCode(catalog.getCode());
+                    stock.setItemName(catalog.getName());
+                    stock.setUnit(catalog.getUnit());
+                    stock.setSpec(catalog.getSpec());
+                    stock.setCategory(catalog.getCategory());
+                    stock.setMaterialSource("PURCHASE");
+                    ErpSupplierDO supplier = catalog.getSupplierId() != null
+                            ? supplierMap.get(catalog.getSupplierId()) : null;
+                    if (supplier != null) {
+                        stock.setSupplierName(supplier.getName());
+                    }
+                }
+            } else if (itemId != null) {
+                ErpBoqItemDO boqItem = boqItemMap.get(itemId);
+                if (boqItem != null) {
+                    stock.setItemCode(boqItem.getItemCode());
+                    stock.setItemName(boqItem.getItemName());
+                    stock.setUnit(StrUtil.blankToDefault(boqItem.getStockUnit(), boqItem.getUnit()));
+                    stock.setSpec(boqItem.getSpec());
+                    stock.setMaterialSource(boqItem.getMaterialSource());
+                    if (BoqMaterialSourceEnum.CONTRACT.getSource().equals(boqItem.getMaterialSource())) {
+                        stock.setContractQuantity(boqItem.getQuantity());
+                    }
                 }
             }
             ErpProjectDO project = projectMap.get(stock.getProjectId());
@@ -103,7 +180,7 @@ public class ErpStockLedgerController {
             }
             ErpProjectStockMetricsRespVO metrics = stockLedgerService.getProjectStockMetrics(
                     stock.getProjectId(), stock.getWarehouseId(), stock.getOwnerType(),
-                    stock.getBoqItemId());
+                    source, itemId);
             stock.setTotalInCount(metrics.getTotalInCount());
             stock.setTotalReturnCount(metrics.getTotalReturnCount());
             stock.setTotalConsumeCount(metrics.getTotalConsumeCount());
@@ -125,8 +202,28 @@ public class ErpStockLedgerController {
     @PreAuthorize("@ss.hasPermission('erp:stock:query')")
     public CommonResult<PageResult<ErpStockBatchRespVO>> getBatchPage(
             @Valid ErpStockBatchPageReqVO pageReqVO) {
-        return success(BeanUtils.toBean(stockLedgerService.getBatchPage(pageReqVO),
-                ErpStockBatchRespVO.class));
+        PageResult<ErpStockBatchRespVO> pageResult = BeanUtils.toBean(
+                stockLedgerService.getBatchPage(pageReqVO), ErpStockBatchRespVO.class);
+        if (CollUtil.isEmpty(pageResult.getList())) {
+            return success(pageResult);
+        }
+        List<ErpStockBatchItemDO> allItems = stockLedgerService.getBatchItemList(
+                convertSet(pageResult.getList(), ErpStockBatchRespVO::getId));
+        Long filterItemId = pageReqVO.getItemId() != null ? pageReqVO.getItemId() : pageReqVO.getBoqItemId();
+        String filterItemSource = pageReqVO.getItemSource();
+        List<ErpStockBatchItemDO> filteredItems = allItems == null ? Collections.emptyList()
+                : (filterItemId == null && StrUtil.isBlank(filterItemSource) ? allItems : allItems.stream()
+                .filter(item -> (filterItemId == null || Objects.equals(
+                        item.getItemId() != null ? item.getItemId() : item.getBoqItemId(), filterItemId))
+                        && (StrUtil.isBlank(filterItemSource)
+                        || Objects.equals(item.getItemSource(), filterItemSource)))
+                .toList());
+        Map<Long, List<ErpStockBatchItemDO>> itemMap = convertMultiMap(filteredItems,
+                ErpStockBatchItemDO::getBatchId);
+        pageResult.getList().forEach(vo -> vo.setItems(BeanUtils.toBean(
+                itemMap.getOrDefault(vo.getId(), Collections.emptyList()),
+                ErpStockBatchRespVO.Item.class)));
+        return success(pageResult);
     }
 
     @GetMapping("/batch-get")
@@ -160,15 +257,63 @@ public class ErpStockLedgerController {
             @Valid ErpStockLedgerRecordPageReqVO pageReqVO) {
         PageResult<ErpStockLedgerRecordRespVO> pageResult = BeanUtils.toBean(
                 stockLedgerService.getRecordPage(pageReqVO), ErpStockLedgerRecordRespVO.class);
-        Map<Long, ErpBoqItemDO> boqItemMap = convertMap(
-                boqItemService.getBoqItemList(convertSet(pageResult.getList(),
-                        ErpStockLedgerRecordRespVO::getBoqItemId)),
-                ErpBoqItemDO::getId);
+        Set<Long> missingPricingIds = new java.util.HashSet<>();
+        Set<Long> missingCatalogIds = new java.util.HashSet<>();
+        Set<Long> missingBoqIds = new java.util.HashSet<>();
+        for (ErpStockLedgerRecordRespVO record : pageResult.getList()) {
+            if (StrUtil.isNotBlank(record.getItemCode()) && StrUtil.isNotBlank(record.getItemName())) {
+                continue;
+            }
+            Long itemId = record.getItemId() != null ? record.getItemId() : record.getBoqItemId();
+            if (itemId == null) {
+                continue;
+            }
+            String source = StrUtil.isNotBlank(record.getItemSource())
+                    ? record.getItemSource()
+                    : ErpStockItemSourceEnum.resolveByOwnerType(record.getOwnerType());
+            if (ErpStockItemSourceEnum.PRICING.getSource().equals(source)) {
+                missingPricingIds.add(itemId);
+            } else if (ErpStockItemSourceEnum.CATALOG.getSource().equals(source)) {
+                missingCatalogIds.add(itemId);
+            } else {
+                missingBoqIds.add(itemId);
+            }
+        }
+        Map<Long, ErpPricingItemDO> pricingMap = missingPricingIds.isEmpty() ? Collections.emptyMap()
+                : pricingItemService.getPricingItemMap(missingPricingIds);
+        Map<Long, ErpPurchaseCatalogDO> catalogMap = missingCatalogIds.isEmpty() ? Collections.emptyMap()
+                : purchaseCatalogService.getPurchaseCatalogMap(missingCatalogIds);
+        Map<Long, ErpBoqItemDO> boqItemMap = missingBoqIds.isEmpty() ? Collections.emptyMap()
+                : convertMap(boqItemService.getBoqItemList(missingBoqIds), ErpBoqItemDO::getId);
         pageResult.getList().forEach(record -> {
-            ErpBoqItemDO boqItem = boqItemMap.get(record.getBoqItemId());
-            if (boqItem != null) {
-                record.setItemCode(boqItem.getItemCode());
-                record.setItemName(boqItem.getItemName());
+            if (StrUtil.isNotBlank(record.getItemCode()) && StrUtil.isNotBlank(record.getItemName())) {
+                return;
+            }
+            Long itemId = record.getItemId() != null ? record.getItemId() : record.getBoqItemId();
+            if (itemId == null) {
+                return;
+            }
+            String source = StrUtil.isNotBlank(record.getItemSource())
+                    ? record.getItemSource()
+                    : ErpStockItemSourceEnum.resolveByOwnerType(record.getOwnerType());
+            if (ErpStockItemSourceEnum.PRICING.getSource().equals(source)) {
+                ErpPricingItemDO pricing = pricingMap.get(itemId);
+                if (pricing != null) {
+                    record.setItemCode(pricing.getCode());
+                    record.setItemName(pricing.getName());
+                }
+            } else if (ErpStockItemSourceEnum.CATALOG.getSource().equals(source)) {
+                ErpPurchaseCatalogDO catalog = catalogMap.get(itemId);
+                if (catalog != null) {
+                    record.setItemCode(catalog.getCode());
+                    record.setItemName(catalog.getName());
+                }
+            } else {
+                ErpBoqItemDO boqItem = boqItemMap.get(itemId);
+                if (boqItem != null) {
+                    record.setItemCode(boqItem.getItemCode());
+                    record.setItemName(boqItem.getItemName());
+                }
             }
         });
         return success(pageResult);
@@ -180,8 +325,11 @@ public class ErpStockLedgerController {
     public CommonResult<BigDecimal> getAvailable(@RequestParam("projectId") Long projectId,
                                                  @RequestParam("warehouseId") Long warehouseId,
                                                  @RequestParam("ownerType") String ownerType,
-                                                 @RequestParam("boqItemId") Long boqItemId) {
-        return success(stockLedgerService.getAvailable(projectId, warehouseId, ownerType, boqItemId));
+                                                 @RequestParam(value = "itemSource", required = false) String itemSource,
+                                                 @RequestParam(value = "itemId", required = false) Long itemId,
+                                                 @RequestParam(value = "boqItemId", required = false) Long boqItemId) {
+        Long effectiveItemId = itemId != null ? itemId : boqItemId;
+        return success(stockLedgerService.getAvailable(projectId, warehouseId, ownerType, itemSource, effectiveItemId));
     }
 
     @GetMapping("/reconciliation")

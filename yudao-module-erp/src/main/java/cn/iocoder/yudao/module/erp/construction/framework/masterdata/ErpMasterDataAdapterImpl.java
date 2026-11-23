@@ -9,6 +9,7 @@ import cn.iocoder.yudao.module.erp.dal.dataobject.customer.ErpCustomerDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpWarehouseDO;
 import cn.iocoder.yudao.module.erp.dal.mysql.finance.ErpFinancePaymentMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.finance.ErpFinanceReceiptMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.finance.ErpAccountMapper;
 import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
 import cn.iocoder.yudao.module.erp.service.finance.ErpAccountService;
 import cn.iocoder.yudao.module.erp.service.purchase.ErpSupplierService;
@@ -40,6 +41,8 @@ public class ErpMasterDataAdapterImpl implements ErpMasterDataAdapter {
     private ErpFinanceReceiptMapper erpFinanceReceiptMapper;
     @Resource
     private ErpFinancePaymentMapper erpFinancePaymentMapper;
+    @Resource
+    private ErpAccountMapper erpAccountMapper;
 
     @Override
     public ErpCustomerDO getCustomer(Long id) {
@@ -79,6 +82,11 @@ public class ErpMasterDataAdapterImpl implements ErpMasterDataAdapter {
     @Override
     public ErpAccountDO getAccount(Long id) {
         return erpAccountService.getAccount(id);
+    }
+
+    @Override
+    public ErpAccountDO getAccountForUpdate(Long id) {
+        return erpAccountMapper.selectByIdForUpdate(id);
     }
 
     @Override

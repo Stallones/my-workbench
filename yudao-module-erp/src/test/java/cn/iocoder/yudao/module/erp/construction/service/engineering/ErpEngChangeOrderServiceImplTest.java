@@ -3,20 +3,28 @@ package cn.iocoder.yudao.module.erp.construction.service.engineering;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.changeorder.EngChangeOrderItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.changeorder.EngChangeOrderSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.changeorder.EngChangeOrderWorkerSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngChangeOrderDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngChangeOrderItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngChangeOrderWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkTypeDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderWorkerMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngQuotaMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAttachmentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinMeasurementMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkTypeMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkerMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.EngChangeStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import org.junit.jupiter.api.Test;
@@ -60,6 +68,12 @@ class ErpEngChangeOrderServiceImplTest {
     @Mock
     private ErpEngChangeOrderItemMapper changeOrderItemMapper;
     @Mock
+    private ErpEngChangeOrderWorkerMapper changeOrderWorkerMapper;
+    @Mock
+    private ErpWorkerMapper workerMapper;
+    @Mock
+    private ErpWorkTypeMapper workTypeMapper;
+    @Mock
     private ErpEngQuotaMapper quotaMapper;
     @Mock
     private ErpFinAttachmentMapper attachmentMapper;
@@ -67,6 +81,8 @@ class ErpEngChangeOrderServiceImplTest {
     private ErpFinMeasurementMapper measurementMapper;
     @Mock
     private ErpBoqItemService boqItemService;
+    @Mock
+    private ErpPricingItemService pricingItemService;
     @Mock
     private ErpProjectService projectService;
     @Mock
@@ -282,6 +298,150 @@ class ErpEngChangeOrderServiceImplTest {
                 .isInstanceOf(ServiceException.class)
                 .hasFieldOrPropertyWithValue("code", CHANGE_ORDER_ALREADY_MEASURED.getCode());
         verify(changeOrderMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void createChangeOrder_omittedPricingSourceAndUnit_defaultsToNegotiatedAndXiang() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(ErpContractDO.builder()
+                .id(CONTRACT_ID)
+                .projectId(PROJECT_ID)
+                .contractType(ContractTypeEnum.OWNER.getType())
+                .status(ContractStatusEnum.EFFECTIVE.getStatus())
+                .build());
+        when(noRedisDAO.generate(ErpNoRedisDAO.CHANGE_ORDER_NO_PREFIX)).thenReturn("BG20261121000005");
+        doAnswer(invocation -> {
+            ErpEngChangeOrderDO order = invocation.getArgument(0);
+            order.setId(CHANGE_ORDER_ID);
+            return 1;
+        }).when(changeOrderMapper).insert(any(ErpEngChangeOrderDO.class));
+
+        EngChangeOrderItemSaveReqVO omitted = new EngChangeOrderItemSaveReqVO();
+        omitted.setDirection(1);
+        omitted.setPricingSource(null);
+        omitted.setQuantity(new BigDecimal("2"));
+        omitted.setItemName("零星封堵");
+        omitted.setUnit("  ");
+        omitted.setUnitPrice(new BigDecimal("150"));
+        EngChangeOrderSaveReqVO reqVO = changeOrderReq();
+        reqVO.setItems(List.of(omitted));
+
+        changeOrderService.createChangeOrder(reqVO);
+
+        ArgumentCaptor<ErpEngChangeOrderItemDO> itemCaptor =
+                ArgumentCaptor.forClass(ErpEngChangeOrderItemDO.class);
+        verify(changeOrderItemMapper).insert(itemCaptor.capture());
+        ErpEngChangeOrderItemDO item = itemCaptor.getValue();
+        assertThat(item.getPricingSource()).isEqualTo("NEGOTIATED");
+        assertThat(item.getUnit()).isEqualTo("项");
+        assertThat(item.getBoqItemId()).isNull();
+        assertThat(item.getQuotaId()).isNull();
+        assertThat(item.getAmount()).isEqualByComparingTo("300.00");
+    }
+
+    @Test
+    void createChangeOrder_pricingItemContractInAndOut() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(ErpContractDO.builder()
+                .id(CONTRACT_ID).projectId(PROJECT_ID)
+                .contractType(ContractTypeEnum.OWNER.getType())
+                .status(ContractStatusEnum.EFFECTIVE.getStatus()).build());
+        when(noRedisDAO.generate(ErpNoRedisDAO.CHANGE_ORDER_NO_PREFIX)).thenReturn("BG20261122000099");
+        doAnswer(inv -> {
+            ((ErpEngChangeOrderDO) inv.getArgument(0)).setId(CHANGE_ORDER_ID);
+            return 1;
+        }).when(changeOrderMapper).insert(any(ErpEngChangeOrderDO.class));
+        when(pricingItemService.validatePricingItemUsable(801L, PROJECT_ID, CONTRACT_ID))
+                .thenReturn(cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpPricingItemDO.builder()
+                        .id(801L).scopeType("CONTRACT_IN").specMode("STANDARD").boqItemId(BOQ_ITEM_ID_ADD)
+                        .code("DY-0001").name("无缝钢管").material("碳钢").materialGrade("20#")
+                        .connMethod("电弧焊").dn("15mm").unit("米").unitPrice(new BigDecimal("5.20")).build());
+
+        EngChangeOrderSaveReqVO reqVO = changeOrderReq();
+        EngChangeOrderItemSaveReqVO item = new EngChangeOrderItemSaveReqVO();
+        item.setDirection(1);
+        item.setPricingItemId(801L);
+        item.setQuantity(new BigDecimal("10"));
+        reqVO.setItems(List.of(item));
+
+        changeOrderService.createChangeOrder(reqVO);
+
+        ArgumentCaptor<ErpEngChangeOrderItemDO> itemCaptor =
+                ArgumentCaptor.forClass(ErpEngChangeOrderItemDO.class);
+        verify(changeOrderItemMapper).insert(itemCaptor.capture());
+        ErpEngChangeOrderItemDO saved = itemCaptor.getValue();
+        assertThat(saved.getPricingItemId()).isEqualTo(801L);
+        assertThat(saved.getPricingSource()).isEqualTo("BOQ");
+        assertThat(saved.getBoqItemId()).isEqualTo(BOQ_ITEM_ID_ADD);
+        assertThat(saved.getSpec()).isEqualTo("20# 电弧焊 15mm");
+        assertThat(saved.getAmount()).isEqualByComparingTo("52.00");
+    }
+
+    @Test
+    void createDailyVisa_3aZeroAmountWithoutWorkers_andHeaderPriorityOverWorkerSubTable() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(ErpContractDO.builder()
+                .id(CONTRACT_ID).projectId(PROJECT_ID)
+                .contractType(ContractTypeEnum.OWNER.getType())
+                .status(ContractStatusEnum.EFFECTIVE.getStatus()).build());
+        when(noRedisDAO.generate(ErpNoRedisDAO.CHANGE_ORDER_NO_PREFIX)).thenReturn("BG20261123000001", "BG20261123000002");
+        doAnswer(inv -> {
+            ((ErpEngChangeOrderDO) inv.getArgument(0)).setId(CHANGE_ORDER_ID);
+            return 1;
+        }).when(changeOrderMapper).insert(any(ErpEngChangeOrderDO.class));
+
+        // 1) 无工人子表且金额留空 -> 3A 默认 0 元，支持直接确认入待计量池
+        EngChangeOrderSaveReqVO zeroReq = new EngChangeOrderSaveReqVO();
+        zeroReq.setProjectId(PROJECT_ID);
+        zeroReq.setContractId(CONTRACT_ID);
+        zeroReq.setOccurDate(LocalDate.of(2026, 11, 23));
+        zeroReq.setWorkContent("现场配合业主设备移位吊装");
+        zeroReq.setWorkerCount(new BigDecimal("2"));
+        zeroReq.setWorkHours(new BigDecimal("16"));
+        zeroReq.setImageUrls(List.of("https://img.local/visa1.jpg"));
+
+        changeOrderService.createChangeOrder(zeroReq);
+
+        ArgumentCaptor<ErpEngChangeOrderDO> zeroCaptor = ArgumentCaptor.forClass(ErpEngChangeOrderDO.class);
+        verify(changeOrderMapper).insert(zeroCaptor.capture());
+        ErpEngChangeOrderDO zeroSaved = zeroCaptor.getValue();
+        assertThat(zeroSaved.getPeriodYm()).isEqualTo("2026-11");
+        assertThat(zeroSaved.getTotalAmount()).isEqualByComparingTo("0.00");
+        assertThat(zeroSaved.getWorkerCount()).isEqualByComparingTo("2.00");
+        assertThat(zeroSaved.getWorkHours()).isEqualByComparingTo("16.00");
+        assertThat(zeroSaved.getImageUrlsJson()).contains("visa1.jpg");
+
+        // 2) 有工人子表但主表显式填工时/人数/金额 -> 主表计量优先
+        when(workerMapper.selectBatchIds(any())).thenReturn(List.of(
+                ErpWorkerDO.builder().id(11L).name("张三").workTypeId(1L).build()));
+        when(workTypeMapper.selectBatchIds(any())).thenReturn(List.of(
+                ErpWorkTypeDO.builder().id(1L).name("管工").build()));
+        EngChangeOrderWorkerSaveReqVO workerRow = new EngChangeOrderWorkerSaveReqVO();
+        workerRow.setWorkerId(11L);
+        workerRow.setWorkHours(new BigDecimal("6"));
+        workerRow.setHourlyRate(new BigDecimal("40")); // 子表小计 240
+
+        EngChangeOrderSaveReqVO headerFirstReq = new EngChangeOrderSaveReqVO();
+        headerFirstReq.setProjectId(PROJECT_ID);
+        headerFirstReq.setContractId(CONTRACT_ID);
+        headerFirstReq.setOccurDate(LocalDate.of(2026, 11, 23));
+        headerFirstReq.setWorkContent("三车间支架补焊与现场监护");
+        headerFirstReq.setWorkerCount(new BigDecimal("3"));
+        headerFirstReq.setWorkHours(new BigDecimal("20"));
+        headerFirstReq.setTotalAmount(new BigDecimal("1500"));
+        headerFirstReq.setWorkers(List.of(workerRow));
+
+        changeOrderService.createChangeOrder(headerFirstReq);
+
+        ArgumentCaptor<ErpEngChangeOrderDO> secondCaptor = ArgumentCaptor.forClass(ErpEngChangeOrderDO.class);
+        verify(changeOrderMapper, times(2)).insert(secondCaptor.capture());
+        ErpEngChangeOrderDO secondSaved = secondCaptor.getAllValues().get(1);
+        assertThat(secondSaved.getWorkerCount()).isEqualByComparingTo("3.00");
+        assertThat(secondSaved.getWorkHours()).isEqualByComparingTo("20.00");
+        assertThat(secondSaved.getTotalAmount()).isEqualByComparingTo("1500.00");
+
+        ArgumentCaptor<ErpEngChangeOrderWorkerDO> workerCaptor = ArgumentCaptor.forClass(ErpEngChangeOrderWorkerDO.class);
+        verify(changeOrderWorkerMapper).insert(workerCaptor.capture());
+        assertThat(workerCaptor.getValue().getWorkerName()).isEqualTo("张三");
+        assertThat(workerCaptor.getValue().getWorkTypeName()).isEqualTo("管工");
+        assertThat(workerCaptor.getValue().getAmount()).isEqualByComparingTo("240.00");
     }
 
     private static EngChangeOrderSaveReqVO changeOrderReq() {

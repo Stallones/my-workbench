@@ -16,6 +16,12 @@ public class FundAccountBalanceRespVO {
     @Schema(description = "账户名称", example = "基本户")
     private String accountName;
 
+    @Schema(description = "账户类型：PUBLIC 银行公户 / PRIVATE 私户", example = "PUBLIC")
+    private String accountType;
+
+    @Schema(description = "持有人姓名（私户）", example = "老板微信")
+    private String holderName;
+
     @Schema(description = "期初日期", example = "2026-01-01")
     private LocalDate openingDate;
 

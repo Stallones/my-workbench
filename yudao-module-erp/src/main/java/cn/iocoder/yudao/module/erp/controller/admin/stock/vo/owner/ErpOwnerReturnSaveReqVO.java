@@ -53,9 +53,9 @@ public class ErpOwnerReturnSaveReqVO {
         @Schema(description = "退回项编号", example = "11756")
         private Long id;
 
-        @Schema(description = "BOQ 材料项编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "3113")
-        @NotNull(message = "BOQ 材料项编号不能为空")
-        private Long boqItemId;
+        @Schema(description = "计价清单项编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "3113")
+        @NotNull(message = "计价清单项编号不能为空")
+        private Long pricingItemId;
 
         @Schema(description = "指定批次明细编号；为空按 FIFO", example = "8192")
         private Long batchItemId;

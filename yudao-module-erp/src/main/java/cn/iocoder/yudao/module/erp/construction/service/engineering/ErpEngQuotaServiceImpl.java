@@ -10,7 +10,6 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.quota.EngQuotaSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.quota.EngQuotaSimpleRespVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngQuotaDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinMeasurementItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderItemMapper;
@@ -35,6 +34,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertMap;
@@ -95,6 +96,9 @@ public class ErpEngQuotaServiceImpl implements ErpEngQuotaService {
             throw exception(QUOTA_PRICE_INVALID);
         }
         BigDecimal quantity = normalizeAmount(createReqVO.getQuantity());
+        if (quantity.signum() < 0) {
+            throw exception(QUOTA_PRICE_INVALID);
+        }
         Integer status = createReqVO.getStatus() != null
                 ? createReqVO.getStatus() : CommonStatusEnum.ENABLE.getStatus();
         validateStatus(status);
@@ -128,18 +132,21 @@ public class ErpEngQuotaServiceImpl implements ErpEngQuotaService {
     public void updateQuota(EngQuotaSaveReqVO updateReqVO) {
         // 1. 校验存在
         ErpEngQuotaDO oldQuota = validateQuotaExists(updateReqVO.getId());
-        // 2. 项目/合同：历史 contract_id = 0 的记录允许保持，其余必须有效
-        Long projectId = updateReqVO.getProjectId() != null
-                ? updateReqVO.getProjectId() : oldQuota.getProjectId();
-        Long contractId = updateReqVO.getContractId() != null
-                ? updateReqVO.getContractId() : oldQuota.getContractId();
-        boolean legacy = oldQuota.getContractId() == null || oldQuota.getContractId() == 0;
-        if (!legacy || updateReqVO.getProjectId() != null || updateReqVO.getContractId() != null) {
+        // 2. 项目/合同：历史 (project_id = 0, contract_id = 0) 的记录允许继续保持 (0, 0)，其余必须有效
+        Long oldProjectId = oldQuota.getProjectId() != null ? oldQuota.getProjectId() : 0L;
+        Long oldContractId = oldQuota.getContractId() != null ? oldQuota.getContractId() : 0L;
+        Long projectId = updateReqVO.getProjectId() != null ? updateReqVO.getProjectId() : oldProjectId;
+        Long contractId = updateReqVO.getContractId() != null ? updateReqVO.getContractId() : oldContractId;
+        boolean legacy = oldContractId == 0;
+        if (legacy && projectId == 0 && contractId == 0) {
+            projectId = 0L;
+            contractId = 0L;
+        } else {
             validateProjectContract(projectId, contractId, false);
         }
         if (isLocked(oldQuota)
-                && (!Objects.equals(projectId, oldQuota.getProjectId())
-                || !Objects.equals(contractId, oldQuota.getContractId()))) {
+                && (!Objects.equals(projectId, oldProjectId)
+                || !Objects.equals(contractId, oldContractId))) {
             throw exception(QUOTA_PROJECT_CONTRACT_LOCKED, oldQuota.getId());
         }
         // 3. 编码留空时保留原编码；同合同 (code, spec) 排除自身唯一
@@ -157,6 +164,9 @@ public class ErpEngQuotaServiceImpl implements ErpEngQuotaService {
         }
         BigDecimal quantity = updateReqVO.getQuantity() != null
                 ? normalizeAmount(updateReqVO.getQuantity()) : nullToZero(oldQuota.getQuantity());
+        if (quantity.signum() < 0) {
+            throw exception(QUOTA_PRICE_INVALID);
+        }
         Integer status = updateReqVO.getStatus() != null ? updateReqVO.getStatus() : oldQuota.getStatus();
         validateStatus(status);
         // 5. 更新
@@ -242,36 +252,13 @@ public class ErpEngQuotaServiceImpl implements ErpEngQuotaService {
     @Override
     public EngQuotaRespVO getQuota(Long id) {
         ErpEngQuotaDO quota = validateQuotaExists(id);
-        return buildQuotaRespVO(quota);
+        return buildQuotaRespVOList(Collections.singletonList(quota)).get(0);
     }
 
     @Override
     public PageResult<EngQuotaRespVO> getQuotaPage(EngQuotaPageReqVO pageReqVO) {
         PageResult<ErpEngQuotaDO> pageResult = quotaMapper.selectPage(pageReqVO);
-        List<EngQuotaRespVO> list = BeanUtils.toBean(pageResult.getList(), EngQuotaRespVO.class);
-        if (list.isEmpty()) {
-            return new PageResult<>(list, pageResult.getTotal());
-        }
-        Map<Long, ErpProjectDO> projectMap = convertMap(projectService.getProjectList(
-                        list.stream().map(EngQuotaRespVO::getProjectId)
-                                .filter(id -> id != null && id > 0).collect(java.util.stream.Collectors.toSet())),
-                ErpProjectDO::getId);
-        java.util.Set<Long> contractIds = list.stream().map(EngQuotaRespVO::getContractId)
-                .filter(id -> id != null && id > 0).collect(java.util.stream.Collectors.toSet());
-        Map<Long, ErpContractDO> contractMap = contractIds.isEmpty() ? Collections.emptyMap()
-                : convertMap(contractMapper.selectBatchIds(contractIds), ErpContractDO::getId);
-        list.forEach(vo -> {
-            fillStatusName(vo);
-            ErpProjectDO project = projectMap.get(vo.getProjectId());
-            if (project != null) {
-                vo.setProjectName(project.getName());
-            }
-            ErpContractDO contract = contractMap.get(vo.getContractId());
-            if (contract != null) {
-                vo.setContractName(contract.getName());
-            }
-        });
-        return new PageResult<>(list, pageResult.getTotal());
+        return new PageResult<>(buildQuotaRespVOList(pageResult.getList()), pageResult.getTotal());
     }
 
     @Override
@@ -335,13 +322,13 @@ public class ErpEngQuotaServiceImpl implements ErpEngQuotaService {
     }
 
     /**
-     * 已被任意计量/变更/返工明细引用，或已有累计审定量的定额不可删除、不可变更项目/合同。
+     * 已被任意未作废计量/变更/返工明细引用，或已有累计审定量的定额不可删除、不可变更项目/合同。
      */
     private boolean isLocked(ErpEngQuotaDO quota) {
         return nullToZero(quota.getMeasuredQuantity()).signum() > 0
-                || isPositive(measurementItemMapper.selectCount(ErpFinMeasurementItemDO::getQuotaId, quota.getId()))
-                || isPositive(changeOrderItemMapper.selectCountByQuotaId(quota.getId()))
-                || isPositive(reworkItemMapper.selectCountByQuotaId(quota.getId()));
+                || isPositive(measurementItemMapper.selectCountActiveByQuotaId(quota.getId()))
+                || isPositive(changeOrderItemMapper.selectCountActiveByQuotaId(quota.getId()))
+                || isPositive(reworkItemMapper.selectCountActiveByQuotaId(quota.getId()));
     }
 
     private static void validateStatus(Integer status) {
@@ -350,10 +337,31 @@ public class ErpEngQuotaServiceImpl implements ErpEngQuotaService {
         }
     }
 
-    private EngQuotaRespVO buildQuotaRespVO(ErpEngQuotaDO quota) {
-        EngQuotaRespVO respVO = BeanUtils.toBean(quota, EngQuotaRespVO.class);
-        fillStatusName(respVO);
-        return respVO;
+    private List<EngQuotaRespVO> buildQuotaRespVOList(List<ErpEngQuotaDO> quotas) {
+        List<EngQuotaRespVO> list = BeanUtils.toBean(quotas, EngQuotaRespVO.class);
+        if (list.isEmpty()) {
+            return list;
+        }
+        Set<Long> projectIds = list.stream().map(EngQuotaRespVO::getProjectId)
+                .filter(id -> id != null && id > 0).collect(Collectors.toSet());
+        Map<Long, ErpProjectDO> projectMap = projectIds.isEmpty() ? Collections.emptyMap()
+                : convertMap(projectService.getProjectList(projectIds), ErpProjectDO::getId);
+        Set<Long> contractIds = list.stream().map(EngQuotaRespVO::getContractId)
+                .filter(id -> id != null && id > 0).collect(Collectors.toSet());
+        Map<Long, ErpContractDO> contractMap = contractIds.isEmpty() ? Collections.emptyMap()
+                : convertMap(contractMapper.selectBatchIds(contractIds), ErpContractDO::getId);
+        list.forEach(vo -> {
+            fillStatusName(vo);
+            ErpProjectDO project = projectMap.get(vo.getProjectId());
+            if (project != null) {
+                vo.setProjectName(project.getName());
+            }
+            ErpContractDO contract = contractMap.get(vo.getContractId());
+            if (contract != null) {
+                vo.setContractName(contract.getName());
+            }
+        });
+        return list;
     }
 
     private void fillStatusName(EngQuotaRespVO respVO) {

@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.erp.service.purchase;
 
 import cn.hutool.core.collection.CollUtil;
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
@@ -35,17 +36,19 @@ public class ErpSupplierServiceImpl implements ErpSupplierService {
 
     @Override
     public Long createSupplier(ErpSupplierSaveReqVO createReqVO) {
-        validateSupplierType(createReqVO.getSupplierType());
+        String supplierType = normalizeSupplierType(createReqVO.getSupplierType());
+        validateSupplierType(supplierType);
         ErpSupplierDO supplier = BeanUtils.toBean(createReqVO, ErpSupplierDO.class);
         supplier.setName(supplier.getName().trim());
-        supplier.setSupplierType(ErpSupplierTypeEnum.defaultType(supplier.getSupplierType()));
+        supplier.setSupplierType(ErpSupplierTypeEnum.defaultType(supplierType));
         supplierMapper.insert(supplier);
         return supplier.getId();
     }
 
     @Override
     public Long quickCreateSupplier(ErpSupplierQuickCreateReqVO reqVO) {
-        validateSupplierType(reqVO.getSupplierType());
+        String supplierType = normalizeSupplierType(reqVO.getSupplierType());
+        validateSupplierType(supplierType);
         String name = reqVO.getName().trim();
         ErpSupplierDO existing = supplierMapper.selectFirstByName(name);
         if (existing != null) {
@@ -53,7 +56,7 @@ public class ErpSupplierServiceImpl implements ErpSupplierService {
         }
         ErpSupplierDO supplier = new ErpSupplierDO()
                 .setName(name)
-                .setSupplierType(ErpSupplierTypeEnum.defaultType(reqVO.getSupplierType()))
+                .setSupplierType(ErpSupplierTypeEnum.defaultType(supplierType))
                 .setContact(reqVO.getContact())
                 .setMobile(reqVO.getMobile())
                 .setTaxPercent(reqVO.getTaxPercent())
@@ -67,13 +70,19 @@ public class ErpSupplierServiceImpl implements ErpSupplierService {
     public void updateSupplier(ErpSupplierSaveReqVO updateReqVO) {
         // 校验存在
         validateSupplierExists(updateReqVO.getId());
-        validateSupplierType(updateReqVO.getSupplierType());
+        String supplierType = normalizeSupplierType(updateReqVO.getSupplierType());
+        validateSupplierType(supplierType);
         // 更新
         ErpSupplierDO updateObj = BeanUtils.toBean(updateReqVO, ErpSupplierDO.class);
+        updateObj.setSupplierType(supplierType);
         if (updateObj.getName() != null) {
             updateObj.setName(updateObj.getName().trim());
         }
         supplierMapper.updateById(updateObj);
+    }
+
+    private static String normalizeSupplierType(String supplierType) {
+        return StrUtil.isBlank(supplierType) ? null : supplierType.trim();
     }
 
     private void validateSupplierType(String supplierType) {

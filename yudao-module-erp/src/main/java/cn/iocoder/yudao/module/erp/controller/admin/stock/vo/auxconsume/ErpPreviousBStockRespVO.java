@@ -9,6 +9,7 @@ import java.math.BigDecimal;
 @Data
 public class ErpPreviousBStockRespVO {
 
+    private Long catalogId;
     private Long boqItemId;
     private String itemCode;
     private String itemName;

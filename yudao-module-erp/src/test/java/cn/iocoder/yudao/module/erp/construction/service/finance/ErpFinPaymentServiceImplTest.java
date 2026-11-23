@@ -4,7 +4,9 @@ import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpAccountDO;
 import cn.iocoder.yudao.module.system.service.user.AdminUserService;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cashsettlement.CashSettlementReturnReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payment.PaymentFailReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payment.PaymentConfirmReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payment.PaymentItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payment.PaymentSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinLoanDO;
@@ -15,6 +17,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinRei
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineShiftDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemProjectMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
@@ -38,6 +41,7 @@ import cn.iocoder.yudao.module.erp.construction.service.labor.ErpPayrollService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpTeamService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpWorkerService;
 import cn.iocoder.yudao.module.erp.construction.service.machine.ErpMachineSettlementService;
+import cn.iocoder.yudao.module.erp.construction.service.machine.ErpMachineShiftService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpDocumentEventService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
@@ -64,14 +68,19 @@ import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_PURCHASE_ITEM_TYPE_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_PURCHASE_SUPPLIER_MISMATCH;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_ITEM_FAIL_STATUS;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_ACCOUNT_REQUIRED;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_CONFIRM_POST_FAIL_STATUS;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_DRAFT_RESERVED_EXCEED;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_LOAN_AMOUNT_MISMATCH;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_MACHINE_ITEM_TYPE_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_MACHINE_PAYEE_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_NET_AMOUNT_NOT_POSITIVE;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_SOURCE_NOT_PAYABLE;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_POST_FAIL_STATUS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_SOURCE_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_SOURCE_PROJECT_MISMATCH;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_REIMBURSE_PAY_WITH_SALARY;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_RETURN_FAIL_STATUS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_TOTAL_AMOUNT_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_VOID_FAIL_POSTED;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -109,6 +118,7 @@ class ErpFinPaymentServiceImplTest {
     private static final Long PURCHASE_IN_ID = 900L;
     private static final Long PURCHASE_RETURN_ID = 901L;
     private static final Long MACHINE_SETTLEMENT_ID = 950L;
+    private static final Long MACHINE_SHIFT_ID = 960L;
     private static final Long SUPPLIER_ID = 99L;
     private static final LocalDate PAYMENT_DATE = LocalDate.of(2026, 11, 18);
 
@@ -133,6 +143,8 @@ class ErpFinPaymentServiceImplTest {
     @Mock
     private ErpMachineSettlementService machineSettlementService;
     @Mock
+    private ErpMachineShiftService machineShiftService;
+    @Mock
     private ErpProjectCostService projectCostService;
     @Mock
     private ErpProjectService projectService;
@@ -148,6 +160,8 @@ class ErpFinPaymentServiceImplTest {
     private ErpNoRedisDAO noRedisDAO;
     @Mock
     private ErpDocumentEventService documentEventService;
+    @Mock
+    private ErpFundBalanceGuard fundBalanceGuard;
 
     @InjectMocks
     private ErpFinPaymentServiceImpl paymentService;
@@ -248,6 +262,20 @@ class ErpFinPaymentServiceImplTest {
         assertThatThrownBy(() -> paymentService.createPayment(reqVO))
                 .isInstanceOf(ServiceException.class)
                 .hasFieldOrPropertyWithValue("code", PAYMENT_SOURCE_PROJECT_MISMATCH.getCode());
+        verify(paymentMapper, never()).insert(any(ErpFinPaymentDO.class));
+    }
+
+    @Test
+    void createPayment_privateAdvancePurchaseIn_throws() {
+        ErpPurchaseInDO purchaseIn = purchaseIn(ErpAuditStatus.APPROVE.getStatus(), "1000", "0", 1L);
+        purchaseIn.setSettlementMode("PRIVATE_ADVANCE");
+        when(purchaseInMapper.selectById(PURCHASE_IN_ID)).thenReturn(purchaseIn);
+        PaymentSaveReqVO reqVO = purchasePaymentReq(
+                item("PURCHASE_IN", PURCHASE_IN_ID, "100.00"));
+
+        assertThatThrownBy(() -> paymentService.createPayment(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PAYMENT_SOURCE_NOT_PAYABLE.getCode());
         verify(paymentMapper, never()).insert(any(ErpFinPaymentDO.class));
     }
 
@@ -998,6 +1026,196 @@ class ErpFinPaymentServiceImplTest {
         assertThat(itemCaptor.getValue().getStatus()).isEqualTo(20);
     }
 
+    // ========== 机械台班直接付款 ==========
+
+    @Test
+    void createPayment_machineShift_snapshotsPayableAndSupplier() {
+        when(machineShiftService.getShiftForUpdate(MACHINE_SHIFT_ID))
+                .thenReturn(machineShift("1000.000000", "200.000000"));
+        when(noRedisDAO.generate(anyString())).thenReturn("FK20261118000001");
+        doAnswer(invocation -> {
+            ErpFinPaymentDO payment = invocation.getArgument(0);
+            payment.setId(PAYMENT_ID);
+            return 1;
+        }).when(paymentMapper).insert(any(ErpFinPaymentDO.class));
+
+        Long id = paymentService.createPayment(machinePaymentReq(
+                item("MACHINE_SHIFT", MACHINE_SHIFT_ID, "300.00")));
+
+        assertThat(id).isEqualTo(PAYMENT_ID);
+        ArgumentCaptor<ErpFinPaymentItemDO> itemCaptor =
+                ArgumentCaptor.forClass(ErpFinPaymentItemDO.class);
+        verify(paymentItemMapper).insert(itemCaptor.capture());
+        assertThat(itemCaptor.getValue().getPayableAmount()).isEqualByComparingTo("1000.000000");
+        assertThat(itemCaptor.getValue().getPaidAmount()).isEqualByComparingTo("200.000000");
+        assertThat(itemCaptor.getValue().getProjectId()).isEqualTo(1L);
+        assertThat(itemCaptor.getValue().getBizNo()).isEqualTo("TB20261118000001");
+        verifyNoInteractions(projectCostService);
+    }
+
+    @Test
+    void postPayment_machineShift_appliesPaymentWithoutCost() {
+        ErpFinPaymentDO payment = payment(PaymentStatusEnum.APPROVED.getStatus());
+        payment.setPaymentType(PaymentTypeEnum.MACHINE.getType());
+        payment.setPayeeType(PayeeTypeEnum.SUPPLIER.getType());
+        payment.setPayeeId(SUPPLIER_ID);
+        when(paymentMapper.selectByIdForUpdate(PAYMENT_ID)).thenReturn(payment);
+        when(paymentItemMapper.selectListByPaymentId(PAYMENT_ID)).thenReturn(List.of(
+                paymentItem(1L, "MACHINE_SHIFT", MACHINE_SHIFT_ID, "300.000000", 0)));
+        when(paymentMapper.update(isNull(), any())).thenReturn(1);
+        when(machineShiftService.getShiftForUpdate(MACHINE_SHIFT_ID))
+                .thenReturn(machineShift("1000.000000", "200.000000"));
+
+        paymentService.postPayment(PAYMENT_ID);
+
+        verify(machineShiftService).applyPayment(
+                MACHINE_SHIFT_ID, new BigDecimal("300.000000"), PAYMENT_ID);
+        verifyNoInteractions(projectCostService);
+        ArgumentCaptor<ErpFinPaymentItemProjectDO> allocationCaptor =
+                ArgumentCaptor.forClass(ErpFinPaymentItemProjectDO.class);
+        verify(paymentItemProjectMapper).insert(allocationCaptor.capture());
+        assertThat(allocationCaptor.getValue().getProjectId()).isEqualTo(1L);
+        assertThat(allocationCaptor.getValue().getAmount()).isEqualByComparingTo("300.000000");
+        assertThat(allocationCaptor.getValue().getAllocationBasis())
+                .isEqualTo(ErpFinPaymentItemProjectDO.BASIS_EXACT);
+    }
+
+    @Test
+    void createPayment_machineShiftDraftReservedExceed_throws() {
+        when(machineShiftService.getShiftForUpdate(MACHINE_SHIFT_ID))
+                .thenReturn(machineShift("1000.000000", "0.000000"));
+        ErpFinPaymentItemDO reservedItem = paymentItem(1L, "MACHINE_SHIFT",
+                MACHINE_SHIFT_ID, "500.000000", 0);
+        reservedItem.setPaymentId(999L);
+        when(paymentItemMapper.selectListByBiz("MACHINE_SHIFT", MACHINE_SHIFT_ID))
+                .thenReturn(List.of(reservedItem));
+        ErpFinPaymentDO reservedPayment = payment(PaymentStatusEnum.DRAFT.getStatus());
+        reservedPayment.setId(999L);
+        when(paymentMapper.selectBatchIds(any())).thenReturn(List.of(reservedPayment));
+
+        assertThatThrownBy(() -> paymentService.createPayment(machinePaymentReq(
+                item("MACHINE_SHIFT", MACHINE_SHIFT_ID, "600.00"))))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PAYMENT_DRAFT_RESERVED_EXCEED.getCode());
+        verify(paymentMapper, never()).insert(any(ErpFinPaymentDO.class));
+    }
+
+    @Test
+    void postPayment_draftWithoutAccount_throwsBeforeFundCheck() {
+        ErpFinPaymentDO payment = payment(PaymentStatusEnum.APPROVED.getStatus());
+        payment.setAccountId(null);
+        when(paymentMapper.selectByIdForUpdate(PAYMENT_ID)).thenReturn(payment);
+        when(paymentItemMapper.selectListByPaymentId(PAYMENT_ID)).thenReturn(List.of(
+                paymentItem(1L, "PAYROLL", PAYROLL_ID, "400.000000", 0)));
+
+        assertThatThrownBy(() -> paymentService.postPayment(PAYMENT_ID))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PAYMENT_ACCOUNT_REQUIRED.getCode());
+        verifyNoInteractions(fundBalanceGuard, payrollService);
+        verify(paymentMapper, never()).update(isNull(), any());
+    }
+
+    @Test
+    void confirmPostPayment_draftWithAccount_approvesAndPostsInOneTransaction() {
+        ErpFinPaymentDO draft = payment(PaymentStatusEnum.DRAFT.getStatus());
+        draft.setAccountId(null);
+        ErpFinPaymentDO approved = payment(PaymentStatusEnum.APPROVED.getStatus());
+        when(paymentMapper.selectByIdForUpdate(PAYMENT_ID)).thenReturn(draft, approved);
+        when(paymentMapper.selectById(PAYMENT_ID)).thenReturn(draft);
+        when(paymentItemMapper.selectListByPaymentId(PAYMENT_ID))
+                .thenReturn(List.of(pendingPaymentItem("PREPAY", 400)));
+        when(paymentMapper.update(isNull(), any())).thenReturn(1);
+        PaymentConfirmReqVO reqVO = confirmReq(1L);
+
+        paymentService.confirmPostPayment(reqVO);
+
+        verify(paymentMapper, times(3)).update(isNull(), any());
+        verify(documentEventService).record(eq(DocumentBizTypeConstants.PAYMENT), eq(PAYMENT_ID),
+                eq("APPROVE"), eq(PaymentStatusEnum.DRAFT.getStatus()),
+                eq(PaymentStatusEnum.APPROVED.getStatus()), isNull(), isNull(), isNull());
+        verify(documentEventService).record(eq(DocumentBizTypeConstants.PAYMENT), eq(PAYMENT_ID),
+                eq("POST"), eq(PaymentStatusEnum.APPROVED.getStatus()),
+                eq(PaymentStatusEnum.POSTED.getStatus()), isNull(), isNull(), isNull());
+    }
+
+    @Test
+    void confirmPostPayment_approved_postsWithoutSecondApproval() {
+        ErpFinPaymentDO approved = payment(PaymentStatusEnum.APPROVED.getStatus());
+        when(paymentMapper.selectByIdForUpdate(PAYMENT_ID)).thenReturn(approved);
+        when(paymentItemMapper.selectListByPaymentId(PAYMENT_ID))
+                .thenReturn(List.of(pendingPaymentItem("PREPAY", 400)));
+        when(paymentMapper.update(isNull(), any())).thenReturn(1);
+        PaymentConfirmReqVO reqVO = confirmReq(1L);
+
+        paymentService.confirmPostPayment(reqVO);
+
+        verify(paymentMapper, times(2)).update(isNull(), any());
+        verify(documentEventService, never()).record(eq(DocumentBizTypeConstants.PAYMENT),
+                eq(PAYMENT_ID), eq("APPROVE"), any(), any(), any(), any(), any());
+        verify(documentEventService).record(eq(DocumentBizTypeConstants.PAYMENT), eq(PAYMENT_ID),
+                eq("POST"), eq(PaymentStatusEnum.APPROVED.getStatus()),
+                eq(PaymentStatusEnum.POSTED.getStatus()), isNull(), isNull(), isNull());
+    }
+
+    @Test
+    void confirmPostPayment_withoutAccount_throwsBeforeUpdate() {
+        ErpFinPaymentDO draft = payment(PaymentStatusEnum.DRAFT.getStatus());
+        draft.setAccountId(null);
+        when(paymentMapper.selectByIdForUpdate(PAYMENT_ID)).thenReturn(draft);
+        PaymentConfirmReqVO reqVO = confirmReq(null);
+
+        assertThatThrownBy(() -> paymentService.confirmPostPayment(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PAYMENT_ACCOUNT_REQUIRED.getCode());
+        verify(paymentMapper, never()).update(isNull(), any());
+    }
+
+    @Test
+    void confirmPostPayment_voided_throws() {
+        when(paymentMapper.selectByIdForUpdate(PAYMENT_ID))
+                .thenReturn(payment(PaymentStatusEnum.VOIDED.getStatus()));
+
+        assertThatThrownBy(() -> paymentService.confirmPostPayment(confirmReq(1L)))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PAYMENT_CONFIRM_POST_FAIL_STATUS.getCode());
+    }
+
+    @Test
+    void returnPayment_draft_voidsAndRecordsReason() {
+        when(paymentMapper.selectByIdForUpdate(PAYMENT_ID))
+                .thenReturn(payment(PaymentStatusEnum.DRAFT.getStatus()));
+        when(paymentMapper.update(isNull(), any())).thenReturn(1);
+        CashSettlementReturnReqVO reqVO = new CashSettlementReturnReqVO();
+        reqVO.setId(PAYMENT_ID);
+        reqVO.setReturnReason("账户信息不符");
+
+        paymentService.returnPayment(reqVO);
+
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ErpFinPaymentDO>>
+                wrapperCaptor = ArgumentCaptor.forClass(
+                com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
+        verify(paymentMapper).update(isNull(), wrapperCaptor.capture());
+        assertThat(wrapperCaptor.getValue().getSqlSet())
+                .contains("return_reason", "status");
+        verify(documentEventService).record(eq(DocumentBizTypeConstants.PAYMENT), eq(PAYMENT_ID),
+                eq("RETURN"), eq(PaymentStatusEnum.DRAFT.getStatus()),
+                eq(PaymentStatusEnum.VOIDED.getStatus()), isNull(), eq("账户信息不符"), isNull());
+    }
+
+    @Test
+    void returnPayment_nonDraft_throws() {
+        when(paymentMapper.selectByIdForUpdate(PAYMENT_ID))
+                .thenReturn(payment(PaymentStatusEnum.APPROVED.getStatus()));
+        CashSettlementReturnReqVO reqVO = new CashSettlementReturnReqVO();
+        reqVO.setId(PAYMENT_ID);
+        reqVO.setReturnReason("账户信息不符");
+
+        assertThatThrownBy(() -> paymentService.returnPayment(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PAYMENT_RETURN_FAIL_STATUS.getCode());
+        verify(paymentMapper, never()).update(isNull(), any());
+    }
+
     // ========== 构造辅助 ==========
 
     private static PaymentSaveReqVO paymentReq(PaymentItemSaveReqVO... items) {
@@ -1049,6 +1267,21 @@ class ErpFinPaymentServiceImplTest {
                 .build();
     }
 
+    private static ErpMachineShiftDO machineShift(String amount, String paidAmount) {
+        return ErpMachineShiftDO.builder()
+                .id(MACHINE_SHIFT_ID)
+                .no("TB20261118000001")
+                .projectId(1L)
+                .machineId(2L)
+                .supplierId(SUPPLIER_ID)
+                .workDate(PAYMENT_DATE)
+                .amount(new BigDecimal(amount))
+                .paidAmount(new BigDecimal(paidAmount))
+                .status(cn.iocoder.yudao.module.erp.construction.enums.MachineShiftStatusEnum
+                        .CONFIRMED.getStatus())
+                .build();
+    }
+
     private static PaymentItemSaveReqVO item(String bizType, Long bizId, String amount) {
         PaymentItemSaveReqVO reqVO = new PaymentItemSaveReqVO();
         reqVO.setBizType(bizType);
@@ -1075,6 +1308,26 @@ class ErpFinPaymentServiceImplTest {
                 .status(status)
                 .projectId(1L)
                 .build();
+    }
+
+    private static ErpFinPaymentItemDO pendingPaymentItem(String bizType, long amount) {
+        return ErpFinPaymentItemDO.builder()
+                .id(1L)
+                .paymentId(PAYMENT_ID)
+                .bizType(bizType)
+                .amount(BigDecimal.valueOf(amount))
+                .status(ErpFinPaymentItemMapper.STATUS_PENDING)
+                .build();
+    }
+
+    private static PaymentConfirmReqVO confirmReq(Long accountId) {
+        PaymentConfirmReqVO reqVO = new PaymentConfirmReqVO();
+        reqVO.setId(PAYMENT_ID);
+        reqVO.setAccountId(accountId);
+        reqVO.setPaymentDate(PAYMENT_DATE);
+        reqVO.setPaymentMethod("BANK");
+        reqVO.setRemark("出纳核对");
+        return reqVO;
     }
 
     private static ErpFinPaymentItemDO purchasePaymentItem(Long id, String bizType, Long bizId,

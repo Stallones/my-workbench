@@ -1,7 +1,9 @@
 package cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering;
 
 import cn.iocoder.yudao.framework.mybatis.core.dataobject.BaseDO;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.KeySequence;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.*;
@@ -88,5 +90,29 @@ public class ErpEngChangeOrderDO extends BaseDO {
      * 备注
      */
     private String remark;
+    /**
+     * 每日签证工作内容
+     */
+    private String workContent;
+    /**
+     * 工人数（主表计量优先）
+     */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private BigDecimal workerCount;
+    /**
+     * 总工时（小时，主表计量优先）
+     */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private BigDecimal workHours;
+    /**
+     * 工时单价（选填）
+     */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private BigDecimal hourlyRate;
+    /**
+     * 现场签证图片 URL 列表（JSON 数组）
+     */
+    @TableField("image_urls")
+    private String imageUrlsJson;
 
 }

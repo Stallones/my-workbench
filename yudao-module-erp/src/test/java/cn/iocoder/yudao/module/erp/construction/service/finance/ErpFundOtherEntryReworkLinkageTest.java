@@ -55,6 +55,8 @@ class ErpFundOtherEntryReworkLinkageTest {
     private ErpProjectCostService projectCostService;
     @Mock
     private ErpEngReworkService reworkService;
+    @Mock
+    private ErpFundBalanceGuard fundBalanceGuard;
 
     @InjectMocks
     private ErpFundOtherEntryServiceImpl fundOtherEntryService;

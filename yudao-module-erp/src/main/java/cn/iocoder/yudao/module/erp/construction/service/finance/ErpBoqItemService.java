@@ -161,6 +161,21 @@ public interface ErpBoqItemService {
                                                      String ownerType, Boolean includeWork);
 
     /**
+     * 获得项目下可用于库存业务的清单项（选品接口）：
+     * A 料默认含 WORK 叶子项，并回填已审核甲供入库累计数量与当前可用库存（支持按仓过滤）；
+     * B 料默认仅 MATERIAL，includeWork=true 时加入 WORK 叶子项。
+     *
+     * @param projectId   项目编号
+     * @param contractId  合同编号，可为空；传值时 MATERIAL 允许 project 级或同合同，WORK 必须同合同
+     * @param ownerType   货主类型：A / B
+     * @param includeWork 是否包含 WORK 叶子项，可为空（A 默认 true，B 默认 false）
+     * @param warehouseId 现场仓编号，可为空；传入时按仓统计可用库存
+     * @return 可选清单项列表
+     */
+    List<BoqItemSimpleRespVO> getStockSelectableList(Long projectId, Long contractId,
+                                                     String ownerType, Boolean includeWork, Long warehouseId);
+
+    /**
      * 获得材料清单分页（仅 MATERIAL）
      *
      * @param pageReqVO 分页查询
@@ -169,20 +184,28 @@ public interface ErpBoqItemService {
     PageResult<BoqItemRespVO> getMaterialItemPage(MaterialItemPageReqVO pageReqVO);
 
     /**
-     * 获得材料清单项（仅 MATERIAL）
+     * 获得材料清单项（含 CONTRACT 工作项与 MATERIAL 材料项，与分页目录一致）
      *
      * @param id 编号
-     * @return 材料项
+     * @return 物料清单项
      */
     BoqItemRespVO getMaterialItem(Long id);
 
     /**
-     * 创建材料清单项：固定 MATERIAL、parent_id=0、stock_unit=unit、quantity=0、unit_price=0
+     * 创建材料清单项（外部入口仅允许 OWNER_EXTRA）：固定 MATERIAL、parent_id=0、stock_unit=unit、quantity=0、unit_price=0
      *
      * @param createReqVO 创建信息
      * @return 编号
      */
     Long createMaterialItem(@Valid MaterialItemSaveReqVO createReqVO);
+
+    /**
+     * 创建采购辅材清单项（PURCHASE），仅供采购订单链路内部调用
+     *
+     * @param createReqVO 创建信息
+     * @return 编号
+     */
+    Long createPurchaseMaterialItem(@Valid MaterialItemSaveReqVO createReqVO);
 
     /**
      * 更新材料清单项（仅 MATERIAL）

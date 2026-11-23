@@ -17,11 +17,16 @@ import java.util.List;
 @Mapper
 public interface ErpAccountMapper extends BaseMapperX<ErpAccountDO> {
 
+    default ErpAccountDO selectByIdForUpdate(Long id) {
+        return selectOneForUpdate(ErpAccountDO::getId, id);
+    }
+
     default PageResult<ErpAccountDO> selectPage(ErpAccountPageReqVO reqVO) {
         return selectPage(reqVO, new LambdaQueryWrapperX<ErpAccountDO>()
                 .likeIfPresent(ErpAccountDO::getName, reqVO.getName())
                 .likeIfPresent(ErpAccountDO::getNo, reqVO.getNo())
                 .eqIfPresent(ErpAccountDO::getRemark, reqVO.getRemark())
+                .eqIfPresent(ErpAccountDO::getAccountType, reqVO.getAccountType())
                 .orderByDesc(ErpAccountDO::getId));
     }
 

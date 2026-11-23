@@ -17,6 +17,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.math.BigDecimal;
 import java.util.List;
 
+import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.SUPPLIER_TYPE_INVALID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -112,6 +113,41 @@ class ErpSupplierServiceImplTest {
 
         assertThat(result).containsExactly(supplier);
         verify(supplierMapper).selectListByStatusAndType(0, "MACHINE");
+    }
+
+    @Test
+    void updateSupplier_blankType_setsNullInsteadOfEmptyString() {
+        when(supplierMapper.selectById(1L)).thenReturn(
+                new ErpSupplierDO().setId(1L).setName("材料商").setSupplierType("MATERIAL"));
+        ErpSupplierSaveReqVO reqVO = new ErpSupplierSaveReqVO()
+                .setId(1L)
+                .setName(" 材料商 ")
+                .setSupplierType("   ")
+                .setStatus(CommonStatusEnum.ENABLE.getStatus())
+                .setSort(0);
+
+        supplierService.updateSupplier(reqVO);
+
+        ArgumentCaptor<ErpSupplierDO> captor = ArgumentCaptor.forClass(ErpSupplierDO.class);
+        verify(supplierMapper).updateById(captor.capture());
+        assertThat(captor.getValue().getName()).isEqualTo("材料商");
+        assertThat(captor.getValue().getSupplierType()).isNull();
+    }
+
+    @Test
+    void updateSupplier_invalidType_throws() {
+        when(supplierMapper.selectById(1L)).thenReturn(new ErpSupplierDO().setId(1L));
+        ErpSupplierSaveReqVO reqVO = new ErpSupplierSaveReqVO()
+                .setId(1L)
+                .setName("材料商")
+                .setSupplierType("UNKNOWN")
+                .setStatus(CommonStatusEnum.ENABLE.getStatus())
+                .setSort(0);
+
+        assertThatThrownBy(() -> supplierService.updateSupplier(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", SUPPLIER_TYPE_INVALID.getCode());
+        verify(supplierMapper, never()).updateById((ErpSupplierDO) any());
     }
 
 }

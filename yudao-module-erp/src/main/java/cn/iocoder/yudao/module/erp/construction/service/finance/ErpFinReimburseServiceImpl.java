@@ -2,12 +2,20 @@ package cn.iocoder.yudao.module.erp.construction.service.finance;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
+import cn.hutool.json.JSONUtil;
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
 import cn.iocoder.yudao.module.system.service.user.AdminUserService;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payment.PaymentFailReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payment.PaymentItemSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payment.PaymentSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseApproveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseBatchSettleReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseBatchApproveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimbursePurchaseInRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseAttachmentRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseAttachmentSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseItemRespVO;
@@ -16,31 +24,51 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reim
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinAttachmentDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimbursePurchaseInDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpTeamDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpFinCostCodeDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAttachmentMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimbursePurchaseInMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.enums.ExpenseCategoryEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.LoanOffsetBizTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.PayeeTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.PaymentItemBizTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.PaymentMethodEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.PaymentTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.PayrollScopeTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.PayrollStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ReimburseApplicantTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.ReimbursePayChannelEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.ReimburseSettlementModeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ReimburseStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpTeamService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpWorkerService;
 import cn.iocoder.yudao.module.erp.construction.service.machine.ErpMachineService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpDocumentEventService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpSupplierMapper;
+import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import jakarta.annotation.Resource;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
@@ -48,8 +76,12 @@ import org.springframework.validation.annotation.Validated;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.YearMonth;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -96,31 +128,54 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
     private ErpNoRedisDAO noRedisDAO;
     @Resource
     private ErpDocumentEventService documentEventService;
+    @Resource
+    private ErpPurchaseInMapper purchaseInMapper;
+    @Resource
+    private ErpFinReimbursePurchaseInMapper reimbursePurchaseInMapper;
+    @Resource
+    private ErpFinPaymentItemMapper paymentItemMapper;
+    @Resource
+    private ErpPayrollMapper payrollMapper;
+    @Resource
+    private ErpSupplierMapper supplierMapper;
+    @Resource
+    @Lazy
+    private ErpFinPaymentService paymentService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long createReimburse(ReimburseSaveReqVO createReqVO) {
-        // 1. 校验申请人、项目、明细
+        // 1. 归一化快捷报销字段并校验申请人/项目/明细
+        normalizeQuickFields(createReqVO);
         validateReimburseFields(createReqVO);
-        List<ErpFinReimburseItemDO> items = buildReimburseItems(createReqVO.getItems(),
-                createReqVO.getPayWithSalary());
+        List<ErpFinReimburseItemDO> items = resolveReimburseItems(createReqVO);
+        validatePayWithSalaryRules(createReqVO.getApplicantType(),
+                Boolean.TRUE.equals(createReqVO.getPayWithSalary()),
+                createReqVO.getProjectId(), items);
         BigDecimal totalAmount = sumAmount(items);
         if (totalAmount.signum() <= 0) {
             throw exception(REIMBURSE_TOTAL_AMOUNT_INVALID);
         }
+        // 1.1 关联采购入库单（采购垫付）：锁定源单并分配本次核销金额
+        validatePurchaseInLinkCategory(CollUtil.isNotEmpty(createReqVO.getPurchaseInIds()), items);
+        List<PurchaseInLinkDraft> links = resolvePurchaseInLinks(
+                createReqVO.getPurchaseInIds(), totalAmount);
         // 2. 插入单头（草稿）
         ErpFinReimburseDO reimburse = BeanUtils.toBean(createReqVO, ErpFinReimburseDO.class);
         reimburse.setNo(noRedisDAO.generate(ErpNoRedisDAO.REIMBURSE_NO_PREFIX));
         reimburse.setPayWithSalary(Boolean.TRUE.equals(createReqVO.getPayWithSalary()));
         reimburse.setTotalAmount(totalAmount);
+        reimburse.setAmount(totalAmount);
         reimburse.setApprovedAmount(zero());
         reimburse.setLoanOffsetAmount(scale(createReqVO.getLoanOffsetAmount()));
         reimburse.setPaidAmount(zero());
         reimburse.setStatus(ReimburseStatusEnum.DRAFT.getStatus());
+        applyQuickFields(reimburse, createReqVO);
         reimburseMapper.insert(reimburse);
-        // 3. 插入明细与付款截图凭证（新建草稿即允许直接传图）
+        // 3. 插入明细、付款截图凭证与采购入库关联
         saveReimburseItems(reimburse.getId(), items);
-        saveReimburseAttachments(reimburse.getId(), createReqVO.getAttachments());
+        saveReimburseAttachments(reimburse.getId(), proofAttachments(createReqVO));
+        savePurchaseInLinks(reimburse.getId(), links);
         // 4. 记录单据事件
         documentEventService.record(DocumentBizTypeConstants.REIMBURSE, reimburse.getId(), "CREATE",
                 null, ReimburseStatusEnum.DRAFT.getStatus(), null, null, null);
@@ -135,14 +190,24 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         if (!Objects.equals(reimburse.getStatus(), ReimburseStatusEnum.DRAFT.getStatus())) {
             throw exception(REIMBURSE_UPDATE_FAIL_NOT_DRAFT, updateReqVO.getId());
         }
-        // 2. 校验字段并重建明细
+        // 2. 归一化并校验字段、重建明细
+        normalizeQuickFields(updateReqVO);
         validateReimburseFields(updateReqVO);
-        List<ErpFinReimburseItemDO> items = buildReimburseItems(updateReqVO.getItems(),
-                updateReqVO.getPayWithSalary());
+        List<ErpFinReimburseItemDO> items = resolveReimburseItems(updateReqVO);
+        validatePayWithSalaryRules(updateReqVO.getApplicantType(),
+                Boolean.TRUE.equals(updateReqVO.getPayWithSalary()),
+                updateReqVO.getProjectId(), items);
         BigDecimal totalAmount = sumAmount(items);
         if (totalAmount.signum() <= 0) {
             throw exception(REIMBURSE_TOTAL_AMOUNT_INVALID);
         }
+        // 2.1 关联采购入库单：null 保留原关联，空数组表示清空
+        boolean hasPurchaseLinks = updateReqVO.getPurchaseInIds() == null
+                ? CollUtil.isNotEmpty(reimbursePurchaseInMapper.selectListByReimburseId(updateReqVO.getId()))
+                : CollUtil.isNotEmpty(updateReqVO.getPurchaseInIds());
+        validatePurchaseInLinkCategory(hasPurchaseLinks, items);
+        List<PurchaseInLinkDraft> links = updateReqVO.getPurchaseInIds() == null
+                ? null : resolvePurchaseInLinks(updateReqVO.getPurchaseInIds(), totalAmount);
         // 3. 带状态条件更新单头，抢占草稿
         ErpFinReimburseDO updateObj = new ErpFinReimburseDO();
         updateObj.setId(updateReqVO.getId());
@@ -152,21 +217,35 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         updateObj.setReimburseDate(updateReqVO.getReimburseDate());
         updateObj.setPayWithSalary(Boolean.TRUE.equals(updateReqVO.getPayWithSalary()));
         updateObj.setTotalAmount(totalAmount);
+        updateObj.setAmount(totalAmount);
         updateObj.setLoanOffsetAmount(scale(updateReqVO.getLoanOffsetAmount()));
         updateObj.setRemark(updateReqVO.getRemark());
-        int updated = reimburseMapper.update(updateObj, new LambdaUpdateWrapper<ErpFinReimburseDO>()
+        applyQuickFields(updateObj, updateReqVO);
+        LambdaUpdateWrapper<ErpFinReimburseDO> updateWrapper = new LambdaUpdateWrapper<ErpFinReimburseDO>()
                 .eq(ErpFinReimburseDO::getId, updateReqVO.getId())
-                .eq(ErpFinReimburseDO::getStatus, ReimburseStatusEnum.DRAFT.getStatus()));
+                .eq(ErpFinReimburseDO::getStatus, ReimburseStatusEnum.DRAFT.getStatus())
+                // 可清空字段必须显式 set，MyBatis-Plus 默认 NOT_NULL 会跳过实体 null 字段
+                .set(ErpFinReimburseDO::getSummary, updateReqVO.getSummary())
+                .set(ErpFinReimburseDO::getOriginalPayChannel, updateReqVO.getOriginalPayChannel());
+        if (updateReqVO.getProofImages() != null) {
+            updateWrapper.set(ErpFinReimburseDO::getProofImages, updateObj.getProofImages());
+        }
+        int updated = reimburseMapper.update(updateObj, updateWrapper);
         if (updated == 0) {
             throw exception(REIMBURSE_UPDATE_FAIL_NOT_DRAFT, updateReqVO.getId());
         }
         // 4. 整体替换明细
         reimburseItemMapper.deleteByReimburseId(updateReqVO.getId());
         saveReimburseItems(updateReqVO.getId(), items);
-        // 4.1 附件仅在显式传入时整体替换，未传（null）保持原附件不被误删
-        if (updateReqVO.getAttachments() != null) {
+        // 4.1 附件：显式传入附件或截图时整体替换，未传（null）保持原附件不被误删
+        if (updateReqVO.getAttachments() != null || updateReqVO.getProofImages() != null) {
             attachmentMapper.deleteByBiz(DocumentBizTypeConstants.REIMBURSE, updateReqVO.getId());
-            saveReimburseAttachments(updateReqVO.getId(), updateReqVO.getAttachments());
+            saveReimburseAttachments(updateReqVO.getId(), proofAttachments(updateReqVO));
+        }
+        // 4.2 采购入库关联整体替换
+        if (links != null) {
+            reimbursePurchaseInMapper.deleteByReimburseId(updateReqVO.getId());
+            savePurchaseInLinks(updateReqVO.getId(), links);
         }
         // 5. 记录单据事件
         documentEventService.record(DocumentBizTypeConstants.REIMBURSE, updateReqVO.getId(), "UPDATE",
@@ -189,9 +268,10 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         if (deleted == 0) {
             throw exception(REIMBURSE_DELETE_FAIL_NOT_DRAFT, id);
         }
-        // 3. 逻辑删除明细与附件
+        // 3. 逻辑删除明细、附件与采购入库关联
         reimburseItemMapper.deleteByReimburseId(id);
         attachmentMapper.deleteByBiz(DocumentBizTypeConstants.REIMBURSE, id);
+        reimbursePurchaseInMapper.deleteByReimburseId(id);
     }
 
     @Override
@@ -229,6 +309,7 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void approveReimburse(ReimburseApproveReqVO approveReqVO) {
+        lockPayWithSalary();
         // 1. 行锁校验存在且为草稿，避免与草稿修改并发（updateReimburse 的条件更新会等待本行锁）
         ErpFinReimburseDO reimburse = getReimburseForUpdate(approveReqVO.getId());
         if (!Objects.equals(reimburse.getStatus(), ReimburseStatusEnum.DRAFT.getStatus())) {
@@ -255,8 +336,18 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         if (CollUtil.isEmpty(items)) {
             throw exception(REIMBURSE_ITEM_EMPTY);
         }
-        validatePayWithSalaryRules(reimburse.getApplicantType(), Boolean.TRUE.equals(reimburse.getPayWithSalary()),
+        // 2.2 关联采购入库单：审批时复核可核销余额；已关联采购垫付的报销严禁再写项目成本
+        List<ErpFinReimbursePurchaseInDO> purchaseLinks =
+                reimbursePurchaseInMapper.selectListByReimburseId(approveReqVO.getId());
+        if (CollUtil.isNotEmpty(purchaseLinks)) {
+            validatePurchaseInLinkAvailability(purchaseLinks, approvedAmount, reimburse.getId());
+        }
+        boolean payWithSalary = Boolean.TRUE.equals(reimburse.getPayWithSalary());
+        validatePayWithSalaryRules(reimburse.getApplicantType(), payWithSalary,
                 reimburse.getProjectId(), items);
+        if (payWithSalary) {
+            validatePayWithSalaryPayrollWindow(reimburse, items);
+        }
         // 审批时重新校验油修防双计：草稿保存后机械档案的含油/含修可能已变更，
         // 必须使用落库的 allowIncludedOverride 显式覆盖标记 + remark 原因，而不是信任请求参数。
         validateMachineIncludedConflicts(items);
@@ -279,34 +370,18 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         if (updated == 0) {
             throw exception(REIMBURSE_APPROVE_FAIL_STATUS, approveReqVO.getId());
         }
-        // 4. 按明细占比分摊审批金额，逐条写项目成本（有项目归属的明细）
-        Map<Long, BigDecimal> allocatedAmounts = ErpReimburseAllocator.allocate(items, approvedAmount);
-        for (ErpFinReimburseItemDO item : items) {
-            BigDecimal amount = allocatedAmounts.get(item.getId());
-            if (amount == null || amount.signum() <= 0) {
-                continue;
-            }
-            Long projectId = item.getProjectId() != null ? item.getProjectId() : reimburse.getProjectId();
-            if (projectId == null) {
-                continue;
-            }
-            ProjectCostSaveReqVO costReqVO = new ProjectCostSaveReqVO();
-            costReqVO.setProjectId(projectId);
-            costReqVO.setCostType(resolveCostType(item.getExpenseCategory()));
-            costReqVO.setCostCodeId(item.getCostCodeId() != null ? item.getCostCodeId() : 0L);
-            costReqVO.setSourceType(DocumentBizTypeConstants.REIMBURSE);
-            costReqVO.setSourceId(reimburse.getId());
-            costReqVO.setSourceItemId(item.getId());
-            costReqVO.setAmount(amount);
-            costReqVO.setBusinessDate(reimburse.getReimburseDate());
-            costReqVO.setRemark("报销单 " + reimburse.getNo());
-            projectCostService.addCost(costReqVO);
-        }
-        // 5. 冲借支（FIFO，行锁在借支 Service 内）
+        // 4. 冲借支（FIFO，行锁在借支 Service 内）
         if (loanOffsetAmount.signum() > 0) {
             finLoanService.offsetLoans(reimburse.getApplicantId(),
                     LoanOffsetBizTypeEnum.REIMBURSE.getBizType(), reimburse.getId(),
                     loanOffsetAmount, reimburse.getReimburseDate());
+        }
+        // 5. 全额冲借支时审批即结清：此时才写采购应付回写/项目成本，避免审批阶段提前记账。
+        if (Objects.equals(targetStatus, ReimburseStatusEnum.PAID.getStatus())) {
+            reimburse.setStatus(targetStatus);
+            reimburse.setApprovedAmount(approvedAmount);
+            reimburse.setLoanOffsetAmount(loanOffsetAmount);
+            settleOnPaid(reimburse, ReimburseSettlementModeEnum.LOAN_OFFSET.name());
         }
         // 6. 记录单据事件
         documentEventService.record(DocumentBizTypeConstants.REIMBURSE, reimburse.getId(), "APPROVE",
@@ -316,34 +391,90 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public void batchApproveReimburse(ReimburseBatchApproveReqVO batchApproveReqVO) {
+        if (CollUtil.isEmpty(batchApproveReqVO.getIds())) {
+            throw exception(REIMBURSE_BATCH_APPROVE_EMPTY);
+        }
+        // 先逐条校验状态，再审批；任一条失败由外层事务整体回滚
+        for (Long id : new LinkedHashSet<>(batchApproveReqVO.getIds())) {
+            ErpFinReimburseDO reimburse = validateReimburseExists(id);
+            if (!Objects.equals(reimburse.getStatus(), ReimburseStatusEnum.DRAFT.getStatus())) {
+                throw exception(REIMBURSE_BATCH_APPROVE_STATUS, reimburse.getNo());
+            }
+            ReimburseApproveReqVO approveReqVO = new ReimburseApproveReqVO();
+            approveReqVO.setId(id);
+            approveReqVO.setApprovedAmount(nullToZero(reimburse.getTotalAmount()));
+            // 批量审批按申请全额通过时必须保留草稿中的冲借支金额，否则会多计现金应付。
+            approveReqVO.setLoanOffsetAmount(reimburse.getLoanOffsetAmount());
+            approveReqVO.setComment("批量审批");
+            try {
+                approveReimburse(approveReqVO);
+            } catch (ServiceException ex) {
+                if (Objects.equals(ex.getCode(), REIMBURSE_MACHINE_COST_INCLUDED_CONFLICT.getCode())) {
+                    throw exception(REIMBURSE_BATCH_APPROVE_MACHINE_CONFLICT,
+                            reimburse.getNo(), ex.getMessage());
+                }
+                throw ex;
+            }
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public void voidReimburse(Long id) {
         // 1. 行锁校验，避免与部分付款/工资付款并发
         ErpFinReimburseDO reimburse = getReimburseForUpdate(id);
-        // 允许：已审批未付款；或全额冲借支后审批即 PAID 且 paid=0 的单据
-        if (!Objects.equals(reimburse.getStatus(), ReimburseStatusEnum.APPROVED.getStatus())
-                && !Objects.equals(reimburse.getStatus(), ReimburseStatusEnum.PAID.getStatus())) {
+        if (Objects.equals(reimburse.getStatus(), ReimburseStatusEnum.VOIDED.getStatus())) {
             throw exception(REIMBURSE_VOID_FAIL_STATUS, id);
-        }
-        // 2. 已付款或已进工资单时拒绝作废（行锁内复核，防止并发付款后仍作废）
-        if (nullToZero(reimburse.getPaidAmount()).signum() > 0 || reimburse.getPaymentId() != null) {
-            throw exception(REIMBURSE_VOID_FAIL_PAID, id);
         }
         if (reimburse.getPayrollId() != null) {
             throw exception(REIMBURSE_VOID_FAIL_PAYROLL, id);
         }
-        // 3. 带状态条件更新
+        // 2. 草稿直接作废，释放采购垫付关联（未核销，无资金/成本影响）
+        if (Objects.equals(reimburse.getStatus(), ReimburseStatusEnum.DRAFT.getStatus())) {
+            int updated = reimburseMapper.update(null, new LambdaUpdateWrapper<ErpFinReimburseDO>()
+                    .eq(ErpFinReimburseDO::getId, id)
+                    .eq(ErpFinReimburseDO::getStatus, ReimburseStatusEnum.DRAFT.getStatus())
+                    .set(ErpFinReimburseDO::getStatus, ReimburseStatusEnum.VOIDED.getStatus()));
+            if (updated == 0) {
+                throw exception(REIMBURSE_VOID_FAIL_STATUS, id);
+            }
+            reimbursePurchaseInMapper.deleteByReimburseId(id);
+            documentEventService.record(DocumentBizTypeConstants.REIMBURSE, id, "VOID",
+                    ReimburseStatusEnum.DRAFT.getStatus(), ReimburseStatusEnum.VOIDED.getStatus(),
+                    null, null, null);
+            return;
+        }
+        // 3. 允许：已审批未付款；或已付款/已核销且付款明细可回滚
+        if (!Objects.equals(reimburse.getStatus(), ReimburseStatusEnum.APPROVED.getStatus())
+                && !Objects.equals(reimburse.getStatus(), ReimburseStatusEnum.PAID.getStatus())) {
+            throw exception(REIMBURSE_VOID_FAIL_STATUS, id);
+        }
+        if (nullToZero(reimburse.getPaidAmount()).signum() > 0 || reimburse.getPaymentId() != null) {
+            if (!reversePaymentItems(reimburse, "报销作废")) {
+                throw exception(REIMBURSE_VOID_FAIL_PAID, id);
+            }
+            if (nullToZero(validateReimburseExists(id).getPaidAmount()).signum() > 0) {
+                throw exception(REIMBURSE_VOID_FAIL_PAID, id);
+            }
+        }
+        // 4. 反冲借支冲销；采购应付只在确实核销过时回退，避免“审批阶段作废”误扣其他付款。
+        ErpFinReimburseDO latest = validateReimburseExists(id);
+        revertSettlementEffects(latest);
+        // 5. 带状态条件更新
         int updated = reimburseMapper.update(null, new LambdaUpdateWrapper<ErpFinReimburseDO>()
                 .eq(ErpFinReimburseDO::getId, id)
                 .in(ErpFinReimburseDO::getStatus, ReimburseStatusEnum.APPROVED.getStatus(),
                         ReimburseStatusEnum.PAID.getStatus())
-                .set(ErpFinReimburseDO::getStatus, ReimburseStatusEnum.VOIDED.getStatus()));
+                .set(ErpFinReimburseDO::getStatus, ReimburseStatusEnum.VOIDED.getStatus())
+                .set(ErpFinReimburseDO::getSettledTime, null)
+                .set(ErpFinReimburseDO::getSettlementMode, null));
         if (updated == 0) {
             throw exception(REIMBURSE_VOID_FAIL_STATUS, id);
         }
-        // 4. 反冲成本与借支冲销（均幂等）
-        projectCostService.reverseCost(DocumentBizTypeConstants.REIMBURSE, id);
-        finLoanService.reverseOffset(DocumentBizTypeConstants.REIMBURSE, id);
-        // 5. 记录单据事件
+        // 作废后释放采购关联；取消核销改回草稿时仍保留关联供重新核销。
+        reimbursePurchaseInMapper.deleteByReimburseId(id);
+        // 6. 记录单据事件
         documentEventService.record(DocumentBizTypeConstants.REIMBURSE, id, "VOID",
                 reimburse.getStatus(), ReimburseStatusEnum.VOIDED.getStatus(),
                 null, null, null);
@@ -393,10 +524,10 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
     }
 
     @Override
-    public List<ErpFinReimburseDO> getApprovedSalaryReimburseList(LocalDate beginDate, LocalDate endDate,
+    public List<ErpFinReimburseDO> getApprovedSalaryReimburseList(LocalDate endDate,
                                                                         Long projectId, Long teamId) {
         List<ErpFinReimburseDO> list = reimburseMapper.selectListApprovedPayWithSalary(
-                beginDate, endDate, projectId);
+                endDate, projectId);
         if (teamId == null || CollUtil.isEmpty(list)) {
             return list;
         }
@@ -405,6 +536,11 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
                         convertSet(list, ErpFinReimburseDO::getId)),
                 item -> Objects.equals(item.getTeamId(), teamId) ? item.getReimburseId() : null);
         return list.stream().filter(reimburse -> matchedIds.contains(reimburse.getId())).toList();
+    }
+
+    @Override
+    public void lockPayWithSalary() {
+        reimburseMapper.lockPayWithSalary();
     }
 
     @Override
@@ -469,6 +605,17 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         if (updated == 0) {
             throw exception(PAYMENT_SOURCE_AMOUNT_CHANGED, DocumentBizTypeConstants.REIMBURSE, id);
         }
+        // 4. 付清即核销结清：关联采购回写或项目成本只在 PAID 时落账，普通付款与批量核销共用。
+        if (Objects.equals(newStatus, ReimburseStatusEnum.PAID.getStatus())) {
+            reimburse.setStatus(newStatus);
+            reimburse.setPaidAmount(newPaidAmount);
+            reimburse.setApprovedAmount(scale(reimburse.getApprovedAmount()));
+            reimburse.setLoanOffsetAmount(scale(reimburse.getLoanOffsetAmount()));
+            String settlementMode = nullToZero(reimburse.getLoanOffsetAmount()).signum() > 0
+                    ? ReimburseSettlementModeEnum.MIXED.name()
+                    : ReimburseSettlementModeEnum.ACCOUNT.name();
+            settleOnPaid(reimburse, settlementMode);
+        }
     }
 
     @Override
@@ -489,6 +636,9 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         // 2. 回退已付；未付清时回到已审批
         Integer newStatus = newPaidAmount.compareTo(payableAmount) >= 0
                 ? ReimburseStatusEnum.PAID.getStatus() : ReimburseStatusEnum.APPROVED.getStatus();
+        boolean revertSettlement = Objects.equals(reimburse.getStatus(), ReimburseStatusEnum.PAID.getStatus())
+                && Objects.equals(newStatus, ReimburseStatusEnum.APPROVED.getStatus())
+                && reimburse.getSettledTime() != null;
         // 付清金额归零后无条件清空 payment_id：多笔部分付款交错失败时避免残留失效付款单号。
         // 必须用 UpdateWrapper 显式 set：MyBatis-Plus 默认 NOT_NULL 策略下 updateById 会跳过 null 字段。
         LambdaUpdateWrapper<ErpFinReimburseDO> updateWrapper =
@@ -499,18 +649,52 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         if (newPaidAmount.signum() == 0) {
             updateWrapper.set(ErpFinReimburseDO::getPaymentId, null);
         }
-        reimburseMapper.update(null, updateWrapper);
+        if (revertSettlement) {
+            updateWrapper.set(ErpFinReimburseDO::getSettledTime, null)
+                    .set(ErpFinReimburseDO::getSettlementMode, null);
+        }
+        int updated = reimburseMapper.update(null, updateWrapper);
+        if (updated == 0) {
+            throw exception(PAYMENT_FAIL_SOURCE_NOT_REVERSIBLE, id);
+        }
+        // 3. 从已报销退回待报销时，回退采购核销/项目成本；借支冲销仍保留在已审批态，等待重核销。
+        if (revertSettlement) {
+            revertPaidSettlement(reimburse);
+        }
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void markPaidByPayroll(Long payrollId) {
+        List<ErpFinReimburseDO> reimburses = reimburseMapper.selectListByPayrollId(payrollId);
         reimburseMapper.markPaidByPayroll(payrollId);
+        for (ErpFinReimburseDO reimburse : reimburses) {
+            ErpFinReimburseDO latest = validateReimburseExists(reimburse.getId());
+            if (!Objects.equals(latest.getStatus(), ReimburseStatusEnum.PAID.getStatus())) {
+                continue;
+            }
+            String settlementMode = nullToZero(latest.getLoanOffsetAmount()).signum() > 0
+                    ? ReimburseSettlementModeEnum.MIXED.name()
+                    : ReimburseSettlementModeEnum.ACCOUNT.name();
+            settleOnPaid(latest, settlementMode);
+        }
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void revertPaidByPayroll(Long payrollId) {
+        List<ErpFinReimburseDO> reimburses = reimburseMapper.selectListByPayrollId(payrollId);
+        for (ErpFinReimburseDO reimburse : reimburses) {
+            if (Objects.equals(reimburse.getStatus(), ReimburseStatusEnum.PAID.getStatus())
+                    && reimburse.getSettledTime() != null) {
+                revertPaidSettlement(reimburse);
+                reimburseMapper.update(null, new LambdaUpdateWrapper<ErpFinReimburseDO>()
+                        .eq(ErpFinReimburseDO::getId, reimburse.getId())
+                        .eq(ErpFinReimburseDO::getStatus, ReimburseStatusEnum.PAID.getStatus())
+                        .set(ErpFinReimburseDO::getSettledTime, null)
+                        .set(ErpFinReimburseDO::getSettlementMode, null));
+            }
+        }
         reimburseMapper.revertPaidByPayroll(payrollId);
     }
 
@@ -619,10 +803,8 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
                 throw exception(PROJECT_NOT_EXISTS);
             }
             // 关联机械：非空必须存在；油修报销命中租金含油/含修时执行防双计校验
-            boolean fuelCategory = ExpenseCategoryEnum.MACHINE_FUEL.getCategory()
-                    .equals(reqItem.getExpenseCategory());
-            boolean repairCategory = ExpenseCategoryEnum.MACHINE_REPAIR.getCategory()
-                    .equals(reqItem.getExpenseCategory());
+            boolean fuelCategory = isMachineFuelCategory(reqItem.getExpenseCategory());
+            boolean repairCategory = isMachineRepairCategory(reqItem.getExpenseCategory());
             if (reqItem.getMachineId() != null) {
                 ErpMachineDO machine = machineMap.get(reqItem.getMachineId());
                 if (machine == null) {
@@ -671,11 +853,65 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         if (projectId == null) {
             throw exception(REIMBURSE_PAY_WITH_SALARY_PROJECT_REQUIRED);
         }
+        Set<Long> teamIds = new LinkedHashSet<>();
         for (ErpFinReimburseItemDO item : items) {
             if (item.getWorkerId() == null) {
                 throw exception(REIMBURSE_PAY_WITH_SALARY_ITEM_INVALID);
             }
+            Long itemProjectId = item.getProjectId() != null ? item.getProjectId() : projectId;
+            if (!Objects.equals(itemProjectId, projectId)) {
+                throw exception(REIMBURSE_PAY_WITH_SALARY_PROJECT_MISMATCH,
+                        itemProjectId, projectId);
+            }
+            teamIds.add(item.getTeamId());
         }
+        if (teamIds.size() > 1) {
+            throw exception(REIMBURSE_PAY_WITH_SALARY_TEAM_MISMATCH);
+        }
+    }
+
+    /**
+     * 本月工资若已确认/发放且没有新的可用草稿，则随工资报销不能再审批进入该月，
+     * 避免工资确认后产生永久无法付款的漏单。
+     */
+    private void validatePayWithSalaryPayrollWindow(ErpFinReimburseDO reimburse,
+                                                     List<ErpFinReimburseItemDO> items) {
+        Long projectId = reimburse.getProjectId();
+        Long teamId = null;
+        if (CollUtil.isNotEmpty(items)) {
+            teamId = items.get(0).getTeamId();
+        }
+        String periodYm = YearMonth.from(reimburse.getReimburseDate()).toString();
+        boolean hasDraft = false;
+        boolean hasClosed = false;
+        for (ErpPayrollDO payroll : payrollMapper.selectListByPeriod(periodYm)) {
+            if (!payrollCoversSalaryReimburse(payroll, projectId, teamId)) {
+                continue;
+            }
+            if (Objects.equals(payroll.getStatus(), PayrollStatusEnum.DRAFT.getStatus())) {
+                hasDraft = true;
+            } else if (Objects.equals(payroll.getStatus(), PayrollStatusEnum.CONFIRMED.getStatus())
+                    || Objects.equals(payroll.getStatus(), PayrollStatusEnum.PAID.getStatus())) {
+                hasClosed = true;
+            }
+        }
+        if (hasClosed && !hasDraft) {
+            throw exception(REIMBURSE_PAY_WITH_SALARY_PAYROLL_CLOSED, reimburse.getNo());
+        }
+    }
+
+    private static boolean payrollCoversSalaryReimburse(ErpPayrollDO payroll,
+                                                         Long projectId, Long teamId) {
+        if (PayrollScopeTypeEnum.ALL.getType().equals(payroll.getScopeType())) {
+            return true;
+        }
+        if (PayrollScopeTypeEnum.PROJECT.getType().equals(payroll.getScopeType())) {
+            return Objects.equals(payroll.getScopeId(), projectId);
+        }
+        if (PayrollScopeTypeEnum.TEAM.getType().equals(payroll.getScopeType())) {
+            return teamId != null && Objects.equals(payroll.getScopeId(), teamId);
+        }
+        return false;
     }
 
     private void saveReimburseItems(Long reimburseId, List<ErpFinReimburseItemDO> items) {
@@ -708,11 +944,12 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
      * 随工资发放的报销也只在审批时按本规则写一次成本，工资单确认不重复写 reimburseAmount。
      */
     static String resolveCostType(String expenseCategory) {
-        if (ExpenseCategoryEnum.MACHINE_FUEL.getCategory().equals(expenseCategory)
-                || ExpenseCategoryEnum.MACHINE_REPAIR.getCategory().equals(expenseCategory)) {
+        if (isMachineFuelCategory(expenseCategory)
+                || isMachineRepairCategory(expenseCategory)) {
             return CostTypeEnum.MACHINE.getCostType();
         }
-        if (ExpenseCategoryEnum.MATERIAL_MISC.getCategory().equals(expenseCategory)) {
+        if (ExpenseCategoryEnum.MATERIAL_MISC.getCategory().equals(expenseCategory)
+                || ExpenseCategoryEnum.PURCHASE_ADVANCE.getCategory().equals(expenseCategory)) {
             return CostTypeEnum.MATERIAL.getCostType();
         }
         return CostTypeEnum.EXPENSE.getCostType();
@@ -739,10 +976,8 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
             if (machine == null) {
                 throw exception(MACHINE_NOT_EXISTS);
             }
-            boolean fuelCategory = ExpenseCategoryEnum.MACHINE_FUEL.getCategory()
-                    .equals(item.getExpenseCategory());
-            boolean repairCategory = ExpenseCategoryEnum.MACHINE_REPAIR.getCategory()
-                    .equals(item.getExpenseCategory());
+            boolean fuelCategory = isMachineFuelCategory(item.getExpenseCategory());
+            boolean repairCategory = isMachineRepairCategory(item.getExpenseCategory());
             boolean includedConflict = (fuelCategory && Boolean.TRUE.equals(machine.getFuelIncluded()))
                     || (repairCategory && Boolean.TRUE.equals(machine.getRepairIncluded()));
             if (!includedConflict) {
@@ -773,6 +1008,16 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         return String.valueOf(machine.getId());
     }
 
+    private static boolean isMachineFuelCategory(String expenseCategory) {
+        return ExpenseCategoryEnum.MACHINE_FUEL.getCategory().equals(expenseCategory)
+                || ExpenseCategoryEnum.FUEL.getCategory().equals(expenseCategory);
+    }
+
+    private static boolean isMachineRepairCategory(String expenseCategory) {
+        return ExpenseCategoryEnum.MACHINE_REPAIR.getCategory().equals(expenseCategory)
+                || ExpenseCategoryEnum.REPAIR.getCategory().equals(expenseCategory);
+    }
+
     private static BigDecimal sumAmount(List<ErpFinReimburseItemDO> items) {
         return items.stream()
                 .map(item -> nullToZero(item.getAmount()))
@@ -799,6 +1044,713 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         return value != null ? value : BigDecimal.ZERO;
     }
 
+    // ========== 快捷报销 / 采购垫付联动 / 批量核销 ==========
+
+    /**
+     * 流水账式快捷报销字段归一化：claimant* 与历史 applicant* 双向兼容。
+     */
+    private void normalizeQuickFields(ReimburseSaveReqVO reqVO) {
+        String claimantType = StrUtil.blankToDefault(reqVO.getClaimantType(), reqVO.getApplicantType());
+        claimantType = StrUtil.isBlank(claimantType) ? ReimburseApplicantTypeEnum.OTHER.getType()
+                : claimantType.trim().toUpperCase();
+        Long claimantId = reqVO.getClaimantId() != null ? reqVO.getClaimantId() : reqVO.getApplicantId();
+        reqVO.setClaimantType(claimantType);
+        reqVO.setClaimantId(claimantId);
+        reqVO.setApplicantType(claimantType);
+        reqVO.setApplicantId(claimantId != null ? claimantId : 0L);
+        reqVO.setClaimantName(resolveClaimantName(claimantType, claimantId, reqVO.getClaimantName()));
+        // 日期：快捷报销的实际消费日期必填；历史主子表模式兼容缺省回填
+        LocalDate today = LocalDate.now();
+        boolean quickMode = CollUtil.isEmpty(reqVO.getItems());
+        if (quickMode) {
+            if (reqVO.getExpenseDate() == null) {
+                throw exception(REIMBURSE_EXPENSE_DATE_REQUIRED);
+            }
+            if (StrUtil.isBlank(reqVO.getSummary())) {
+                throw exception(REIMBURSE_SUMMARY_REQUIRED);
+            }
+            reqVO.setSummary(reqVO.getSummary().trim());
+        } else if (reqVO.getExpenseDate() == null) {
+            reqVO.setExpenseDate(reqVO.getReimburseDate() != null ? reqVO.getReimburseDate() : today);
+        }
+        if (reqVO.getReimburseDate() == null) {
+            reqVO.setReimburseDate(today);
+        }
+        // 费用类别：快捷单默认「其他杂费」；历史主子表模式回退取首条明细类别
+        if (StrUtil.isBlank(reqVO.getExpenseCategory())) {
+            reqVO.setExpenseCategory(CollUtil.isNotEmpty(reqVO.getItems())
+                    ? reqVO.getItems().get(0).getExpenseCategory()
+                    : ExpenseCategoryEnum.OTHER.getCategory());
+        }
+        if (StrUtil.isNotBlank(reqVO.getExpenseCategory())) {
+            reqVO.setExpenseCategory(reqVO.getExpenseCategory().trim().toUpperCase());
+        }
+        if (!ExpenseCategoryEnum.isValid(reqVO.getExpenseCategory())) {
+            throw exception(REIMBURSE_EXPENSE_CATEGORY_INVALID, reqVO.getExpenseCategory());
+        }
+        // 原私下支付方式：可空；一旦填写必须合法
+        if (StrUtil.isNotBlank(reqVO.getOriginalPayChannel())) {
+            reqVO.setOriginalPayChannel(reqVO.getOriginalPayChannel().trim().toUpperCase());
+            if (!ReimbursePayChannelEnum.isValid(reqVO.getOriginalPayChannel())) {
+                throw exception(REIMBURSE_PAY_CHANNEL_INVALID, reqVO.getOriginalPayChannel());
+            }
+        } else {
+            reqVO.setOriginalPayChannel(null);
+        }
+    }
+
+    /**
+     * 报销人姓名：自由输入优先；选择系统工人/班组/员工时按编号回填姓名。
+     */
+    private String resolveClaimantName(String claimantType, Long claimantId, String claimantName) {
+        if (StrUtil.isNotBlank(claimantName)) {
+            return claimantName.trim();
+        }
+        if (claimantId == null) {
+            throw exception(REIMBURSE_CLAIMANT_INVALID, claimantType, null);
+        }
+        if (ReimburseApplicantTypeEnum.WORKER.getType().equals(claimantType)) {
+            ErpWorkerDO worker = workerService.validateWorkerExists(claimantId);
+            return worker != null ? worker.getName() : null;
+        }
+        if (ReimburseApplicantTypeEnum.TEAM.getType().equals(claimantType)) {
+            ErpTeamDO team = teamService.validateTeamExists(claimantId);
+            return team != null ? team.getName() : null;
+        }
+        if (ReimburseApplicantTypeEnum.EMPLOYEE.getType().equals(claimantType)) {
+            AdminUserDO user = adminUserService.getUser(claimantId);
+            return user != null ? user.getNickname() : null;
+        }
+        throw exception(REIMBURSE_CLAIMANT_INVALID, claimantType, claimantId);
+    }
+
+    /**
+     * 快捷报销单头字段回写；proofImages 为 null 时保持原值不动。
+     */
+    private void applyQuickFields(ErpFinReimburseDO target, ReimburseSaveReqVO reqVO) {
+        target.setExpenseDate(reqVO.getExpenseDate());
+        target.setClaimantType(reqVO.getClaimantType());
+        target.setClaimantId(reqVO.getClaimantId());
+        target.setClaimantName(reqVO.getClaimantName());
+        target.setExpenseCategory(reqVO.getExpenseCategory());
+        target.setSummary(reqVO.getSummary());
+        target.setOriginalPayChannel(reqVO.getOriginalPayChannel());
+        if (reqVO.getProofImages() != null) {
+            target.setProofImages(CollUtil.isEmpty(reqVO.getProofImages())
+                    ? null : JSONUtil.toJsonStr(reqVO.getProofImages()));
+        }
+    }
+
+    /**
+     * 明细解析：主子表模式直接用 items；快捷单按 amount 生成单条明细。
+     */
+    private List<ErpFinReimburseItemDO> resolveReimburseItems(ReimburseSaveReqVO reqVO) {
+        if (CollUtil.isNotEmpty(reqVO.getItems())) {
+            return buildReimburseItems(reqVO.getItems(), reqVO.getPayWithSalary());
+        }
+        if (reqVO.getAmount() == null || reqVO.getAmount().signum() <= 0) {
+            throw exception(REIMBURSE_ITEM_EMPTY);
+        }
+        if (!ExpenseCategoryEnum.isValid(reqVO.getExpenseCategory())) {
+            throw exception(REIMBURSE_EXPENSE_CATEGORY_INVALID, reqVO.getExpenseCategory());
+        }
+        Long workerId = ReimburseApplicantTypeEnum.WORKER.getType().equals(reqVO.getClaimantType())
+                ? reqVO.getClaimantId() : null;
+        return List.of(ErpFinReimburseItemDO.builder()
+                .projectId(reqVO.getProjectId())
+                .costCodeId(0L)
+                .expenseCategory(reqVO.getExpenseCategory())
+                .amount(scale(reqVO.getAmount()))
+                .taxAmount(zero())
+                .workerId(workerId)
+                .allowIncludedOverride(false)
+                .description(reqVO.getSummary())
+                .build());
+    }
+
+    /**
+     * 关联采购入库的报销必须整单为采购垫付，否则未关联部分会被误当作采购核销而跳过项目成本。
+     */
+    private void validatePurchaseInLinkCategory(boolean hasPurchaseLinks,
+                                                List<ErpFinReimburseItemDO> items) {
+        if (!hasPurchaseLinks) {
+            return;
+        }
+        boolean allPurchaseAdvance = items.stream().allMatch(item ->
+                ExpenseCategoryEnum.PURCHASE_ADVANCE.getCategory().equals(item.getExpenseCategory()));
+        if (!allPurchaseAdvance) {
+            throw exception(REIMBURSE_PURCHASE_LINK_CATEGORY_INVALID);
+        }
+    }
+
+    /**
+     * 采购垫付关联：按所选入库单顺序分配本次报销金额，必须恰好分配完；
+     * 单张入库单可核销额 = 含税总额 - 已付/已核销金额。
+     */
+    private List<PurchaseInLinkDraft> resolvePurchaseInLinks(List<Long> purchaseInIds, BigDecimal totalAmount) {
+        if (CollUtil.isEmpty(purchaseInIds)) {
+            return Collections.emptyList();
+        }
+        List<Long> distinctIds = purchaseInIds.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .sorted()
+                .toList();
+        if (distinctIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+        BigDecimal remainingToAllocate = scale(totalAmount);
+        List<PurchaseInLinkDraft> links = new ArrayList<>(distinctIds.size());
+        for (Long purchaseInId : distinctIds) {
+            ErpPurchaseInDO purchaseIn = purchaseInMapper.selectByIdForUpdate(purchaseInId);
+            if (purchaseIn == null
+                    || !Objects.equals(purchaseIn.getStatus(), ErpAuditStatus.APPROVE.getStatus())) {
+                throw exception(REIMBURSE_PURCHASE_IN_INVALID, purchaseInId);
+            }
+            BigDecimal available = scale(purchaseIn.getTotalPrice())
+                    .subtract(scale(purchaseIn.getPaymentPrice()));
+            if (available.signum() <= 0) {
+                throw exception(REIMBURSE_PURCHASE_IN_AMOUNT_INVALID,
+                        remainingToAllocate.toPlainString(), zero().toPlainString());
+            }
+            BigDecimal allocated = remainingToAllocate.min(available);
+            links.add(new PurchaseInLinkDraft(purchaseIn, allocated));
+            remainingToAllocate = remainingToAllocate.subtract(allocated);
+            if (remainingToAllocate.signum() <= 0) {
+                break;
+            }
+        }
+        if (remainingToAllocate.signum() > 0) {
+            BigDecimal availableTotal = scale(totalAmount).subtract(remainingToAllocate);
+            throw exception(REIMBURSE_PURCHASE_IN_AMOUNT_INVALID,
+                    scale(totalAmount).toPlainString(), availableTotal.toPlainString());
+        }
+        return links;
+    }
+
+    private void savePurchaseInLinks(Long reimburseId, List<PurchaseInLinkDraft> links) {
+        if (CollUtil.isEmpty(links)) {
+            return;
+        }
+        for (PurchaseInLinkDraft link : links) {
+            reimbursePurchaseInMapper.insert(ErpFinReimbursePurchaseInDO.builder()
+                    .reimburseId(reimburseId)
+                    .purchaseInId(link.purchaseIn().getId())
+                    .amount(link.amount())
+                    .build());
+        }
+    }
+
+    /**
+     * 付款截图 URL 列表转附件记录；与 attachments 显式附件合并。
+     */
+    private List<ReimburseAttachmentSaveReqVO> proofAttachments(ReimburseSaveReqVO reqVO) {
+        List<ReimburseAttachmentSaveReqVO> result = new ArrayList<>();
+        if (reqVO.getAttachments() != null) {
+            result.addAll(reqVO.getAttachments());
+        }
+        if (reqVO.getProofImages() != null) {
+            for (String url : reqVO.getProofImages()) {
+                if (StrUtil.isBlank(url)) {
+                    continue;
+                }
+                ReimburseAttachmentSaveReqVO attachment = new ReimburseAttachmentSaveReqVO();
+                attachment.setFileUrl(url.trim());
+                attachment.setFileName(StrUtil.subAfter(url.trim(), '/', true));
+                result.add(attachment);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 审批前复核关联采购入库单仍可核销（不锁行，最终以核销时行锁复核为准）。
+     */
+    private void validatePurchaseInLinkAvailability(List<ErpFinReimbursePurchaseInDO> links,
+                                                    BigDecimal approvedAmount,
+                                                    Long reimburseId) {
+        Map<Long, BigDecimal> amountByPurchaseIn =
+                ErpReimburseAllocator.allocatePurchaseIns(links, approvedAmount);
+        // 已审批未结清的其他报销已经预占采购应付，本次审批必须扣除，避免重复占用同一笔应付。
+        Map<Long, BigDecimal> pendingByPurchaseIn = resolvePendingPurchaseTransfers(reimburseId);
+        for (Long purchaseInId : amountByPurchaseIn.keySet().stream().sorted().toList()) {
+            BigDecimal amount = amountByPurchaseIn.get(purchaseInId);
+            if (amount.signum() == 0) {
+                continue;
+            }
+            ErpPurchaseInDO purchaseIn = purchaseInMapper.selectByIdForUpdate(purchaseInId);
+            if (purchaseIn == null
+                    || !Objects.equals(purchaseIn.getStatus(), ErpAuditStatus.APPROVE.getStatus())) {
+                throw exception(REIMBURSE_PURCHASE_IN_INVALID, purchaseInId);
+            }
+            BigDecimal available = scale(purchaseIn.getTotalPrice())
+                    .subtract(scale(purchaseIn.getPaymentPrice()))
+                    .subtract(pendingByPurchaseIn.getOrDefault(purchaseInId, zero()));
+            if (amount.compareTo(available) > 0) {
+                throw exception(REIMBURSE_PURCHASE_IN_AMOUNT_INVALID,
+                        amount.toPlainString(), available.toPlainString());
+            }
+        }
+    }
+
+    /**
+     * 其他已审批未结清报销对采购入库单的预占金额。
+     */
+    private Map<Long, BigDecimal> resolvePendingPurchaseTransfers(Long excludeReimburseId) {
+        List<ErpFinReimbursePurchaseInDO> links = reimbursePurchaseInMapper.selectListAll();
+        if (CollUtil.isEmpty(links)) {
+            return Collections.emptyMap();
+        }
+        Map<Long, List<ErpFinReimbursePurchaseInDO>> linksByReimburse = new LinkedHashMap<>();
+        links.forEach(link -> {
+            if (!Objects.equals(link.getReimburseId(), excludeReimburseId)) {
+                linksByReimburse.computeIfAbsent(link.getReimburseId(),
+                        key -> new ArrayList<>()).add(link);
+            }
+        });
+        if (linksByReimburse.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<Long, ErpFinReimburseDO> reimburseMap = convertMap(
+                reimburseMapper.selectBatchIds(linksByReimburse.keySet()), ErpFinReimburseDO::getId);
+        Map<Long, BigDecimal> result = new LinkedHashMap<>();
+        linksByReimburse.forEach((reimburseId, reimburseLinks) -> {
+            ErpFinReimburseDO reimburse = reimburseMap.get(reimburseId);
+            if (reimburse == null
+                    || !Objects.equals(reimburse.getStatus(), ReimburseStatusEnum.APPROVED.getStatus())) {
+                return;
+            }
+            ErpReimburseAllocator.allocatePurchaseIns(reimburseLinks, reimburse.getApprovedAmount())
+                    .forEach((purchaseInId, amount) -> {
+                        if (amount.signum() > 0) {
+                            result.merge(purchaseInId, amount, BigDecimal::add);
+                        }
+                    });
+        });
+        return result;
+    }
+
+    /**
+     * 核销关联采购入库：只回写 payment_price（= 已付/已核销），绝不写项目成本。
+     */
+    private void settlePurchaseInLinks(ErpFinReimburseDO reimburse) {
+        List<ErpFinReimbursePurchaseInDO> links =
+                reimbursePurchaseInMapper.selectListByReimburseId(reimburse.getId());
+        if (CollUtil.isEmpty(links)) {
+            return;
+        }
+        Map<Long, BigDecimal> amountByPurchaseIn = ErpReimburseAllocator.allocatePurchaseIns(
+                links, scale(reimburse.getApprovedAmount()));
+        for (Long purchaseInId : amountByPurchaseIn.keySet().stream().sorted().toList()) {
+            BigDecimal amount = amountByPurchaseIn.get(purchaseInId);
+            if (amount.signum() <= 0) {
+                continue;
+            }
+            ErpPurchaseInDO purchaseIn = purchaseInMapper.selectByIdForUpdate(purchaseInId);
+            if (purchaseIn == null
+                    || !Objects.equals(purchaseIn.getStatus(), ErpAuditStatus.APPROVE.getStatus())) {
+                throw exception(REIMBURSE_PURCHASE_IN_INVALID, purchaseInId);
+            }
+            BigDecimal paidAmount = scale(purchaseIn.getPaymentPrice());
+            BigDecimal available = scale(purchaseIn.getTotalPrice()).subtract(paidAmount);
+            if (amount.compareTo(available) > 0) {
+                throw exception(REIMBURSE_PURCHASE_IN_AMOUNT_INVALID,
+                        amount.toPlainString(), available.toPlainString());
+            }
+            purchaseInMapper.updateById(new ErpPurchaseInDO()
+                    .setId(purchaseInId)
+                    .setPaymentPrice(paidAmount.add(amount))
+                    .setAdvanceReimburseId(reimburse.getId()));
+        }
+    }
+
+    /**
+     * 报销结清落账（幂等）：先用 settled_time 原子抢占，再回写采购应付或写项目成本。
+     *
+     * 同一报销无论走普通付款、批量核销、全额冲借支还是工资代发，都只允许落账一次。
+     */
+    private void settleOnPaid(ErpFinReimburseDO reimburse, String settlementMode) {
+        LocalDateTime settledTime = LocalDateTime.now();
+        int claimed = reimburseMapper.update(null, new LambdaUpdateWrapper<ErpFinReimburseDO>()
+                .eq(ErpFinReimburseDO::getId, reimburse.getId())
+                .eq(ErpFinReimburseDO::getStatus, ReimburseStatusEnum.PAID.getStatus())
+                .isNull(ErpFinReimburseDO::getSettledTime)
+                .set(ErpFinReimburseDO::getSettledTime, settledTime)
+                .set(ErpFinReimburseDO::getSettlementMode, settlementMode));
+        if (claimed == 0) {
+            return;
+        }
+        List<ErpFinReimbursePurchaseInDO> links =
+                reimbursePurchaseInMapper.selectListByReimburseId(reimburse.getId());
+        if (CollUtil.isNotEmpty(links)) {
+            // 关联采购入库只回写供应商应付，绝不重复写项目成本。
+            settlePurchaseInLinks(reimburse);
+            return;
+        }
+        writeReimburseProjectCosts(reimburse);
+    }
+
+    /**
+     * 未关联采购入库的报销在结清时按明细项目写成本；项目为空的公共费用不入单项目成本。
+     */
+    private void writeReimburseProjectCosts(ErpFinReimburseDO reimburse) {
+        List<ErpFinReimburseItemDO> items =
+                reimburseItemMapper.selectListByReimburseId(reimburse.getId());
+        BigDecimal approvedAmount = scale(reimburse.getApprovedAmount());
+        if (CollUtil.isEmpty(items) || approvedAmount.signum() <= 0) {
+            return;
+        }
+        Map<Long, BigDecimal> allocatedAmounts = ErpReimburseAllocator.allocate(items, approvedAmount);
+        for (ErpFinReimburseItemDO item : items) {
+            BigDecimal amount = allocatedAmounts.get(item.getId());
+            if (amount == null || amount.signum() <= 0) {
+                continue;
+            }
+            Long projectId = item.getProjectId() != null ? item.getProjectId() : reimburse.getProjectId();
+            if (projectId == null) {
+                continue;
+            }
+            ProjectCostSaveReqVO costReqVO = new ProjectCostSaveReqVO();
+            costReqVO.setProjectId(projectId);
+            costReqVO.setCostType(resolveCostType(item.getExpenseCategory()));
+            costReqVO.setCostCodeId(item.getCostCodeId() != null ? item.getCostCodeId() : 0L);
+            costReqVO.setSourceType(DocumentBizTypeConstants.REIMBURSE);
+            costReqVO.setSourceId(reimburse.getId());
+            costReqVO.setSourceItemId(item.getId());
+            costReqVO.setPostingVersion(0);
+            costReqVO.setAmount(amount);
+            costReqVO.setBusinessDate(reimburse.getReimburseDate());
+            costReqVO.setRemark("报销单 " + reimburse.getNo());
+            projectCostService.repostCost(costReqVO);
+        }
+    }
+
+    /**
+     * 从已报销退回待报销/付款失败时，回退采购核销或项目成本（不反冲审批时的借支冲销）。
+     */
+    private void revertPaidSettlement(ErpFinReimburseDO reimburse) {
+        List<ErpFinReimbursePurchaseInDO> links =
+                reimbursePurchaseInMapper.selectListByReimburseId(reimburse.getId());
+        if (CollUtil.isEmpty(links)) {
+            projectCostService.reverseCost(DocumentBizTypeConstants.REIMBURSE, reimburse.getId());
+        } else {
+            revertPurchaseInLinks(reimburse);
+        }
+    }
+
+    /**
+     * 取消核销/作废时回退采购垫付已核销金额，并清空指向本单的 advance_reimburse_id。
+     */
+    private void revertPurchaseInLinks(ErpFinReimburseDO reimburse) {
+        List<ErpFinReimbursePurchaseInDO> links =
+                reimbursePurchaseInMapper.selectListByReimburseId(reimburse.getId());
+        Map<Long, BigDecimal> amountByPurchaseIn = ErpReimburseAllocator.allocatePurchaseIns(
+                links, scale(reimburse.getApprovedAmount()));
+        for (Long purchaseInId : amountByPurchaseIn.keySet().stream().sorted().toList()) {
+            BigDecimal amount = amountByPurchaseIn.get(purchaseInId);
+            if (amount.signum() <= 0) {
+                continue;
+            }
+            ErpPurchaseInDO purchaseIn = purchaseInMapper.selectByIdForUpdate(purchaseInId);
+            if (purchaseIn == null) {
+                throw exception(REIMBURSE_PURCHASE_IN_INVALID, purchaseInId);
+            }
+            BigDecimal paidAmount = scale(purchaseIn.getPaymentPrice());
+            if (paidAmount.compareTo(amount) < 0) {
+                throw exception(REIMBURSE_UNSETTLE_FAIL_STATUS, reimburse.getId());
+            }
+            LambdaUpdateWrapper<ErpPurchaseInDO> updateWrapper = new LambdaUpdateWrapper<ErpPurchaseInDO>()
+                    .eq(ErpPurchaseInDO::getId, purchaseInId)
+                    .set(ErpPurchaseInDO::getPaymentPrice, paidAmount.subtract(amount));
+            if (Objects.equals(purchaseIn.getAdvanceReimburseId(), reimburse.getId())) {
+                updateWrapper.set(ErpPurchaseInDO::getAdvanceReimburseId, null);
+            }
+            purchaseInMapper.update(null, updateWrapper);
+        }
+    }
+
+    /**
+     * 批量核销：同一报销人，账户打款（私户优先）或冲抵个人借支后补付，一次生成一张已过账付款单。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void batchSettleReimburse(ReimburseBatchSettleReqVO settleReqVO) {
+        String settlementMode = settleReqVO.getSettlementMode();
+        boolean loanMode = ReimburseSettlementModeEnum.LOAN_OFFSET.name().equals(settlementMode);
+        if (!loanMode && !ReimburseSettlementModeEnum.ACCOUNT.name().equals(settlementMode)) {
+            throw exception(REIMBURSE_SETTLE_FAIL_STATUS, settleReqVO.getIds());
+        }
+        List<Long> ids = settleReqVO.getIds().stream()
+                .filter(Objects::nonNull).distinct().sorted().toList();
+        if (CollUtil.isEmpty(ids)) {
+            throw exception(REIMBURSE_SETTLE_FAIL_STATUS, settleReqVO.getIds());
+        }
+        // 1. 按主键顺序逐行加锁，避免并发核销/作废
+        List<ErpFinReimburseDO> reimburses = new ArrayList<>(ids.size());
+        for (Long id : ids) {
+            reimburses.add(getReimburseForUpdate(id));
+        }
+        ErpFinReimburseDO first = reimburses.get(0);
+        for (ErpFinReimburseDO reimburse : reimburses) {
+            if (!sameClaimant(first, reimburse)) {
+                throw exception(REIMBURSE_SETTLE_CLAIMANT_MISMATCH);
+            }
+            if (Boolean.TRUE.equals(reimburse.getPayWithSalary())) {
+                throw exception(REIMBURSE_SETTLE_PAY_WITH_SALARY_NOT_ALLOWED, reimburse.getId());
+            }
+            if (!Objects.equals(reimburse.getStatus(), ReimburseStatusEnum.DRAFT.getStatus())
+                    && !Objects.equals(reimburse.getStatus(), ReimburseStatusEnum.APPROVED.getStatus())) {
+                throw exception(REIMBURSE_SETTLE_FAIL_STATUS, reimburse.getId());
+            }
+            if (nullToZero(reimburse.getPaidAmount()).signum() > 0 || reimburse.getPaymentId() != null) {
+                throw exception(REIMBURSE_SETTLE_FAIL_STATUS, reimburse.getId());
+            }
+        }
+        // 2. 草稿先审批；冲借支按主键顺序分摊到各行
+        LocalDate settleDate = settleReqVO.getSettleDate() != null ? settleReqVO.getSettleDate() : LocalDate.now();
+        BigDecimal requestedOffset = loanMode ? scale(settleReqVO.getLoanOffsetAmount()) : zero();
+        BigDecimal draftOffsetCapacity = reimburses.stream()
+                .filter(reimburse -> Objects.equals(reimburse.getStatus(),
+                        ReimburseStatusEnum.DRAFT.getStatus()))
+                .map(reimburse -> scale(reimburse.getTotalAmount()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add)
+                .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
+        // 已审批待付款的单据不能再追加冲借支；冲借支只能落到本次待审批的草稿上。
+        if (requestedOffset.compareTo(draftOffsetCapacity) > 0) {
+            throw exception(REIMBURSE_SETTLE_LOAN_OFFSET_INVALID,
+                    requestedOffset.toPlainString(), draftOffsetCapacity.toPlainString());
+        }
+        BigDecimal remainingOffset = requestedOffset;
+        Map<Long, BigDecimal> payableByReimburse = new LinkedHashMap<>();
+        for (ErpFinReimburseDO reimburse : reimburses) {
+            if (Objects.equals(reimburse.getStatus(), ReimburseStatusEnum.DRAFT.getStatus())) {
+                BigDecimal rowOffset = zero();
+                if (remainingOffset.signum() > 0) {
+                    rowOffset = remainingOffset.min(scale(reimburse.getTotalAmount()));
+                    remainingOffset = remainingOffset.subtract(rowOffset);
+                }
+                ReimburseApproveReqVO approveReqVO = new ReimburseApproveReqVO();
+                approveReqVO.setId(reimburse.getId());
+                approveReqVO.setApprovedAmount(scale(reimburse.getTotalAmount()));
+                approveReqVO.setLoanOffsetAmount(rowOffset);
+                approveReqVO.setComment("批量核销");
+                approveReimburse(approveReqVO);
+            }
+            ErpFinReimburseDO latest = validateReimburseExists(reimburse.getId());
+            BigDecimal payable = ErpReimburseAllocator.calculatePayableAmount(
+                    latest.getApprovedAmount(), latest.getLoanOffsetAmount())
+                    .subtract(nullToZero(latest.getPaidAmount()));
+            if (payable.signum() > 0) {
+                payableByReimburse.put(latest.getId(), payable);
+            }
+        }
+        if (remainingOffset.signum() > 0) {
+            throw exception(REIMBURSE_SETTLE_LOAN_OFFSET_INVALID, requestedOffset.toPlainString(),
+                    requestedOffset.subtract(remainingOffset).toPlainString());
+        }
+        BigDecimal totalPayable = payableByReimburse.values().stream()
+                .reduce(BigDecimal.ZERO, BigDecimal::add)
+                .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
+        // 3. 账户打款：优先私户；一张付款单承载本次全部补付
+        if (totalPayable.signum() > 0) {
+            if (settleReqVO.getAccountId() == null) {
+                throw exception(REIMBURSE_SETTLE_ACCOUNT_REQUIRED);
+            }
+            PaymentSaveReqVO paymentReqVO = new PaymentSaveReqVO();
+            paymentReqVO.setPaymentType(PaymentTypeEnum.REIMBURSE.getType());
+            paymentReqVO.setPayeeType(toPayeeType(first.getApplicantType()));
+            paymentReqVO.setPayeeId(first.getApplicantId() != null && first.getApplicantId() > 0
+                    ? first.getApplicantId() : null);
+            paymentReqVO.setAccountId(settleReqVO.getAccountId());
+            paymentReqVO.setPaymentMethod(resolvePaymentMethod(first));
+            paymentReqVO.setPaymentDate(settleDate);
+            paymentReqVO.setRemark(StrUtil.blankToDefault(settleReqVO.getRemark(), "报销批量核销"));
+            List<PaymentItemSaveReqVO> paymentItems = new ArrayList<>();
+            payableByReimburse.forEach((reimburseId, amount) -> {
+                PaymentItemSaveReqVO item = new PaymentItemSaveReqVO();
+                item.setBizType(PaymentItemBizTypeEnum.REIMBURSE.getBizType());
+                item.setBizId(reimburseId);
+                item.setAmount(amount);
+                paymentItems.add(item);
+            });
+            paymentReqVO.setItems(paymentItems);
+            paymentService.createAndPostPayment(paymentReqVO);
+        }
+        // 4. 全部行必须已结清；采购回写/项目成本已在 applyPayment 或全额冲借支审批时完成。
+        //    此处仅兜底处理没有付款明细的全额冲借支行，并确保逐行核销方式反映真实构成。
+        for (ErpFinReimburseDO reimburse : reimburses) {
+            ErpFinReimburseDO latest = validateReimburseExists(reimburse.getId());
+            if (!Objects.equals(latest.getStatus(), ReimburseStatusEnum.PAID.getStatus())) {
+                throw exception(REIMBURSE_SETTLE_FAIL_STATUS, latest.getId());
+            }
+            if (latest.getSettledTime() == null) {
+                BigDecimal offsetAmount = nullToZero(latest.getLoanOffsetAmount());
+                BigDecimal paidAmount = nullToZero(latest.getPaidAmount());
+                String rowMode = offsetAmount.signum() > 0
+                        ? (paidAmount.signum() > 0 ? ReimburseSettlementModeEnum.MIXED.name()
+                        : ReimburseSettlementModeEnum.LOAN_OFFSET.name())
+                        : ReimburseSettlementModeEnum.ACCOUNT.name();
+                settleOnPaid(latest, rowMode);
+            }
+        }
+    }
+
+    /**
+     * 取消核销：回退付款、冲借支、采购应付与项目成本，退回待报销草稿。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void unsettleReimburse(Long id) {
+        ErpFinReimburseDO reimburse = getReimburseForUpdate(id);
+        if (!Objects.equals(reimburse.getStatus(), ReimburseStatusEnum.PAID.getStatus())) {
+            throw exception(REIMBURSE_UNSETTLE_FAIL_STATUS, id);
+        }
+        if (reimburse.getPayrollId() != null) {
+            throw exception(REIMBURSE_VOID_FAIL_PAYROLL, id);
+        }
+        reversePaymentItems(reimburse, "取消报销核销");
+        ErpFinReimburseDO reversed = validateReimburseExists(id);
+        if (nullToZero(reversed.getPaidAmount()).signum() > 0) {
+            throw exception(REIMBURSE_UNSETTLE_FAIL_STATUS, id);
+        }
+        revertSettlementEffects(reversed);
+        reimburseMapper.update(null, new LambdaUpdateWrapper<ErpFinReimburseDO>()
+                .eq(ErpFinReimburseDO::getId, id)
+                .in(ErpFinReimburseDO::getStatus, ReimburseStatusEnum.PAID.getStatus(),
+                        ReimburseStatusEnum.APPROVED.getStatus())
+                .set(ErpFinReimburseDO::getStatus, ReimburseStatusEnum.DRAFT.getStatus())
+                .set(ErpFinReimburseDO::getApprovedAmount, zero())
+                .set(ErpFinReimburseDO::getLoanOffsetAmount, zero())
+                .set(ErpFinReimburseDO::getPaidAmount, zero())
+                .set(ErpFinReimburseDO::getPaymentId, null)
+                .set(ErpFinReimburseDO::getSettledTime, null)
+                .set(ErpFinReimburseDO::getSettlementMode, null));
+        documentEventService.record(DocumentBizTypeConstants.REIMBURSE, id, "UNSETTLE",
+                reimburse.getStatus(), ReimburseStatusEnum.DRAFT.getStatus(), null, null, null);
+    }
+
+    /**
+     * 报销可关联的采购垫付入库单（已审核、私户垫付、未结清）。
+     */
+    @Override
+    public List<ReimbursePurchaseInRespVO> getEligiblePurchaseInList(Long projectId, String keyword) {
+        List<ErpPurchaseInDO> purchaseIns = purchaseInMapper.selectListEligibleForReimburse(
+                projectId, StrUtil.trim(keyword));
+        if (CollUtil.isEmpty(purchaseIns)) {
+            return Collections.emptyList();
+        }
+        Map<Long, ErpProjectDO> projectMap = convertMap(
+                projectService.getProjectList(convertSet(purchaseIns, ErpPurchaseInDO::getProjectId)),
+                ErpProjectDO::getId);
+        Map<Long, ErpSupplierDO> supplierMap = convertMap(
+                supplierMapper.selectBatchIds(convertSet(purchaseIns, ErpPurchaseInDO::getSupplierId)),
+                ErpSupplierDO::getId);
+        return purchaseIns.stream().map(purchaseIn -> {
+            ReimbursePurchaseInRespVO vo = new ReimbursePurchaseInRespVO();
+            vo.setPurchaseInId(purchaseIn.getId());
+            vo.setPurchaseInNo(purchaseIn.getNo());
+            vo.setProjectId(purchaseIn.getProjectId());
+            vo.setSupplierId(purchaseIn.getSupplierId());
+            vo.setInTime(purchaseIn.getInTime());
+            vo.setSettlementMode(purchaseIn.getSettlementMode());
+            vo.setAdvancePayerName(purchaseIn.getAdvancePayerName());
+            vo.setTotalPrice(scale(purchaseIn.getTotalPrice()));
+            vo.setPaymentPrice(scale(purchaseIn.getPaymentPrice()));
+            vo.setRemainingAmount(scale(purchaseIn.getTotalPrice())
+                    .subtract(scale(purchaseIn.getPaymentPrice())));
+            ErpProjectDO project = projectMap.get(purchaseIn.getProjectId());
+            if (project != null) {
+                vo.setProjectName(project.getName());
+            }
+            ErpSupplierDO supplier = supplierMap.get(purchaseIn.getSupplierId());
+            if (supplier != null) {
+                vo.setSupplierName(supplier.getName());
+            }
+            return vo;
+        }).toList();
+    }
+
+    /**
+     * 回退本单所有成功的付款明细；返回是否发生过回退。
+     */
+    private boolean reversePaymentItems(ErpFinReimburseDO reimburse, String reason) {
+        if (reimburse.getPaymentId() == null && nullToZero(reimburse.getPaidAmount()).signum() <= 0) {
+            return false;
+        }
+        // 回退该报销全部成功的付款明细（可能存在多笔部分付款），失败明细已回滚过则跳过
+        List<ErpFinPaymentItemDO> items = paymentItemMapper.selectListByBiz(
+                DocumentBizTypeConstants.REIMBURSE, reimburse.getId());
+        boolean reversed = false;
+        for (ErpFinPaymentItemDO item : items) {
+            if (!Objects.equals(item.getStatus(), ErpFinPaymentItemMapper.STATUS_SUCCESS)) {
+                continue;
+            }
+            PaymentFailReqVO failReqVO = new PaymentFailReqVO();
+            failReqVO.setItemId(item.getId());
+            failReqVO.setFailReason(reason + " " + reimburse.getNo());
+            paymentService.markPaymentItemFailed(failReqVO);
+            reversed = true;
+        }
+        return reversed;
+    }
+
+    /**
+     * 回退核销副作用：借支冲销、采购应付回写或项目成本反冲。
+     */
+    private void revertSettlementEffects(ErpFinReimburseDO reimburse) {
+        finLoanService.reverseOffset(DocumentBizTypeConstants.REIMBURSE, reimburse.getId());
+        List<ErpFinReimbursePurchaseInDO> links =
+                reimbursePurchaseInMapper.selectListByReimburseId(reimburse.getId());
+        if (CollUtil.isEmpty(links)) {
+            // 项目成本反冲本身幂等；兼容历史在审批时已写成本、尚无 settled_time 的单据。
+            projectCostService.reverseCost(DocumentBizTypeConstants.REIMBURSE, reimburse.getId());
+        } else if (reimburse.getSettledTime() != null) {
+            // 关键：审批阶段作废关联采购报销时未回写 payment_price，绝不能在此误扣。
+            revertPurchaseInLinks(reimburse);
+        }
+    }
+
+    private static boolean sameClaimant(ErpFinReimburseDO first, ErpFinReimburseDO candidate) {
+        return Objects.equals(first.getClaimantType(), candidate.getClaimantType())
+                && Objects.equals(first.getClaimantId(), candidate.getClaimantId())
+                && Objects.equals(StrUtil.trim(first.getClaimantName()),
+                StrUtil.trim(candidate.getClaimantName()));
+    }
+
+    private static String toPayeeType(String applicantType) {
+        return PayeeTypeEnum.isValid(applicantType) ? applicantType : PayeeTypeEnum.OTHER.getType();
+    }
+
+    private static String resolvePaymentMethod(ErpFinReimburseDO reimburse) {
+        String channel = reimburse.getOriginalPayChannel();
+        if (ReimbursePayChannelEnum.WECHAT.getChannel().equals(channel)
+                || ReimbursePayChannelEnum.ALIPAY.getChannel().equals(channel)
+                || ReimbursePayChannelEnum.CASH.getChannel().equals(channel)) {
+            return channel;
+        }
+        if (ReimbursePayChannelEnum.PERSONAL_CARD.getChannel().equals(channel)) {
+            return PaymentMethodEnum.BANK.getMethod();
+        }
+        return PaymentMethodEnum.BANK.getMethod();
+    }
+
+    private static List<String> parseProofImages(String proofImages) {
+        if (StrUtil.isBlank(proofImages)) {
+            return Collections.emptyList();
+        }
+        try {
+            return JSONUtil.toList(proofImages, String.class);
+        } catch (Exception ex) {
+            return Collections.singletonList(proofImages);
+        }
+    }
+
+    /**
+     * 报销关联采购入库单草稿：源单与本次分配金额。
+     */
+    private record PurchaseInLinkDraft(ErpPurchaseInDO purchaseIn, BigDecimal amount) {
+    }
+
     // ========== 响应转换 ==========
 
     private List<ReimburseRespVO> buildReimburseRespVOList(List<ErpFinReimburseDO> list) {
@@ -823,6 +1775,24 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
                         ? reimburse.getApplicantId() : null);
         Map<Long, AdminUserDO> employeeMap = CollUtil.isEmpty(employeeIds) ? Collections.emptyMap()
                 : convertMap(adminUserService.getUserList(employeeIds), AdminUserDO::getId);
+        // 采购垫付关联批量加载：报销单 -> 关联行 -> 入库单 -> 供应商
+        List<ErpFinReimbursePurchaseInDO> links = reimbursePurchaseInMapper.selectListByReimburseIds(
+                convertSet(list, ErpFinReimburseDO::getId));
+        Map<Long, List<ErpFinReimbursePurchaseInDO>> linksByReimburse = new LinkedHashMap<>();
+        links.forEach(link -> linksByReimburse.computeIfAbsent(link.getReimburseId(),
+                key -> new ArrayList<>()).add(link));
+        Set<Long> purchaseInIds = convertSet(links, ErpFinReimbursePurchaseInDO::getPurchaseInId);
+        Map<Long, ErpPurchaseInDO> purchaseInMap = CollUtil.isEmpty(purchaseInIds) ? Collections.emptyMap()
+                : convertMap(purchaseInMapper.selectBatchIds(purchaseInIds), ErpPurchaseInDO::getId);
+        Map<Long, ErpSupplierDO> supplierMap = purchaseInMap.isEmpty() ? Collections.emptyMap()
+                : convertMap(supplierMapper.selectBatchIds(
+                        convertSet(purchaseInMap.values(), ErpPurchaseInDO::getSupplierId)),
+                ErpSupplierDO::getId);
+        Map<Long, ErpProjectDO> purchaseProjectMap = purchaseInMap.isEmpty() ? Collections.emptyMap()
+                : convertMap(projectService.getProjectList(
+                        convertSet(purchaseInMap.values(), ErpPurchaseInDO::getProjectId)),
+                ErpProjectDO::getId);
+        Map<Long, ErpFinReimburseDO> reimburseMap = convertMap(list, ErpFinReimburseDO::getId);
         return BeanUtils.toBean(list, ReimburseRespVO.class, vo -> {
             ErpProjectDO project = projectMap.get(vo.getProjectId());
             if (project != null) {
@@ -844,6 +1814,56 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
                     vo.setApplicantName(employee.getNickname());
                 }
             }
+            // 报销人姓名：快捷单落库姓名优先；历史单据回退申请人姓名，并反向补齐 applicantName
+            if (StrUtil.isBlank(vo.getClaimantName())) {
+                vo.setClaimantName(vo.getApplicantName());
+            }
+            if (StrUtil.isBlank(vo.getApplicantName())) {
+                vo.setApplicantName(vo.getClaimantName());
+            }
+            ErpFinReimburseDO source = reimburseMap.get(vo.getId());
+            vo.setProofImages(source != null ? parseProofImages(source.getProofImages())
+                    : Collections.emptyList());
+            List<ReimbursePurchaseInRespVO> purchaseIns = new ArrayList<>();
+            List<ErpFinReimbursePurchaseInDO> reimburseLinks = linksByReimburse.getOrDefault(
+                    vo.getId(), Collections.emptyList());
+            Map<Long, BigDecimal> effectiveLinkAmounts =
+                    source != null && (Objects.equals(source.getStatus(), ReimburseStatusEnum.APPROVED.getStatus())
+                            || Objects.equals(source.getStatus(), ReimburseStatusEnum.PAID.getStatus()))
+                            ? ErpReimburseAllocator.allocatePurchaseIns(reimburseLinks, source.getApprovedAmount())
+                            : Collections.emptyMap();
+            for (ErpFinReimbursePurchaseInDO link : reimburseLinks) {
+                ErpPurchaseInDO purchaseIn = purchaseInMap.get(link.getPurchaseInId());
+                if (purchaseIn == null) {
+                    continue;
+                }
+                ReimbursePurchaseInRespVO purchaseInVO = new ReimbursePurchaseInRespVO();
+                purchaseInVO.setPurchaseInId(purchaseIn.getId());
+                purchaseInVO.setPurchaseInNo(purchaseIn.getNo());
+                purchaseInVO.setProjectId(purchaseIn.getProjectId());
+                purchaseInVO.setSupplierId(purchaseIn.getSupplierId());
+                purchaseInVO.setInTime(purchaseIn.getInTime());
+                purchaseInVO.setSettlementMode(purchaseIn.getSettlementMode());
+                purchaseInVO.setAdvancePayerName(purchaseIn.getAdvancePayerName());
+                purchaseInVO.setTotalPrice(scale(purchaseIn.getTotalPrice()));
+                purchaseInVO.setPaymentPrice(scale(purchaseIn.getPaymentPrice()));
+                purchaseInVO.setAmount(effectiveLinkAmounts.getOrDefault(
+                        link.getPurchaseInId(), scale(link.getAmount())));
+                purchaseInVO.setRemainingAmount(scale(purchaseIn.getTotalPrice())
+                        .subtract(scale(purchaseIn.getPaymentPrice())));
+                ErpProjectDO purchaseProject = purchaseProjectMap.get(purchaseIn.getProjectId());
+                if (purchaseProject != null) {
+                    purchaseInVO.setProjectName(purchaseProject.getName());
+                }
+                ErpSupplierDO supplier = supplierMap.get(purchaseIn.getSupplierId());
+                if (supplier != null) {
+                    purchaseInVO.setSupplierName(supplier.getName());
+                }
+                purchaseIns.add(purchaseInVO);
+            }
+            vo.setPurchaseIns(purchaseIns);
+            vo.setPurchaseInIds(purchaseIns.stream()
+                    .map(ReimbursePurchaseInRespVO::getPurchaseInId).toList());
         });
     }
 

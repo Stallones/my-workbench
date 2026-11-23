@@ -26,6 +26,7 @@ import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostSe
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpDocumentEventService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,8 +43,8 @@ import java.util.List;
 import java.util.Set;
 
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_ITEM_EXCEED_PAYABLE;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYROLL_DRAFT_EXISTS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYROLL_LOAN_OFFSET_EXCEED;
-import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYROLL_REIMBURSE_ITEM_NOT_MATCHED;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYROLL_VOID_FAIL_PAID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYROLL_WORK_LOG_CHANGED;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -73,6 +74,8 @@ class ErpPayrollServiceImplTest {
         // 纯单元测试没有 MyBatis-Plus 启动流程，需要手动初始化实体的 TableInfo 供 LambdaUpdateWrapper 使用
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""),
                 ErpPayrollDO.class);
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""),
+                ErpWorkLogItemDO.class);
     }
 
     private static final Long PAYROLL_ID = 500L;
@@ -117,7 +120,7 @@ class ErpPayrollServiceImplTest {
     void setUpReimburseDefaults() {
         // 默认没有随工资发放的报销，保持既有用例语义
         lenient().when(reimburseService.getApprovedSalaryReimburseList(
-                any(LocalDate.class), any(LocalDate.class), any(), any())).thenReturn(List.of());
+                any(LocalDate.class), any(), any())).thenReturn(List.of());
         lenient().when(reimburseService.getReimburseItemList(anyCollection())).thenReturn(List.of());
     }
 
@@ -202,6 +205,27 @@ class ErpPayrollServiceImplTest {
     }
 
     @Test
+    void createPayroll_projectDraftExists_throwsFriendly() {
+        ErpWorkLogDO workLog = workLog(100L, 1L);
+        List<ErpWorkLogItemDO> items = List.of(workLogItem(1L, 100L, WORKER_ID, 2L, "270.000000"));
+        when(workLogMapper.selectListConfirmedByPeriod(PERIOD_BEGIN, PERIOD_END, 1L, null))
+                .thenReturn(List.of(workLog));
+        when(workLogMapper.selectListByIdsForUpdate(anyCollection())).thenReturn(List.of(workLog));
+        when(workLogItemMapper.selectListByLogIdsAndPayrollIdIsNull(anyCollection()))
+                .thenReturn(items);
+        when(payrollMapper.selectDraftForUpdate("2026-11", 1L))
+                .thenReturn(ErpPayrollDO.builder().id(PAYROLL_ID).no("GZ20261100000001").build());
+        PayrollGenerateReqVO reqVO = generateReq(false);
+        reqVO.setScopeType("PROJECT");
+        reqVO.setScopeId(1L);
+
+        assertThatThrownBy(() -> payrollService.createPayroll(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PAYROLL_DRAFT_EXISTS.getCode());
+        verify(payrollMapper, never()).insert(any(ErpPayrollDO.class));
+    }
+
+    @Test
     void createPayroll_workLogClaimedConcurrently_throws() {
         stubCreate(List.of(workLog(100L, 1L)),
                 List.of(workLogItem(1L, 100L, WORKER_ID, 2L, "270.000000")),
@@ -230,7 +254,7 @@ class ErpPayrollServiceImplTest {
                 .totalAmount(new BigDecimal("200.000000"))
                 .approvedAmount(new BigDecimal("200.000000"))
                 .build();
-        when(reimburseService.getApprovedSalaryReimburseList(PERIOD_BEGIN, PERIOD_END, null, null))
+        when(reimburseService.getApprovedSalaryReimburseList(PERIOD_END, null, null))
                 .thenReturn(List.of(reimburse));
         when(reimburseService.getReimburseItemList(anyCollection()))
                 .thenReturn(List.of(reimburseItem(1L, 900L, WORKER_ID, 1L, "200.000000")));
@@ -253,10 +277,13 @@ class ErpPayrollServiceImplTest {
     }
 
     @Test
-    void createPayroll_salaryReimburseNoMatchingItem_throws() {
+    void createPayroll_salaryReimburseWorkerWithoutWorkLog_addsZeroHourItem() {
         stubCreate(List.of(workLog(100L, 1L)),
                 List.of(workLogItem(1L, 100L, WORKER_ID, 2L, "270.000000")),
                 worker("NONE"));
+        ErpWorkerDO extraWorker = worker(99L, "NONE");
+        when(workerService.getWorkerList(anyCollection()))
+                .thenReturn(List.of(worker("NONE"), extraWorker));
         ErpFinReimburseDO reimburse = ErpFinReimburseDO.builder()
                 .id(900L)
                 .no("BX20261118000001")
@@ -265,17 +292,26 @@ class ErpPayrollServiceImplTest {
                 .payWithSalary(true)
                 .approvedAmount(new BigDecimal("200.000000"))
                 .build();
-        when(reimburseService.getApprovedSalaryReimburseList(PERIOD_BEGIN, PERIOD_END, null, null))
+        when(reimburseService.getApprovedSalaryReimburseList(PERIOD_END, null, null))
                 .thenReturn(List.of(reimburse));
         // 报销明细的工人/项目不在本次工资明细中
         when(reimburseService.getReimburseItemList(anyCollection()))
                 .thenReturn(List.of(reimburseItem(1L, 900L, 99L, 2L, "200.000000")));
 
-        assertThatThrownBy(() -> payrollService.createPayroll(generateReq(false)))
-                .isInstanceOf(ServiceException.class)
-                .hasFieldOrPropertyWithValue("code", PAYROLL_REIMBURSE_ITEM_NOT_MATCHED.getCode());
-        verify(reimburseService, never()).linkPayroll(anyCollection(), any());
-        verifyNoInteractions(documentEventService);
+        payrollService.createPayroll(generateReq(false));
+
+        ArgumentCaptor<ErpPayrollItemDO> itemCaptor =
+                ArgumentCaptor.forClass(ErpPayrollItemDO.class);
+        verify(payrollItemMapper, times(2)).insert(itemCaptor.capture());
+        assertThat(itemCaptor.getAllValues())
+                .anySatisfy(item -> {
+                    assertThat(item.getWorkerId()).isEqualTo(99L);
+                    assertThat(item.getProjectId()).isEqualTo(2L);
+                    assertThat(item.getWorkAmount()).isEqualByComparingTo("0.000000");
+                    assertThat(item.getReimburseAmount()).isEqualByComparingTo("200.000000");
+                    assertThat(item.getGrossAmount()).isEqualByComparingTo("200.000000");
+                });
+        verify(reimburseService).linkPayroll(eq(Set.of(900L)), eq(PAYROLL_ID));
     }
 
     @Test
@@ -363,7 +399,7 @@ class ErpPayrollServiceImplTest {
     void updatePayroll_loanOffsetExceed_throws() {
         ErpPayrollDO payroll = payroll(PayrollStatusEnum.DRAFT.getStatus(), false);
         ErpPayrollItemDO item = payrollItem(1L, WORKER_ID, 1L, "1000.000000");
-        when(payrollMapper.selectById(PAYROLL_ID)).thenReturn(payroll);
+        when(payrollMapper.selectByIdForUpdate(PAYROLL_ID)).thenReturn(payroll);
         when(payrollItemMapper.selectListByPayrollId(PAYROLL_ID)).thenReturn(List.of(item));
         when(finLoanService.getOutstandingBalance(WORKER_ID)).thenReturn(new BigDecimal("100.000000"));
         PayrollUpdateReqVO reqVO = new PayrollUpdateReqVO();
@@ -381,7 +417,7 @@ class ErpPayrollServiceImplTest {
     @Test
     void confirmPayroll_writesTwoCostRows540() {
         ErpPayrollDO payroll = payroll(PayrollStatusEnum.DRAFT.getStatus(), false);
-        when(payrollMapper.selectById(PAYROLL_ID)).thenReturn(payroll);
+        when(payrollMapper.selectByIdForUpdate(PAYROLL_ID)).thenReturn(payroll);
         when(payrollMapper.update(isNull(), any())).thenReturn(1);
         when(payrollItemMapper.selectListByPayrollId(PAYROLL_ID)).thenReturn(List.of(
                 payrollItem(1L, WORKER_ID, 1L, "270.000000"),
@@ -390,7 +426,7 @@ class ErpPayrollServiceImplTest {
         payrollService.confirmPayroll(PAYROLL_ID);
 
         ArgumentCaptor<ProjectCostSaveReqVO> costCaptor = ArgumentCaptor.forClass(ProjectCostSaveReqVO.class);
-        verify(projectCostService, times(2)).addCost(costCaptor.capture());
+        verify(projectCostService, times(2)).repostCost(costCaptor.capture());
         assertThat(costCaptor.getAllValues())
                 .allSatisfy(cost -> {
                     assertThat(cost.getSourceType()).isEqualTo(DocumentBizTypeConstants.PAYROLL);
@@ -453,7 +489,7 @@ class ErpPayrollServiceImplTest {
 
     @Test
     void updatePayroll_concurrentConfirmed_throwsBeforeItemWrite() {
-        when(payrollMapper.selectById(PAYROLL_ID))
+        when(payrollMapper.selectByIdForUpdate(PAYROLL_ID))
                 .thenReturn(payroll(PayrollStatusEnum.DRAFT.getStatus(), false));
         ErpPayrollItemDO item = ErpPayrollItemDO.builder()
                 .id(1L)
@@ -482,7 +518,7 @@ class ErpPayrollServiceImplTest {
 
     @Test
     void updatePayroll_taxTypeNone_ignoresManualTax() {
-        when(payrollMapper.selectById(PAYROLL_ID))
+        when(payrollMapper.selectByIdForUpdate(PAYROLL_ID))
                 .thenReturn(payroll(PayrollStatusEnum.DRAFT.getStatus(), true));
         ErpPayrollItemDO item = payrollItem(1L, WORKER_ID, 1L, "270.000000");
         when(payrollItemMapper.selectListByPayrollId(PAYROLL_ID)).thenReturn(List.of(item));
@@ -545,7 +581,7 @@ class ErpPayrollServiceImplTest {
                 .approvedAmount(new BigDecimal("1000.000000"))
                 .loanOffsetAmount(new BigDecimal("300.000000"))
                 .build();
-        when(reimburseService.getApprovedSalaryReimburseList(PERIOD_BEGIN, PERIOD_END, null, null))
+        when(reimburseService.getApprovedSalaryReimburseList(PERIOD_END, null, null))
                 .thenReturn(List.of(reimburse));
         // 明细项目为空，工资归集回退到单头项目
         when(reimburseService.getReimburseItemList(anyCollection()))
@@ -655,9 +691,13 @@ class ErpPayrollServiceImplTest {
     }
 
     private static ErpWorkerDO worker(String taxType) {
+        return worker(WORKER_ID, taxType);
+    }
+
+    private static ErpWorkerDO worker(Long id, String taxType) {
         return ErpWorkerDO.builder()
-                .id(WORKER_ID)
-                .name("张三")
+                .id(id)
+                .name("工人" + id)
                 .workTypeId(WORK_TYPE_ID)
                 .bankName("工商银行")
                 .bankAccount("6222021234567890")
@@ -665,6 +705,138 @@ class ErpPayrollServiceImplTest {
                 .taxType(taxType)
                 .status(0)
                 .build();
+    }
+
+    // ========== 记工确认自动归集 / 作废退出 ==========
+
+    @Test
+    void mergeConfirmedWorkLog_noDraft_createsAndBackfills() {
+        ErpWorkLogDO workLog = workLog(100L, 1L);
+        List<ErpWorkLogItemDO> items = List.of(workLogItem(1L, 100L, WORKER_ID, 2L, "270.000000"));
+        when(payrollMapper.selectDraftForUpdate("2026-11", 1L)).thenReturn(null);
+        when(noRedisDAO.generate(anyString())).thenReturn("GZ20261118000001");
+        doAnswer(invocation -> {
+            ErpPayrollDO inserted = invocation.getArgument(0);
+            inserted.setId(PAYROLL_ID);
+            return 1;
+        }).when(payrollMapper).insert(any(ErpPayrollDO.class));
+        when(workerService.getWorkerList(anyCollection())).thenReturn(List.of(worker("NONE")));
+        when(payrollItemMapper.selectByPayrollIdAndWorkerIdAndProjectId(PAYROLL_ID, WORKER_ID, 1L))
+                .thenReturn(null);
+        when(payrollItemMapper.selectListByPayrollId(PAYROLL_ID))
+                .thenReturn(List.of(payrollItem(1L, WORKER_ID, 1L, "270.000000")));
+        when(workLogItemMapper.updatePayrollId(anyCollection(), eq(PAYROLL_ID))).thenReturn(1);
+        when(payrollMapper.update(isNull(), any())).thenReturn(1);
+
+        payrollService.mergeConfirmedWorkLog(workLog, items);
+
+        ArgumentCaptor<ErpPayrollDO> payrollCaptor = ArgumentCaptor.forClass(ErpPayrollDO.class);
+        verify(payrollMapper).insert(payrollCaptor.capture());
+        assertThat(payrollCaptor.getValue().getScopeType()).isEqualTo("PROJECT");
+        assertThat(payrollCaptor.getValue().getScopeId()).isEqualTo(1L);
+        assertThat(payrollCaptor.getValue().getStatus()).isEqualTo(PayrollStatusEnum.DRAFT.getStatus());
+        ArgumentCaptor<ErpPayrollItemDO> itemCaptor =
+                ArgumentCaptor.forClass(ErpPayrollItemDO.class);
+        verify(payrollItemMapper).insert(itemCaptor.capture());
+        assertThat(itemCaptor.getValue().getWorkAmount()).isEqualByComparingTo("270.000000");
+        assertThat(itemCaptor.getValue().getGrossAmount()).isEqualByComparingTo("270.000000");
+        verify(workLogItemMapper).updatePayrollId(anyCollection(), eq(PAYROLL_ID));
+        ArgumentCaptor<LambdaUpdateWrapper<ErpPayrollDO>> wrapperCaptor =
+                ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(payrollMapper).update(isNull(), wrapperCaptor.capture());
+        assertThat(wrapperCaptor.getValue().getParamNameValuePairs().values())
+                .anyMatch(value -> value instanceof BigDecimal amount
+                        && amount.compareTo(new BigDecimal("270.000000")) == 0);
+    }
+
+    @Test
+    void mergeConfirmedWorkLog_existingItem_addsContribution() {
+        ErpPayrollDO draft = payroll(PayrollStatusEnum.DRAFT.getStatus(), false);
+        draft.setScopeType("PROJECT");
+        draft.setScopeId(1L);
+        when(payrollMapper.selectDraftForUpdate("2026-11", 1L)).thenReturn(draft);
+        when(workerService.getWorkerList(anyCollection())).thenReturn(List.of(worker("NONE")));
+        ErpPayrollItemDO existing = payrollItem(9L, WORKER_ID, 1L, "270.000000");
+        when(payrollItemMapper.selectByPayrollIdAndWorkerIdAndProjectId(PAYROLL_ID, WORKER_ID, 1L))
+                .thenReturn(existing);
+        when(payrollItemMapper.selectListByPayrollId(PAYROLL_ID)).thenReturn(List.of(existing));
+        ErpWorkLogItemDO workLogItem = workLogItem(2L, 100L, WORKER_ID, 2L, "300.000000");
+        when(workLogItemMapper.updatePayrollId(anyCollection(), eq(PAYROLL_ID))).thenReturn(1);
+        when(payrollMapper.update(isNull(), any())).thenReturn(1);
+
+        payrollService.mergeConfirmedWorkLog(workLog(100L, 1L), List.of(workLogItem));
+
+        ArgumentCaptor<ErpPayrollItemDO> captor = ArgumentCaptor.forClass(ErpPayrollItemDO.class);
+        verify(payrollItemMapper).updateById(captor.capture());
+        assertThat(captor.getValue().getWorkAmount()).isEqualByComparingTo("570.000000");
+        assertThat(captor.getValue().getNormalHours()).isEqualByComparingTo("18.00");
+        assertThat(captor.getValue().getGrossAmount()).isEqualByComparingTo("570.000000");
+        verify(payrollItemMapper, never()).insert(any(ErpPayrollItemDO.class));
+    }
+
+    @Test
+    void withdrawConfirmedWorkLog_draft_deletesEmptyPayrollAndReleases() {
+        ErpPayrollDO draft = payroll(PayrollStatusEnum.DRAFT.getStatus(), false);
+        draft.setScopeType("PROJECT");
+        draft.setScopeId(1L);
+        when(payrollMapper.selectByIdForUpdate(PAYROLL_ID)).thenReturn(draft);
+        ErpPayrollItemDO existing = payrollItem(9L, WORKER_ID, 1L, "270.000000");
+        when(payrollItemMapper.selectByPayrollIdAndWorkerIdAndProjectId(PAYROLL_ID, WORKER_ID, 1L))
+                .thenReturn(existing);
+        when(payrollItemMapper.selectListByPayrollId(PAYROLL_ID)).thenReturn(List.of());
+        when(payrollMapper.delete(any())).thenReturn(1);
+        ErpWorkLogItemDO workLogItem = workLogItem(2L, 100L, WORKER_ID, 2L, "270.000000");
+        workLogItem.setPayrollId(PAYROLL_ID);
+
+        payrollService.withdrawConfirmedWorkLog(workLog(100L, 1L), List.of(workLogItem));
+
+        verify(payrollItemMapper).deleteById(9L);
+        verify(payrollMapper).delete(any());
+        verify(reimburseService).releasePayroll(PAYROLL_ID);
+        verify(projectCostService, never()).reverseCost(anyString(), any());
+    }
+
+    @Test
+    void withdrawConfirmedWorkLog_confirmed_reversesAndDowngrades() {
+        ErpPayrollDO confirmed = payroll(PayrollStatusEnum.CONFIRMED.getStatus(), false);
+        confirmed.setScopeType("PROJECT");
+        confirmed.setScopeId(1L);
+        when(payrollMapper.selectByIdForUpdate(PAYROLL_ID)).thenReturn(confirmed);
+        when(payrollMapper.update(any(), any())).thenReturn(1);
+        ErpPayrollItemDO existing = payrollItem(9L, WORKER_ID, 1L, "270.000000");
+        when(payrollItemMapper.selectByPayrollIdAndWorkerIdAndProjectId(PAYROLL_ID, WORKER_ID, 1L))
+                .thenReturn(existing);
+        when(payrollItemMapper.selectListByPayrollId(PAYROLL_ID)).thenReturn(List.of());
+        when(payrollMapper.delete(any())).thenReturn(1);
+        ErpWorkLogItemDO workLogItem = workLogItem(2L, 100L, WORKER_ID, 2L, "270.000000");
+        workLogItem.setPayrollId(PAYROLL_ID);
+
+        payrollService.withdrawConfirmedWorkLog(workLog(100L, 1L), List.of(workLogItem));
+
+        verify(projectCostService).reverseCost(DocumentBizTypeConstants.PAYROLL, PAYROLL_ID);
+        verify(finLoanService).reverseOffset(DocumentBizTypeConstants.PAYROLL, PAYROLL_ID);
+        ArgumentCaptor<LambdaUpdateWrapper<ErpPayrollDO>> wrapperCaptor =
+                ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(payrollMapper).update(isNull(), wrapperCaptor.capture());
+        assertThat(wrapperCaptor.getValue().getParamNameValuePairs().values())
+                .contains(PayrollStatusEnum.DRAFT.getStatus());
+    }
+
+    @Test
+    void withdrawConfirmedWorkLog_paidPayroll_throws() {
+        ErpPayrollDO confirmed = payroll(PayrollStatusEnum.CONFIRMED.getStatus(), false);
+        confirmed.setPaidAmount(new BigDecimal("100.000000"));
+        when(payrollMapper.selectByIdForUpdate(PAYROLL_ID)).thenReturn(confirmed);
+        ErpWorkLogItemDO workLogItem = workLogItem(2L, 100L, WORKER_ID, 2L, "270.000000");
+        workLogItem.setPayrollId(PAYROLL_ID);
+
+        assertThatThrownBy(() -> payrollService.withdrawConfirmedWorkLog(
+                workLog(100L, 1L), List.of(workLogItem)))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants
+                                .PAYROLL_WORK_LOG_PAYROLL_LOCKED.getCode());
+        verifyNoInteractions(projectCostService, finLoanService);
     }
 
     private static ErpPayrollDO payroll(Integer status, Boolean taxEnabled) {

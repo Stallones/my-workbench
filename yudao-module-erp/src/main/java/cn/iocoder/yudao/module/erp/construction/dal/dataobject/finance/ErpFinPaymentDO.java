@@ -92,6 +92,10 @@ public class ErpFinPaymentDO extends BaseDO {
      */
     private LocalDateTime postedTime;
     /**
+     * 出纳退回原因
+     */
+    private String returnReason;
+    /**
      * 备注
      */
     private String remark;

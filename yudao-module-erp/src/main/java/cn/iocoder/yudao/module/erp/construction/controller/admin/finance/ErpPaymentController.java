@@ -3,9 +3,11 @@ package cn.iocoder.yudao.module.erp.construction.controller.admin.finance;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payment.PaymentFailReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payment.PaymentConfirmReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payment.PaymentPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payment.PaymentRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payment.PaymentSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cashsettlement.CashSettlementReturnReqVO;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinPaymentService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -105,6 +107,24 @@ public class ErpPaymentController {
     @PreAuthorize("@ss.hasPermission('erp:payment:void')")
     public CommonResult<Boolean> voidPayment(@RequestParam("id") Long id) {
         paymentService.voidPayment(id);
+        return success(true);
+    }
+
+    @PostMapping("/confirm-post")
+    @Operation(summary = "出纳确认并过账付款单")
+    @PreAuthorize("@ss.hasPermission('erp:payment:post')")
+    public CommonResult<Boolean> confirmPostPayment(
+            @Valid @RequestBody PaymentConfirmReqVO confirmReqVO) {
+        paymentService.confirmPostPayment(confirmReqVO);
+        return success(true);
+    }
+
+    @PostMapping("/return")
+    @Operation(summary = "出纳退回待确认付款单")
+    @PreAuthorize("@ss.hasPermission('erp:payment:void')")
+    public CommonResult<Boolean> returnPayment(
+            @Valid @RequestBody CashSettlementReturnReqVO returnReqVO) {
+        paymentService.returnPayment(returnReqVO);
         return success(true);
     }
 

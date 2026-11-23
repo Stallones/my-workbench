@@ -9,10 +9,12 @@ import cn.iocoder.yudao.module.erp.construction.enums.ReimburseStatusEnum;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Select;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * erp 报销单 Mapper
@@ -21,7 +23,7 @@ import java.util.List;
 public interface ErpFinReimburseMapper extends BaseMapperX<ErpFinReimburseDO> {
 
     default PageResult<ErpFinReimburseDO> selectPage(ReimbursePageReqVO reqVO) {
-        return selectPage(reqVO, new LambdaQueryWrapperX<ErpFinReimburseDO>()
+        LambdaQueryWrapperX<ErpFinReimburseDO> query = new LambdaQueryWrapperX<ErpFinReimburseDO>()
                 // 按明细费用类型筛选：EXISTS 子查询对单头分页无重复行
                 .exists(reqVO.getExpenseCategory() != null,
                         "SELECT 1 FROM erp_fin_reimburse_item i "
@@ -32,9 +34,23 @@ public interface ErpFinReimburseMapper extends BaseMapperX<ErpFinReimburseDO> {
                 .eqIfPresent(ErpFinReimburseDO::getProjectId, reqVO.getProjectId())
                 .eqIfPresent(ErpFinReimburseDO::getApplicantType, reqVO.getApplicantType())
                 .eqIfPresent(ErpFinReimburseDO::getApplicantId, reqVO.getApplicantId())
-                .eqIfPresent(ErpFinReimburseDO::getStatus, reqVO.getStatus())
+                .exists(reqVO.getPurchaseInId() != null,
+                        "SELECT 1 FROM erp_fin_reimburse_purchase_in rp "
+                                + "WHERE rp.reimburse_id = erp_fin_reimburse.id "
+                                + "AND rp.purchase_in_id = {0} AND rp.deleted = 0",
+                        reqVO.getPurchaseInId());
+        // 业务口径「待报销」同时包含草稿 0 与已审批待付款 10；10 不单独暴露给用户。
+        if (Objects.equals(reqVO.getStatus(), ReimburseStatusEnum.DRAFT.getStatus())) {
+            query.in(ErpFinReimburseDO::getStatus,
+                    ReimburseStatusEnum.DRAFT.getStatus(), ReimburseStatusEnum.APPROVED.getStatus());
+        } else {
+            query.eqIfPresent(ErpFinReimburseDO::getStatus, reqVO.getStatus());
+        }
+        return selectPage(reqVO, query
                 .eqIfPresent(ErpFinReimburseDO::getPayWithSalary, reqVO.getPayWithSalary())
+                .likeIfPresent(ErpFinReimburseDO::getClaimantName, reqVO.getClaimantName())
                 .betweenIfPresent(ErpFinReimburseDO::getReimburseDate, reqVO.getReimburseDate())
+                .betweenIfPresent(ErpFinReimburseDO::getExpenseDate, reqVO.getExpenseDate())
                 .orderByDesc(ErpFinReimburseDO::getReimburseDate)
                 .orderByDesc(ErpFinReimburseDO::getId));
     }
@@ -44,21 +60,28 @@ public interface ErpFinReimburseMapper extends BaseMapperX<ErpFinReimburseDO> {
     }
 
     /**
-     * 查询期间内已审批、随工资发放、尚未进入工资单的报销
+     * 获取 PostgreSQL 事务级咨询锁，串行化工资确认/归集与随工资报销审批。
      *
-     * @param beginDate 开始日期（含）
+     * 工资单存在 ALL/TEAM 跨项目范围，固定同一把锁可避免多范围锁排序死锁；
+     * 该链路是低并发的月度结算操作，串行化成本可接受。
+     */
+    @Select("SELECT 1 FROM pg_advisory_xact_lock(hashtext('erp_pay_with_salary'))")
+    Long lockPayWithSalary();
+
+    /**
+     * 查询截至指定日期已审批、随工资发放、尚未进入工资单的报销
+     *
      * @param endDate   结束日期（含）
      * @param projectId 项目编号，为空时不过滤
      * @return 报销列表
      */
-    default List<ErpFinReimburseDO> selectListApprovedPayWithSalary(LocalDate beginDate, LocalDate endDate,
+    default List<ErpFinReimburseDO> selectListApprovedPayWithSalary(LocalDate endDate,
                                                                          Long projectId) {
         return selectList(new LambdaQueryWrapperX<ErpFinReimburseDO>()
                 .eqIfPresent(ErpFinReimburseDO::getProjectId, projectId)
                 .eq(ErpFinReimburseDO::getStatus, ReimburseStatusEnum.APPROVED.getStatus())
                 .eq(ErpFinReimburseDO::getPayWithSalary, true)
                 .isNull(ErpFinReimburseDO::getPayrollId)
-                .ge(ErpFinReimburseDO::getReimburseDate, beginDate)
                 .le(ErpFinReimburseDO::getReimburseDate, endDate)
                 .orderByAsc(ErpFinReimburseDO::getId));
     }

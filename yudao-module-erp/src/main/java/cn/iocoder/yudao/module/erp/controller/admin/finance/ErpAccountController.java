@@ -78,7 +78,7 @@ public class ErpAccountController {
     @GetMapping("/get")
     @Operation(summary = "获得结算账户")
     @Parameter(name = "id", description = "编号", required = true, example = "1024")
-    @PreAuthorize("@ss.hasPermission('erp:account:query')")
+    @PreAuthorize("@ss.hasPermission('erp:account:query') or @ss.hasPermission('erp:fund-ledger:query')")
     public CommonResult<ErpAccountRespVO> getAccount(@RequestParam("id") Long id) {
         ErpAccountDO account = accountService.getAccount(id);
         return success(BeanUtils.toBean(account, ErpAccountRespVO.class));
@@ -89,12 +89,13 @@ public class ErpAccountController {
     public CommonResult<List<ErpAccountRespVO>> getWarehouseSimpleList() {
         List<ErpAccountDO> list = accountService.getAccountListByStatus(CommonStatusEnum.ENABLE.getStatus());
         return success(convertList(list, account -> new ErpAccountRespVO().setId(account.getId())
-                .setName(account.getName()).setDefaultStatus(account.getDefaultStatus())));
+                .setName(account.getName()).setDefaultStatus(account.getDefaultStatus())
+                .setAccountType(account.getAccountType()).setHolderName(account.getHolderName())));
     }
 
     @GetMapping("/page")
     @Operation(summary = "获得结算账户分页")
-    @PreAuthorize("@ss.hasPermission('erp:account:query')")
+    @PreAuthorize("@ss.hasPermission('erp:account:query') or @ss.hasPermission('erp:fund-ledger:query')")
     public CommonResult<PageResult<ErpAccountRespVO>> getAccountPage(@Valid ErpAccountPageReqVO pageReqVO) {
         PageResult<ErpAccountDO> pageResult = accountService.getAccountPage(pageReqVO);
         return success(BeanUtils.toBean(pageResult, ErpAccountRespVO.class));

@@ -93,6 +93,8 @@ public class ErpWorkLogServiceImpl implements ErpWorkLogService {
     private ErpNoRedisDAO noRedisDAO;
     @Resource
     private AdminUserService adminUserService;
+    @Resource
+    private ErpPayrollService payrollService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -224,8 +226,12 @@ public class ErpWorkLogServiceImpl implements ErpWorkLogService {
         if (!Objects.equals(workLog.getStatus(), WorkLogStatusEnum.DRAFT.getStatus())) {
             throw exception(WORK_LOG_CONFIRM_FAIL_STATUS, id);
         }
+        if (workLog.getProjectId() == null) {
+            throw exception(PROJECT_NOT_EXISTS);
+        }
         // 2. 汇总明细金额；带状态条件更新，受影响行数为 0 说明已被并发修改
-        BigDecimal totalAmount = sumAmount(workLogItemMapper.selectListByLogId(id));
+        List<ErpWorkLogItemDO> items = workLogItemMapper.selectListByLogId(id);
+        BigDecimal totalAmount = sumAmount(items);
         int updated = workLogMapper.update(null, new LambdaUpdateWrapper<ErpWorkLogDO>()
                 .eq(ErpWorkLogDO::getId, id)
                 .eq(ErpWorkLogDO::getStatus, WorkLogStatusEnum.DRAFT.getStatus())
@@ -236,7 +242,9 @@ public class ErpWorkLogServiceImpl implements ErpWorkLogService {
         if (updated == 0) {
             throw exception(WORK_LOG_CONFIRM_FAIL_STATUS, id);
         }
-        // 3. 记录单据事件
+        // 3. 确认即自动并入「月份 × 项目」草稿工资单（1A）
+        payrollService.mergeConfirmedWorkLog(workLog, items);
+        // 4. 记录单据事件
         documentEventService.record(DocumentBizTypeConstants.WORK_LOG, id, "CONFIRM",
                 WorkLogStatusEnum.DRAFT.getStatus(), WorkLogStatusEnum.CONFIRMED.getStatus(),
                 null, null, null);
@@ -250,12 +258,9 @@ public class ErpWorkLogServiceImpl implements ErpWorkLogService {
         if (!Objects.equals(workLog.getStatus(), WorkLogStatusEnum.CONFIRMED.getStatus())) {
             throw exception(WORK_LOG_VOID_FAIL_STATUS, id);
         }
-        // 2. 明细已进入工资单时拒绝作废
-        boolean payrollExists = workLogItemMapper.selectListByLogId(id).stream()
-                .anyMatch(item -> item.getPayrollId() != null);
-        if (payrollExists) {
-            throw exception(WORK_LOG_VOID_FAIL_PAYROLL_EXISTS, id);
-        }
+        // 2. 从工资单退出：草稿直接扣减；已确认未付款退回草稿并反冲；已付款则拒绝
+        List<ErpWorkLogItemDO> items = workLogItemMapper.selectListByLogId(id);
+        payrollService.withdrawConfirmedWorkLog(workLog, items);
         // 3. 带状态条件更新
         int updated = workLogMapper.update(null, new LambdaUpdateWrapper<ErpWorkLogDO>()
                 .eq(ErpWorkLogDO::getId, id)

@@ -28,6 +28,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -90,6 +91,19 @@ public class ErpStockAuxConsumeController {
         ErpStockAuxConsumeRespVO respVO = BeanUtils.toBean(consume, ErpStockAuxConsumeRespVO.class);
         respVO.setItems(BeanUtils.toBean(auxConsumeService.getAuxConsumeItemList(id),
                 ErpStockAuxConsumeRespVO.Item.class));
+        if (consume.getProjectId() != null) {
+            List<ErpProjectDO> projects = projectService.getProjectList(
+                    Collections.singleton(consume.getProjectId()));
+            if (CollUtil.isNotEmpty(projects)) {
+                respVO.setProjectName(projects.get(0).getName());
+            }
+        }
+        if (consume.getWarehouseId() != null) {
+            ErpWarehouseDO warehouse = warehouseService.getWarehouse(consume.getWarehouseId());
+            if (warehouse != null) {
+                respVO.setWarehouseName(warehouse.getName());
+            }
+        }
         return success(respVO);
     }
 

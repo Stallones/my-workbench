@@ -48,6 +48,10 @@ public class ErpEngReworkItemDO extends BaseDO {
      */
     private Long quotaId;
     /**
+     * 统一计价清单编号
+     */
+    private Long pricingItemId;
+    /**
      * 清单编码/定额编码快照
      */
     private String itemCode;

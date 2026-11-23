@@ -93,6 +93,7 @@ public interface ErrorCodeConstants {
     ErrorCode WORK_LOG_CONFIRM_FAIL_STATUS = new ErrorCode(1_031_014_008, "记工单({})当前状态不允许确认");
     ErrorCode WORK_LOG_VOID_FAIL_STATUS = new ErrorCode(1_031_014_009, "记工单({})当前状态不允许作废");
     ErrorCode WORK_LOG_VOID_FAIL_PAYROLL_EXISTS = new ErrorCode(1_031_014_010, "记工单({})的明细已进入工资单，无法作废");
+    ErrorCode WORK_LOG_VOID_FAIL_PAYROLL_PAID = new ErrorCode(1_031_014_011, "记工单({})关联的工资单已部分/全额付款，无法作废");
     ErrorCode WORK_LOG_ATTENDANCE_TYPE_INVALID = new ErrorCode(1_031_014_011, "出勤类型({})不合法");
     ErrorCode WORK_LOG_ITEM_DAILY_WAGE_INVALID = new ErrorCode(1_031_014_012, "记工明细日工价({})不合法，不能为负；工人和工种都未配置默认日工价时不能记工");
     ErrorCode WORK_LOG_CHECK_IN_WORKER_EMPTY = new ErrorCode(1_031_014_013, "签到工人不能为空");
@@ -116,6 +117,10 @@ public interface ErrorCodeConstants {
     ErrorCode PAYROLL_VOID_FAIL_PAID = new ErrorCode(1_031_015_012, "工资单({})已发生付款，无法作废");
     ErrorCode PAYROLL_WORK_LOG_CHANGED = new ErrorCode(1_031_015_013, "记工明细已被其他工资单占用，请刷新后重试");
     ErrorCode PAYROLL_REIMBURSE_ITEM_NOT_MATCHED = new ErrorCode(1_031_015_014, "随工资报销({})的明细（工人 {}，项目 {}）找不到对应的工资明细");
+    ErrorCode PAYROLL_WORK_LOG_PAYROLL_LOCKED = new ErrorCode(1_031_015_015, "记工单({})关联的工资单已付款，无法回滚");
+    ErrorCode PAYROLL_WORK_LOG_WITHDRAW_NET_NEGATIVE = new ErrorCode(1_031_015_016, "记工单({})退出工资单后工人({})实发为负，请先调整借支冲销/扣款");
+    ErrorCode PAYROLL_DRAFT_EXISTS = new ErrorCode(1_031_015_017, "该月项目已有草稿工资单({})，记工确认会自动归集；如需重算请先删除草稿");
+    ErrorCode PAYROLL_REIMBURSE_SCOPE_NOT_MATCHED = new ErrorCode(1_031_015_018, "随工资报销的工人({})、项目({})、班组({})不在工资单范围内");
 
     // ========== 借支（1-031-016-000） ==========
     ErrorCode LOAN_NOT_EXISTS = new ErrorCode(1_031_016_000, "借支不存在");
@@ -157,6 +162,26 @@ public interface ErrorCodeConstants {
     ErrorCode REIMBURSE_APPROVE_ATTACHMENT_REQUIRED = new ErrorCode(1_031_050_024, "报销单({})必须至少上传 1 张付款截图凭证才允许审批");
     ErrorCode REIMBURSE_ATTACHMENT_STATUS_INVALID = new ErrorCode(1_031_050_025, "报销单({})当前状态不允许新增/删除附件");
     ErrorCode REIMBURSE_ATTACHMENT_BIZ_REQUIRED = new ErrorCode(1_031_050_026, "报销附件必须指定报销单");
+    ErrorCode REIMBURSE_CLAIMANT_INVALID = new ErrorCode(1_031_050_027, "报销人({}/{})不合法");
+    ErrorCode REIMBURSE_PURCHASE_IN_INVALID = new ErrorCode(1_031_050_028, "关联采购入库单({})不存在或未结清");
+    ErrorCode REIMBURSE_PURCHASE_IN_AMOUNT_INVALID = new ErrorCode(1_031_050_029, "关联采购入库单可核销金额不足：需要 {}，可用 {}");
+    ErrorCode REIMBURSE_SETTLE_FAIL_STATUS = new ErrorCode(1_031_050_030, "报销单({})当前状态不允许核销");
+    ErrorCode REIMBURSE_SETTLE_ACCOUNT_REQUIRED = new ErrorCode(1_031_050_031, "账户打款核销必须选择出款账户");
+    ErrorCode REIMBURSE_SETTLE_LOAN_OFFSET_INVALID = new ErrorCode(1_031_050_032, "冲借支金额({})超过报销金额或未结清借支余额");
+    ErrorCode REIMBURSE_SETTLE_LOAN_OFFSET_NOT_WORKER = new ErrorCode(1_031_050_033, "只有工人报销可以冲抵个人借支");
+    ErrorCode REIMBURSE_UNSETTLE_FAIL_STATUS = new ErrorCode(1_031_050_034, "报销单({})当前状态不允许取消核销");
+    ErrorCode REIMBURSE_SETTLE_PAY_WITH_SALARY_NOT_ALLOWED = new ErrorCode(1_031_050_035, "随工资发放的报销单({})请在工资单中结清");
+    ErrorCode REIMBURSE_PAY_CHANNEL_INVALID = new ErrorCode(1_031_050_036, "原私下支付方式({})不合法");
+    ErrorCode REIMBURSE_SETTLE_CLAIMANT_MISMATCH = new ErrorCode(1_031_050_037, "批量核销的报销记录必须属于同一报销人");
+    ErrorCode REIMBURSE_EXPENSE_DATE_REQUIRED = new ErrorCode(1_031_050_038, "快捷报销的实际消费日期不能为空");
+    ErrorCode REIMBURSE_SUMMARY_REQUIRED = new ErrorCode(1_031_050_039, "快捷报销的摘要/事由不能为空");
+    ErrorCode REIMBURSE_PURCHASE_LINK_CATEGORY_INVALID = new ErrorCode(1_031_050_040, "只有采购垫付类别的报销可以关联采购入库单");
+    ErrorCode REIMBURSE_PAY_WITH_SALARY_PROJECT_MISMATCH = new ErrorCode(1_031_050_041, "随工资发放的报销明细项目({})必须与报销单项目({})一致");
+    ErrorCode REIMBURSE_PAY_WITH_SALARY_TEAM_MISMATCH = new ErrorCode(1_031_050_042, "同一张随工资发放的报销单，其明细必须属于同一班组");
+    ErrorCode REIMBURSE_PAY_WITH_SALARY_PAYROLL_CLOSED = new ErrorCode(1_031_050_043, "报销单({})所属月份的工资单已确认或发放，请改由下期工资发放");
+    ErrorCode REIMBURSE_BATCH_APPROVE_EMPTY = new ErrorCode(1_031_050_044, "批量审批的报销单不能为空");
+    ErrorCode REIMBURSE_BATCH_APPROVE_STATUS = new ErrorCode(1_031_050_045, "报销单({})不是待审批状态，无法批量审批");
+    ErrorCode REIMBURSE_BATCH_APPROVE_MACHINE_CONFLICT = new ErrorCode(1_031_050_046, "报销单({})存在机械租金含油/含修冲突：{}，请先处理后再批量审批");
 
     // ========== 付款（1-031-060-000） ==========
     ErrorCode PAYMENT_NOT_EXISTS = new ErrorCode(1_031_060_000, "付款单不存在");
@@ -197,9 +222,13 @@ public interface ErrorCodeConstants {
     ErrorCode PAYMENT_SOURCE_NOT_APPROVED = new ErrorCode(1_031_060_034, "源单({}/{})未审核，不允许付款");
     ErrorCode PAYMENT_SOURCE_INVALID = new ErrorCode(1_031_060_035, "付款源单({}/{})不存在或不合法");
     ErrorCode PAYMENT_MACHINE_PAYEE_INVALID = new ErrorCode(1_031_060_036, "机械付款的收款对象必须为供应商");
-    ErrorCode PAYMENT_MACHINE_ITEM_TYPE_INVALID = new ErrorCode(1_031_060_037, "机械付款明细只能包含机械月结");
+    ErrorCode PAYMENT_MACHINE_ITEM_TYPE_INVALID = new ErrorCode(1_031_060_037, "机械付款明细只能包含机械月结或机械台班");
     ErrorCode PAYMENT_SOURCE_PROJECT_MISMATCH = new ErrorCode(1_031_060_038, "付款明细源单({}/{})的项目与付款单头项目({})不一致，跨项目付款请清空单头项目按源单分摊");
     ErrorCode PAYMENT_NET_AMOUNT_NOT_POSITIVE = new ErrorCode(1_031_060_039, "付款单({})剩余成功/待过账明细净额({})必须大于 0，不能只保留采购退货负数明细");
+    ErrorCode PAYMENT_ACCOUNT_REQUIRED = new ErrorCode(1_031_060_040, "付款单({})确认过账前必须选择付款账户");
+    ErrorCode PAYMENT_DRAFT_RESERVED_EXCEED = new ErrorCode(1_031_060_041, "源单({}/{})已被其他待确认付款单占用：本次({}) + 待确认({}) 超过可付余额({})");
+    ErrorCode PAYMENT_RETURN_FAIL_STATUS = new ErrorCode(1_031_060_042, "付款单({})仅待确认草稿可以退回");
+    ErrorCode PAYMENT_CONFIRM_POST_FAIL_STATUS = new ErrorCode(1_031_060_043, "付款单({})当前状态不允许出纳确认过账");
 
     // ========== 资金台账（1-031-080-000） ==========
     ErrorCode FIN_ACCOUNT_OPENING_NOT_EXISTS = new ErrorCode(1_031_080_000, "账户期初不存在");
@@ -220,6 +249,8 @@ public interface ErrorCodeConstants {
     ErrorCode FIN_OTHER_ENTRY_BIZ_REQUIRED = new ErrorCode(1_031_080_014, "关联业务({})必须指定业务单据");
     ErrorCode FIN_OTHER_ENTRY_REFUND_EXCEED = new ErrorCode(1_031_080_015, "现金退款({})超过采购退货单可退余额({})");
     ErrorCode FIN_OTHER_ENTRY_REFUND_BIZ_INVALID = new ErrorCode(1_031_080_016, "关联采购退货单({})不存在或未审核");
+    ErrorCode FIN_PUBLIC_ACCOUNT_BALANCE_INSUFFICIENT = new ErrorCode(1_031_080_017,
+            "公户「{}」余额不足：本次支出 {}，可用余额 {}");
 
     // ========== 成本科目（1-031-070-000） ==========
     ErrorCode COST_CODE_NOT_EXISTS = new ErrorCode(1_031_070_000, "成本科目不存在");
@@ -355,6 +386,9 @@ public interface ErrorCodeConstants {
     ErrorCode RECEIPT_ALLOCATION_PROJECT_MISMATCH = new ErrorCode(1_031_093_016, "核销应收({})与收款不属于同一项目");
     ErrorCode RECEIPT_ALLOCATION_CONTRACT_MISMATCH = new ErrorCode(1_031_093_017, "核销应收({})与收款合同不一致");
     ErrorCode OWNER_RECEIPT_QUAL_DEDUCT_INVALID = new ErrorCode(1_031_093_018, "收款毛额({})必须等于银行实收净额({}) + 资质扣税({}) + 资质管理费({})，且各项不能为负");
+    ErrorCode OWNER_RECEIPT_RETURN_FAIL_STATUS = new ErrorCode(1_031_093_019, "甲方收款单({})仅待确认草稿可以退回");
+    ErrorCode OWNER_RECEIPT_CONFIRM_POST_FAIL_STATUS = new ErrorCode(1_031_093_020, "甲方收款单({})当前状态不允许出纳确认过账");
+    ErrorCode RECEIPT_ALLOCATION_DRAFT_RESERVED_EXCEED = new ErrorCode(1_031_093_021, "应收({})已被其他待确认收款单占用：本次({}) + 待确认({}) 超过未收金额({})");
 
     // ========== 质保金（1-031-094-000） ==========
     ErrorCode RETENTION_NOT_EXISTS = new ErrorCode(1_031_094_000, "质保金台账不存在");
@@ -422,6 +456,9 @@ public interface ErrorCodeConstants {
     ErrorCode PROJECT_PROFIT_PROJECT_REQUIRED = new ErrorCode(1_031_098_002, "项目毛利报表必须指定项目或导出范围");
     ErrorCode PROJECT_PROFIT_REPORT_NOT_EXISTS = new ErrorCode(1_031_098_003, "项目毛利报表项目({})不存在");
 
+    // ========== 收付款出纳池（1-031-103-000） ==========
+    ErrorCode CASH_SETTLEMENT_DIRECTION_INVALID = new ErrorCode(1_031_103_000, "收付款方向({})不合法");
+
     // ========== 机械档案（1-031-100-000） ==========
     ErrorCode MACHINE_NOT_EXISTS = new ErrorCode(1_031_100_000, "机械不存在");
     ErrorCode MACHINE_DISABLED = new ErrorCode(1_031_100_001, "机械({})已停用");
@@ -456,6 +493,10 @@ public interface ErrorCodeConstants {
     ErrorCode MACHINE_SHIFT_CONTRACT_STATUS_INVALID = new ErrorCode(1_031_101_016, "租赁合同({})未生效，不允许录入台班");
     ErrorCode MACHINE_SHIFT_PROJECT_REQUIRED = new ErrorCode(1_031_101_017, "台班必须填写项目");
     ErrorCode MACHINE_SHIFT_AMOUNT_INVALID = new ErrorCode(1_031_101_018, "台班金额计算不合法");
+    ErrorCode MACHINE_SHIFT_PAID_CANNOT_VOID = new ErrorCode(1_031_101_019, "台班({})已发生付款，不能作废或反确认");
+    ErrorCode MACHINE_SHIFT_APPLY_PAYMENT_STATUS = new ErrorCode(1_031_101_020, "台班({})当前状态不允许付款");
+    ErrorCode MACHINE_SHIFT_OVER_PAID = new ErrorCode(1_031_101_021, "台班({})付款金额超过未付余额({})");
+    ErrorCode MACHINE_SHIFT_REVERSE_AMOUNT_INVALID = new ErrorCode(1_031_101_022, "台班({})回滚付款金额({})超过已付金额({})");
 
     // ========== 机械月结（1-031-102-000） ==========
     ErrorCode MACHINE_SETTLEMENT_NOT_EXISTS = new ErrorCode(1_031_102_000, "机械月结单不存在");
@@ -557,5 +598,40 @@ public interface ErrorCodeConstants {
     ErrorCode FIN_INVOICE_SYNCED_CANNOT_VOID = new ErrorCode(1_031_113_009, "采购入库同步发票({})不能直接作废，请到采购入库反审核或改为未收票");
     ErrorCode FIN_INVOICE_CONTRACT_MISMATCH = new ErrorCode(1_031_113_010, "合同({})不存在或不属于该项目");
     ErrorCode FIN_INVOICE_PERIOD_INVALID = new ErrorCode(1_031_113_011, "发票归属月份({})格式不合法，应为 YYYY-MM");
+
+    // ========== 统一口径计价清单（1-031-114-000） ==========
+    ErrorCode PRICING_ITEM_NOT_EXISTS = new ErrorCode(1_031_114_000, "计价清单项不存在");
+    ErrorCode PRICING_ITEM_DISABLED = new ErrorCode(1_031_114_001, "计价清单项({})已停用");
+    ErrorCode PRICING_ITEM_CATEGORY_INVALID = new ErrorCode(1_031_114_002, "计价清单分类({})不合法");
+    ErrorCode PRICING_ITEM_SPEC_MODE_INVALID = new ErrorCode(1_031_114_003, "计价清单口径模式({})不合法");
+    ErrorCode PRICING_ITEM_PRICE_OR_QTY_INVALID = new ErrorCode(1_031_114_004, "计价清单单价和数量不能为负");
+    ErrorCode PRICING_ITEM_CONTRACT_REQUIRED = new ErrorCode(1_031_114_005, "请选择有效的项目与业主合同/补充协议");
+    ErrorCode PRICING_ITEM_CODE_DUPLICATE = new ErrorCode(1_031_114_006, "同合同下合同外编号({})与描述({})已存在");
+    ErrorCode PRICING_ITEM_CONTRACT_IN_LOCKED_FIELDS = new ErrorCode(1_031_114_007, "合同内计价项({})已锁定编码、单位、数量及单价，不能修改");
+    ErrorCode PRICING_ITEM_CONTRACT_IN_DELETE_FORBIDDEN = new ErrorCode(1_031_114_008, "合同内计价项({})不允许删除");
+    ErrorCode PRICING_ITEM_IN_USE = new ErrorCode(1_031_114_009, "计价清单项({})已被计量/变更/返工引用或已有审定量，不能删除或变更合同");
+    ErrorCode PRICING_ITEM_NOT_BELONG_CONTRACT = new ErrorCode(1_031_114_010, "计价清单项({})不属于当前项目/合同");
+    ErrorCode PRICING_ITEM_STATUS_INVALID = new ErrorCode(1_031_114_011, "计价清单状态({})不合法");
+    ErrorCode PRICING_ITEM_STANDARD_FIELDS_REQUIRED = new ErrorCode(1_031_114_012, "统一口径计价项必须完整填写名称、材质、牌号、连接方式、DN 及单位");
+    ErrorCode PRICING_ITEM_STANDARD_SPEC_DUPLICATE = new ErrorCode(1_031_114_013, "同合同下已存在相同统一口径规格（编号：{}，{}），不允许重复添加");
+    ErrorCode PRICING_ITEM_CUSTOM_FIELDS_REQUIRED = new ErrorCode(1_031_114_014, "非标计价项必须填写名称、描述及单位");
+
+    // ========== 每日计量（1-031-115-000） ==========
+    ErrorCode DAILY_MEASURE_NOT_EXISTS = new ErrorCode(1_031_115_000, "每日计量单不存在");
+    ErrorCode DAILY_MEASURE_STATUS_INVALID = new ErrorCode(1_031_115_001, "每日计量单({})当前状态({})不允许操作");
+    ErrorCode DAILY_MEASURE_ALREADY_MEASURED = new ErrorCode(1_031_115_002, "每日计量单({})已导入月度计量单，不能修改/反确认/作废");
+    ErrorCode DAILY_MEASURE_CONTRACT_MISMATCH = new ErrorCode(1_031_115_003, "每日计量单({})与项目或合同不匹配");
+    ErrorCode DAILY_MEASURE_ITEMS_EMPTY = new ErrorCode(1_031_115_004, "每日计量明细不能为空");
+    ErrorCode DAILY_MEASURE_ITEM_INVALID = new ErrorCode(1_031_115_005, "每日计量明细({})不合法");
+    ErrorCode DAILY_MEASURE_UPDATE_FAIL_STATUS = new ErrorCode(1_031_115_006, "每日计量单({})不是草稿，无法修改");
+    ErrorCode DAILY_MEASURE_DELETE_FAIL_STATUS = new ErrorCode(1_031_115_007, "每日计量单({})不是草稿，无法删除");
+    ErrorCode DAILY_MEASURE_CONFIRM_FAIL_STATUS = new ErrorCode(1_031_115_008, "每日计量单({})当前状态不允许确认");
+    ErrorCode DAILY_MEASURE_VOID_FAIL_STATUS = new ErrorCode(1_031_115_009, "每日计量单({})当前状态不允许作废");
+    ErrorCode DAILY_MEASURE_UNCONFIRM_FAIL_STATUS = new ErrorCode(1_031_115_010, "每日计量单({})当前状态不允许反确认");
+    ErrorCode DAILY_MEASURE_MEASUREMENT_CLAIM_FAILED = new ErrorCode(1_031_115_011, "每日计量单({})已被其他计量单占用");
+    ErrorCode DAILY_MEASURE_CONTRACT_INVALID = new ErrorCode(1_031_115_012, "合同({})不是有效的业主合同或补充协议");
+    ErrorCode DAILY_MEASURE_WAREHOUSE_INVALID = new ErrorCode(1_031_115_013, "现场仓({})未绑定当前项目({})");
+    ErrorCode DAILY_MEASURE_STOCK_INSUFFICIENT = new ErrorCode(1_031_115_014, "甲供项({})可用库存不足（需要 {}，可用 {}）");
+    ErrorCode DAILY_MEASURE_ITEM_DUPLICATE = new ErrorCode(1_031_115_015, "同一每日计量单下装新计价项({})重复");
 
 }

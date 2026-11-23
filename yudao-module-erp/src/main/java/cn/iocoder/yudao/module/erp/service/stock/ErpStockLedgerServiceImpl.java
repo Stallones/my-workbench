@@ -1,32 +1,40 @@
 package cn.iocoder.yudao.module.erp.service.stock;
 
 import cn.hutool.core.collection.CollUtil;
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpEngineeringConsumptionDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpPricingItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpBoqItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpEngineeringConsumptionMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpPricingItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpConsumptionPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpProjectStockMetricsRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpProjectStockPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpStockBatchPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpStockLedgerRecordPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpStockSummaryRespVO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseCatalogDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockBatchDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockBatchItemDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockRecordAggregateDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockRecordDO;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseCatalogMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockBatchItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockBatchMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockRecordMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
+import cn.iocoder.yudao.module.erp.enums.stock.ErpStockItemSourceEnum;
 import cn.iocoder.yudao.module.erp.enums.stock.ErpStockRecordBizTypeEnum;
 import cn.iocoder.yudao.module.erp.enums.stock.ErpStockSourceTypeEnum;
+import cn.iocoder.yudao.module.erp.service.purchase.ErpPurchaseCatalogService;
 import cn.iocoder.yudao.module.erp.service.stock.bo.ErpStockConsumptionCorrectCmd;
 import cn.iocoder.yudao.module.erp.service.stock.bo.ErpStockPostCmd;
 import cn.iocoder.yudao.module.erp.service.stock.bo.ErpStockPostItem;
@@ -42,6 +50,8 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -84,9 +94,17 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
     @Resource
     private ErpBoqItemService boqItemService;
     @Resource
+    private ErpPricingItemService pricingItemService;
+    @Resource
+    private ErpPurchaseCatalogService purchaseCatalogService;
+    @Resource
     private ErpProjectWarehouseMapper projectWarehouseMapper;
     @Resource
     private ErpBoqItemMapper boqItemMapper;
+    @Resource
+    private ErpPricingItemMapper pricingItemMapper;
+    @Resource
+    private ErpPurchaseCatalogMapper purchaseCatalogMapper;
     @Resource
     private ErpNoRedisDAO noRedisDAO;
 
@@ -96,12 +114,13 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
         validatePostCmd(cmd);
         boolean inbound = DIRECTION_IN.equals(cmd.getDirection());
         List<ErpStockPostItem> items = new ArrayList<>(cmd.getItems());
-        items.sort(Comparator.comparing(ErpStockPostItem::getBoqItemId)
+        items.sort(Comparator.comparing(ErpStockPostItem::getItemSource)
+                .thenComparing(ErpStockPostItem::getItemId)
                 .thenComparing(ErpStockPostItem::getSourceItemId));
 
-        // 1. 按 (boqItem, owner) 升序锁定聚合行；首次并发用 INSERT ON CONFLICT DO NOTHING
+        // 1. 按 (itemSource, itemId, owner) 升序锁定聚合行；首次并发用 INSERT ON CONFLICT DO NOTHING
         Map<String, ErpStockDO> stockMap = lockStockRows(cmd, items);
-        // 2. 入库：一条来源单据一条批次头，明细按 BOQ 行
+        // 2. 入库：一条来源单据一条批次头，明细按物料来源行
         if (inbound) {
             postInbound(cmd, items, stockMap);
         } else {
@@ -111,17 +130,18 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
 
     private Map<String, ErpStockDO> lockStockRows(ErpStockPostCmd cmd, List<ErpStockPostItem> items) {
         Map<String, ErpStockDO> stockMap = new LinkedHashMap<>();
-        Set<String> keys = new TreeSet<>();
+        Map<String, ErpStockPostItem> keyRep = new LinkedHashMap<>();
         for (ErpStockPostItem item : items) {
-            keys.add(item.getBoqItemId() + "|" + cmd.getOwnerType());
+            String key = buildStockKey(item.getItemSource(), item.getItemId(), cmd.getOwnerType());
+            keyRep.putIfAbsent(key, item);
         }
+        Set<String> keys = new TreeSet<>(keyRep.keySet());
         for (String key : keys) {
-            String[] parts = key.split("\\|");
-            Long boqItemId = Long.valueOf(parts[0]);
-            stockMapper.insertBoqStockIfAbsent(boqItemId, cmd.getProjectId(), cmd.getOwnerType(),
-                    cmd.getWarehouseId());
-            ErpStockDO stock = stockMapper.selectByBoqItemIdAndWarehouseIdAndOwnerTypeForUpdate(
-                    boqItemId, cmd.getWarehouseId(), cmd.getOwnerType());
+            ErpStockPostItem rep = keyRep.get(key);
+            stockMapper.insertStockIfAbsent(rep.getItemSource(), rep.getItemId(), rep.getBoqItemId(),
+                    cmd.getProjectId(), cmd.getOwnerType(), cmd.getWarehouseId());
+            ErpStockDO stock = stockMapper.selectByItemKeyAndWarehouseIdAndOwnerTypeForUpdate(
+                    rep.getItemSource(), rep.getItemId(), cmd.getWarehouseId(), cmd.getOwnerType());
             if (stock == null) {
                 throw exception(STOCK_LEDGER_SOURCE_INVALID, cmd.getSourceType(), cmd.getSourceId());
             }
@@ -136,10 +156,11 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
         if (batchMapper.selectActiveBySource(cmd.getSourceType(), cmd.getSourceId()) != null) {
             throw exception(STOCK_BATCH_SOURCE_EXISTS, cmd.getSourceType(), cmd.getSourceId());
         }
-        Set<Long> boqIds = new TreeSet<>();
+        Set<String> itemKeys = new TreeSet<>();
         for (ErpStockPostItem item : items) {
-            if (!boqIds.add(item.getBoqItemId())) {
-                throw exception(STOCK_BATCH_ITEM_DUPLICATE, item.getBoqItemId());
+            String key = item.getItemSource() + "|" + item.getItemId();
+            if (!itemKeys.add(key)) {
+                throw exception(STOCK_BATCH_ITEM_DUPLICATE, item.getItemId());
             }
         }
         // 2. 批次头
@@ -172,9 +193,12 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
             BigDecimal quantity = normalizeQuantity(item.getQuantity());
             ErpStockBatchItemDO batchItem = ErpStockBatchItemDO.builder()
                     .batchId(batch.getId())
+                    .itemSource(item.getItemSource())
+                    .itemId(item.getItemId())
                     .boqItemId(item.getBoqItemId())
                     .itemCode(item.getItemCode())
                     .itemName(item.getItemName())
+                    .spec(item.getSpec())
                     .unit(item.getUnit())
                     .sourceItemId(item.getSourceItemId())
                     .inCount(quantity)
@@ -185,7 +209,8 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
                     .build();
             batchItemMapper.insert(batchItem);
 
-            ErpStockDO stock = stockMap.get(item.getBoqItemId() + "|" + cmd.getOwnerType());
+            ErpStockDO stock = stockMap.get(buildStockKey(
+                    item.getItemSource(), item.getItemId(), cmd.getOwnerType()));
             BigDecimal totalCount = updateStockCount(stock, quantity);
             insertRecord(cmd, item, batch, batchItem, quantity, totalCount,
                     item.getUnitCostTaxIncl(), item.getAmountTaxIncl());
@@ -199,7 +224,8 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
             BigDecimal remaining = normalizeQuantity(item.getQuantity());
             List<ErpStockBatchItemDO> allocations = resolveOutboundAllocations(
                     cmd.getProjectId(), cmd.getWarehouseId(), cmd.getOwnerType(), item, remaining);
-            ErpStockDO stock = stockMap.get(item.getBoqItemId() + "|" + cmd.getOwnerType());
+            ErpStockDO stock = stockMap.get(buildStockKey(
+                    item.getItemSource(), item.getItemId(), cmd.getOwnerType()));
             for (ErpStockBatchItemDO batchItem : allocations) {
                 BigDecimal take = normalizeQuantity(batchItem.getRemainCount());
                 ErpStockBatchDO batch = batchCache.computeIfAbsent(batchItem.getBatchId(),
@@ -213,7 +239,7 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
                         .ge(ErpStockBatchItemDO::getRemainCount, take)
                         .setSql("remain_count = remain_count - " + take.toPlainString()));
                 if (updated == 0) {
-                    throw exception(STOCK_BATCH_REMAIN_INSUFFICIENT, item.getBoqItemId(),
+                    throw exception(STOCK_BATCH_REMAIN_INSUFFICIENT, item.getItemId(),
                             cmd.getOwnerType(), batchItem.getId(), take, batchItem.getRemainCount());
                 }
                 BigDecimal totalCount = updateStockCount(stock, take.negate());
@@ -234,15 +260,17 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
         if (item.getBatchItemId() != null) {
             ErpStockBatchItemDO batchItem = batchItemMapper.selectOneForUpdate(
                     ErpStockBatchItemDO::getId, item.getBatchItemId());
-            if (batchItem == null || !Objects.equals(batchItem.getBoqItemId(), item.getBoqItemId())
+            if (batchItem == null || !isSameBatchItemKey(batchItem, item.getItemSource(), item.getItemId())
                     || nullToZero(batchItem.getRemainCount()).compareTo(remaining) < 0) {
-                throw exception(STOCK_BATCH_REMAIN_INSUFFICIENT, item.getBoqItemId(),
+                throw exception(STOCK_BATCH_REMAIN_INSUFFICIENT, item.getItemId(),
                         ownerType, item.getBatchItemId(), remaining,
                         batchItem != null ? batchItem.getRemainCount() : BigDecimal.ZERO);
             }
             ErpStockBatchItemDO allocation = new ErpStockBatchItemDO();
             allocation.setId(batchItem.getId());
             allocation.setBatchId(batchItem.getBatchId());
+            allocation.setItemSource(batchItem.getItemSource());
+            allocation.setItemId(batchItem.getItemId());
             allocation.setBoqItemId(batchItem.getBoqItemId());
             allocation.setUnit(batchItem.getUnit());
             allocation.setUnitCostTaxIncl(batchItem.getUnitCostTaxIncl());
@@ -251,7 +279,7 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
             return result;
         }
         List<ErpStockBatchItemDO> candidates = batchItemMapper.selectAvailableForUpdate(
-                projectId, warehouseId, ownerType, item.getBoqItemId());
+                projectId, warehouseId, ownerType, item.getItemSource(), item.getItemId());
         BigDecimal available = candidates.stream().map(c -> nullToZero(c.getRemainCount()))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         if (available.compareTo(remaining) < 0) {
@@ -267,6 +295,8 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
             ErpStockBatchItemDO allocation = new ErpStockBatchItemDO();
             allocation.setId(candidate.getId());
             allocation.setBatchId(candidate.getBatchId());
+            allocation.setItemSource(candidate.getItemSource());
+            allocation.setItemId(candidate.getItemId());
             allocation.setBoqItemId(candidate.getBoqItemId());
             allocation.setUnit(candidate.getUnit());
             allocation.setUnitCostTaxIncl(candidate.getUnitCostTaxIncl());
@@ -306,8 +336,10 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
             if (batchItem == null) {
                 throw exception(STOCK_BATCH_NOT_EXISTS, record.getBatchItemId());
             }
-            ErpStockDO stock = stockMapper.selectByBoqItemIdAndWarehouseIdAndOwnerTypeForUpdate(
-                    record.getBoqItemId(), record.getWarehouseId(), record.getOwnerType());
+            String itemSource = resolveItemSource(record.getItemSource(), record.getOwnerType());
+            Long itemId = resolveItemId(record.getItemId(), record.getBoqItemId());
+            ErpStockDO stock = stockMapper.selectByItemKeyAndWarehouseIdAndOwnerTypeForUpdate(
+                    itemSource, itemId, record.getWarehouseId(), record.getOwnerType());
             if (stock == null) {
                 throw exception(STOCK_LEDGER_SOURCE_INVALID, cmd.getSourceType(), cmd.getSourceId());
             }
@@ -316,7 +348,7 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
             BigDecimal newRemain = normalizeQuantity(nullToZero(batchItem.getRemainCount())
                     .subtract(record.getCount()));
             if (newRemain.signum() < 0 || newRemain.compareTo(nullToZero(batchItem.getInCount())) > 0) {
-                throw exception(STOCK_BATCH_REMAIN_INSUFFICIENT, record.getBoqItemId(),
+                throw exception(STOCK_BATCH_REMAIN_INSUFFICIENT, itemId,
                         record.getOwnerType(), batchItem.getId(), record.getCount(),
                         batchItem.getRemainCount());
             }
@@ -352,10 +384,10 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
             return;
         }
         // 1. 锁定聚合投影
-        stockMapper.insertBoqStockIfAbsent(cmd.getBoqItemId(), cmd.getProjectId(),
-                cmd.getOwnerType(), cmd.getWarehouseId());
-        ErpStockDO stock = stockMapper.selectByBoqItemIdAndWarehouseIdAndOwnerTypeForUpdate(
-                cmd.getBoqItemId(), cmd.getWarehouseId(), cmd.getOwnerType());
+        stockMapper.insertStockIfAbsent(cmd.getItemSource(), cmd.getItemId(), cmd.getBoqItemId(),
+                cmd.getProjectId(), cmd.getOwnerType(), cmd.getWarehouseId());
+        ErpStockDO stock = stockMapper.selectByItemKeyAndWarehouseIdAndOwnerTypeForUpdate(
+                cmd.getItemSource(), cmd.getItemId(), cmd.getWarehouseId(), cmd.getOwnerType());
         if (stock == null) {
             throw exception(STOCK_LEDGER_SOURCE_INVALID, cmd.getSourceType(), cmd.getSourceId());
         }
@@ -370,6 +402,8 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
     private void correctOutbound(ErpStockConsumptionCorrectCmd cmd, ErpStockDO stock,
                                  BigDecimal quantity) {
         ErpStockPostItem item = ErpStockPostItem.builder()
+                .itemSource(cmd.getItemSource())
+                .itemId(cmd.getItemId())
                 .boqItemId(cmd.getBoqItemId())
                 .sourceItemId(cmd.getConsumptionId())
                 .quantity(quantity)
@@ -391,7 +425,7 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
                     .ge(ErpStockBatchItemDO::getRemainCount, take)
                     .setSql("remain_count = remain_count - " + take.toPlainString()));
             if (updated == 0) {
-                throw exception(STOCK_BATCH_REMAIN_INSUFFICIENT, cmd.getBoqItemId(),
+                throw exception(STOCK_BATCH_REMAIN_INSUFFICIENT, cmd.getItemId(),
                         cmd.getOwnerType(), allocation.getId(), take,
                         allocation.getRemainCount());
             }
@@ -426,13 +460,13 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
             }
             ErpStockBatchItemDO batchItem = batchItemMapper.selectOneForUpdate(
                     ErpStockBatchItemDO::getId, entry.getKey());
-            if (batchItem == null || !Objects.equals(batchItem.getBoqItemId(), cmd.getBoqItemId())) {
+            if (batchItem == null || !isSameBatchItemKey(batchItem, cmd.getItemSource(), cmd.getItemId())) {
                 throw exception(STOCK_BATCH_NOT_EXISTS, entry.getKey());
             }
             BigDecimal take = available.min(remaining);
             BigDecimal newRemain = normalizeQuantity(nullToZero(batchItem.getRemainCount()).add(take));
             if (newRemain.compareTo(nullToZero(batchItem.getInCount())) > 0) {
-                throw exception(STOCK_BATCH_REMAIN_INSUFFICIENT, cmd.getBoqItemId(),
+                throw exception(STOCK_BATCH_REMAIN_INSUFFICIENT, cmd.getItemId(),
                         cmd.getOwnerType(), batchItem.getId(), take, batchItem.getRemainCount());
             }
             batchItemMapper.updateById(new ErpStockBatchItemDO().setId(batchItem.getId())
@@ -452,7 +486,11 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
                                         ErpStockBatchItemDO batchItem, BigDecimal count,
                                         BigDecimal totalCount, BigDecimal unitCost) {
         stockRecordMapper.insert(ErpStockRecordDO.builder()
+                .itemSource(cmd.getItemSource())
+                .itemId(cmd.getItemId())
                 .boqItemId(cmd.getBoqItemId())
+                .itemCode(cmd.getItemCode())
+                .itemName(cmd.getItemName())
                 .projectId(cmd.getProjectId())
                 .ownerType(cmd.getOwnerType())
                 .warehouseId(cmd.getWarehouseId())
@@ -478,31 +516,38 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
         if (cmd == null || cmd.getSourceType() == null || cmd.getSourceId() == null
                 || cmd.getSourceNo() == null || cmd.getConsumptionId() == null
                 || cmd.getProjectId() == null || cmd.getWarehouseId() == null
-                || cmd.getOwnerType() == null || cmd.getBoqItemId() == null
+                || cmd.getOwnerType() == null
                 || cmd.getOldQuantity() == null || cmd.getNewQuantity() == null
                 || cmd.getNewQuantity().signum() < 0 || cmd.getPostingVersion() == null) {
             throw exception(STOCK_LEDGER_SOURCE_INVALID,
                     cmd != null ? cmd.getSourceType() : null, cmd != null ? cmd.getSourceId() : null);
         }
+        String itemSource = resolveItemSource(cmd.getItemSource(), cmd.getOwnerType());
+        Long itemId = resolveItemId(cmd.getItemId(), cmd.getBoqItemId());
+        if (itemId == null || !ErpStockItemSourceEnum.isValid(itemSource)) {
+            throw exception(STOCK_LEDGER_SOURCE_INVALID, cmd.getSourceType(), cmd.getSourceId());
+        }
+        cmd.setItemSource(itemSource);
+        cmd.setItemId(itemId);
         if (projectWarehouseMapper.selectByProjectIdAndWarehouseId(
                 cmd.getProjectId(), cmd.getWarehouseId()) == null) {
             throw exception(STOCK_BATCH_WAREHOUSE_INVALID, cmd.getWarehouseId(), cmd.getProjectId());
         }
-        // 消耗/更正按 ownerType 分流：A 走甲供规则，B 走乙供规则（项目级放宽）
-        ErpBoqItemDO boqItem = boqItemService.validateStockConsumptionItem(
-                cmd.getBoqItemId(), cmd.getProjectId(), cmd.getOwnerType());
-        // WORK 项无 stock_unit 时回退 unit，禁止直接读 getStockUnit()
-        String stockUnit = boqItemService.resolveEffectiveStockUnit(boqItem);
-        String unit = cmd.getUnit() != null ? cmd.getUnit() : stockUnit;
-        if (!Objects.equals(unit, stockUnit)) {
-            throw exception(STOCK_LEDGER_UNIT_MISMATCH, cmd.getBoqItemId(), unit, stockUnit);
+        ResolvedLedgerItem resolved = resolveLedgerItem(itemSource, itemId, cmd.getProjectId(),
+                null, cmd.getOwnerType(), cmd.getSourceType());
+        if (cmd.getBoqItemId() == null) {
+            cmd.setBoqItemId(resolved.boqItemId);
+        }
+        String unit = cmd.getUnit() != null ? cmd.getUnit() : resolved.unit;
+        if (!Objects.equals(unit, resolved.unit)) {
+            throw exception(STOCK_LEDGER_UNIT_MISMATCH, itemId, unit, resolved.unit);
         }
         cmd.setUnit(unit);
         if (cmd.getItemCode() == null) {
-            cmd.setItemCode(boqItem.getItemCode());
+            cmd.setItemCode(resolved.code);
         }
         if (cmd.getItemName() == null) {
-            cmd.setItemName(boqItem.getItemName());
+            cmd.setItemName(resolved.name);
         }
         if (cmd.getBizTime() == null) {
             cmd.setBizTime(LocalDateTime.now());
@@ -510,55 +555,76 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
     }
 
     @Override
-    public BigDecimal getAvailable(Long projectId, Long warehouseId, String ownerType, Long boqItemId) {
-        BigDecimal sum = batchItemMapper.selectSumRemainByBoq(projectId, warehouseId, ownerType, boqItemId);
+    public BigDecimal getAvailable(Long projectId, Long warehouseId, String ownerType,
+                                   String itemSource, Long itemId) {
+        if (itemId == null) {
+            return BigDecimal.ZERO;
+        }
+        BigDecimal sum = batchItemMapper.selectSumRemainByItem(
+                projectId, warehouseId, ownerType, resolveItemSource(itemSource, ownerType), itemId);
         return sum != null ? sum : BigDecimal.ZERO;
     }
 
     @Override
     public PageResult<ErpStockDO> getProjectStockPage(ErpProjectStockPageReqVO reqVO) {
-        applyBoqItemFilter(reqVO);
+        applyItemFilter(reqVO);
         return stockMapper.selectProjectPage(reqVO);
     }
 
     @Override
     public ErpStockSummaryRespVO getStockSummary(ErpProjectStockPageReqVO reqVO) {
-        applyBoqItemFilter(reqVO);
+        // 构造独立查询条件，避免修改入参对象，并支持不选项目时的全项目汇总
+        ErpProjectStockPageReqVO query = new ErpProjectStockPageReqVO();
+        if (reqVO != null) {
+            query.setProjectId(reqVO.getProjectId());
+            query.setWarehouseId(reqVO.getWarehouseId());
+            query.setItemSource(reqVO.getItemSource());
+            query.setItemId(reqVO.getItemId());
+            query.setBoqItemId(reqVO.getBoqItemId());
+            query.setOwnerType(reqVO.getOwnerType());
+            query.setMaterialSource(reqVO.getMaterialSource());
+            query.setKeyword(reqVO.getKeyword());
+        }
+        query.setOnlyPositive(true);
+        applyItemFilter(query);
         ErpStockSummaryRespVO summary = new ErpStockSummaryRespVO();
-        if (reqVO.getProjectId() == null) {
+        List<ErpStockDO> rows = stockMapper.selectProjectList(query);
+        if (CollUtil.isEmpty(rows)) {
             return summary;
         }
-        reqVO.setOnlyPositive(true);
-        List<ErpStockDO> rows = stockMapper.selectProjectList(reqVO);
-        Set<Long> aMaterialIds = new java.util.HashSet<>();
-        Set<Long> bMaterialIds = new java.util.HashSet<>();
+        Set<String> aMaterialKeys = new java.util.HashSet<>();
+        Set<String> bMaterialKeys = new java.util.HashSet<>();
         BigDecimal bValuation = BigDecimal.ZERO;
         for (ErpStockDO row : rows) {
-            if (row.getBoqItemId() == null || row.getCount() == null
-                    || row.getCount().signum() <= 0) {
+            Long itemId = resolveItemId(row.getItemId(), row.getBoqItemId());
+            if (itemId == null || row.getCount() == null || row.getCount().signum() <= 0) {
                 continue;
             }
+            String itemSource = resolveItemSource(row.getItemSource(), row.getOwnerType());
+            String materialKey = itemSource + "|" + itemId;
             if (OWNER_TYPE_A.equals(row.getOwnerType())) {
-                aMaterialIds.add(row.getBoqItemId());
+                aMaterialKeys.add(materialKey);
             } else if ("B".equals(row.getOwnerType())) {
-                bMaterialIds.add(row.getBoqItemId());
+                bMaterialKeys.add(materialKey);
                 bValuation = bValuation.add(nullToZero(batchItemMapper.selectSumRemainValuation(
                         row.getProjectId(), row.getWarehouseId(), row.getOwnerType(),
-                        row.getBoqItemId())));
+                        itemSource, itemId)));
             }
         }
-        summary.setAMaterialCount((long) aMaterialIds.size());
-        summary.setBMaterialCount((long) bMaterialIds.size());
+        summary.setAMaterialCount((long) aMaterialKeys.size());
+        summary.setBMaterialCount((long) bMaterialKeys.size());
         summary.setBValuationAmount(normalizeAmount(bValuation));
         return summary;
     }
 
     @Override
     public ErpProjectStockMetricsRespVO getProjectStockMetrics(Long projectId, Long warehouseId,
-                                                               String ownerType, Long boqItemId) {
+                                                               String ownerType, String itemSource,
+                                                               Long itemId) {
+        String effectiveSource = resolveItemSource(itemSource, ownerType);
         ErpProjectStockMetricsRespVO metrics = new ErpProjectStockMetricsRespVO();
         ErpStockRecordAggregateDO aggregate = stockRecordMapper.selectAggregate(
-                projectId, warehouseId, ownerType, boqItemId);
+                projectId, warehouseId, ownerType, effectiveSource, itemId);
         if (aggregate != null) {
             metrics.setTotalInCount(normalizeQuantity(aggregate.getTotalInCount()));
             metrics.setTotalReturnCount(normalizeQuantity(aggregate.getTotalReturnCount()));
@@ -566,26 +632,50 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
         }
         if ("B".equals(ownerType)) {
             metrics.setValuationAmount(normalizeAmount(batchItemMapper.selectSumRemainValuation(
-                    projectId, warehouseId, ownerType, boqItemId)));
+                    projectId, warehouseId, ownerType, effectiveSource, itemId)));
         }
         return metrics;
     }
 
     /**
-     * 关键字/物料来源转为 BOQ 编号集；无筛选条件时不限制。
+     * 关键字/物料来源转为 (item_source, item_id) 主键集合；无筛选条件时不限制。
      */
-    private void applyBoqItemFilter(ErpProjectStockPageReqVO reqVO) {
-        boolean hasKeyword = reqVO.getKeyword() != null && !reqVO.getKeyword().isBlank();
-        if (reqVO.getMaterialSource() == null && !hasKeyword) {
-            reqVO.setBoqItemIds(null);
+    private void applyItemFilter(ErpProjectStockPageReqVO reqVO) {
+        if (reqVO == null) {
             return;
         }
-        List<ErpBoqItemDO> boqItems = boqItemMapper.selectListByMaterialFilter(
-                reqVO.getProjectId(), reqVO.getMaterialSource(), reqVO.getKeyword());
-        reqVO.setBoqItemIds(boqItems.stream().map(ErpBoqItemDO::getId).toList());
-        if (reqVO.getBoqItemIds().isEmpty()) {
-            // 空集合不能生成合法 IN，用不可能命中的哨兵
-            reqVO.setBoqItemIds(List.of(-1L));
+        if (StrUtil.isBlank(reqVO.getItemSource()) && StrUtil.isNotBlank(reqVO.getMaterialSource())) {
+            if ("PURCHASE".equals(reqVO.getMaterialSource())) {
+                reqVO.setItemSource(ErpStockItemSourceEnum.CATALOG.getSource());
+            } else if ("CONTRACT".equals(reqVO.getMaterialSource())
+                    || "OWNER_EXTRA".equals(reqVO.getMaterialSource())) {
+                reqVO.setItemSource(ErpStockItemSourceEnum.PRICING.getSource());
+            }
+        }
+        boolean hasKeyword = reqVO.getKeyword() != null && !reqVO.getKeyword().isBlank();
+        if (!hasKeyword) {
+            reqVO.setPricingItemIds(null);
+            reqVO.setCatalogIds(null);
+            return;
+        }
+        String itemSource = reqVO.getItemSource();
+        if (StrUtil.isBlank(itemSource) || ErpStockItemSourceEnum.PRICING.getSource().equals(itemSource)) {
+            List<ErpPricingItemDO> pricingItems = pricingItemMapper != null
+                    ? pricingItemMapper.selectListByProjectKeyword(reqVO.getProjectId(), reqVO.getKeyword())
+                    : Collections.emptyList();
+            List<Long> ids = pricingItems.stream().map(ErpPricingItemDO::getId).toList();
+            reqVO.setPricingItemIds(ids.isEmpty() ? List.of(-1L) : ids);
+        } else {
+            reqVO.setPricingItemIds(null);
+        }
+        if (StrUtil.isBlank(itemSource) || ErpStockItemSourceEnum.CATALOG.getSource().equals(itemSource)) {
+            List<ErpPurchaseCatalogDO> catalogs = purchaseCatalogMapper != null
+                    ? purchaseCatalogMapper.selectListByKeyword(reqVO.getKeyword())
+                    : Collections.emptyList();
+            List<Long> ids = catalogs.stream().map(ErpPurchaseCatalogDO::getId).toList();
+            reqVO.setCatalogIds(ids.isEmpty() ? List.of(-1L) : ids);
+        } else {
+            reqVO.setCatalogIds(null);
         }
     }
 
@@ -602,6 +692,12 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
     @Override
     public List<ErpStockBatchItemDO> getBatchItemList(Long batchId) {
         return batchItemMapper.selectListByBatchId(batchId);
+    }
+
+    @Override
+    public List<ErpStockBatchItemDO> getBatchItemList(Collection<Long> batchIds) {
+        return CollUtil.isEmpty(batchIds) ? Collections.emptyList()
+                : batchItemMapper.selectListByBatchIds(batchIds);
     }
 
     @Override
@@ -633,37 +729,91 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
         }
         Long contractId = cmd.getContractId() != null ? cmd.getContractId() : 0L;
         for (ErpStockPostItem item : cmd.getItems()) {
-            if (item.getBoqItemId() == null || item.getSourceItemId() == null
+            String itemSource = resolveItemSource(item.getItemSource(), cmd.getOwnerType());
+            Long itemId = resolveItemId(item.getItemId(), item.getBoqItemId());
+            if (itemId == null || !ErpStockItemSourceEnum.isValid(itemSource)
+                    || item.getSourceItemId() == null
                     || item.getQuantity() == null || item.getQuantity().signum() <= 0) {
                 throw exception(STOCK_LEDGER_SOURCE_ITEM_INVALID, item.getSourceItemId());
             }
-            // 按来源/货主分流校验：计量消耗 A→甲供、B→乙供；甲供入退→甲供；采购入退→乙供
-            ErpBoqItemDO boqItem;
-            if (isProjectConsumptionSource(cmd.getSourceType())) {
-                boqItem = boqItemService.validateStockConsumptionItem(
-                        item.getBoqItemId(), cmd.getProjectId(), cmd.getOwnerType());
-            } else if (isOwnerSuppliedSource(cmd.getSourceType()) && OWNER_TYPE_A.equals(cmd.getOwnerType())) {
-                boqItem = boqItemService.validateStockItemForOwnerA(item.getBoqItemId(), cmd.getProjectId());
-            } else {
-                boqItem = boqItemService.validateStockItemForPurchaseB(
-                        item.getBoqItemId(), cmd.getProjectId(), contractId);
+            item.setItemSource(itemSource);
+            item.setItemId(itemId);
+            ResolvedLedgerItem resolved = resolveLedgerItem(itemSource, itemId, cmd.getProjectId(),
+                    contractId > 0 ? contractId : null, cmd.getOwnerType(), cmd.getSourceType());
+            if (item.getBoqItemId() == null) {
+                item.setBoqItemId(resolved.boqItemId);
             }
-            // WORK 项无 stock_unit 时回退 unit，禁止直接读 getStockUnit()
-            String stockUnit = boqItemService.resolveEffectiveStockUnit(boqItem);
-            String unit = item.getUnit() != null ? item.getUnit() : stockUnit;
-            if (!Objects.equals(unit, stockUnit)) {
-                throw exception(STOCK_LEDGER_UNIT_MISMATCH, item.getBoqItemId(), unit, stockUnit);
+            String unit = item.getUnit() != null ? item.getUnit() : resolved.unit;
+            if (!Objects.equals(unit, resolved.unit)) {
+                throw exception(STOCK_LEDGER_UNIT_MISMATCH, itemId, unit, resolved.unit);
             }
             item.setUnit(unit);
             if (item.getItemCode() == null) {
-                item.setItemCode(boqItem.getItemCode());
+                item.setItemCode(resolved.code);
             }
             if (item.getItemName() == null) {
-                item.setItemName(boqItem.getItemName());
+                item.setItemName(resolved.name);
+            }
+            if (item.getSpec() == null) {
+                item.setSpec(resolved.spec);
             }
         }
         cmd.setPostingVersion(cmd.getPostingVersion() != null ? cmd.getPostingVersion() : 0);
         cmd.setBizTime(cmd.getBizTime() != null ? cmd.getBizTime() : LocalDateTime.now());
+    }
+
+    private ResolvedLedgerItem resolveLedgerItem(String itemSource, Long itemId, Long projectId,
+                                                 Long contractId, String ownerType, String sourceType) {
+        if (ErpStockItemSourceEnum.PRICING.getSource().equals(itemSource)) {
+            ErpPricingItemDO pricingItem = pricingItemService.validatePricingItemUsable(
+                    itemId, projectId, contractId);
+            return new ResolvedLedgerItem(pricingItem.getCode(), pricingItem.getName(),
+                    ErpPricingItemService.buildSnapshotSpec(pricingItem), pricingItem.getUnit(),
+                    pricingItem.getBoqItemId());
+        }
+        if (ErpStockItemSourceEnum.CATALOG.getSource().equals(itemSource)) {
+            ErpPurchaseCatalogDO catalog = purchaseCatalogService.validatePurchaseCatalogUsable(itemId);
+            return new ResolvedLedgerItem(catalog.getCode(), catalog.getName(),
+                    StrUtil.nullToEmpty(catalog.getSpec()), catalog.getUnit(), null);
+        }
+        // BOQ_LEGACY 历史库存反冲/兼容路径
+        ErpBoqItemDO boqItem;
+        if (isProjectConsumptionSource(sourceType)) {
+            boqItem = boqItemService.validateStockConsumptionItem(itemId, projectId, ownerType);
+        } else if (isOwnerSuppliedSource(sourceType) && OWNER_TYPE_A.equals(ownerType)) {
+            boqItem = boqItemService.validateStockItemForOwnerA(itemId, projectId);
+        } else {
+            boqItem = boqItemService.validateStockItemForPurchaseB(
+                    itemId, projectId, contractId != null ? contractId : 0L);
+        }
+        return new ResolvedLedgerItem(boqItem.getItemCode(), boqItem.getItemName(),
+                StrUtil.nullToEmpty(boqItem.getSpec()), boqItemService.resolveEffectiveStockUnit(boqItem),
+                boqItem.getId());
+    }
+
+    private record ResolvedLedgerItem(String code, String name, String spec, String unit, Long boqItemId) {
+    }
+
+    private static String resolveItemSource(String itemSource, String ownerType) {
+        return StrUtil.isNotBlank(itemSource)
+                ? itemSource
+                : ErpStockItemSourceEnum.resolveByOwnerType(ownerType);
+    }
+
+    private static Long resolveItemId(Long itemId, Long boqItemId) {
+        return itemId != null ? itemId : boqItemId;
+    }
+
+    private static String buildStockKey(String itemSource, Long itemId, String ownerType) {
+        return itemSource + "|" + itemId + "|" + ownerType;
+    }
+
+    private static boolean isSameBatchItemKey(ErpStockBatchItemDO batchItem, String itemSource, Long itemId) {
+        if (Objects.equals(batchItem.getItemSource(), itemSource)
+                && Objects.equals(batchItem.getItemId(), itemId)) {
+            return true;
+        }
+        return batchItem.getItemSource() == null && Objects.equals(batchItem.getBoqItemId(), itemId);
     }
 
     private static boolean isProjectConsumptionSource(String sourceType) {
@@ -682,7 +832,7 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
         }
         int updated = stockMapper.updateCountIncrement(stock.getId(), delta, false);
         if (updated == 0) {
-            throw exception(STOCK_BATCH_REMAIN_INSUFFICIENT, stock.getBoqItemId(),
+            throw exception(STOCK_BATCH_REMAIN_INSUFFICIENT, resolveItemId(stock.getItemId(), stock.getBoqItemId()),
                     stock.getOwnerType(), stock.getId(), delta.abs(), stock.getCount());
         }
         BigDecimal total = normalizeQuantity(stock.getCount().add(delta));
@@ -694,7 +844,11 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
                               ErpStockBatchItemDO batchItem, BigDecimal count, BigDecimal totalCount,
                               BigDecimal unitCost, BigDecimal amount) {
         stockRecordMapper.insert(ErpStockRecordDO.builder()
+                .itemSource(item.getItemSource())
+                .itemId(item.getItemId())
                 .boqItemId(item.getBoqItemId())
+                .itemCode(item.getItemCode())
+                .itemName(item.getItemName())
                 .projectId(cmd.getProjectId())
                 .ownerType(cmd.getOwnerType())
                 .warehouseId(cmd.getWarehouseId())
@@ -719,7 +873,11 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
     private void insertReverseRecord(ErpStockReverseCmd cmd, ErpStockRecordDO original,
                                      ErpStockBatchDO batch, BigDecimal totalCount, BigDecimal delta) {
         stockRecordMapper.insert(ErpStockRecordDO.builder()
+                .itemSource(resolveItemSource(original.getItemSource(), original.getOwnerType()))
+                .itemId(resolveItemId(original.getItemId(), original.getBoqItemId()))
                 .boqItemId(original.getBoqItemId())
+                .itemCode(original.getItemCode())
+                .itemName(original.getItemName())
                 .projectId(original.getProjectId())
                 .ownerType(original.getOwnerType())
                 .warehouseId(original.getWarehouseId())

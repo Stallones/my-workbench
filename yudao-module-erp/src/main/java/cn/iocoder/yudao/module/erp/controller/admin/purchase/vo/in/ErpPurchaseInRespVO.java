@@ -101,6 +101,20 @@ public class ErpPurchaseInRespVO {
     @ExcelProperty("备注")
     private String remark;
 
+    @Schema(description = "结算方式：PAYABLE 对公应付 / PRIVATE_ADVANCE 私户垫付待报销", example = "PAYABLE")
+    @ExcelProperty("结算方式")
+    private String settlementMode;
+
+    @Schema(description = "私户垫付人姓名", example = "张三")
+    @ExcelProperty("垫付人")
+    private String advancePayerName;
+
+    @Schema(description = "已同步生成的报销单编号", example = "2048")
+    private Long advanceReimburseId;
+
+    @Schema(description = "待结清金额 = 含税总额 - 已付金额", example = "1200.000000")
+    private BigDecimal remainingPayableAmount;
+
     @Schema(description = "创建人", example = "芋道")
     private String creator;
     @Schema(description = "创建人名称", example = "芋道")
@@ -129,12 +143,19 @@ public class ErpPurchaseInRespVO {
         @Schema(description = "仓库编号，必须等于表头现场仓", example = "3113")
         private Long warehouseId;
 
-        @Schema(description = "BOQ 材料项编号", example = "3113")
+        @Schema(description = "物料清单编号", example = "5001")
+        private Long catalogId;
+
+        @Schema(description = "BOQ 材料项编号（兼容保留）", example = "3113")
         private Long boqItemId;
+        @Schema(description = "入库唯一标识（入库单号-物料编码）")
+        private String inKey;
         @Schema(description = "材料编码")
         private String itemCode;
         @Schema(description = "材料名称")
         private String itemName;
+        @Schema(description = "规格型号")
+        private String spec;
         @Schema(description = "单位")
         private String unit;
         @Schema(description = "采购单价", example = "100.00")
@@ -143,6 +164,9 @@ public class ErpPurchaseInRespVO {
         @Schema(description = "数量", requiredMode = Schema.RequiredMode.REQUIRED, example = "100.00")
         @NotNull(message = "数量不能为空")
         private BigDecimal count;
+
+        @Schema(description = "未税总价，单位：元")
+        private BigDecimal totalPrice;
 
         @Schema(description = "税率，百分比", example = "99.88")
         private BigDecimal taxPercent;

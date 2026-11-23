@@ -121,12 +121,16 @@ public class ErpPurchaseReturnRespVO {
 
         @Schema(description = "原采购入库行编号", example = "11756")
         private Long sourcePurchaseInItemId;
-        @Schema(description = "BOQ 材料项编号", example = "3113")
+        @Schema(description = "物料清单编号", example = "5001")
+        private Long catalogId;
+        @Schema(description = "BOQ 材料项编号（兼容保留）", example = "3113")
         private Long boqItemId;
         @Schema(description = "材料编码")
         private String itemCode;
         @Schema(description = "材料名称")
         private String itemName;
+        @Schema(description = "规格型号")
+        private String spec;
         @Schema(description = "单位")
         private String unit;
         @Schema(description = "采购单价", example = "100.00")

@@ -129,10 +129,33 @@ public interface ErpFinInvoiceMapper extends BaseMapperX<ErpFinInvoiceDO> {
             + "AND business_date &gt;= to_date(#{periodYm} || '-01', 'YYYY-MM-DD') "
             + "AND business_date &lt; (to_date(#{periodYm} || '-01', 'YYYY-MM-DD') + interval '1 month') "
             + "</if>"
-            + "GROUP BY project_id"
+            + "GROUP BY project_id "
+            + "HAVING COALESCE(SUM(amount), 0) &lt;&gt; 0"
             + "</script>")
     List<ProjectAmountRow> selectTaxCostAmounts(@Param("projectIds") Collection<Long> projectIds,
                                                 @Param("periodYm") String periodYm);
+
+    /**
+     * 其他税金成本合计（erp_project_cost TAX，排除 OWNER_RECEIPT / FIN_INVOICE 来源，含反冲分录）。
+     */
+    @Select("<script>"
+            + "SELECT project_id AS projectId, COALESCE(SUM(amount), 0) AS amount "
+            + "FROM erp_project_cost "
+            + "WHERE deleted = 0 AND cost_type = 'TAX' "
+            + "AND (source_type IS NULL OR source_type NOT IN ('OWNER_RECEIPT', 'FIN_INVOICE')) "
+            + "<if test='projectIds != null and projectIds.size() > 0'>"
+            + "AND project_id IN "
+            + "<foreach collection='projectIds' item='projectId' open='(' separator=',' close=')'>#{projectId}</foreach> "
+            + "</if>"
+            + "<if test='periodYm != null and periodYm != \"\"'>"
+            + "AND business_date &gt;= to_date(#{periodYm} || '-01', 'YYYY-MM-DD') "
+            + "AND business_date &lt; (to_date(#{periodYm} || '-01', 'YYYY-MM-DD') + interval '1 month') "
+            + "</if>"
+            + "GROUP BY project_id "
+            + "HAVING COALESCE(SUM(amount), 0) &lt;&gt; 0"
+            + "</script>")
+    List<ProjectAmountRow> selectOtherTaxCostAmounts(@Param("projectIds") Collection<Long> projectIds,
+                                                     @Param("periodYm") String periodYm);
 
     // ==================== 行结构 ====================
 

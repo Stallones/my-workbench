@@ -29,7 +29,7 @@ public class ReimbursePageReqVO extends PageParam {
     @Schema(description = "申请人编号", example = "2048")
     private Long applicantId;
 
-    @Schema(description = "状态：0 草稿，10 已审批，20 已付款，30 已作废", example = "10")
+    @Schema(description = "状态：0 待报销，10 已审批待付款，20 已报销，40 已作废", example = "10")
     private Integer status;
 
     @Schema(description = "是否随工资发放", example = "false")
@@ -41,5 +41,15 @@ public class ReimbursePageReqVO extends PageParam {
     @Schema(description = "报销日期区间")
     @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY)
     private LocalDate[] reimburseDate;
+
+    @Schema(description = "报销人姓名", example = "张三")
+    private String claimantName;
+
+    @Schema(description = "实际消费日期区间")
+    @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY)
+    private LocalDate[] expenseDate;
+
+    @Schema(description = "关联采购入库单编号", example = "1024")
+    private Long purchaseInId;
 
 }

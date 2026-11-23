@@ -12,6 +12,8 @@ public class ErpStockLedgerRecordRespVO {
 
     private Long id;
     private Long boqItemId;
+    private String itemSource;
+    private Long itemId;
     private String itemCode;
     private String itemName;
     private Long projectId;

@@ -9,6 +9,7 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.shif
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.shift.MachineShiftRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.shift.MachineShiftSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.shift.MachineShiftUnsettleListReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineShiftDO;
@@ -19,8 +20,11 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineShif
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineShiftStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
@@ -54,7 +58,7 @@ import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.
 /**
  * erp 机械台班 Service 实现类
  *
- * 台班仅是作业证据：创建/确认不写项目成本、应付或资金账。
+ * 台班确认后直接写项目成本并进入统一应付池；付款过账回写已付金额。
  */
 @Service
 @Validated
@@ -78,6 +82,8 @@ public class ErpMachineShiftServiceImpl implements ErpMachineShiftService {
     private ErpMasterDataAdapter erpAdapter;
     @Resource
     private ErpNoRedisDAO noRedisDAO;
+    @Resource
+    private ErpProjectCostService projectCostService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -329,6 +335,20 @@ public class ErpMachineShiftServiceImpl implements ErpMachineShiftService {
             if (updated == 0) {
                 throw exception(MACHINE_SHIFT_CONFIRM_FAIL_STATUS, shift.getId());
             }
+            // 确认即落项目成本并形成应付款；付款阶段只回写已付金额，不重复写成本。
+            ProjectCostSaveReqVO costReqVO = new ProjectCostSaveReqVO();
+            costReqVO.setProjectId(shift.getProjectId());
+            costReqVO.setCostType(CostTypeEnum.MACHINE.getCostType());
+            costReqVO.setCostCodeId(0L);
+            costReqVO.setSourceType(DocumentBizTypeConstants.MACHINE_SHIFT);
+            costReqVO.setSourceId(shift.getId());
+            costReqVO.setSourceItemId(0L);
+            costReqVO.setAmount(scale(shift.getAmount()));
+            costReqVO.setBusinessDate(shift.getWorkDate());
+            costReqVO.setPostingVersion(0);
+            costReqVO.setRemark("机械台班 " + shift.getNo() + " 确认");
+            // 反确认会生成反向分录；再次确认必须重新激活原分录并更新金额，不能按同键 addCost 直接返回。
+            projectCostService.repostCost(costReqVO);
         }
     }
 
@@ -343,7 +363,12 @@ public class ErpMachineShiftServiceImpl implements ErpMachineShiftService {
         if (!MachineShiftStatusEnum.CONFIRMED.getStatus().equals(shift.getStatus())) {
             throw exception(MACHINE_SHIFT_UNCONFIRM_FAIL_STATUS, id);
         }
-        // 2. 状态 10 -> 0，清空确认时间与确认人（confirmed_by 非空约束，置空串）
+        if (scale(shift.getPaidAmount()).signum() > 0) {
+            throw exception(MACHINE_SHIFT_PAID_CANNOT_VOID, id);
+        }
+        // 2. 反冲确认时写入的项目成本
+        projectCostService.reverseCost(DocumentBizTypeConstants.MACHINE_SHIFT, id);
+        // 3. 状态 10 -> 0，清空确认时间与确认人（confirmed_by 非空约束，置空串）
         int updated = shiftMapper.update(null, new LambdaUpdateWrapper<ErpMachineShiftDO>()
                 .eq(ErpMachineShiftDO::getId, id)
                 .eq(ErpMachineShiftDO::getStatus, MachineShiftStatusEnum.CONFIRMED.getStatus())
@@ -367,7 +392,12 @@ public class ErpMachineShiftServiceImpl implements ErpMachineShiftService {
         if (!MachineShiftStatusEnum.CONFIRMED.getStatus().equals(shift.getStatus())) {
             throw exception(MACHINE_SHIFT_VOID_FAIL_STATUS, id);
         }
-        // 2. 状态 10 -> 40
+        if (scale(shift.getPaidAmount()).signum() > 0) {
+            throw exception(MACHINE_SHIFT_PAID_CANNOT_VOID, id);
+        }
+        // 2. 反冲确认时写入的项目成本
+        projectCostService.reverseCost(DocumentBizTypeConstants.MACHINE_SHIFT, id);
+        // 3. 状态 10 -> 40
         int updated = shiftMapper.update(null, new LambdaUpdateWrapper<ErpMachineShiftDO>()
                 .eq(ErpMachineShiftDO::getId, id)
                 .eq(ErpMachineShiftDO::getStatus, MachineShiftStatusEnum.CONFIRMED.getStatus())
@@ -375,6 +405,59 @@ public class ErpMachineShiftServiceImpl implements ErpMachineShiftService {
                 .set(ErpMachineShiftDO::getStatus, MachineShiftStatusEnum.VOID.getStatus()));
         if (updated == 0) {
             throw exception(MACHINE_SHIFT_VOID_FAIL_STATUS, id);
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void applyPayment(Long shiftId, BigDecimal amount, Long paymentId) {
+        ErpMachineShiftDO shift = getShiftForUpdate(shiftId);
+        assertPayableShift(shift, shiftId);
+        BigDecimal paymentAmount = scale(amount);
+        BigDecimal paidAmount = scale(shift.getPaidAmount());
+        BigDecimal payableAmount = scale(shift.getAmount());
+        if (paymentAmount.signum() <= 0) {
+            throw exception(MACHINE_SHIFT_OVER_PAID, shiftId, payableAmount.subtract(paidAmount));
+        }
+        if (paidAmount.add(paymentAmount).compareTo(payableAmount) > 0) {
+            throw exception(MACHINE_SHIFT_OVER_PAID, shiftId,
+                    payableAmount.subtract(paidAmount).max(BigDecimal.ZERO));
+        }
+        int updated = shiftMapper.update(null, new LambdaUpdateWrapper<ErpMachineShiftDO>()
+                .eq(ErpMachineShiftDO::getId, shiftId)
+                .eq(ErpMachineShiftDO::getStatus, MachineShiftStatusEnum.CONFIRMED.getStatus())
+                .isNull(ErpMachineShiftDO::getSettlementId)
+                .set(ErpMachineShiftDO::getPaidAmount, paidAmount.add(paymentAmount)));
+        if (updated == 0) {
+            throw exception(MACHINE_SHIFT_APPLY_PAYMENT_STATUS, shiftId);
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void reversePayment(Long shiftId, BigDecimal amount, Long paymentId) {
+        ErpMachineShiftDO shift = getShiftForUpdate(shiftId);
+        assertPayableShift(shift, shiftId);
+        BigDecimal paymentAmount = scale(amount).abs();
+        BigDecimal paidAmount = scale(shift.getPaidAmount());
+        if (paidAmount.compareTo(paymentAmount) < 0) {
+            throw exception(MACHINE_SHIFT_REVERSE_AMOUNT_INVALID, shiftId,
+                    paymentAmount.toPlainString(), paidAmount.toPlainString());
+        }
+        int updated = shiftMapper.update(null, new LambdaUpdateWrapper<ErpMachineShiftDO>()
+                .eq(ErpMachineShiftDO::getId, shiftId)
+                .eq(ErpMachineShiftDO::getStatus, MachineShiftStatusEnum.CONFIRMED.getStatus())
+                .isNull(ErpMachineShiftDO::getSettlementId)
+                .set(ErpMachineShiftDO::getPaidAmount, paidAmount.subtract(paymentAmount)));
+        if (updated == 0) {
+            throw exception(MACHINE_SHIFT_APPLY_PAYMENT_STATUS, shiftId);
+        }
+    }
+
+    private static void assertPayableShift(ErpMachineShiftDO shift, Long shiftId) {
+        if (!MachineShiftStatusEnum.CONFIRMED.getStatus().equals(shift.getStatus())
+                || shift.getSettlementId() != null) {
+            throw exception(MACHINE_SHIFT_APPLY_PAYMENT_STATUS, shiftId);
         }
     }
 
@@ -471,6 +554,7 @@ public class ErpMachineShiftServiceImpl implements ErpMachineShiftService {
                 .shiftDays(shiftDays)
                 .dailyRate(dailyRate)
                 .amount(shiftDays.multiply(dailyRate).setScale(AMOUNT_ROUND_SCALE, RoundingMode.HALF_UP))
+                .paidAmount(BigDecimal.ZERO)
                 .overtimeConfirmed(Boolean.TRUE.equals(reqVO.getOvertimeConfirmed()))
                 .overtimeReason(StrUtil.blankToDefault(reqVO.getOvertimeReason(), ""))
                 .operatorName(StrUtil.blankToDefault(reqVO.getOperatorName(), ""))
@@ -590,6 +674,8 @@ public class ErpMachineShiftServiceImpl implements ErpMachineShiftService {
             ErpMachineSettlementDO settlement = settlementMap.get(shift.getSettlementId());
             vo.setSettlementNo(settlement != null ? settlement.getNo() : null);
             vo.setStatusName(statusName(shift.getStatus()));
+            vo.setUnpaidAmount(scale(shift.getAmount()).subtract(scale(shift.getPaidAmount()))
+                    .max(BigDecimal.ZERO));
         }
         return result;
     }

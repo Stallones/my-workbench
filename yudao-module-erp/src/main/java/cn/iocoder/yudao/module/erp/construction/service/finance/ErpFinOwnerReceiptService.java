@@ -5,6 +5,8 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.rece
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.OwnerReceiptRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.OwnerReceiptSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.ReceiptAllocationReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.OwnerReceiptConfirmReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cashsettlement.CashSettlementReturnReqVO;
 import jakarta.validation.Valid;
 
 /**
@@ -53,6 +55,20 @@ public interface ErpFinOwnerReceiptService {
      * @param id 编号
      */
     void postOwnerReceipt(Long id);
+
+    /**
+     * 出纳确认收款并过账：补齐出纳字段、重算净额，复用收款过账
+     *
+     * @param reqVO 确认信息
+     */
+    void confirmPostOwnerReceipt(@Valid OwnerReceiptConfirmReqVO reqVO);
+
+    /**
+     * 出纳退回待确认收款：记录原因、作废草稿分配并置已退回
+     *
+     * @param reqVO 退回信息
+     */
+    void returnOwnerReceipt(@Valid CashSettlementReturnReqVO reqVO);
 
     /**
      * 已过账收款追加核销

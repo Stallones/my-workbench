@@ -8,6 +8,7 @@ import lombok.*;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 
 /**
  * erp 报销单头 DO
@@ -95,5 +96,54 @@ public class ErpFinReimburseDO extends BaseDO {
      * 备注
      */
     private String remark;
+
+    /**
+     * 实际消费日期（V52 快捷报销）
+     */
+    private LocalDate expenseDate;
+    /**
+     * 报销人类型：WORKER/TEAM/EMPLOYEE/OTHER（V52）
+     */
+    private String claimantType;
+    /**
+     * 报销人编号；自由输入姓名时为空（V52）
+     */
+    private Long claimantId;
+    /**
+     * 报销人姓名，支持自由输入（V52）
+     */
+    private String claimantName;
+    /**
+     * 快捷报销费用类别（V52）
+     *
+     * 枚举 {@link cn.iocoder.yudao.module.erp.construction.enums.ExpenseCategoryEnum}
+     */
+    private String expenseCategory;
+    /**
+     * 摘要/事由（V52）
+     */
+    private String summary;
+    /**
+     * 单条报销金额（V52）
+     */
+    private BigDecimal amount;
+    /**
+     * 原私下支付方式（V52）
+     *
+     * 枚举 {@link cn.iocoder.yudao.module.erp.construction.enums.ReimbursePayChannelEnum}
+     */
+    private String originalPayChannel;
+    /**
+     * 支付截图/票据 URL 列表 JSON（V52）
+     */
+    private String proofImages;
+    /**
+     * 核销方式：ACCOUNT/LOAN_OFFSET/MIXED（V52）
+     */
+    private String settlementMode;
+    /**
+     * 核销结清时间（V52）
+     */
+    private LocalDateTime settledTime;
 
 }

@@ -3,19 +3,21 @@ package cn.iocoder.yudao.module.erp.service.stock;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
-import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.auxconsume.ErpStockAuxConsumePageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.auxconsume.ErpStockAuxConsumeSaveReqVO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseCatalogDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockAuxConsumeDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockAuxConsumeItemDO;
 import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockAuxConsumeItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockAuxConsumeMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.enums.stock.ErpStockAuxConsumeOpTypeEnum;
+import cn.iocoder.yudao.module.erp.enums.stock.ErpStockItemSourceEnum;
 import cn.iocoder.yudao.module.erp.enums.stock.ErpStockRecordBizTypeEnum;
 import cn.iocoder.yudao.module.erp.enums.stock.ErpStockSourceTypeEnum;
+import cn.iocoder.yudao.module.erp.service.purchase.ErpPurchaseCatalogService;
 import cn.iocoder.yudao.module.erp.service.stock.bo.ErpStockPostCmd;
 import cn.iocoder.yudao.module.erp.service.stock.bo.ErpStockPostItem;
 import cn.iocoder.yudao.module.erp.service.stock.bo.ErpStockReverseCmd;
@@ -30,6 +32,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
@@ -55,9 +58,11 @@ public class ErpStockAuxConsumeServiceImpl implements ErpStockAuxConsumeService 
     @Resource
     private ErpStockAuxConsumeItemMapper consumeItemMapper;
     @Resource
+    private ErpStockMapper stockMapper;
+    @Resource
     private ErpStockLedgerService stockLedgerService;
     @Resource
-    private ErpBoqItemService boqItemService;
+    private ErpPurchaseCatalogService purchaseCatalogService;
     @Resource
     private ErpProjectWarehouseMapper projectWarehouseMapper;
     @Resource
@@ -76,34 +81,55 @@ public class ErpStockAuxConsumeServiceImpl implements ErpStockAuxConsumeService 
         if (CollUtil.isEmpty(createReqVO.getItems())) {
             throw exception(STOCK_AUX_CONSUME_ITEM_EMPTY);
         }
-        // 2. 逐行按 B 料账面结存计算核销数量
-        Set<Long> boqItemIds = new HashSet<>();
-        List<ErpStockAuxConsumeItemDO> items = new ArrayList<>(createReqVO.getItems().size());
+        // 2. 去重并按 catalogId 升序锁定库存聚合行，避免并发核销 TOCTOU 与死锁
+        Set<Long> catalogIds = new HashSet<>();
+        List<ErpStockAuxConsumeSaveReqVO.Item> sortedReqItems = new ArrayList<>(createReqVO.getItems().size());
         for (ErpStockAuxConsumeSaveReqVO.Item reqItem : createReqVO.getItems()) {
-            if (!boqItemIds.add(reqItem.getBoqItemId())) {
-                throw exception(STOCK_AUX_CONSUME_ITEM_DUPLICATE, reqItem.getBoqItemId());
+            Long catalogId = reqItem.getCatalogId() != null ? reqItem.getCatalogId() : reqItem.getBoqItemId();
+            if (catalogId == null) {
+                throw exception(STOCK_AUX_CONSUME_ITEM_INVALID, 0L);
             }
-            // 固定按 B 货主校验；A 料库存不在本接口可见范围，天然不会被核销
-            ErpBoqItemDO boqItem = boqItemService.validateStockConsumptionItem(
-                    reqItem.getBoqItemId(), createReqVO.getProjectId(), OWNER_TYPE_B);
+            reqItem.setCatalogId(catalogId);
+            if (!catalogIds.add(catalogId)) {
+                throw exception(STOCK_AUX_CONSUME_ITEM_DUPLICATE, catalogId);
+            }
+            sortedReqItems.add(reqItem);
+        }
+        sortedReqItems.sort(Comparator.comparing(ErpStockAuxConsumeSaveReqVO.Item::getCatalogId));
+        boolean markEmpty = ErpStockAuxConsumeOpTypeEnum.MARK_EMPTY.getType().equals(createReqVO.getOpType());
+        List<ErpStockAuxConsumeItemDO> items = new ArrayList<>(sortedReqItems.size());
+        for (ErpStockAuxConsumeSaveReqVO.Item reqItem : sortedReqItems) {
+            Long catalogId = reqItem.getCatalogId();
+            ErpPurchaseCatalogDO catalog = purchaseCatalogService.validatePurchaseCatalogUsable(catalogId);
+            // 先按与总账一致的锁序锁住 B 料聚合行，再读取账面可用量计算核销差额
+            stockMapper.selectByItemKeyAndWarehouseIdAndOwnerTypeForUpdate(
+                    ErpStockItemSourceEnum.CATALOG.getSource(), catalogId,
+                    createReqVO.getWarehouseId(), OWNER_TYPE_B);
             BigDecimal bookCount = normalizeQuantity(stockLedgerService.getAvailable(
                     createReqVO.getProjectId(), createReqVO.getWarehouseId(),
-                    OWNER_TYPE_B, boqItem.getId()));
+                    OWNER_TYPE_B, ErpStockItemSourceEnum.CATALOG.getSource(), catalogId));
             if (bookCount.signum() <= 0) {
-                throw exception(STOCK_AUX_CONSUME_BOOK_EMPTY, boqItem.getId());
+                throw exception(STOCK_AUX_CONSUME_BOOK_EMPTY, catalogId);
             }
             BigDecimal actualRemain = normalizeQuantity(reqItem.getActualRemainCount() != null
                     ? reqItem.getActualRemainCount() : BigDecimal.ZERO);
+            if (markEmpty && actualRemain.signum() != 0) {
+                throw exception(STOCK_AUX_CONSUME_QUANTITY_INVALID, catalogId,
+                        actualRemain.toPlainString(), bookCount.toPlainString());
+            }
             if (actualRemain.signum() < 0 || actualRemain.compareTo(bookCount) >= 0) {
-                throw exception(STOCK_AUX_CONSUME_QUANTITY_INVALID, boqItem.getId(),
+                throw exception(STOCK_AUX_CONSUME_QUANTITY_INVALID, catalogId,
                         actualRemain.toPlainString(), bookCount.toPlainString());
             }
             items.add(ErpStockAuxConsumeItemDO.builder()
-                    .boqItemId(boqItem.getId())
-                    .itemCode(boqItem.getItemCode())
-                    .itemName(boqItem.getItemName())
-                    .spec(StrUtil.blankToDefault(boqItem.getSpec(), ""))
-                    .unit(boqItemService.resolveEffectiveStockUnit(boqItem))
+                    .itemSource(ErpStockItemSourceEnum.CATALOG.getSource())
+                    .itemId(catalogId)
+                    .catalogId(catalogId)
+                    .boqItemId(null)
+                    .itemCode(catalog.getCode())
+                    .itemName(catalog.getName())
+                    .spec(StrUtil.blankToDefault(catalog.getSpec(), ""))
+                    .unit(StrUtil.nullToEmpty(catalog.getUnit()))
                     .bookCount(bookCount)
                     .actualRemainCount(actualRemain)
                     .consumeCount(normalizeQuantity(bookCount.subtract(actualRemain)))
@@ -133,7 +159,9 @@ public class ErpStockAuxConsumeServiceImpl implements ErpStockAuxConsumeService 
         List<ErpStockPostItem> postItems = new ArrayList<>(items.size());
         for (ErpStockAuxConsumeItemDO item : items) {
             postItems.add(ErpStockPostItem.builder()
-                    .boqItemId(item.getBoqItemId())
+                    .itemSource(item.getItemSource())
+                    .itemId(item.getItemId())
+                    .boqItemId(null)
                     .sourceItemId(item.getId())
                     .quantity(item.getConsumeCount())
                     .unit(item.getUnit())
@@ -141,6 +169,7 @@ public class ErpStockAuxConsumeServiceImpl implements ErpStockAuxConsumeService 
                     .amountTaxIncl(BigDecimal.ZERO)
                     .itemCode(item.getItemCode())
                     .itemName(item.getItemName())
+                    .spec(item.getSpec())
                     .build());
         }
         stockLedgerService.post(ErpStockPostCmd.builder()

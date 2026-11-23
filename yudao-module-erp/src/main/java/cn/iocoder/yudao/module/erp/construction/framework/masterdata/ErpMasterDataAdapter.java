@@ -83,6 +83,14 @@ public interface ErpMasterDataAdapter {
     ErpAccountDO getAccount(Long id);
 
     /**
+     * 获得结算账户并加行锁（必须在事务内调用）
+     *
+     * @param id 编号
+     * @return 结算账户
+     */
+    ErpAccountDO getAccountForUpdate(Long id);
+
+    /**
      * 校验结算账户存在且启用
      *
      * @param id 编号

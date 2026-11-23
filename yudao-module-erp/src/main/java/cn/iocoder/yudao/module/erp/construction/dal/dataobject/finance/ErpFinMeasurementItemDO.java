@@ -62,6 +62,10 @@ public class ErpFinMeasurementItemDO extends BaseDO {
      */
     private Long quotaId;
     /**
+     * 统一计价清单编号（优先引用 erp_pricing_item.id）
+     */
+    private Long pricingItemId;
+    /**
      * 定额编码快照
      */
     private String quotaCode;

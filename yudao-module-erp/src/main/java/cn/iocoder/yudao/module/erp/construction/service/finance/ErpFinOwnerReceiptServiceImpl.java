@@ -11,6 +11,8 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.rece
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.ReceiptAllocationReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.ReceiptAllocationRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.ReceiptAllocationSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.OwnerReceiptConfirmReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cashsettlement.CashSettlementReturnReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinOwnerReceiptDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReceiptAllocationDO;
@@ -43,6 +45,7 @@ import org.springframework.validation.annotation.Validated;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -102,7 +105,7 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
         // 2. 草稿分配校验：只校验不应用，不更新应收
         List<ReceiptAllocationSaveReqVO> allocations = nullToEmpty(createReqVO.getAllocations());
         BigDecimal allocatedAmount = validateDraftAllocations(createReqVO.getProjectId(),
-                createReqVO.getContractId(), amount, allocations);
+                createReqVO.getContractId(), amount, allocations, null);
         // 3. 插入收款头：单号后端生成，草稿状态
         ErpFinOwnerReceiptDO receipt = new ErpFinOwnerReceiptDO();
         receipt.setNo(noRedisDAO.generate(ErpNoRedisDAO.OWNER_RECEIPT_NO_PREFIX));
@@ -154,7 +157,7 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
         BigDecimal amount = amounts.amount();
         List<ReceiptAllocationSaveReqVO> allocations = nullToEmpty(updateReqVO.getAllocations());
         BigDecimal allocatedAmount = validateDraftAllocations(updateReqVO.getProjectId(),
-                updateReqVO.getContractId(), amount, allocations);
+                updateReqVO.getContractId(), amount, allocations, updateReqVO.getId());
         Long customerId = resolveCustomerId(updateReqVO.getCustomerId(), contract);
         // 3. 带状态条件更新头；可空字段用 UpdateWrapper 显式置空（updateById 不写 null）
         ErpFinOwnerReceiptDO updateObj = new ErpFinOwnerReceiptDO();
@@ -230,8 +233,10 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
             throw exception(OWNER_RECEIPT_POST_FAIL_STATUS, id);
         }
         // 2. 重新校验 CASH 账户（全额资质抵扣即净额为 0 时允许不填账户）
+        BigDecimal netCashAmount = receipt.getNetCashAmount() != null
+                ? receipt.getNetCashAmount() : receipt.getAmount();
         validateSettlementAccount(receipt.getSettlementType(), receipt.getAccountId(),
-                receipt.getNetCashAmount());
+                netCashAmount, true);
         // 3. 读取有效分配，按应收 id 升序加锁并逐行复核
         BigDecimal amount = normalizeAmount(receipt.getAmount());
         List<ErpFinReceiptAllocationDO> allocations = sortByReceivableId(
@@ -266,6 +271,80 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
         documentEventService.record(DocumentBizTypeConstants.OWNER_RECEIPT, id, "POST",
                 OwnerReceiptStatusEnum.DRAFT.getStatus(), OwnerReceiptStatusEnum.POSTED.getStatus(),
                 null, null, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void confirmPostOwnerReceipt(OwnerReceiptConfirmReqVO reqVO) {
+        // 1. 锁单，仅待确认草稿可由出纳确认
+        ErpFinOwnerReceiptDO receipt = validateOwnerReceiptForUpdate(reqVO.getId());
+        if (!Objects.equals(receipt.getStatus(), OwnerReceiptStatusEnum.DRAFT.getStatus())) {
+            throw exception(OWNER_RECEIPT_CONFIRM_POST_FAIL_STATUS, reqVO.getId());
+        }
+        // 2. 合并出纳字段：未传字段保留草稿原值
+        String settlementType = reqVO.getSettlementType() != null
+                ? reqVO.getSettlementType() : receipt.getSettlementType();
+        if (!SettlementTypeEnum.isValid(settlementType)) {
+            throw exception(OWNER_RECEIPT_SETTLEMENT_TYPE_INVALID, settlementType);
+        }
+        Long accountId = reqVO.getAccountId() != null ? reqVO.getAccountId() : receipt.getAccountId();
+        LocalDate receiptDate = reqVO.getReceiptDate() != null
+                ? reqVO.getReceiptDate() : receipt.getReceiptDate();
+        String bankTxnNo = reqVO.getBankTxnNo() != null ? reqVO.getBankTxnNo() : receipt.getBankTxnNo();
+        String remark = reqVO.getRemark() != null ? reqVO.getRemark() : receipt.getRemark();
+        BigDecimal qualTaxDeduct = reqVO.getQualTaxDeductAmount() != null
+                ? normalizeAmount(reqVO.getQualTaxDeductAmount())
+                : normalizeAmount(receipt.getQualTaxDeductAmount());
+        BigDecimal qualMgmtFee = reqVO.getQualMgmtFeeAmount() != null
+                ? normalizeAmount(reqVO.getQualMgmtFeeAmount())
+                : normalizeAmount(receipt.getQualMgmtFeeAmount());
+        BigDecimal amount = normalizeAmount(receipt.getAmount());
+        if (qualTaxDeduct.signum() < 0 || qualMgmtFee.signum() < 0) {
+            throw exception(OWNER_RECEIPT_QUAL_DEDUCT_INVALID, amount, receipt.getNetCashAmount(),
+                    qualTaxDeduct, qualMgmtFee);
+        }
+        BigDecimal netCashAmount = normalizeAmount(amount.subtract(qualTaxDeduct).subtract(qualMgmtFee));
+        if (netCashAmount.signum() < 0
+                || amount.compareTo(netCashAmount.add(qualTaxDeduct).add(qualMgmtFee)) != 0) {
+            throw exception(OWNER_RECEIPT_QUAL_DEDUCT_INVALID, amount, netCashAmount,
+                    qualTaxDeduct, qualMgmtFee);
+        }
+        // 3. 确认前校验账户；过账方法会再次校验，保证直接过账入口也安全
+        validateSettlementAccount(settlementType, accountId, netCashAmount, true);
+        receipt.setSettlementType(settlementType);
+        receipt.setAccountId(accountId);
+        receipt.setReceiptDate(receiptDate);
+        receipt.setBankTxnNo(bankTxnNo);
+        receipt.setQualTaxDeductAmount(qualTaxDeduct);
+        receipt.setQualMgmtFeeAmount(qualMgmtFee);
+        receipt.setNetCashAmount(netCashAmount);
+        receipt.setRemark(remark);
+        ownerReceiptMapper.updateById(receipt);
+        // 4. 复用现有过账：资金流水、核销、成本与状态在同一事务内完成
+        postOwnerReceipt(reqVO.getId());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void returnOwnerReceipt(CashSettlementReturnReqVO reqVO) {
+        // 1. 锁单，仅待确认草稿可退回
+        ErpFinOwnerReceiptDO receipt = validateOwnerReceiptForUpdate(reqVO.getId());
+        if (!Objects.equals(receipt.getStatus(), OwnerReceiptStatusEnum.DRAFT.getStatus())) {
+            throw exception(OWNER_RECEIPT_RETURN_FAIL_STATUS, reqVO.getId());
+        }
+        // 2. 草稿分配未应用到应收，仅作废审计行；不触达资金与成本
+        List<ErpFinReceiptAllocationDO> allocations = selectActiveAllocations(reqVO.getId());
+        for (ErpFinReceiptAllocationDO allocation : allocations) {
+            allocation.setStatus(ReceiptAllocationStatusEnum.VOID.getStatus());
+            receiptAllocationMapper.updateById(allocation);
+        }
+        // 3. 记录退回原因并置已退回（沿用 40 作废态）
+        receipt.setReturnReason(reqVO.getReturnReason());
+        receipt.setStatus(OwnerReceiptStatusEnum.VOID.getStatus());
+        ownerReceiptMapper.updateById(receipt);
+        documentEventService.record(DocumentBizTypeConstants.OWNER_RECEIPT, receipt.getId(), "RETURN",
+                OwnerReceiptStatusEnum.DRAFT.getStatus(), OwnerReceiptStatusEnum.VOID.getStatus(),
+                null, reqVO.getReturnReason(), null);
     }
 
     /**
@@ -461,7 +540,7 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
             throw exception(OWNER_RECEIPT_SETTLEMENT_TYPE_INVALID, reqVO.getSettlementType());
         }
         // 3. CASH 且净额 > 0 才必填账户；全额资质抵扣净额为 0 允许无账户
-        validateSettlementAccount(reqVO.getSettlementType(), reqVO.getAccountId(), amounts.netCash());
+        validateSettlementAccount(reqVO.getSettlementType(), reqVO.getAccountId(), amounts.netCash(), false);
         // 4. 毛额必须 > 0，且严格等于净额 + 资质扣税 + 管理费
         if (amounts.amount().signum() <= 0) {
             throw exception(OWNER_RECEIPT_AMOUNT_INVALID);
@@ -475,10 +554,10 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
     }
 
     private void validateSettlementAccount(String settlementType, Long accountId,
-                                           BigDecimal netCashAmount) {
+                                           BigDecimal netCashAmount, boolean requireCashAccount) {
         boolean hasCash = normalizeAmount(netCashAmount).signum() > 0;
         if (SettlementTypeEnum.CASH.getSettlementType().equals(settlementType)) {
-            if (hasCash && accountId == null) {
+            if (requireCashAccount && hasCash && accountId == null) {
                 throw exception(OWNER_RECEIPT_ACCOUNT_REQUIRED);
             }
             if (accountId != null) {
@@ -540,7 +619,8 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
      * @return 分配合计
      */
     private BigDecimal validateDraftAllocations(Long projectId, Long contractId, BigDecimal receiptAmount,
-                                                List<ReceiptAllocationSaveReqVO> allocations) {
+                                                List<ReceiptAllocationSaveReqVO> allocations,
+                                                Long currentReceiptId) {
         if (CollUtil.isEmpty(allocations)) {
             return zero();
         }
@@ -560,12 +640,45 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
             }
             ErpFinReceivableDO receivable = receivableMapper.selectById(receivableId);
             validateReceivableAllocation(projectId, contractId, receivableId, receivable, lineAmount);
+            // 其他待确认收款草稿对同一应收的占用也不得超过未收金额；更新时排除自身
+            BigDecimal reservedAmount = sumOtherDraftAllocations(receivableId, currentReceiptId);
+            BigDecimal unreceivedAmount = normalizeAmount(receivable.getUnreceivedAmount());
+            if (lineAmount.add(reservedAmount).compareTo(unreceivedAmount) > 0) {
+                throw exception(RECEIPT_ALLOCATION_DRAFT_RESERVED_EXCEED, receivableId,
+                        lineAmount, reservedAmount, unreceivedAmount);
+            }
             totalAmount = totalAmount.add(lineAmount);
         }
         if (totalAmount.compareTo(receiptAmount) > 0) {
             throw exception(RECEIPT_ALLOCATION_EXCEED_UNALLOCATED);
         }
         return totalAmount;
+    }
+
+    /**
+     * 汇总同应收下其他待确认收款草稿的占用金额。
+     */
+    private BigDecimal sumOtherDraftAllocations(Long receivableId, Long currentReceiptId) {
+        List<ErpFinReceiptAllocationDO> allocations = receiptAllocationMapper
+                .selectListByReceivableId(receivableId).stream()
+                .filter(allocation -> Objects.equals(allocation.getStatus(),
+                        ReceiptAllocationStatusEnum.NORMAL.getStatus()))
+                .filter(allocation -> !Objects.equals(allocation.getReceiptId(), currentReceiptId))
+                .toList();
+        if (CollUtil.isEmpty(allocations)) {
+            return zero();
+        }
+        Set<Long> receiptIds = convertSet(allocations, ErpFinReceiptAllocationDO::getReceiptId);
+        Map<Long, ErpFinOwnerReceiptDO> receiptMap = convertMap(
+                ownerReceiptMapper.selectBatchIds(receiptIds), ErpFinOwnerReceiptDO::getId);
+        return allocations.stream()
+                .filter(allocation -> {
+                    ErpFinOwnerReceiptDO receipt = receiptMap.get(allocation.getReceiptId());
+                    return receipt != null && Objects.equals(receipt.getStatus(),
+                            OwnerReceiptStatusEnum.DRAFT.getStatus());
+                })
+                .map(allocation -> normalizeAmount(allocation.getAmount()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     private static void validateReceivableAllocation(Long projectId, Long contractId, Long receivableId,

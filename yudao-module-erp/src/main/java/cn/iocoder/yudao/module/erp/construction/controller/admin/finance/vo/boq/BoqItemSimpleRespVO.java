@@ -33,6 +33,15 @@ public class BoqItemSimpleRespVO {
     @Schema(description = "材料项库存单位", example = "m3")
     private String stockUnit;
 
+    @Schema(description = "物料来源：CONTRACT/PURCHASE/OWNER_EXTRA", example = "CONTRACT")
+    private String materialSource;
+
+    @Schema(description = "本项目已审核甲供入库累计数量（ownerType=A 场景回填）", example = "50.000000")
+    private BigDecimal ownerSuppliedInCount;
+
+    @Schema(description = "当前可用库存数量（ownerType=A 场景回填）", example = "30.000000")
+    private BigDecimal availableStockCount;
+
     @Schema(description = "合同清单分类", example = "LOW_PRESSURE")
     private String category;
 

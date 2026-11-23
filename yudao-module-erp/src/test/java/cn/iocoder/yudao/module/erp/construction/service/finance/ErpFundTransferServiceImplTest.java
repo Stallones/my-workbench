@@ -51,6 +51,8 @@ class ErpFundTransferServiceImplTest {
     private ErpDocumentEventService documentEventService;
     @Mock
     private ErpNoRedisDAO noRedisDAO;
+    @Mock
+    private ErpFundBalanceGuard fundBalanceGuard;
 
     @InjectMocks
     private ErpFundTransferServiceImpl fundTransferService;

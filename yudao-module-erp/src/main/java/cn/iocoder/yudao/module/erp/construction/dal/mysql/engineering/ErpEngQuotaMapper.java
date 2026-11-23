@@ -49,24 +49,40 @@ public interface ErpEngQuotaMapper extends BaseMapperX<ErpEngQuotaDO> {
 
     /**
      * 启用状态的定额精简列表，供变更/返工/计量选价弹窗检索。
-     * 优先返回当前项目+合同的定额；含历史通用定额（contract_id = 0）。
+     * 优先返回当前项目+合同的定额；含历史通用定额（project_id = 0, contract_id = 0）。
      */
     default List<ErpEngQuotaDO> selectSimpleList(Long projectId, Long contractId, String keyword) {
+        return selectList(buildSimpleListQuery(projectId, contractId, keyword));
+    }
+
+    static LambdaQueryWrapperX<ErpEngQuotaDO> buildSimpleListQuery(Long projectId, Long contractId, String keyword) {
         String trimmed = keyword != null ? keyword.trim() : null;
-        return selectList(new LambdaQueryWrapperX<ErpEngQuotaDO>()
-                .eq(ErpEngQuotaDO::getStatus, CommonStatusEnum.ENABLE.getStatus())
-                .and(contractId != null && contractId > 0,
-                        w -> w.eq(ErpEngQuotaDO::getContractId, contractId)
-                                .or().eq(ErpEngQuotaDO::getContractId, 0L))
-                .eq(projectId != null && projectId > 0, ErpEngQuotaDO::getProjectId, projectId)
-                .and(trimmed != null && !trimmed.isEmpty(),
+        boolean hasProject = projectId != null && projectId > 0;
+        boolean hasContract = contractId != null && contractId > 0;
+        LambdaQueryWrapperX<ErpEngQuotaDO> wrapper = new LambdaQueryWrapperX<ErpEngQuotaDO>()
+                .eq(ErpEngQuotaDO::getStatus, CommonStatusEnum.ENABLE.getStatus());
+        if (hasProject && hasContract) {
+            wrapper.and(w -> w
+                    .nested(w1 -> w1.eq(ErpEngQuotaDO::getProjectId, projectId)
+                            .eq(ErpEngQuotaDO::getContractId, contractId))
+                    .or(w2 -> w2.eq(ErpEngQuotaDO::getProjectId, 0L)
+                            .eq(ErpEngQuotaDO::getContractId, 0L)));
+        } else if (hasProject) {
+            wrapper.and(w -> w.eq(ErpEngQuotaDO::getProjectId, projectId)
+                    .or().eq(ErpEngQuotaDO::getProjectId, 0L));
+        } else if (hasContract) {
+            wrapper.and(w -> w.eq(ErpEngQuotaDO::getContractId, contractId)
+                    .or().eq(ErpEngQuotaDO::getContractId, 0L));
+        }
+        wrapper.and(trimmed != null && !trimmed.isEmpty(),
                         w -> w.like(ErpEngQuotaDO::getCode, trimmed)
                                 .or().like(ErpEngQuotaDO::getName, trimmed)
                                 .or().like(ErpEngQuotaDO::getSpec, trimmed))
                 .orderByAsc(ErpEngQuotaDO::getGroupName)
                 .orderByAsc(ErpEngQuotaDO::getSort)
                 .orderByAsc(ErpEngQuotaDO::getCode)
-                .orderByAsc(ErpEngQuotaDO::getId));
+                .orderByAsc(ErpEngQuotaDO::getId);
+        return wrapper;
     }
 
     default ErpEngQuotaDO selectByIdForUpdate(Long id) {

@@ -111,6 +111,17 @@ public interface ErpProjectCostMapper extends BaseMapperX<ErpProjectCostDO> {
     }
 
     /**
+     * 指定来源是否已存在未反冲的原业务成本
+     */
+    default boolean existsUnreversedBySource(String sourceType, Long sourceId) {
+        return selectCount(new LambdaQueryWrapperX<ErpProjectCostDO>()
+                .eq(ErpProjectCostDO::getSourceType, sourceType)
+                .eq(ErpProjectCostDO::getSourceId, sourceId)
+                .isNull(ErpProjectCostDO::getReversalOf)
+                .notInSql(ErpProjectCostDO::getId, ACTIVE_REVERSAL_OF_SQL)) > 0;
+    }
+
+    /**
      * 查询指定来源 + 过账版本中尚未被反冲的原业务分录
      *
      * 用于单据反审核：只反冲审核时写入的那个版本，不能误冲其他版本。
@@ -165,6 +176,19 @@ public interface ErpProjectCostMapper extends BaseMapperX<ErpProjectCostDO> {
                 .eq(ErpProjectCostDO::getSourceId, sourceId)
                 .eq(ErpProjectCostDO::getSourceItemId, sourceItemId)
                 .isNotNull(ErpProjectCostDO::getReversalOf));
+    }
+
+    /**
+     * 重新激活指定原分录的反向分录。
+     *
+     * 与按来源明细全量重新激活不同，此方法不会误激活同一明细下因项目/科目变更而保留的旧版本。
+     *
+     * @param originId 原业务分录编号
+     * @return 逻辑删除的反向分录行数
+     */
+    default int reactivateByOriginId(Long originId) {
+        return delete(new LambdaQueryWrapper<ErpProjectCostDO>()
+                .eq(ErpProjectCostDO::getReversalOf, originId));
     }
 
 }

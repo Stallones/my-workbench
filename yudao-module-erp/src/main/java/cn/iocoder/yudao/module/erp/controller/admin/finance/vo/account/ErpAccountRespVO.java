@@ -43,6 +43,14 @@ public class ErpAccountRespVO {
     @ExcelProperty("是否默认")
     private Boolean defaultStatus;
 
+    @Schema(description = "账户类型：PUBLIC 银行公户 / PRIVATE 私户", example = "PUBLIC")
+    @ExcelProperty("账户类型")
+    private String accountType;
+
+    @Schema(description = "持有人姓名", example = "老板微信")
+    @ExcelProperty("持有人姓名")
+    private String holderName;
+
     @Schema(description = "创建时间", requiredMode = Schema.RequiredMode.REQUIRED)
     @ExcelProperty("创建时间")
     private LocalDateTime createTime;

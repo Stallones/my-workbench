@@ -44,8 +44,10 @@ public class ErpStockAuxConsumeSaveReqVO {
     @Data
     public static class Item {
 
-        @Schema(description = "BOQ 材料项编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "3113")
-        @NotNull(message = "BOQ 材料项编号不能为空")
+        @Schema(description = "物料清单编号", example = "5001")
+        private Long catalogId;
+
+        @Schema(description = "BOQ 材料项编号（兼容旧参）", example = "3113")
         private Long boqItemId;
 
         @Schema(description = "实盘余量；缺省 0", example = "0")

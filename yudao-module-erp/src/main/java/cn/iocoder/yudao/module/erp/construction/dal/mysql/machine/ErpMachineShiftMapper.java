@@ -64,6 +64,19 @@ public interface ErpMachineShiftMapper extends BaseMapperX<ErpMachineShiftDO> {
     }
 
     /**
+     * 应收/应付池使用的已确认且未被月结占用的台班
+     */
+    default List<ErpMachineShiftDO> selectPayableList(Long projectId) {
+        LambdaQueryWrapperX<ErpMachineShiftDO> wrapper = new LambdaQueryWrapperX<ErpMachineShiftDO>()
+                .eq(ErpMachineShiftDO::getStatus, MachineShiftStatusEnum.CONFIRMED.getStatus())
+                .eqIfPresent(ErpMachineShiftDO::getProjectId, projectId);
+        wrapper.isNull(ErpMachineShiftDO::getSettlementId)
+                .orderByDesc(ErpMachineShiftDO::getWorkDate)
+                .orderByDesc(ErpMachineShiftDO::getId);
+        return selectList(wrapper);
+    }
+
+    /**
      * 同机同日未作废台班（用于累计天数校验，含草稿和已确认）
      */
     default List<ErpMachineShiftDO> selectListByMachineAndDate(Long machineId, LocalDate workDate) {

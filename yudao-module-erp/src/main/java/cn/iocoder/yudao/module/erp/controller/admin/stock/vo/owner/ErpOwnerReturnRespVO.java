@@ -62,14 +62,44 @@ public class ErpOwnerReturnRespVO {
         @Schema(description = "退回项编号", example = "11756")
         private Long id;
 
-        @Schema(description = "BOQ 材料项编号", example = "3113")
+        @Schema(description = "计价清单项编号", example = "3113")
+        private Long pricingItemId;
+
+        @Schema(description = "关联合同清单项编号（合同外为 NULL）", example = "3113")
         private Long boqItemId;
+
+        @Schema(description = "合同内外：CONTRACT_IN / CONTRACT_OUT")
+        private String scopeType;
 
         @Schema(description = "材料编码快照")
         private String itemCode;
 
         @Schema(description = "材料名称快照")
         private String itemName;
+
+        @Schema(description = "规格型号")
+        private String spec;
+
+        @Schema(description = "材质")
+        private String material;
+
+        @Schema(description = "牌号")
+        private String materialGrade;
+
+        @Schema(description = "连接方式")
+        private String connMethod;
+
+        @Schema(description = "公称直径 DN")
+        private String dn;
+
+        @Schema(description = "描述")
+        private String description;
+
+        @Schema(description = "计价清单分类")
+        private String category;
+
+        @Schema(description = "表内分组")
+        private String groupName;
 
         @Schema(description = "单位快照")
         private String unit;

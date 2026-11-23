@@ -98,6 +98,8 @@ public class ErpFundOtherEntryServiceImpl implements ErpFundOtherEntryService {
     private ErpProjectCostService projectCostService;
     @Resource
     private ErpEngReworkService reworkService;
+    @Resource
+    private ErpFundBalanceGuard fundBalanceGuard;
 
     @Override
     public PageResult<FundOtherEntryRespVO> getFundOtherEntryPage(FundOtherEntryPageReqVO pageReqVO) {
@@ -120,6 +122,10 @@ public class ErpFundOtherEntryServiceImpl implements ErpFundOtherEntryService {
         }
         // 2. 账户存在且启用；项目存在（如填写）
         erpAdapter.validateAccount(createReqVO.getAccountId());
+        if (DIRECTION_OUT.equals(createReqVO.getDirection())) {
+            fundBalanceGuard.validateSufficient(createReqVO.getAccountId(), amount,
+                    createReqVO.getEntryDate());
+        }
         if (createReqVO.getProjectId() != null) {
             projectService.validateProjectExists(createReqVO.getProjectId());
         }

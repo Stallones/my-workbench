@@ -1,8 +1,11 @@
 package cn.iocoder.yudao.module.erp.controller.admin.stock;
 
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpPricingItemDO;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.owner.ErpOwnerReturnPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.owner.ErpOwnerReturnRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.owner.ErpOwnerReturnSaveReqVO;
@@ -42,6 +45,8 @@ public class ErpOwnerReturnController {
     private ErpOwnerReturnService ownerReturnService;
     @Resource
     private ErpCustomerService customerService;
+    @Resource
+    private ErpPricingItemService pricingItemService;
 
     @PostMapping("/create")
     @Operation(summary = "创建甲供退回单")
@@ -90,9 +95,31 @@ public class ErpOwnerReturnController {
         if (customer != null) {
             respVO.setCustomerName(customer.getName());
         }
-        respVO.setItems(BeanUtils.toBean(
+        List<ErpOwnerReturnRespVO.Item> items = BeanUtils.toBean(
                 ownerReturnService.getOwnerReturnItemListByOutId(id),
-                ErpOwnerReturnRespVO.Item.class));
+                ErpOwnerReturnRespVO.Item.class);
+        Map<Long, ErpPricingItemDO> pricingItemMap = pricingItemService.getPricingItemMap(
+                convertSet(items, ErpOwnerReturnRespVO.Item::getPricingItemId));
+        items.forEach(item -> {
+            ErpPricingItemDO pricing = pricingItemMap.get(item.getPricingItemId());
+            if (pricing != null) {
+                item.setScopeType(pricing.getScopeType());
+                item.setMaterialGrade(pricing.getMaterialGrade());
+                item.setConnMethod(pricing.getConnMethod());
+                item.setDn(pricing.getDn());
+                item.setDescription(pricing.getDescription());
+                if (StrUtil.isBlank(item.getSpec())) {
+                    item.setSpec(ErpPricingItemService.buildSnapshotSpec(pricing));
+                }
+                if (StrUtil.isBlank(item.getMaterial())) {
+                    item.setMaterial(pricing.getMaterial());
+                }
+                if (StrUtil.isBlank(item.getCategory())) {
+                    item.setCategory(pricing.getCategory());
+                }
+            }
+        });
+        respVO.setItems(items);
         return success(respVO);
     }
 

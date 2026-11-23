@@ -106,6 +106,24 @@ public class ErpPurchaseInDO extends BaseDO {
      */
     private Integer postingVersion;
 
+    /**
+     * 结算方式
+     *
+     * 枚举 {@link cn.iocoder.yudao.module.erp.construction.enums.PurchaseSettlementModeEnum}
+     * PAYABLE 对公应付 / PRIVATE_ADVANCE 私户垫付待报销
+     */
+    private String settlementMode;
+    /**
+     * 私户垫付人姓名
+     */
+    private String advancePayerName;
+    /**
+     * 已同步生成的报销单编号
+     *
+     * 关联 {@link cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO#getId()}
+     */
+    private Long advanceReimburseId;
+
 
     /**
      * 合计数量

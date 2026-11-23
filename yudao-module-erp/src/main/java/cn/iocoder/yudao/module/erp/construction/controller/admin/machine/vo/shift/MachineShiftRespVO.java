@@ -59,6 +59,12 @@ public class MachineShiftRespVO {
     @Schema(description = "台班金额", example = "1200.000000")
     private BigDecimal amount;
 
+    @Schema(description = "已付金额", example = "0.000000")
+    private BigDecimal paidAmount;
+
+    @Schema(description = "未付金额", example = "1200.000000")
+    private BigDecimal unpaidAmount;
+
     @Schema(description = "同机同日超 1 天确认标志", example = "false")
     private Boolean overtimeConfirmed;
 

@@ -1,15 +1,20 @@
 package cn.iocoder.yudao.module.erp.controller.admin.stock;
 
+import cn.hutool.core.collection.CollUtil;
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.pricing.PricingItemSimpleRespVO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpPricingItemDO;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
+import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.owner.ErpOwnerSelectablePricingRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.owner.ErpOwnerSuppliedInPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.owner.ErpOwnerSuppliedInRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.owner.ErpOwnerSuppliedInSaveReqVO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
-import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
 import cn.iocoder.yudao.module.erp.dal.dataobject.customer.ErpCustomerDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockInDO;
+import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockInItemMapper;
 import cn.iocoder.yudao.module.erp.service.customer.ErpCustomerService;
 import cn.iocoder.yudao.module.erp.service.stock.ErpOwnerSuppliedInService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -28,6 +33,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.math.BigDecimal;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -45,7 +53,9 @@ public class ErpOwnerSuppliedInController {
     @Resource
     private ErpCustomerService customerService;
     @Resource
-    private ErpBoqItemService boqItemService;
+    private ErpPricingItemService pricingItemService;
+    @Resource
+    private ErpStockInItemMapper stockInItemMapper;
 
     @PostMapping("/create")
     @Operation(summary = "创建甲供入库单")
@@ -82,6 +92,60 @@ public class ErpOwnerSuppliedInController {
         return success(true);
     }
 
+    @GetMapping("/selectable-list")
+    @Operation(summary = "获得甲供入库可选计价清单列表")
+    @PreAuthorize("@ss.hasPermission('erp:owner-supplied:query')")
+    public CommonResult<List<ErpOwnerSelectablePricingRespVO>> getSelectablePricingList(
+            @RequestParam("projectId") Long projectId,
+            @RequestParam(value = "contractId", required = false) Long contractId,
+            @RequestParam(value = "scopeType", required = false) String scopeType,
+            @RequestParam(value = "category", required = false) String category,
+            @RequestParam(value = "keyword", required = false) String keyword) {
+        List<PricingItemSimpleRespVO> simples = pricingItemService.getPricingItemSimpleList(
+                projectId, contractId, scopeType, category, keyword);
+        if (CollUtil.isEmpty(simples)) {
+            return success(Collections.emptyList());
+        }
+        Map<Long, ErpPricingItemDO> pricingMap = pricingItemService.getPricingItemMap(
+                convertSet(simples, PricingItemSimpleRespVO::getId));
+        Map<Long, BigDecimal> approvedInMap = new HashMap<>();
+        List<ErpStockInItemMapper.PricingCountStat> stats =
+                stockInItemMapper.selectApprovedOwnerSuppliedInTotalsByPricing(projectId);
+        if (CollUtil.isNotEmpty(stats)) {
+            for (ErpStockInItemMapper.PricingCountStat stat : stats) {
+                if (stat.getPricingItemId() != null) {
+                    approvedInMap.put(stat.getPricingItemId(),
+                            stat.getTotalCount() != null ? stat.getTotalCount() : BigDecimal.ZERO);
+                }
+            }
+        }
+        List<ErpOwnerSelectablePricingRespVO> result = simples.stream().map(simple -> {
+            ErpPricingItemDO pricing = pricingMap.get(simple.getId());
+            ErpOwnerSelectablePricingRespVO vo = new ErpOwnerSelectablePricingRespVO();
+            vo.setPricingItemId(simple.getId());
+            vo.setBoqItemId(pricing != null ? pricing.getBoqItemId() : simple.getBoqItemId());
+            vo.setProjectId(pricing != null ? pricing.getProjectId() : projectId);
+            vo.setContractId(pricing != null ? pricing.getContractId() : simple.getContractId());
+            vo.setScopeType(pricing != null ? pricing.getScopeType() : simple.getScopeType());
+            vo.setCategory(pricing != null ? pricing.getCategory() : simple.getCategory());
+            vo.setCode(pricing != null ? pricing.getCode() : simple.getCode());
+            vo.setName(pricing != null ? pricing.getName() : simple.getName());
+            vo.setMaterial(pricing != null ? pricing.getMaterial() : simple.getMaterial());
+            vo.setMaterialGrade(pricing != null ? pricing.getMaterialGrade() : simple.getMaterialGrade());
+            vo.setConnMethod(pricing != null ? pricing.getConnMethod() : simple.getConnMethod());
+            vo.setDn(pricing != null ? pricing.getDn() : simple.getDn());
+            vo.setSpec(pricing != null ? ErpPricingItemService.buildSnapshotSpec(pricing) : "");
+            vo.setUnit(pricing != null ? pricing.getUnit() : simple.getUnit());
+            vo.setPricingQuantity(pricing != null && pricing.getQuantity() != null
+                    ? pricing.getQuantity() : BigDecimal.ZERO);
+            vo.setApprovedInCount(approvedInMap.getOrDefault(simple.getId(), BigDecimal.ZERO));
+            vo.setDescription(pricing != null ? pricing.getDescription() : simple.getDescription());
+            vo.setRemark(pricing != null ? pricing.getRemark() : "");
+            return vo;
+        }).toList();
+        return success(result);
+    }
+
     @GetMapping("/get")
     @Operation(summary = "获得甲供入库单")
     @Parameter(name = "id", description = "编号", required = true, example = "1024")
@@ -99,13 +163,25 @@ public class ErpOwnerSuppliedInController {
         List<ErpOwnerSuppliedInRespVO.Item> items = BeanUtils.toBean(
                 ownerSuppliedInService.getOwnerSuppliedInItemListByInId(id),
                 ErpOwnerSuppliedInRespVO.Item.class);
-        Map<Long, ErpBoqItemDO> boqItemMap = cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertMap(
-                boqItemService.getBoqItemList(convertSet(items, ErpOwnerSuppliedInRespVO.Item::getBoqItemId)),
-                ErpBoqItemDO::getId);
+        Map<Long, ErpPricingItemDO> pricingItemMap = pricingItemService.getPricingItemMap(
+                convertSet(items, ErpOwnerSuppliedInRespVO.Item::getPricingItemId));
         items.forEach(item -> {
-            ErpBoqItemDO boqItem = boqItemMap.get(item.getBoqItemId());
-            if (boqItem != null) {
-                item.setSpec(boqItem.getSpec());
+            ErpPricingItemDO pricing = pricingItemMap.get(item.getPricingItemId());
+            if (pricing != null) {
+                item.setScopeType(pricing.getScopeType());
+                item.setMaterialGrade(pricing.getMaterialGrade());
+                item.setConnMethod(pricing.getConnMethod());
+                item.setDn(pricing.getDn());
+                item.setDescription(pricing.getDescription());
+                if (StrUtil.isBlank(item.getSpec())) {
+                    item.setSpec(ErpPricingItemService.buildSnapshotSpec(pricing));
+                }
+                if (StrUtil.isBlank(item.getMaterial())) {
+                    item.setMaterial(pricing.getMaterial());
+                }
+                if (StrUtil.isBlank(item.getCategory())) {
+                    item.setCategory(pricing.getCategory());
+                }
             }
         });
         respVO.setItems(items);

@@ -28,6 +28,17 @@ public interface ErpProjectCostService {
     Long addCost(@Valid ProjectCostSaveReqVO createReqVO);
 
     /**
+     * 重新过账一条正向原业务成本
+     *
+     * 用于“反冲后再次确认/核销”的场景：先重新激活该来源明细已反冲的原分录，
+     * 若原分录存在则更新金额、日期、成本类型与备注，否则按 {@link #addCost(ProjectCostSaveReqVO)} 新建。
+     *
+     * @param reqVO 成本信息
+     * @return 成本编号
+     */
+    Long repostCost(@Valid ProjectCostSaveReqVO reqVO);
+
+    /**
      * 新增一条负向原业务成本（原业务本身就是减少成本，如采购退货、负调整）
      *
      * amount 以正数传入（> 0），落库为 amount = -abs(amount)、direction = -1、reversalOf = null；
@@ -82,6 +93,15 @@ public interface ErpProjectCostService {
      * @param sourceItemId 来源明细编号
      */
     void reactivateCost(String sourceType, Long sourceId, Long sourceItemId);
+
+    /**
+     * 判断指定来源是否已存在未反冲的原业务成本
+     *
+     * @param sourceType 来源类型
+     * @param sourceId   来源单据编号
+     * @return 是否存在
+     */
+    boolean hasUnreversedCost(String sourceType, Long sourceId);
 
     /**
      * 获得项目成本分页

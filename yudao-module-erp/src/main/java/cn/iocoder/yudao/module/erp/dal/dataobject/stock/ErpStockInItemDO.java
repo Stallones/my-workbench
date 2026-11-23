@@ -65,12 +65,19 @@ public class ErpStockInItemDO extends BaseDO {
      */
     private BigDecimal totalPrice;
     /**
-     * BOQ 材料项编号（新口径；旧产品行为空）
+     * BOQ 材料项编号（旧口径兼容）
      */
     private Long boqItemId;
+    /**
+     * 计价清单项编号（甲供新口径）
+     */
+    private Long pricingItemId;
     private String unit;
     private String itemCode;
     private String itemName;
+    private String spec;
+    private String material;
+    private String category;
     /**
      * 备注
      */

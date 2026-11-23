@@ -19,6 +19,9 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEn
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinAttachmentDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinMeasurementDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpPricingItemDO;
+import cn.iocoder.yudao.module.erp.construction.enums.PricingScopeTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpTeamDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
@@ -114,6 +117,8 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
     private ErpFinMeasurementMapper measurementMapper;
     @Resource
     private ErpBoqItemService boqItemService;
+    @Resource
+    private ErpPricingItemService pricingItemService;
     @Resource
     private ErpProjectService projectService;
     @Resource
@@ -638,8 +643,10 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
             if (quantity.signum() <= 0) {
                 throw exception(REWORK_ITEM_INVALID, index);
             }
-            // 2. 计价来源与快照
-            String pricingSource = itemReqVO.getPricingSource();
+            // 2. 计价来源与快照（未指定默认 NEGOTIATED）
+            String pricingSource = StrUtil.blankToDefault(
+                    StrUtil.trimToNull(itemReqVO.getPricingSource()),
+                    MeasurementPricingSourceEnum.NEGOTIATED.getSource());
             String itemCode;
             String itemName;
             String spec;
@@ -648,7 +655,24 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
             BigDecimal unitPrice;
             Long boqItemId = null;
             Long quotaId = null;
-            if (MeasurementPricingSourceEnum.BOQ.getSource().equals(pricingSource)) {
+            Long pricingItemId = itemReqVO.getPricingItemId();
+            if (pricingItemId != null) {
+                ErpPricingItemDO pricingItem = pricingItemService.validatePricingItemUsable(
+                        pricingItemId, projectId, contractId);
+                if (PricingScopeTypeEnum.CONTRACT_IN.getScopeType().equals(pricingItem.getScopeType())) {
+                    pricingSource = MeasurementPricingSourceEnum.BOQ.getSource();
+                    boqItemId = pricingItem.getBoqItemId();
+                } else {
+                    pricingSource = MeasurementPricingSourceEnum.QUOTA.getSource();
+                    quotaId = pricingItem.getLegacyQuotaId();
+                }
+                itemCode = pricingItem.getCode();
+                itemName = pricingItem.getName();
+                spec = ErpPricingItemService.buildSnapshotSpec(pricingItem);
+                material = pricingItem.getMaterial();
+                unit = pricingItem.getUnit();
+                unitPrice = itemReqVO.getUnitPrice() == null ? pricingItem.getUnitPrice() : itemReqVO.getUnitPrice();
+            } else if (MeasurementPricingSourceEnum.BOQ.getSource().equals(pricingSource)) {
                 if (itemReqVO.getBoqItemId() == null) {
                     throw exception(REWORK_ITEM_INVALID, index);
                 }
@@ -678,11 +702,17 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
                     if (!CommonStatusEnum.isEnable(quota.getStatus())) {
                         throw exception(QUOTA_DISABLED, quota.getId());
                     }
-                    // 定额归属当前项目/合同（兼容历史 contractId = 0 公共定额）
-                    if (quota.getContractId() != null && quota.getContractId() != 0
-                            && (!Objects.equals(quota.getProjectId(), projectId)
-                            || !Objects.equals(quota.getContractId(), contractId))) {
-                        throw exception(QUOTA_NOT_BELONG_CONTRACT, quota.getId());
+                    // 定额归属当前项目/合同（兼容历史 contractId = 0 公共定额；本方/供应商返工无合同时仅校验项目归属）
+                    if (quota.getContractId() != null && quota.getContractId() != 0) {
+                        if (contractId == null) {
+                            if (!Objects.equals(quota.getProjectId(), 0L)
+                                    && !Objects.equals(quota.getProjectId(), projectId)) {
+                                throw exception(QUOTA_NOT_BELONG_CONTRACT, quota.getId());
+                            }
+                        } else if (!Objects.equals(quota.getProjectId(), projectId)
+                                || !Objects.equals(quota.getContractId(), contractId)) {
+                            throw exception(QUOTA_NOT_BELONG_CONTRACT, quota.getId());
+                        }
                     }
                     quotaId = quota.getId();
                     itemCode = quota.getCode();
@@ -693,12 +723,12 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
                     unitPrice = itemReqVO.getUnitPrice() == null ? quota.getUnitPrice() : itemReqVO.getUnitPrice();
                 }
             } else if (MeasurementPricingSourceEnum.NEGOTIATED.getSource().equals(pricingSource)) {
-                // 协商定价：不关联清单/定额，直接按工作内容 + 协商单价录入
+                // 协商定价：不关联清单/定额，直接按工作内容 + 协商单价录入；单位留空默认「项」
                 itemCode = itemReqVO.getItemCode();
                 itemName = itemReqVO.getItemName();
                 spec = itemReqVO.getSpec();
                 material = itemReqVO.getMaterial();
-                unit = itemReqVO.getUnit();
+                unit = StrUtil.blankToDefault(itemReqVO.getUnit(), "项");
                 unitPrice = itemReqVO.getUnitPrice();
             } else {
                 throw exception(REWORK_ITEM_INVALID, index);
@@ -720,6 +750,7 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
                     .pricingSource(pricingSource)
                     .boqItemId(boqItemId)
                     .quotaId(quotaId)
+                    .pricingItemId(pricingItemId)
                     .itemCode(StrUtil.blankToDefault(itemCode, ""))
                     .itemName(StrUtil.blankToDefault(itemName, ""))
                     .spec(StrUtil.blankToDefault(spec, ""))

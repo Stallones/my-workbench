@@ -72,6 +72,12 @@ public class ErpPurchaseInSaveReqVO {
     @Schema(description = "备注", example = "你猜")
     private String remark;
 
+    @Schema(description = "结算方式：PAYABLE 对公应付（默认）/ PRIVATE_ADVANCE 私户垫付待报销", example = "PAYABLE")
+    private String settlementMode;
+
+    @Schema(description = "私户垫付人姓名", example = "张三")
+    private String advancePayerName;
+
     @Schema(description = "入库清单列表")
     @Valid
     private List<Item> items;
@@ -89,9 +95,14 @@ public class ErpPurchaseInSaveReqVO {
         @Schema(description = "仓库编号，必须等于表头现场仓", example = "3113")
         private Long warehouseId;
 
-        @Schema(description = "BOQ 材料项编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "3113")
-        @NotNull(message = "BOQ 材料项编号不能为空")
+        @Schema(description = "物料清单编号", example = "5001")
+        private Long catalogId;
+
+        @Schema(description = "BOQ 材料项编号（兼容保留）", example = "3113")
         private Long boqItemId;
+
+        @Schema(description = "规格型号", example = "DN50")
+        private String spec;
 
         @Schema(description = "单位，服务端按材料项快照，传入值忽略", example = "m3")
         private String unit;

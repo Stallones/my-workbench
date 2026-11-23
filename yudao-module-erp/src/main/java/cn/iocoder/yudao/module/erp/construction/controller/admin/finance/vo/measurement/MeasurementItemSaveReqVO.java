@@ -27,6 +27,9 @@ public class MeasurementItemSaveReqVO {
     @Schema(description = "定额编号（定额价时必填）", example = "2048")
     private Long quotaId;
 
+    @Schema(description = "统一计价清单编号（新版统一选品优先传此字段）", example = "4096")
+    private Long pricingItemId;
+
     @Schema(description = "申报数量", requiredMode = Schema.RequiredMode.REQUIRED, example = "60.000000")
     @NotNull(message = "申报数量不能为空")
     private BigDecimal declaredQuantity;
@@ -45,8 +48,13 @@ public class MeasurementItemSaveReqVO {
     @Data
     public static class Consumption {
 
-        @Schema(description = "BOQ 材料项编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "3113")
-        @NotNull(message = "BOQ 材料项编号不能为空")
+        @Schema(description = "库存物料来源：PRICING / CATALOG / BOQ_LEGACY", example = "PRICING")
+        private String itemSource;
+
+        @Schema(description = "来源主键（计价清单/物料清单编号）", example = "3113")
+        private Long itemId;
+
+        @Schema(description = "BOQ 材料项编号（兼容旧参）", example = "3113")
         private Long boqItemId;
 
         @Schema(description = "货主：A 甲供 / B 乙自购", requiredMode = Schema.RequiredMode.REQUIRED, example = "B")

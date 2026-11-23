@@ -6,9 +6,12 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.payrol
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.payroll.PayrollRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.payroll.PayrollUpdateReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkLogDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkLogItemDO;
 import jakarta.validation.Valid;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 /**
  * erp 工资 Service 接口
@@ -36,6 +39,23 @@ public interface ErpPayrollService {
      * @param id 工资单编号
      */
     void deletePayroll(Long id);
+
+    /**
+     * 记工确认后自动并入「月份 × 项目」草稿工资单；不存在则创建，按工人 × 项目汇总工时与金额
+     *
+     * @param workLog     已确认的记工单
+     * @param workLogItems 记工明细
+     */
+    void mergeConfirmedWorkLog(ErpWorkLogDO workLog, List<ErpWorkLogItemDO> workLogItems);
+
+    /**
+     * 记工作废时退出工资单：草稿直接回退；已确认且未付款的先退回草稿（反冲成本/借支）再回退；
+     * 已付款/已发放时拒绝
+     *
+     * @param workLog     待作废的记工单
+     * @param workLogItems 记工明细
+     */
+    void withdrawConfirmedWorkLog(ErpWorkLogDO workLog, List<ErpWorkLogItemDO> workLogItems);
 
     /**
      * 校验工资单存在

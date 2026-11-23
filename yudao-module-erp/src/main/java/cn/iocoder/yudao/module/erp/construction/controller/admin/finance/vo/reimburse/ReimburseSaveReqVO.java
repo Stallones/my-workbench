@@ -2,8 +2,6 @@ package cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.rei
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotEmpty;
-import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -20,16 +18,13 @@ public class ReimburseSaveReqVO {
     @Schema(description = "项目编号", example = "1024")
     private Long projectId;
 
-    @Schema(description = "申请人类型：WORKER/TEAM/EMPLOYEE/OTHER", requiredMode = Schema.RequiredMode.REQUIRED, example = "WORKER")
-    @NotEmpty(message = "申请人类型不能为空")
+    @Schema(description = "申请人类型：WORKER/TEAM/EMPLOYEE/OTHER（历史字段，未传时取 claimantType）", example = "WORKER")
     private String applicantType;
 
-    @Schema(description = "申请人编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "2048")
-    @NotNull(message = "申请人编号不能为空")
+    @Schema(description = "申请人编号（历史字段，未传时取 claimantId）", example = "2048")
     private Long applicantId;
 
-    @Schema(description = "报销日期", requiredMode = Schema.RequiredMode.REQUIRED, example = "2026-11-18")
-    @NotNull(message = "报销日期不能为空")
+    @Schema(description = "报销日期（兼容历史字段，未传时取 expenseDate）", example = "2026-11-18")
     private LocalDate reimburseDate;
 
     @Schema(description = "是否随工资发放", example = "false")
@@ -41,8 +36,39 @@ public class ReimburseSaveReqVO {
     @Schema(description = "备注", example = "备注")
     private String remark;
 
-    @Schema(description = "报销明细", requiredMode = Schema.RequiredMode.REQUIRED)
-    @NotEmpty(message = "报销明细不能为空")
+    // ========== V52 流水账式快捷报销 ==========
+
+    @Schema(description = "实际消费日期", example = "2025-05-11")
+    private LocalDate expenseDate;
+
+    @Schema(description = "报销人类型：WORKER/TEAM/EMPLOYEE/OTHER", example = "WORKER")
+    private String claimantType;
+
+    @Schema(description = "报销人编号；自由输入姓名时为空", example = "2048")
+    private Long claimantId;
+
+    @Schema(description = "报销人姓名，支持自由输入", example = "张三")
+    private String claimantName;
+
+    @Schema(description = "费用类别：FUEL/PURCHASE_ADVANCE/WORKER_TRAVEL/MEAL/REPAIR/OFFICE/OTHER", example = "FUEL")
+    private String expenseCategory;
+
+    @Schema(description = "摘要/事由", example = "工程车加油")
+    private String summary;
+
+    @Schema(description = "单条报销金额，单位：元；未传 items 时按本字段生成单条明细", example = "200.00")
+    private BigDecimal amount;
+
+    @Schema(description = "原私下支付方式：WECHAT/ALIPAY/PERSONAL_CARD/CASH", example = "WECHAT")
+    private String originalPayChannel;
+
+    @Schema(description = "支付截图/票据 URL 列表")
+    private List<String> proofImages;
+
+    @Schema(description = "关联采购入库单编号列表（采购私户垫付）")
+    private List<Long> purchaseInIds;
+
+    @Schema(description = "报销明细（历史主子表模式；快捷报销可不传）")
     @Valid
     private List<ReimburseItemSaveReqVO> items;
 

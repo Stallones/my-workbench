@@ -1,8 +1,10 @@
 package cn.iocoder.yudao.module.erp.dal.mysql.purchase;
 
 
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
+import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.framework.mybatis.core.query.MPJLambdaWrapperX;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInPageReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
@@ -39,6 +41,7 @@ public interface ErpPurchaseInMapper extends BaseMapperX<ErpPurchaseInDO> {
                 .eqIfPresent(ErpPurchaseInDO::getProjectId, reqVO.getProjectId())
                 .eqIfPresent(ErpPurchaseInDO::getInvoiceType, reqVO.getInvoiceType())
                 .eqIfPresent(ErpPurchaseInDO::getInvoiceStatus, reqVO.getInvoiceStatus())
+                .eqIfPresent(ErpPurchaseInDO::getSettlementMode, reqVO.getSettlementMode())
                 .orderByDesc(ErpPurchaseInDO::getId);
         // 付款状态。为什么需要 t. 的原因，是因为联表查询时，需要指定表名，不然会报字段不存在的错误
         if (Objects.equals(reqVO.getPaymentStatus(), ErpPurchaseInPageReqVO.PAYMENT_STATUS_NONE)) {
@@ -52,11 +55,13 @@ public interface ErpPurchaseInMapper extends BaseMapperX<ErpPurchaseInDO> {
             query.eq(ErpPurchaseInDO::getStatus, ErpAuditStatus.APPROVE.getStatus())
                     .apply("t.payment_price < t.total_price");
         }
-        if (reqVO.getWarehouseId() != null || reqVO.getBoqItemId() != null || reqVO.getProductId() != null) {
+        if (reqVO.getWarehouseId() != null || reqVO.getBoqItemId() != null
+                || reqVO.getProductId() != null || StrUtil.isNotBlank(reqVO.getInKey())) {
             query.leftJoin(ErpPurchaseInItemDO.class, ErpPurchaseInItemDO::getInId, ErpPurchaseInDO::getId)
                     .eq(reqVO.getWarehouseId() != null, ErpPurchaseInItemDO::getWarehouseId, reqVO.getWarehouseId())
                     .eq(reqVO.getBoqItemId() != null, ErpPurchaseInItemDO::getBoqItemId, reqVO.getBoqItemId())
                     .eq(reqVO.getProductId() != null, ErpPurchaseInItemDO::getProductId, reqVO.getProductId())
+                    .like(StrUtil.isNotBlank(reqVO.getInKey()), ErpPurchaseInItemDO::getInKey, StrUtil.trim(reqVO.getInKey()))
                     .groupBy(ErpPurchaseInDO::getId); // 避免 1 对多查询，产生相同的 1
         }
         return selectJoinPage(reqVO, ErpPurchaseInDO.class, query);
@@ -83,6 +88,18 @@ public interface ErpPurchaseInMapper extends BaseMapperX<ErpPurchaseInDO> {
         return selectList(new LambdaQueryWrapper<ErpPurchaseInDO>()
                 .eq(ErpPurchaseInDO::getOrderId, orderId)
                 .eq(ErpPurchaseInDO::getStatus, status));
+    }
+
+    /**
+     * 报销可关联的未结清采购入库单：已审核且含税总额 > 已付/已核销金额。
+     */
+    default List<ErpPurchaseInDO> selectListEligibleForReimburse(Long projectId, String keyword) {
+        return selectList(new LambdaQueryWrapperX<ErpPurchaseInDO>()
+                .eq(ErpPurchaseInDO::getStatus, ErpAuditStatus.APPROVE.getStatus())
+                .eqIfPresent(ErpPurchaseInDO::getProjectId, projectId)
+                .likeIfPresent(ErpPurchaseInDO::getNo, keyword)
+                .apply("total_price > payment_price")
+                .orderByDesc(ErpPurchaseInDO::getId));
     }
 
     /**

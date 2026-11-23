@@ -22,12 +22,41 @@ public interface ErpStockBatchMapper extends BaseMapperX<ErpStockBatchDO> {
                 .eqIfPresent(ErpStockBatchDO::getSourceType, reqVO.getSourceType())
                 .eqIfPresent(ErpStockBatchDO::getStatus, reqVO.getStatus())
                 .betweenIfPresent(ErpStockBatchDO::getArrivalDate, reqVO.getArrivalDate());
-        if (reqVO.getBoqItemId() != null) {
+        Long effectiveItemId = reqVO.getItemId() != null ? reqVO.getItemId() : reqVO.getBoqItemId();
+        String itemSource = reqVO.getItemSource();
+        if (effectiveItemId != null) {
+            if (itemSource != null && !itemSource.isBlank()) {
+                if (Boolean.TRUE.equals(reqVO.getOnlyPositive())) {
+                    query.exists("SELECT 1 FROM erp_stock_batch_item i "
+                                    + "WHERE i.batch_id = erp_stock_batch.id AND i.deleted = 0 "
+                                    + "AND i.item_source = {0} AND i.item_id = {1} AND i.remain_count > 0",
+                            itemSource, effectiveItemId);
+                } else {
+                    query.exists("SELECT 1 FROM erp_stock_batch_item i "
+                                    + "WHERE i.batch_id = erp_stock_batch.id AND i.deleted = 0 "
+                                    + "AND i.item_source = {0} AND i.item_id = {1}",
+                            itemSource, effectiveItemId);
+                }
+            } else if (Boolean.TRUE.equals(reqVO.getOnlyPositive())) {
+                query.exists("SELECT 1 FROM erp_stock_batch_item i "
+                                + "WHERE i.batch_id = erp_stock_batch.id AND i.deleted = 0 "
+                                + "AND i.item_id = {0} AND i.remain_count > 0",
+                        effectiveItemId);
+            } else {
+                query.exists("SELECT 1 FROM erp_stock_batch_item i "
+                                + "WHERE i.batch_id = erp_stock_batch.id AND i.deleted = 0 AND i.item_id = {0}",
+                        effectiveItemId);
+            }
+        } else if (Boolean.TRUE.equals(reqVO.getOnlyPositive())) {
             query.exists("SELECT 1 FROM erp_stock_batch_item i "
-                    + "WHERE i.batch_id = erp_stock_batch.id AND i.deleted = 0 AND i.boq_item_id = {0}",
-                    reqVO.getBoqItemId());
+                    + "WHERE i.batch_id = erp_stock_batch.id AND i.deleted = 0 AND i.remain_count > 0");
         }
-        query.orderByDesc(ErpStockBatchDO::getId);
+        if (Boolean.TRUE.equals(reqVO.getFifoOrder())) {
+            query.orderByAsc(ErpStockBatchDO::getArrivalDate)
+                    .orderByAsc(ErpStockBatchDO::getId);
+        } else {
+            query.orderByDesc(ErpStockBatchDO::getId);
+        }
         return selectPage(reqVO, query);
     }
 

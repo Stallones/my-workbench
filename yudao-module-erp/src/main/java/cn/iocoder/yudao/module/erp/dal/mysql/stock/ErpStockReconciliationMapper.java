@@ -16,7 +16,7 @@ import java.util.Map;
 @Mapper
 public interface ErpStockReconciliationMapper {
 
-    @Select("SELECT * FROM v_erp_stock_reconciliation ORDER BY project_id, boq_item_id, owner_type")
+    @Select("SELECT * FROM v_erp_stock_reconciliation ORDER BY project_id, item_source, item_id, owner_type")
     List<Map<String, Object>> selectStockDiff();
 
     @Select("SELECT * FROM v_erp_consumption_reconciliation ORDER BY consumption_id")
@@ -32,9 +32,10 @@ public interface ErpStockReconciliationMapper {
             + "SELECT SUM(i.remain_count) FROM erp_stock_batch_item i "
             + "JOIN erp_stock_batch b ON b.id = i.batch_id "
             + "WHERE i.deleted = 0 AND b.deleted = 0 AND b.status = 20 "
-            + "AND i.boq_item_id = s.boq_item_id AND b.warehouse_id = s.warehouse_id "
-            + "AND b.owner_type = s.owner_type), 0), update_time = CURRENT_TIMESTAMP "
-            + "WHERE s.deleted = 0 AND s.boq_item_id IS NOT NULL")
+            + "AND i.item_source = s.item_source AND i.item_id = s.item_id "
+            + "AND b.warehouse_id = s.warehouse_id AND b.owner_type = s.owner_type), 0), "
+            + "update_time = CURRENT_TIMESTAMP "
+            + "WHERE s.deleted = 0 AND s.item_id IS NOT NULL")
     int rebuildStockProjection();
 
 }

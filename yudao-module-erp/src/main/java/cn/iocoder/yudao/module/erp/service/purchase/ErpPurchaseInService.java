@@ -8,6 +8,8 @@ import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseIn
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.auxconsume.ErpPreviousBStockRespVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInItemDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseOrderDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseOrderItemDO;
 import jakarta.validation.Valid;
 
 import java.math.BigDecimal;
@@ -140,5 +142,21 @@ public interface ErpPurchaseInService {
      * @return 数量
      */
     Long getPurchaseInItemCountByProductId(Long productId);
+
+    /**
+     * 采购订单审核通过时，按 1:1 规则自动生成待审核采购入库草稿。
+     *
+     * @param purchaseOrder 已审核采购订单
+     * @param orderItems    采购订单明细
+     * @return 新建采购入库单编号
+     */
+    Long createDraftFromApprovedOrder(ErpPurchaseOrderDO purchaseOrder, List<ErpPurchaseOrderItemDO> orderItems);
+
+    /**
+     * 采购订单反审核前清理关联采购入库草稿；若入库单已审核、已付款或已收票则拒绝。
+     *
+     * @param orderId 采购订单编号
+     */
+    void deleteDraftByOrderIdOnOrderUnapprove(Long orderId);
 
 }

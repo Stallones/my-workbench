@@ -2,16 +2,22 @@ package cn.iocoder.yudao.module.erp.construction.service.machine;
 
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.shift.MachineShiftSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineShiftDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineShiftMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
+import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineOwnershipTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineShiftStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -27,14 +33,19 @@ import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionU
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SHIFT_ALREADY_SETTLED;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SHIFT_AMOUNT_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SHIFT_DAILY_EXCEED_ONE_DAY;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SHIFT_OVER_PAID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SHIFT_OWNED_NOT_ALLOWED;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SHIFT_PAID_CANNOT_VOID;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SHIFT_REVERSE_AMOUNT_INVALID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -44,6 +55,11 @@ import static org.mockito.Mockito.when;
  */
 @ExtendWith(MockitoExtension.class)
 class ErpMachineShiftServiceImplTest {
+
+    static {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""),
+                ErpMachineShiftDO.class);
+    }
 
     private static final Long SHIFT_ID = 1700L;
     private static final Long MACHINE_ID = 1800L;
@@ -65,6 +81,8 @@ class ErpMachineShiftServiceImplTest {
     private ErpMasterDataAdapter erpAdapter;
     @Mock
     private ErpNoRedisDAO noRedisDAO;
+    @Mock
+    private ErpProjectCostService projectCostService;
 
     @InjectMocks
     private ErpMachineShiftServiceImpl shiftService;
@@ -139,6 +157,69 @@ class ErpMachineShiftServiceImplTest {
         assertThatThrownBy(() -> shiftService.voidShift(SHIFT_ID))
                 .isInstanceOf(ServiceException.class)
                 .hasFieldOrPropertyWithValue("code", MACHINE_SHIFT_ALREADY_SETTLED.getCode());
+        verify(shiftMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void confirmShift_writesMachineCostForProject() {
+        ErpMachineShiftDO shift = existingShift("1.0");
+        shift.setStatus(MachineShiftStatusEnum.DRAFT.getStatus());
+        when(shiftMapper.selectBatchIds(any())).thenReturn(List.of(shift));
+        when(shiftMapper.selectByIdForUpdate(SHIFT_ID)).thenReturn(shift);
+        when(shiftMapper.selectListByMachineAndDate(MACHINE_ID, WORK_DATE)).thenReturn(List.of(shift));
+        when(shiftMapper.update(isNull(), any())).thenReturn(1);
+
+        shiftService.confirmShifts(List.of(SHIFT_ID));
+
+        ArgumentCaptor<ProjectCostSaveReqVO> costCaptor =
+                ArgumentCaptor.forClass(ProjectCostSaveReqVO.class);
+        verify(projectCostService).repostCost(costCaptor.capture());
+        assertThat(costCaptor.getValue().getProjectId()).isEqualTo(PROJECT_ID);
+        assertThat(costCaptor.getValue().getCostType()).isEqualTo("MACHINE");
+        assertThat(costCaptor.getValue().getSourceType())
+                .isEqualTo(DocumentBizTypeConstants.MACHINE_SHIFT);
+        assertThat(costCaptor.getValue().getSourceId()).isEqualTo(SHIFT_ID);
+        assertThat(costCaptor.getValue().getAmount()).isEqualByComparingTo("1200.00");
+        assertThat(costCaptor.getValue().getBusinessDate()).isEqualTo(WORK_DATE);
+    }
+
+    @Test
+    void voidShift_paidShift_throwsWithoutReversingCost() {
+        ErpMachineShiftDO shift = existingShift("1.0");
+        shift.setPaidAmount(new BigDecimal("100.000000"));
+        when(shiftMapper.selectByIdForUpdate(SHIFT_ID)).thenReturn(shift);
+
+        assertThatThrownBy(() -> shiftService.voidShift(SHIFT_ID))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", MACHINE_SHIFT_PAID_CANNOT_VOID.getCode());
+        verifyNoInteractions(projectCostService);
+        verify(shiftMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void applyPayment_overPayable_throws() {
+        ErpMachineShiftDO shift = existingShift("1.0");
+        shift.setPaidAmount(new BigDecimal("1100.000000"));
+        when(shiftMapper.selectByIdForUpdate(SHIFT_ID)).thenReturn(shift);
+
+        assertThatThrownBy(() -> shiftService.applyPayment(
+                SHIFT_ID, new BigDecimal("200.000000"), 88L))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", MACHINE_SHIFT_OVER_PAID.getCode());
+        verify(shiftMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void reversePayment_exceedPaid_throws() {
+        ErpMachineShiftDO shift = existingShift("1.0");
+        shift.setPaidAmount(new BigDecimal("100.000000"));
+        when(shiftMapper.selectByIdForUpdate(SHIFT_ID)).thenReturn(shift);
+
+        assertThatThrownBy(() -> shiftService.reversePayment(
+                SHIFT_ID, new BigDecimal("200.000000"), 88L))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        MACHINE_SHIFT_REVERSE_AMOUNT_INVALID.getCode());
         verify(shiftMapper, never()).update(any(), any());
     }
 

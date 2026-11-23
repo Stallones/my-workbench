@@ -1,10 +1,13 @@
 package cn.iocoder.yudao.module.erp.service.purchase;
 
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpEngineeringConsumptionMapper;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.catalog.ErpPurchaseCatalogSaveReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseCatalogDO;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseCatalogMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseOrderItemMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.enums.purchase.ErpInvoiceTypeEnum;
 import com.baomidou.mybatisplus.core.toolkit.support.SFunction;
@@ -18,6 +21,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.BOQ_ITEM_CATEGORY_INVALID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -36,6 +40,12 @@ class ErpPurchaseCatalogServiceImplTest {
     private ErpPurchaseCatalogMapper purchaseCatalogMapper;
     @Mock
     private ErpPurchaseOrderItemMapper purchaseOrderItemMapper;
+    @Mock
+    private ErpPurchaseInItemMapper purchaseInItemMapper;
+    @Mock
+    private ErpStockMapper stockMapper;
+    @Mock
+    private ErpEngineeringConsumptionMapper consumptionMapper;
     @Mock
     private ErpSupplierService supplierService;
     @Mock
@@ -174,6 +184,52 @@ class ErpPurchaseCatalogServiceImplTest {
         assertThat(captor.getValue().getCumulativeAmount()).isEqualByComparingTo("0");
         // 不回滚参考价
         assertThat(captor.getValue().getRefUnitPrice()).isNull();
+    }
+
+    @Test
+    void create_invalidCategory_throws() {
+        ErpPurchaseCatalogSaveReqVO reqVO = new ErpPurchaseCatalogSaveReqVO()
+                .setName("焊条").setUnit("kg").setSupplierId(1L)
+                .setCategory("INVALID_CAT");
+
+        assertThatThrownBy(() -> catalogService.createPurchaseCatalog(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_CATEGORY_INVALID.getCode());
+        verify(purchaseCatalogMapper, never()).insert((ErpPurchaseCatalogDO) any());
+    }
+
+    @Test
+    void update_blankInvoiceType_retainsOldInvoiceType() {
+        ErpPurchaseCatalogDO old = new ErpPurchaseCatalogDO().setId(10L)
+                .setSupplierId(1L).setName("焊条").setSpec("").setUnit("kg")
+                .setDefaultInvoiceType(ErpInvoiceTypeEnum.SPECIAL.getType());
+        when(purchaseCatalogMapper.selectById(10L)).thenReturn(old);
+
+        ErpPurchaseCatalogSaveReqVO reqVO = new ErpPurchaseCatalogSaveReqVO()
+                .setId(10L).setSupplierId(1L).setName("焊条").setUnit("kg")
+                .setCategory("LOW_PRESSURE")
+                .setDefaultInvoiceType("  ");
+
+        catalogService.updatePurchaseCatalog(reqVO);
+
+        ArgumentCaptor<ErpPurchaseCatalogDO> captor = ArgumentCaptor.forClass(ErpPurchaseCatalogDO.class);
+        verify(purchaseCatalogMapper).updateById(captor.capture());
+        assertThat(captor.getValue().getDefaultInvoiceType())
+                .isEqualTo(ErpInvoiceTypeEnum.SPECIAL.getType());
+        assertThat(captor.getValue().getCategory()).isEqualTo("LOW_PRESSURE");
+    }
+
+    @Test
+    void update_invalidCategory_throws() {
+        when(purchaseCatalogMapper.selectById(10L)).thenReturn(new ErpPurchaseCatalogDO().setId(10L));
+        ErpPurchaseCatalogSaveReqVO reqVO = new ErpPurchaseCatalogSaveReqVO()
+                .setId(10L).setSupplierId(1L).setName("焊条").setUnit("kg")
+                .setCategory("BAD_CAT");
+
+        assertThatThrownBy(() -> catalogService.updatePurchaseCatalog(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_CATEGORY_INVALID.getCode());
+        verify(purchaseCatalogMapper, never()).updateById((ErpPurchaseCatalogDO) any());
     }
 
 }

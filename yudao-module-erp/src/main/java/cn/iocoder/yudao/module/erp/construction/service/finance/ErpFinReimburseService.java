@@ -4,7 +4,10 @@ import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseApproveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseAttachmentRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseAttachmentSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseBatchApproveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseBatchSettleReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimbursePageReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimbursePurchaseInRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
@@ -83,11 +86,41 @@ public interface ErpFinReimburseService {
     void approveReimburse(@Valid ReimburseApproveReqVO approveReqVO);
 
     /**
-     * 作废报销单：已审批 -> 已作废；反冲成本与借支冲销
+     * 批量审批报销单：逐条按报销总额全额审批，任一条失败整体回滚
+     *
+     * @param batchApproveReqVO 批量审批信息
+     */
+    void batchApproveReimburse(@Valid ReimburseBatchApproveReqVO batchApproveReqVO);
+
+    /**
+     * 作废报销单：反冲成本/借支/采购应付回写并置为已作废
      *
      * @param id 报销单编号
      */
     void voidReimburse(Long id);
+
+    /**
+     * 批量核销：同一报销人的多条报销，账户打款（私户优先）或冲抵个人借支后补付
+     *
+     * @param settleReqVO 核销信息
+     */
+    void batchSettleReimburse(@Valid ReimburseBatchSettleReqVO settleReqVO);
+
+    /**
+     * 取消核销：回退付款、借支、采购应付与项目成本，退回待报销草稿
+     *
+     * @param id 报销单编号
+     */
+    void unsettleReimburse(Long id);
+
+    /**
+     * 获得可关联的采购垫付入库单（已审核、私户垫付、未结清）
+     *
+     * @param projectId 项目编号，可空
+     * @param keyword   入库单号关键字，可空
+     * @return 可关联入库单列表
+     */
+    List<ReimbursePurchaseInRespVO> getEligiblePurchaseInList(Long projectId, String keyword);
 
     /**
      * 新增报销附件
@@ -113,16 +146,22 @@ public interface ErpFinReimburseService {
     List<ReimburseAttachmentRespVO> getReimburseAttachmentList(Long reimburseId);
 
     /**
-     * 获得期间内已审批、随工资发放、尚未进入工资单的报销
+     * 获得截至指定日期已审批、随工资发放、尚未进入工资单的报销。
      *
-     * @param beginDate 开始日期（含）
+     * 不限制起始日期，上一期确认后才审批的报销会自动进入下一期工资。
+     *
      * @param endDate   结束日期（含）
      * @param projectId 项目编号，为空时不过滤
      * @param teamId    班组编号，为空时不过滤
      * @return 报销列表
      */
-    List<ErpFinReimburseDO> getApprovedSalaryReimburseList(LocalDate beginDate, LocalDate endDate,
+    List<ErpFinReimburseDO> getApprovedSalaryReimburseList(LocalDate endDate,
                                                                  Long projectId, Long teamId);
+
+    /**
+     * 串行化工资确认/归集与随工资报销审批
+     */
+    void lockPayWithSalary();
 
     /**
      * 获得报销明细

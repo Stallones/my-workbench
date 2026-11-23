@@ -103,7 +103,7 @@ public interface ErpBoqItemMapper extends BaseMapperX<ErpBoqItemDO> {
     default List<ErpBoqItemDO> selectListByMaterialFilter(Long projectId, String materialSource, String keyword) {
         String trimmed = keyword != null ? keyword.trim() : null;
         return selectList(new LambdaQueryWrapperX<ErpBoqItemDO>()
-                .eq(ErpBoqItemDO::getProjectId, projectId)
+                .eqIfPresent(ErpBoqItemDO::getProjectId, projectId)
                 .eqIfPresent(ErpBoqItemDO::getMaterialSource, materialSource)
                 .and(trimmed != null && !trimmed.isEmpty(),
                         w -> w.like(ErpBoqItemDO::getItemCode, trimmed)

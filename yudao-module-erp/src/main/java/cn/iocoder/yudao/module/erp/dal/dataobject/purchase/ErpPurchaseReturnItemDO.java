@@ -62,11 +62,16 @@ public class ErpPurchaseReturnItemDO extends BaseDO {
     private Long productUnitId;
 
     /**
-     * BOQ 材料项编号（新口径；旧产品行为空）
+     * BOQ 材料项编号（旧口径兼容）
      */
     private Long boqItemId;
+    /**
+     * 物料清单编号（erp_purchase_catalog.id）
+     */
+    private Long catalogId;
     private String itemCode;
     private String itemName;
+    private String spec;
     private String unit;
     private BigDecimal purchasePrice;
     /**

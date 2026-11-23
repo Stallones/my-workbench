@@ -2,11 +2,12 @@ package cn.iocoder.yudao.module.erp.service.stock;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.ObjectUtil;
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpPricingItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
-import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.owner.ErpOwnerReturnPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.owner.ErpOwnerReturnSaveReqVO;
@@ -20,6 +21,7 @@ import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockOutItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockOutMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
+import cn.iocoder.yudao.module.erp.enums.stock.ErpStockItemSourceEnum;
 import cn.iocoder.yudao.module.erp.enums.stock.ErpStockRecordBizTypeEnum;
 import cn.iocoder.yudao.module.erp.enums.stock.ErpStockSceneEnum;
 import cn.iocoder.yudao.module.erp.enums.stock.ErpStockSourceTypeEnum;
@@ -66,7 +68,7 @@ public class ErpOwnerReturnServiceImpl implements ErpOwnerReturnService {
     @Resource
     private ErpStockLedgerService stockLedgerService;
     @Resource
-    private ErpBoqItemService boqItemService;
+    private ErpPricingItemService pricingItemService;
     @Resource
     private ErpProjectWarehouseMapper projectWarehouseMapper;
     @Resource
@@ -80,7 +82,7 @@ public class ErpOwnerReturnServiceImpl implements ErpOwnerReturnService {
         Long contractId = normalizeContractId(createReqVO.getContractId());
         validateHeader(createReqVO.getProjectId(), createReqVO.getWarehouseId(), createReqVO.getCustomerId());
         List<ErpStockOutItemDO> items = validateItems(createReqVO.getItems(),
-                createReqVO.getProjectId(), createReqVO.getWarehouseId());
+                createReqVO.getProjectId(), contractId, createReqVO.getWarehouseId());
         String no = noRedisDAO.generate(ErpNoRedisDAO.OWNER_RETURN_NO_PREFIX);
         if (stockOutMapper.selectByNo(no) != null) {
             throw exception(STOCK_OUT_NO_EXISTS);
@@ -113,7 +115,7 @@ public class ErpOwnerReturnServiceImpl implements ErpOwnerReturnService {
         }
         validateHeader(updateReqVO.getProjectId(), updateReqVO.getWarehouseId(), updateReqVO.getCustomerId());
         List<ErpStockOutItemDO> items = validateItems(updateReqVO.getItems(),
-                updateReqVO.getProjectId(), updateReqVO.getWarehouseId());
+                updateReqVO.getProjectId(), contractId, updateReqVO.getWarehouseId());
         ErpStockOutDO updateObj = BeanUtils.toBean(updateReqVO, ErpStockOutDO.class, in -> in
                 .setContractId(contractId)
                 .setTotalCount(sumCount(items))
@@ -160,11 +162,14 @@ public class ErpOwnerReturnServiceImpl implements ErpOwnerReturnService {
     private void postOwnerReturn(ErpStockOutDO stockOut, List<ErpStockOutItemDO> items, int postingVersion) {
         List<ErpStockPostItem> postItems = new ArrayList<>(items.size());
         for (ErpStockOutItemDO item : items) {
+            Long pricingItemId = item.getPricingItemId() != null ? item.getPricingItemId() : item.getBoqItemId();
             if (item.getBatchItemId() != null) {
                 validateBatchItem(item.getBatchItemId(), stockOut.getProjectId(),
-                        stockOut.getWarehouseId(), item.getBoqItemId());
+                        stockOut.getWarehouseId(), pricingItemId);
             }
             postItems.add(ErpStockPostItem.builder()
+                    .itemSource(ErpStockItemSourceEnum.PRICING.getSource())
+                    .itemId(pricingItemId)
                     .boqItemId(item.getBoqItemId())
                     .sourceItemId(item.getId())
                     .quantity(item.getCount())
@@ -172,6 +177,7 @@ public class ErpOwnerReturnServiceImpl implements ErpOwnerReturnService {
                     .batchItemId(item.getBatchItemId())
                     .itemCode(item.getItemCode())
                     .itemName(item.getItemName())
+                    .spec(item.getSpec())
                     .build());
         }
         stockLedgerService.post(ErpStockPostCmd.builder()
@@ -202,40 +208,45 @@ public class ErpOwnerReturnServiceImpl implements ErpOwnerReturnService {
     }
 
     private List<ErpStockOutItemDO> validateItems(List<ErpOwnerReturnSaveReqVO.Item> list,
-                                                  Long projectId, Long warehouseId) {
+                                                  Long projectId, Long contractId, Long warehouseId) {
         if (CollUtil.isEmpty(list)) {
             throw exception(OWNER_STOCK_ITEM_EMPTY);
         }
-        Set<Long> boqItemIds = new HashSet<>();
+        Long validContractId = contractId != null && contractId > 0 ? contractId : null;
+        Set<Long> pricingItemIds = new HashSet<>();
         List<ErpStockOutItemDO> result = new ArrayList<>(list.size());
         for (ErpOwnerReturnSaveReqVO.Item reqItem : list) {
-            if (!boqItemIds.add(reqItem.getBoqItemId())) {
-                throw exception(OWNER_STOCK_ITEM_DUPLICATE, reqItem.getBoqItemId());
+            if (!pricingItemIds.add(reqItem.getPricingItemId())) {
+                throw exception(OWNER_STOCK_ITEM_DUPLICATE, reqItem.getPricingItemId());
             }
-            ErpBoqItemDO boqItem = boqItemService.validateStockItemForOwnerA(
-                    reqItem.getBoqItemId(), projectId);
+            ErpPricingItemDO pricingItem = pricingItemService.validatePricingItemUsable(
+                    reqItem.getPricingItemId(), projectId, validContractId);
             if (reqItem.getBatchItemId() != null) {
-                validateBatchItem(reqItem.getBatchItemId(), projectId, warehouseId, reqItem.getBoqItemId());
+                validateBatchItem(reqItem.getBatchItemId(), projectId, warehouseId, reqItem.getPricingItemId());
             }
             ErpStockOutItemDO item = BeanUtils.toBean(reqItem, ErpStockOutItemDO.class);
+            item.setPricingItemId(pricingItem.getId());
+            item.setBoqItemId(pricingItem.getBoqItemId());
             item.setWarehouseId(warehouseId);
             item.setProductId(null);
             item.setProductUnitId(null);
             item.setProductPrice(BigDecimal.ZERO);
             item.setTotalPrice(BigDecimal.ZERO);
             item.setOwnerType(OWNER_TYPE_A);
-            // WORK 项回退 unit，MATERIAL 取 stockUnit
-            item.setUnit(boqItemService.resolveEffectiveStockUnit(boqItem));
-            item.setItemCode(boqItem.getItemCode());
-            item.setItemName(boqItem.getItemName());
+            item.setUnit(StrUtil.nullToEmpty(pricingItem.getUnit()));
+            item.setItemCode(StrUtil.nullToEmpty(pricingItem.getCode()));
+            item.setItemName(StrUtil.nullToEmpty(pricingItem.getName()));
+            item.setSpec(ErpPricingItemService.buildSnapshotSpec(pricingItem));
+            item.setMaterial(StrUtil.nullToEmpty(pricingItem.getMaterial()));
+            item.setCategory(StrUtil.nullToEmpty(pricingItem.getCategory()));
             result.add(item);
         }
         return result;
     }
 
-    private void validateBatchItem(Long batchItemId, Long projectId, Long warehouseId, Long boqItemId) {
+    private void validateBatchItem(Long batchItemId, Long projectId, Long warehouseId, Long pricingItemId) {
         ErpStockBatchItemDO batchItem = stockBatchItemMapper.selectById(batchItemId);
-        if (batchItem == null || !Objects.equals(batchItem.getBoqItemId(), boqItemId)) {
+        if (batchItem == null || !matchesBatchPricingItem(batchItem, pricingItemId)) {
             throw exception(OWNER_STOCK_BATCH_INVALID, batchItemId);
         }
         ErpStockBatchDO batch = stockBatchMapper.selectById(batchItem.getBatchId());
@@ -245,6 +256,14 @@ public class ErpOwnerReturnServiceImpl implements ErpOwnerReturnService {
                 || !Objects.equals(batch.getOwnerType(), OWNER_TYPE_A)) {
             throw exception(OWNER_STOCK_BATCH_INVALID, batchItemId);
         }
+    }
+
+    private static boolean matchesBatchPricingItem(ErpStockBatchItemDO batchItem, Long pricingItemId) {
+        if (Objects.equals(ErpStockItemSourceEnum.PRICING.getSource(), batchItem.getItemSource())
+                && Objects.equals(batchItem.getItemId(), pricingItemId)) {
+            return true;
+        }
+        return batchItem.getItemSource() == null && Objects.equals(batchItem.getBoqItemId(), pricingItemId);
     }
 
     @Override

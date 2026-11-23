@@ -34,4 +34,8 @@ public interface ErpStockOutItemMapper extends BaseMapperX<ErpStockOutItemDO> {
         return selectCount(ErpStockOutItemDO::getBoqItemId, boqItemId);
     }
 
+    default Long selectCountByPricingItemId(Long pricingItemId) {
+        return selectCount(ErpStockOutItemDO::getPricingItemId, pricingItemId);
+    }
+
 }

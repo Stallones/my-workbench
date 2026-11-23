@@ -61,6 +61,9 @@ public enum ErpStockRecordBizTypeEnum implements ArrayValuable<Integer> {
 
     AUX_CONSUME(130, "乙供辅材核销"),
     AUX_CONSUME_CANCEL(131, "乙供辅材核销（作废）"),
+
+    DAILY_MEASURE_CONSUME(140, "每日计量消耗"),
+    DAILY_MEASURE_CONSUME_CANCEL(141, "每日计量消耗（作废）"),
     ;
 
     public static final Integer[] ARRAYS = Arrays.stream(values()).map(ErpStockRecordBizTypeEnum::getType).toArray(Integer[]::new);

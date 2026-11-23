@@ -29,8 +29,14 @@ public class ErpStockBatchPageReqVO extends PageParam {
     @Schema(description = "货主：A 甲供 / B 乙自购", example = "B")
     private String ownerType;
 
-    @Schema(description = "BOQ 材料项编号（筛选包含该物料明细的批次）", example = "3113")
+    @Schema(description = "BOQ 材料项编号（兼容旧参）", example = "3113")
     private Long boqItemId;
+
+    @Schema(description = "库存物料来源：PRICING / CATALOG / BOQ_LEGACY", example = "PRICING")
+    private String itemSource;
+
+    @Schema(description = "来源主键（计价清单/物料清单编号）", example = "3113")
+    private Long itemId;
 
     @Schema(description = "来源类型", example = "PURCHASE_IN")
     private String sourceType;
@@ -41,5 +47,11 @@ public class ErpStockBatchPageReqVO extends PageParam {
     @Schema(description = "到场日")
     @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY)
     private LocalDate[] arrivalDate;
+
+    @Schema(description = "仅看有余量明细，默认 false", example = "true")
+    private Boolean onlyPositive;
+
+    @Schema(description = "按 FIFO（到场日升序、批次编号升序）排序，默认 false（按批次编号降序）", example = "true")
+    private Boolean fifoOrder;
 
 }

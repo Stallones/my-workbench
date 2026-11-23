@@ -38,7 +38,10 @@ public class MeasurementSaveReqVO {
     @Schema(description = "备注", example = "备注")
     private String remark;
 
-    @Schema(description = "整单导入的变更签证单编号（已确认、未计量）")
+    @Schema(description = "整单导入的每日计量单编号（已确认、未计量）")
+    private List<Long> dailyMeasureIds;
+
+    @Schema(description = "整单导入的变更签证单/每日签证单编号（已确认、未计量）")
     private List<Long> changeOrderIds;
 
     @Schema(description = "整单导入的甲方返工单编号（已确认、未计量）")

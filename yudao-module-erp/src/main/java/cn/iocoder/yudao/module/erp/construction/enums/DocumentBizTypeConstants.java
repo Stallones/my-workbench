@@ -34,10 +34,12 @@ public interface DocumentBizTypeConstants {
     String PURCHASE_RETURN = "PURCHASE_RETURN";
     String PURCHASE_RETURN_DIFF = "PURCHASE_RETURN_DIFF";
     String MACHINE_SETTLEMENT = "MACHINE_SETTLEMENT";
+    String MACHINE_SHIFT = "MACHINE_SHIFT";
 
     // ========== 阶段三：工程计量增强 ==========
     String CHANGE_ORDER = "CHANGE_ORDER";
     String REWORK = "REWORK";
+    String DAILY_MEASURE = "DAILY_MEASURE";
 
     // ========== 财务管理优化：发票与税费 ==========
     String FIN_INVOICE = "FIN_INVOICE";

@@ -20,8 +20,14 @@ public class ErpStockLedgerRecordPageReqVO extends PageParam {
     @Schema(description = "项目编号", example = "4096")
     private Long projectId;
 
-    @Schema(description = "BOQ 材料项编号", example = "3113")
+    @Schema(description = "BOQ 材料项编号（兼容旧参）", example = "3113")
     private Long boqItemId;
+
+    @Schema(description = "库存物料来源：PRICING / CATALOG / BOQ_LEGACY", example = "PRICING")
+    private String itemSource;
+
+    @Schema(description = "来源主键（计价清单/物料清单编号）", example = "3113")
+    private Long itemId;
 
     @Schema(description = "货主：A 甲供 / B 乙自购", example = "B")
     private String ownerType;

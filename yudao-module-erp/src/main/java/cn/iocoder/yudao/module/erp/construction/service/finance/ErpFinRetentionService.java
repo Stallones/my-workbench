@@ -13,6 +13,7 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.rete
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.retention.RetentionReleaseSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.retention.RetentionRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.retention.RetentionSettleReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.retention.RetentionQuickReleaseReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinRetentionDO;
 import jakarta.validation.Valid;
 
@@ -125,6 +126,14 @@ public interface ErpFinRetentionService {
      */
     void voidRetentionRelease(Long id);
 
+    /**
+     * 快速释放：直接生成已审批释放单及 RETAINAGE 应收，并同步台账
+     *
+     * @param reqVO 快速释放信息
+     * @return 释放单编号
+     */
+    Long quickReleaseRetention(@Valid RetentionQuickReleaseReqVO reqVO);
+
     // ========== P2b：质保金调整 ==========
 
     /**
@@ -182,10 +191,10 @@ public interface ErpFinRetentionService {
     // ========== P2b：竣工结算 ==========
 
     /**
-     * 竣工结算确认：写目标金额、多退少补差额草稿，返回调整单编号（无差额时为空）
+     * 竣工结算确认：目标金额与差额直接写入台账，返回台账编号
      *
      * @param settleReqVO 结算信息
-     * @return 结算调整单编号，差额为 0 时为 null
+     * @return 台账编号
      */
     Long settleRetention(@Valid RetentionSettleReqVO settleReqVO);
 
@@ -218,7 +227,7 @@ public interface ErpFinRetentionService {
     ErpFinRetentionDO reverseRetained(Long contractId, BigDecimal amount);
 
     /**
-     * 解析当月质保金比率：有效比率行优先，否则回退合同 retention_rate，均无为 0
+     * 解析当月质保金比率：合同 retention_rate 优先，合同无比例时回退有效月度比率，均无为 0
      *
      * @param periodYm   期间 yyyy-MM
      * @param contractId 合同编号

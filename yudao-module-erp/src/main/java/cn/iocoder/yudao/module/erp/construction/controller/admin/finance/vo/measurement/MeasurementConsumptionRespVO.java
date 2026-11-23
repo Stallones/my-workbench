@@ -15,7 +15,13 @@ public class MeasurementConsumptionRespVO {
     @Schema(description = "计量行编号", example = "2048")
     private Long sourceItemId;
 
-    @Schema(description = "BOQ 材料项编号", example = "3113")
+    @Schema(description = "库存物料来源：PRICING / CATALOG / BOQ_LEGACY", example = "PRICING")
+    private String itemSource;
+
+    @Schema(description = "来源主键（计价清单/物料清单编号）", example = "3113")
+    private Long itemId;
+
+    @Schema(description = "BOQ 材料项编号（兼容旧参）", example = "3113")
     private Long boqItemId;
 
     @Schema(description = "材料编码快照")

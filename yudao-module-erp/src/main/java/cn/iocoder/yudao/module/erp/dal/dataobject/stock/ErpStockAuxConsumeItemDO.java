@@ -27,6 +27,9 @@ public class ErpStockAuxConsumeItemDO extends BaseDO {
     private Long id;
     private Long consumeId;
     private Long boqItemId;
+    private String itemSource;
+    private Long itemId;
+    private Long catalogId;
     private String itemCode;
     private String itemName;
     private String spec;

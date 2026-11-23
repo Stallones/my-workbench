@@ -75,6 +75,9 @@ public class OwnerReceiptRespVO {
     @Schema(description = "状态：0 草稿，10 已过账，40 已作废", example = "10")
     private Integer status;
 
+    @Schema(description = "出纳退回原因", example = "账户信息不符，请核对后重发")
+    private String returnReason;
+
     @Schema(description = "过账时间")
     private LocalDateTime postedTime;
 

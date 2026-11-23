@@ -5,7 +5,10 @@ import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseApproveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseAttachmentRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseAttachmentSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseBatchSettleReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseBatchApproveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimbursePageReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimbursePurchaseInRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinReimburseService;
@@ -24,7 +27,7 @@ import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 
 @Tag(name = "管理后台 - erp 报销")
 @RestController
-@RequestMapping("/erp/reimburse")
+@RequestMapping({"/erp/reimburse", "/erp/fin-reimburse"})
 @Validated
 public class ErpReimburseController {
 
@@ -79,6 +82,15 @@ public class ErpReimburseController {
         return success(true);
     }
 
+    @PostMapping("/batch-approve")
+    @Operation(summary = "批量审批报销单")
+    @PreAuthorize("@ss.hasPermission('erp:reimburse:approve')")
+    public CommonResult<Boolean> batchApproveReimburse(
+            @Valid @RequestBody ReimburseBatchApproveReqVO batchApproveReqVO) {
+        reimburseService.batchApproveReimburse(batchApproveReqVO);
+        return success(true);
+    }
+
     @PostMapping("/void")
     @Operation(summary = "作废报销单")
     @Parameter(name = "id", description = "编号", required = true, example = "1024")
@@ -86,6 +98,35 @@ public class ErpReimburseController {
     public CommonResult<Boolean> voidReimburse(@RequestParam("id") Long id) {
         reimburseService.voidReimburse(id);
         return success(true);
+    }
+
+    @PostMapping("/batch-settle")
+    @Operation(summary = "批量核销报销单")
+    @PreAuthorize("@ss.hasPermission('erp:reimburse:settle')")
+    public CommonResult<Boolean> batchSettleReimburse(
+            @Valid @RequestBody ReimburseBatchSettleReqVO settleReqVO) {
+        reimburseService.batchSettleReimburse(settleReqVO);
+        return success(true);
+    }
+
+    @PostMapping("/unsettle")
+    @Operation(summary = "取消报销核销")
+    @Parameter(name = "id", description = "编号", required = true, example = "1024")
+    @PreAuthorize("@ss.hasPermission('erp:reimburse:unsettle')")
+    public CommonResult<Boolean> unsettleReimburse(@RequestParam("id") Long id) {
+        reimburseService.unsettleReimburse(id);
+        return success(true);
+    }
+
+    @GetMapping("/purchase-in-options")
+    @Operation(summary = "获得可关联的采购垫付入库单")
+    @Parameter(name = "projectId", description = "项目编号", example = "1024")
+    @Parameter(name = "keyword", description = "入库单号关键字", example = "CGRK")
+    @PreAuthorize("@ss.hasPermission('erp:reimburse:query')")
+    public CommonResult<List<ReimbursePurchaseInRespVO>> getEligiblePurchaseInList(
+            @RequestParam(value = "projectId", required = false) Long projectId,
+            @RequestParam(value = "keyword", required = false) String keyword) {
+        return success(reimburseService.getEligiblePurchaseInList(projectId, keyword));
     }
 
     @PostMapping("/attachment/create")

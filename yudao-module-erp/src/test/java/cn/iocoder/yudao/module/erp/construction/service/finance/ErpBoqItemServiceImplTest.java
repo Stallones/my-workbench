@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.erp.construction.service.finance;
 
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.boq.BoqItemRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.boq.BoqItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.boq.BoqItemSimpleRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.boq.MaterialItemSaveReqVO;
@@ -19,6 +20,8 @@ import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockOutItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinMeasurementItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
+import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpProjectStockPageReqVO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockDO;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.construction.enums.BoqCategoryEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.BoqItemStatusEnum;
@@ -613,12 +616,14 @@ class ErpBoqItemServiceImplTest {
     // ==================== 材料清单维护 ====================
 
     @Test
-    void getMaterialItem_workItem_throws() {
+    void getMaterialItem_workItem_allowed() {
         when(boqItemMapper.selectById(ITEM_ID)).thenReturn(workItem("m2", null));
 
-        assertThatThrownBy(() -> boqItemService.getMaterialItem(ITEM_ID))
-                .isInstanceOf(ServiceException.class)
-                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_MATERIAL_ITEM_ONLY.getCode());
+        BoqItemRespVO respVO = boqItemService.getMaterialItem(ITEM_ID);
+
+        assertThat(respVO).isNotNull();
+        assertThat(respVO.getId()).isEqualTo(ITEM_ID);
+        assertThat(respVO.getItemType()).isEqualTo(BoqItemTypeEnum.WORK.getType());
     }
 
     @Test
@@ -667,6 +672,33 @@ class ErpBoqItemServiceImplTest {
     }
 
     @Test
+    void createMaterialItem_purchaseSource_throws() {
+        MaterialItemSaveReqVO reqVO = buildMaterialItemReqVO();
+        reqVO.setMaterialSource("PURCHASE");
+
+        assertThatThrownBy(() -> boqItemService.createMaterialItem(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_PURCHASE_STATUS_ONLY.getCode());
+        verify(boqItemMapper, never()).insert(any(ErpBoqItemDO.class));
+    }
+
+    @Test
+    void createPurchaseMaterialItem_setsPurchaseSource() {
+        when(projectService.validateProjectExists(PROJECT_ID)).thenReturn(null);
+        when(boqItemMapper.selectCountByProjectIdAndContractIdAndItemCode(PROJECT_ID, 0L, "M001", null))
+                .thenReturn(0L);
+        when(noRedisDAO.generate(ErpNoRedisDAO.BOQ_ITEM_NO_PREFIX)).thenReturn("QD20261118000010");
+        MaterialItemSaveReqVO reqVO = buildMaterialItemReqVO();
+
+        boqItemService.createPurchaseMaterialItem(reqVO);
+
+        ArgumentCaptor<ErpBoqItemDO> captor = ArgumentCaptor.forClass(ErpBoqItemDO.class);
+        verify(boqItemMapper).insert(captor.capture());
+        assertThat(captor.getValue().getMaterialSource()).isEqualTo("PURCHASE");
+        assertThat(captor.getValue().getItemType()).isEqualTo(BoqItemTypeEnum.MATERIAL.getType());
+    }
+
+    @Test
     void updateMaterialItem_purchaseSourceChangeBusinessField_throws() {
         ErpBoqItemDO purchaseItem = materialItem("m3", "m3");
         purchaseItem.setMaterialSource("PURCHASE");
@@ -680,6 +712,54 @@ class ErpBoqItemServiceImplTest {
         assertThatThrownBy(() -> boqItemService.updateMaterialItem(reqVO))
                 .isInstanceOf(ServiceException.class)
                 .hasFieldOrPropertyWithValue("code", BOQ_ITEM_PURCHASE_STATUS_ONLY.getCode());
+        verify(boqItemMapper, never()).updateById(any(ErpBoqItemDO.class));
+    }
+
+    @Test
+    void updateMaterialItem_purchaseSourceChangeImmutableFields_throws() {
+        ErpBoqItemDO purchaseItem = materialItem("m3", "m3");
+        purchaseItem.setMaterialSource("PURCHASE");
+        purchaseItem.setMaterial("304");
+        purchaseItem.setGroupName("组1");
+        purchaseItem.setRemark("采购订单自动创建");
+        purchaseItem.setSort(0);
+        when(boqItemMapper.selectByIdForUpdate(ITEM_ID)).thenReturn(purchaseItem);
+
+        MaterialItemSaveReqVO changeProject = buildMaterialItemReqVO();
+        changeProject.setId(ITEM_ID);
+        changeProject.setProjectId(999L);
+        assertThatThrownBy(() -> boqItemService.updateMaterialItem(changeProject))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_PURCHASE_STATUS_ONLY.getCode());
+
+        MaterialItemSaveReqVO changeMaterial = buildMaterialItemReqVO();
+        changeMaterial.setId(ITEM_ID);
+        changeMaterial.setMaterial("Q235");
+        assertThatThrownBy(() -> boqItemService.updateMaterialItem(changeMaterial))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_PURCHASE_STATUS_ONLY.getCode());
+
+        MaterialItemSaveReqVO changeGroupName = buildMaterialItemReqVO();
+        changeGroupName.setId(ITEM_ID);
+        changeGroupName.setGroupName("组2");
+        assertThatThrownBy(() -> boqItemService.updateMaterialItem(changeGroupName))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_PURCHASE_STATUS_ONLY.getCode());
+
+        MaterialItemSaveReqVO changeRemark = buildMaterialItemReqVO();
+        changeRemark.setId(ITEM_ID);
+        changeRemark.setRemark("篡改备注");
+        assertThatThrownBy(() -> boqItemService.updateMaterialItem(changeRemark))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_PURCHASE_STATUS_ONLY.getCode());
+
+        MaterialItemSaveReqVO changeSort = buildMaterialItemReqVO();
+        changeSort.setId(ITEM_ID);
+        changeSort.setSort(10);
+        assertThatThrownBy(() -> boqItemService.updateMaterialItem(changeSort))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_PURCHASE_STATUS_ONLY.getCode());
+
         verify(boqItemMapper, never()).updateById(any(ErpBoqItemDO.class));
     }
 
@@ -802,6 +882,101 @@ class ErpBoqItemServiceImplTest {
                 PROJECT_ID, null, "B", null);
 
         assertThat(result).extracting(BoqItemSimpleRespVO::getId).containsExactly(14L);
+        verify(stockInItemMapper, never()).selectApprovedOwnerSuppliedInTotals(any());
+        verify(stockMapper, never()).selectProjectList(any());
+    }
+
+    @Test
+    void getStockSelectableList_ownerA_withoutWarehouse_fillsSourceAndProjectTotals() {
+        ErpBoqItemDO workLeaf = workItem("m2", null);
+        workLeaf.setId(11L);
+        workLeaf.setParentId(0L);
+        workLeaf.setMaterialSource(null);
+        ErpBoqItemDO ownerExtraMaterial = materialItem("m3", "m3");
+        ownerExtraMaterial.setId(14L);
+        ownerExtraMaterial.setParentId(0L);
+        ownerExtraMaterial.setMaterialSource("OWNER_EXTRA");
+        ErpBoqItemDO zeroStatMaterial = materialItem("t", "t");
+        zeroStatMaterial.setId(15L);
+        zeroStatMaterial.setParentId(0L);
+        zeroStatMaterial.setMaterialSource("PURCHASE");
+        when(boqItemMapper.selectListByProjectIdAndStatus(PROJECT_ID, BoqItemStatusEnum.ENABLED.getStatus()))
+                .thenReturn(List.of(workLeaf, ownerExtraMaterial, zeroStatMaterial));
+
+        ErpStockInItemMapper.BoqCountStat stat11 = new ErpStockInItemMapper.BoqCountStat();
+        stat11.setBoqItemId(11L);
+        stat11.setTotalCount(new BigDecimal("25"));
+        ErpStockInItemMapper.BoqCountStat stat14 = new ErpStockInItemMapper.BoqCountStat();
+        stat14.setBoqItemId(14L);
+        stat14.setTotalCount(new BigDecimal("60"));
+        when(stockInItemMapper.selectApprovedOwnerSuppliedInTotals(PROJECT_ID))
+                .thenReturn(List.of(stat11, stat14));
+
+        // 跨两个现场仓合计 A 料可用库存
+        when(stockMapper.selectProjectList(any(ErpProjectStockPageReqVO.class)))
+                .thenReturn(List.of(
+                        ErpStockDO.builder().boqItemId(11L).count(new BigDecimal("10")).build(),
+                        ErpStockDO.builder().boqItemId(11L).count(new BigDecimal("5.5")).build(),
+                        ErpStockDO.builder().boqItemId(14L).count(new BigDecimal("40")).build()));
+
+        List<BoqItemSimpleRespVO> result = boqItemService.getStockSelectableList(
+                PROJECT_ID, null, "A", null, null);
+
+        ArgumentCaptor<ErpProjectStockPageReqVO> reqCaptor = ArgumentCaptor.forClass(ErpProjectStockPageReqVO.class);
+        verify(stockMapper).selectProjectList(reqCaptor.capture());
+        assertThat(reqCaptor.getValue().getProjectId()).isEqualTo(PROJECT_ID);
+        assertThat(reqCaptor.getValue().getWarehouseId()).isNull();
+        assertThat(reqCaptor.getValue().getOwnerType()).isEqualTo("A");
+        assertThat(reqCaptor.getValue().getOnlyPositive()).isTrue();
+
+        assertThat(result).hasSize(3);
+        BoqItemSimpleRespVO vo11 = result.get(0);
+        assertThat(vo11.getMaterialSource()).isEqualTo("CONTRACT");
+        assertThat(vo11.getOwnerSuppliedInCount()).isEqualByComparingTo("25");
+        assertThat(vo11.getAvailableStockCount()).isEqualByComparingTo("15.5");
+
+        BoqItemSimpleRespVO vo14 = result.get(1);
+        assertThat(vo14.getMaterialSource()).isEqualTo("OWNER_EXTRA");
+        assertThat(vo14.getOwnerSuppliedInCount()).isEqualByComparingTo("60");
+        assertThat(vo14.getAvailableStockCount()).isEqualByComparingTo("40");
+
+        BoqItemSimpleRespVO vo15 = result.get(2);
+        assertThat(vo15.getMaterialSource()).isEqualTo("PURCHASE");
+        assertThat(vo15.getOwnerSuppliedInCount()).isEqualByComparingTo(BigDecimal.ZERO);
+        assertThat(vo15.getAvailableStockCount()).isEqualByComparingTo(BigDecimal.ZERO);
+    }
+
+    @Test
+    void getStockSelectableList_ownerA_withWarehouse_filtersStockByWarehouse() {
+        Long warehouseId = 88L;
+        ErpBoqItemDO workLeaf = workItem("m2", null);
+        workLeaf.setId(11L);
+        workLeaf.setParentId(0L);
+        when(boqItemMapper.selectListByProjectIdAndStatus(PROJECT_ID, BoqItemStatusEnum.ENABLED.getStatus()))
+                .thenReturn(List.of(workLeaf));
+
+        ErpStockInItemMapper.BoqCountStat stat11 = new ErpStockInItemMapper.BoqCountStat();
+        stat11.setBoqItemId(11L);
+        stat11.setTotalCount(new BigDecimal("100"));
+        when(stockInItemMapper.selectApprovedOwnerSuppliedInTotals(PROJECT_ID))
+                .thenReturn(List.of(stat11));
+        when(stockMapper.selectProjectList(any(ErpProjectStockPageReqVO.class)))
+                .thenReturn(List.of(ErpStockDO.builder().boqItemId(11L).count(new BigDecimal("12")).build()));
+
+        List<BoqItemSimpleRespVO> result = boqItemService.getStockSelectableList(
+                PROJECT_ID, null, "A", null, warehouseId);
+
+        ArgumentCaptor<ErpProjectStockPageReqVO> reqCaptor = ArgumentCaptor.forClass(ErpProjectStockPageReqVO.class);
+        verify(stockMapper).selectProjectList(reqCaptor.capture());
+        assertThat(reqCaptor.getValue().getProjectId()).isEqualTo(PROJECT_ID);
+        assertThat(reqCaptor.getValue().getWarehouseId()).isEqualTo(warehouseId);
+        assertThat(reqCaptor.getValue().getOwnerType()).isEqualTo("A");
+        assertThat(reqCaptor.getValue().getOnlyPositive()).isTrue();
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).getMaterialSource()).isEqualTo("CONTRACT");
+        assertThat(result.get(0).getOwnerSuppliedInCount()).isEqualByComparingTo("100");
+        assertThat(result.get(0).getAvailableStockCount()).isEqualByComparingTo("12");
     }
 
     private static BoqItemSaveReqVO buildReqVO(String no, String itemCode, String quantity, String unitPrice) {

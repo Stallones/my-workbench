@@ -18,11 +18,13 @@ import java.util.List;
 public interface ErpEngineeringConsumptionMapper extends BaseMapperX<ErpEngineeringConsumptionDO> {
 
     default PageResult<ErpEngineeringConsumptionDO> selectPage(ErpConsumptionPageReqVO reqVO) {
+        Long effectiveItemId = reqVO.getItemId() != null ? reqVO.getItemId() : reqVO.getBoqItemId();
         return selectPage(reqVO, new LambdaQueryWrapperX<ErpEngineeringConsumptionDO>()
                 .eqIfPresent(ErpEngineeringConsumptionDO::getProjectId, reqVO.getProjectId())
                 .eqIfPresent(ErpEngineeringConsumptionDO::getSourceType, reqVO.getSourceType())
                 .eqIfPresent(ErpEngineeringConsumptionDO::getSourceId, reqVO.getSourceId())
-                .eqIfPresent(ErpEngineeringConsumptionDO::getBoqItemId, reqVO.getBoqItemId())
+                .eqIfPresent(ErpEngineeringConsumptionDO::getItemSource, reqVO.getItemSource())
+                .eqIfPresent(ErpEngineeringConsumptionDO::getItemId, effectiveItemId)
                 .eqIfPresent(ErpEngineeringConsumptionDO::getOwnerType, reqVO.getOwnerType())
                 .eqIfPresent(ErpEngineeringConsumptionDO::getStatus, reqVO.getStatus())
                 .orderByDesc(ErpEngineeringConsumptionDO::getId));
@@ -53,6 +55,13 @@ public interface ErpEngineeringConsumptionMapper extends BaseMapperX<ErpEngineer
     default long selectCountActiveByBoqItemId(Long boqItemId) {
         return selectCount(new LambdaQueryWrapperX<ErpEngineeringConsumptionDO>()
                 .eq(ErpEngineeringConsumptionDO::getBoqItemId, boqItemId)
+                .ne(ErpEngineeringConsumptionDO::getStatus, 40));
+    }
+
+    default long selectCountActiveByItemKey(String itemSource, Long itemId) {
+        return selectCount(new LambdaQueryWrapperX<ErpEngineeringConsumptionDO>()
+                .eq(ErpEngineeringConsumptionDO::getItemSource, itemSource)
+                .eq(ErpEngineeringConsumptionDO::getItemId, itemId)
                 .ne(ErpEngineeringConsumptionDO::getStatus, 40));
     }
 

@@ -11,8 +11,7 @@ import java.math.BigDecimal;
 public class EngReworkItemSaveReqVO {
 
     @Schema(description = "计价来源：NEGOTIATED 协商定价（默认）/ BOQ 合同清单价 / QUOTA 定额价",
-            requiredMode = Schema.RequiredMode.REQUIRED, example = "NEGOTIATED")
-    @NotNull(message = "计价来源不能为空")
+            example = "NEGOTIATED")
     private String pricingSource;
 
     @Schema(description = "BOQ 清单项编号（BOQ 时必填；NEGOTIATED 时必须为空）", example = "4096")
@@ -20,6 +19,9 @@ public class EngReworkItemSaveReqVO {
 
     @Schema(description = "定额编号（QUOTA 可选；NEGOTIATED 时必须为空）", example = "8192")
     private Long quotaId;
+
+    @Schema(description = "统一计价清单编号（新版统一选品优先传此字段）", example = "16384")
+    private Long pricingItemId;
 
     @Schema(description = "返工数量（> 0；协商定价默认 1）", requiredMode = Schema.RequiredMode.REQUIRED,
             example = "1.000000")

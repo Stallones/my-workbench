@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.erp.controller.admin.purchase;
 
 import cn.hutool.core.collection.CollUtil;
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.apilog.core.annotation.ApiAccessLog;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageParam;
@@ -14,9 +15,11 @@ import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseIn
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInSaveReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.auxconsume.ErpPreviousBStockRespVO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseCatalogDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInItemDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
+import cn.iocoder.yudao.module.erp.service.purchase.ErpPurchaseCatalogService;
 import cn.iocoder.yudao.module.erp.service.purchase.ErpPurchaseInService;
 import cn.iocoder.yudao.module.erp.service.purchase.ErpSupplierService;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
@@ -32,11 +35,14 @@ import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import java.io.IOException;
+import java.math.BigDecimal;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
 import static cn.iocoder.yudao.framework.apilog.core.enums.OperateTypeEnum.EXPORT;
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
+import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertMap;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertMultiMap;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertSet;
 
@@ -50,6 +56,8 @@ public class ErpPurchaseInController {
     private ErpPurchaseInService purchaseInService;
     @Resource
     private ErpSupplierService supplierService;
+    @Resource
+    private ErpPurchaseCatalogService purchaseCatalogService;
 
     @Resource
     private AdminUserApi adminUserApi;
@@ -75,8 +83,10 @@ public class ErpPurchaseInController {
     public CommonResult<Boolean> updatePurchaseInStatus(
             @RequestParam("id") Long id,
             @RequestParam("status") Integer status,
+            @RequestParam(value = "clearPreviousItemIds", required = false) List<Long> clearPreviousItemIds,
             @RequestParam(value = "clearPreviousBoqItemIds", required = false) List<Long> clearPreviousBoqItemIds) {
-        purchaseInService.updatePurchaseInStatus(id, status, clearPreviousBoqItemIds);
+        List<Long> clearIds = CollUtil.isNotEmpty(clearPreviousItemIds) ? clearPreviousItemIds : clearPreviousBoqItemIds;
+        purchaseInService.updatePurchaseInStatus(id, status, clearIds);
         return success(true);
     }
 
@@ -107,8 +117,14 @@ public class ErpPurchaseInController {
             return success(null);
         }
         List<ErpPurchaseInItemDO> purchaseInItemList = purchaseInService.getPurchaseInItemListByInId(id);
-        return success(BeanUtils.toBean(purchaseIn, ErpPurchaseInRespVO.class, purchaseInVO ->
-                purchaseInVO.setItems(BeanUtils.toBean(purchaseInItemList, ErpPurchaseInRespVO.Item.class))));
+        Map<Long, ErpPurchaseCatalogDO> catalogMap = loadCatalogMap(purchaseInItemList);
+        return success(BeanUtils.toBean(purchaseIn, ErpPurchaseInRespVO.class, purchaseInVO -> {
+            List<ErpPurchaseInRespVO.Item> itemVOs = BeanUtils.toBean(purchaseInItemList, ErpPurchaseInRespVO.Item.class);
+            fillItemSpecAndInKey(itemVOs, purchaseIn.getNo(), catalogMap);
+            purchaseInVO.setItems(itemVOs);
+            purchaseInVO.setRemainingPayableAmount(
+                    remainingPayableAmount(purchaseIn.getTotalPrice(), purchaseIn.getPaymentPrice()));
+        }));
     }
 
     @GetMapping("/page")
@@ -156,6 +172,7 @@ public class ErpPurchaseInController {
         List<ErpPurchaseInItemDO> purchaseInItemList = purchaseInService.getPurchaseInItemListByInIds(
                 convertSet(pageResult.getList(), ErpPurchaseInDO::getId));
         Map<Long, List<ErpPurchaseInItemDO>> purchaseInItemMap = convertMultiMap(purchaseInItemList, ErpPurchaseInItemDO::getInId);
+        Map<Long, ErpPurchaseCatalogDO> catalogMap = loadCatalogMap(purchaseInItemList);
         // 1.2 供应商信息
         Map<Long, ErpSupplierDO> supplierMap = supplierService.getSupplierMap(
                 convertSet(pageResult.getList(), ErpPurchaseInDO::getSupplierId));
@@ -164,10 +181,48 @@ public class ErpPurchaseInController {
                 convertSet(pageResult.getList(), purchaseIn -> Long.parseLong(purchaseIn.getCreator())));
         // 2. 开始拼接
         return BeanUtils.toBean(pageResult, ErpPurchaseInRespVO.class, purchaseIn -> {
-            purchaseIn.setItems(BeanUtils.toBean(purchaseInItemMap.get(purchaseIn.getId()), ErpPurchaseInRespVO.Item.class));
+            List<ErpPurchaseInRespVO.Item> itemVOs = BeanUtils.toBean(purchaseInItemMap.get(purchaseIn.getId()), ErpPurchaseInRespVO.Item.class);
+            fillItemSpecAndInKey(itemVOs, purchaseIn.getNo(), catalogMap);
+            purchaseIn.setItems(itemVOs);
             purchaseIn.setItemNames(CollUtil.join(purchaseIn.getItems(), "，", ErpPurchaseInRespVO.Item::getItemName));
+            purchaseIn.setRemainingPayableAmount(
+                    remainingPayableAmount(purchaseIn.getTotalPrice(), purchaseIn.getPaymentPrice()));
             MapUtils.findAndThen(supplierMap, purchaseIn.getSupplierId(), supplier -> purchaseIn.setSupplierName(supplier.getName()));
             MapUtils.findAndThen(userMap, Long.parseLong(purchaseIn.getCreator()), user -> purchaseIn.setCreatorName(user.getNickname()));
+        });
+    }
+
+    /**
+     * 待结清金额 = 含税总额 - 已付金额，负数按 0 展示。
+     */
+    private static BigDecimal remainingPayableAmount(BigDecimal totalPrice, BigDecimal paymentPrice) {
+        BigDecimal total = totalPrice != null ? totalPrice : BigDecimal.ZERO;
+        BigDecimal paid = paymentPrice != null ? paymentPrice : BigDecimal.ZERO;
+        return total.subtract(paid).max(BigDecimal.ZERO);
+    }
+
+    private Map<Long, ErpPurchaseCatalogDO> loadCatalogMap(List<ErpPurchaseInItemDO> items) {
+        if (CollUtil.isEmpty(items)) {
+            return Collections.emptyMap();
+        }
+        return purchaseCatalogService.getPurchaseCatalogMap(
+                convertSet(items, ErpPurchaseInItemDO::getCatalogId));
+    }
+
+    private void fillItemSpecAndInKey(List<ErpPurchaseInRespVO.Item> items, String inNo,
+                                      Map<Long, ErpPurchaseCatalogDO> catalogMap) {
+        if (CollUtil.isEmpty(items)) {
+            return;
+        }
+        items.forEach(item -> {
+            if (StrUtil.isBlank(item.getSpec()) && item.getCatalogId() != null) {
+                ErpPurchaseCatalogDO catalog = catalogMap.get(item.getCatalogId());
+                if (catalog != null) {
+                    item.setSpec(catalog.getSpec());
+                }
+            }
+            item.setInKey(StrUtil.blankToDefault(item.getInKey(),
+                    inNo + "-" + StrUtil.blankToDefault(item.getItemCode(), String.valueOf(item.getId()))));
         });
     }
 

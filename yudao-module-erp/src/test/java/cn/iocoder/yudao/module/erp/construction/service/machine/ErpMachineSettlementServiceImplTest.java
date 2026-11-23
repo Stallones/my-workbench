@@ -9,6 +9,8 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachin
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineShiftDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
@@ -22,6 +24,7 @@ import cn.iocoder.yudao.module.erp.construction.enums.MachineOwnershipTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineSettlementItemTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineSettlementStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineShiftStatusEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.PaymentStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
@@ -140,7 +143,8 @@ class ErpMachineSettlementServiceImplTest {
         assertThat(itemCaptor.getValue().getMachineId()).isEqualTo(MACHINE_ID);
         assertThat(itemCaptor.getValue().getIsActive()).isEqualTo(1);
         verify(shiftMapper).lockForSettlement(SHIFT_ID, SETTLEMENT_ID, SUPPLIER_ID);
-        verifyNoInteractions(projectCostService);
+        verify(projectCostService).hasUnreversedCost(
+                DocumentBizTypeConstants.MACHINE_SHIFT, SHIFT_ID);
     }
 
     @Test
@@ -280,6 +284,31 @@ class ErpMachineSettlementServiceImplTest {
                 .hasFieldOrPropertyWithValue("code",
                         MACHINE_SETTLEMENT_REVERSE_AMOUNT_INVALID.getCode());
         verify(settlementMapper, never()).update(isNull(), any());
+    }
+
+    @Test
+    void hasActivePayment_ignoresFailedAndVoided() {
+        ErpFinPaymentItemDO failedItem = ErpFinPaymentItemDO.builder()
+                .id(1L)
+                .paymentId(11L)
+                .build();
+        ErpFinPaymentItemDO voidedItem = ErpFinPaymentItemDO.builder()
+                .id(2L)
+                .paymentId(12L)
+                .build();
+        when(paymentItemMapper.selectListByBiz(
+                DocumentBizTypeConstants.MACHINE_SETTLEMENT, SETTLEMENT_ID))
+                .thenReturn(List.of(failedItem, voidedItem));
+        when(paymentMapper.selectById(11L)).thenReturn(ErpFinPaymentDO.builder()
+                .id(11L)
+                .status(PaymentStatusEnum.FAILED.getStatus())
+                .build());
+        when(paymentMapper.selectById(12L)).thenReturn(ErpFinPaymentDO.builder()
+                .id(12L)
+                .status(PaymentStatusEnum.VOIDED.getStatus())
+                .build());
+
+        assertThat(settlementService.hasActivePayment(SETTLEMENT_ID)).isFalse();
     }
 
     @Test

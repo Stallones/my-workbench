@@ -14,6 +14,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPay
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineShiftDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpFinCostCodeDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectCostDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
@@ -24,6 +25,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentM
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineShiftMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectCostMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
@@ -81,6 +83,8 @@ public class ErpProjectCostServiceImpl implements ErpProjectCostService {
     @Resource
     private ErpMachineSettlementMapper machineSettlementMapper;
     @Resource
+    private ErpMachineShiftMapper machineShiftMapper;
+    @Resource
     private ErpFinOtherEntryMapper otherEntryMapper;
     @Resource
     private ErpFinPaymentMapper paymentMapper;
@@ -124,6 +128,51 @@ public class ErpProjectCostServiceImpl implements ErpProjectCostService {
         cost.setAmount(scaleAmount(createReqVO.getAmount()));
         projectCostMapper.insert(cost);
         return cost.getId();
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Long repostCost(ProjectCostSaveReqVO reqVO) {
+        Long sourceItemId = reqVO.getSourceItemId() != null ? reqVO.getSourceItemId() : 0L;
+        Integer postingVersion = resolvePostingVersion(reqVO.getSourceType(),
+                reqVO.getSourceId(), reqVO.getPostingVersion(), true);
+        Long costCodeId = reqVO.getCostCodeId() != null ? reqVO.getCostCodeId() : 0L;
+        ErpProjectCostDO origin = projectCostMapper.selectOriginByKey(reqVO.getSourceType(),
+                reqVO.getSourceId(), sourceItemId, costCodeId, reqVO.getProjectId(), postingVersion);
+        if (origin == null) {
+            // 项目/成本科目可能已变更：旧版本保持反冲，不再复用；若旧版本仍生效则先补反冲，防止双计。
+            insertReversalEntries(projectCostMapper.selectListUnreversedBySourceItem(
+                    reqVO.getSourceType(), reqVO.getSourceId(), sourceItemId));
+            return addCost(reqVO);
+        }
+        if (reqVO.getAmount() == null
+                || reqVO.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
+            throw exception(PROJECT_COST_AMOUNT_INVALID);
+        }
+        if (costCodeId != 0L) {
+            costCodeService.validateCostCodeExists(costCodeId);
+        }
+        if (!CostTypeEnum.isValid(reqVO.getCostType())) {
+            throw exception(PROJECT_COST_COST_TYPE_INVALID, reqVO.getCostType());
+        }
+        projectService.validateProjectExists(reqVO.getProjectId());
+        // 同一来源明细可能在项目/成本科目间切换后重过账：先把除当前原分录外的其他生效版本反冲，避免双计。
+        insertReversalEntries(projectCostMapper.selectListUnreversedBySourceItem(
+                        reqVO.getSourceType(), reqVO.getSourceId(), sourceItemId).stream()
+                .filter(cost -> !origin.getId().equals(cost.getId()))
+                .toList());
+        // 只重新激活当前匹配的原分录，避免误激活同明细下的旧项目/科目版本。
+        projectCostMapper.reactivateByOriginId(origin.getId());
+        ErpProjectCostDO updateObj = ErpProjectCostDO.builder()
+                .id(origin.getId())
+                .costType(reqVO.getCostType())
+                .amount(scaleAmount(reqVO.getAmount()))
+                .businessDate(reqVO.getBusinessDate())
+                .direction(1)
+                .remark(reqVO.getRemark())
+                .build();
+        projectCostMapper.updateById(updateObj);
+        return origin.getId();
     }
 
     @Override
@@ -193,6 +242,11 @@ public class ErpProjectCostServiceImpl implements ErpProjectCostService {
     public void reactivateCost(String sourceType, Long sourceId, Long sourceItemId) {
         // 逻辑删除反向分录，使原业务成本重新成为未反冲；首次过账时为 0 行，无副作用
         projectCostMapper.reactivateBySourceItem(sourceType, sourceId, sourceItemId);
+    }
+
+    @Override
+    public boolean hasUnreversedCost(String sourceType, Long sourceId) {
+        return projectCostMapper.existsUnreversedBySource(sourceType, sourceId);
     }
 
     private void insertReversalEntries(List<ErpProjectCostDO> costList) {
@@ -305,6 +359,9 @@ public class ErpProjectCostServiceImpl implements ErpProjectCostService {
             case DocumentBizTypeConstants.MACHINE_SETTLEMENT -> convertMap(
                     machineSettlementMapper.selectBatchIds(ids),
                     ErpMachineSettlementDO::getId, ErpMachineSettlementDO::getNo);
+            case DocumentBizTypeConstants.MACHINE_SHIFT -> convertMap(
+                    machineShiftMapper.selectBatchIds(ids),
+                    ErpMachineShiftDO::getId, ErpMachineShiftDO::getNo);
             case DocumentBizTypeConstants.OTHER_ENTRY -> convertMap(
                     otherEntryMapper.selectBatchIds(ids), ErpFinOtherEntryDO::getId, ErpFinOtherEntryDO::getNo);
             case DocumentBizTypeConstants.PAYMENT -> convertMap(

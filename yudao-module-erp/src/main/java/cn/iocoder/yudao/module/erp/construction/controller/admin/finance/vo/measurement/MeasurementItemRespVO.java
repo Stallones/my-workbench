@@ -31,6 +31,9 @@ public class MeasurementItemRespVO {
     @Schema(description = "定额编号", example = "4096")
     private Long quotaId;
 
+    @Schema(description = "统一计价清单编号", example = "8192")
+    private Long pricingItemId;
+
     @Schema(description = "定额编码快照", example = "DE20261121000001")
     private String quotaCode;
 

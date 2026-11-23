@@ -897,6 +897,7 @@ class ErpFundLedgerServiceImplTest {
         assertThat(result).hasSize(1);
         FundAccountBalanceRespVO balance = result.get(0);
         assertThat(balance.getAccountName()).isEqualTo("基本户");
+        assertThat(balance.getAccountType()).isEqualTo("PUBLIC");
         assertThat(balance.getOpeningDate()).isEqualTo(BEGIN_DATE);
         assertThat(balance.getOpeningBalance()).isEqualByComparingTo("1000.000000");
         // 累计流入含转账转入 100，不含期初
@@ -964,6 +965,104 @@ class ErpFundLedgerServiceImplTest {
 
         assertThat(result.getList()).hasSize(1);
         assertThat(result.getList().get(0).getCounterpartyName()).isEqualTo("分包队");
+    }
+
+    @Test
+    void ledgerPage_ownerReceiptWithQualDeductions_usesNetCashAmount() {
+        FundLedgerLinePageReqVO reqVO = ledgerPageReq();
+        ErpFinOwnerReceiptDO receipt = ownerReceiptWithNetCash(71L, ACCOUNT_ID,
+                LocalDate.of(2026, 11, 5), "1000.000000", "950.000000", "30.000000", "20.000000");
+        when(accountOpeningMapper.selectByAccountId(ACCOUNT_ID)).thenReturn(opening("100.000000"));
+        when(erpAdapter.getApprovedPaymentList(ACCOUNT_ID, null,
+                END_DATE.plusDays(1).atStartOfDay())).thenReturn(List.of());
+        when(ownerReceiptMapper.selectListForLedger(ACCOUNT_ID, null, null, END_DATE))
+                .thenReturn(List.of(receipt));
+        when(paymentMapper.selectListForLedger(ACCOUNT_ID, null, null, END_DATE))
+                .thenReturn(List.of());
+        when(accountTransferMapper.selectListForLedger(ACCOUNT_ID, END_DATE)).thenReturn(List.of());
+        when(otherEntryMapper.selectListForLedger(ACCOUNT_ID, END_DATE)).thenReturn(List.of());
+        when(erpAdapter.getAccountMap(anyCollection())).thenReturn(Map.of(ACCOUNT_ID, account()));
+
+        FundLedgerPageRespVO result = fundLedgerService.getFundLedgerPage(reqVO);
+
+        assertThat(result.getList()).hasSize(2);
+        assertThat(result.getList().get(1).getSourceType()).isEqualTo("PROJECT_RECEIPT");
+        assertThat(result.getList().get(1).getAmount()).isEqualByComparingTo("950.000000");
+        assertThat(result.getList().get(1).getBalance()).isEqualByComparingTo("1050.000000");
+        assertThat(result.getTotalIncome()).isEqualByComparingTo("950.000000");
+        assertThat(result.getEndBalance()).isEqualByComparingTo("1050.000000");
+    }
+
+    @Test
+    void summary_ownerReceiptWithQualDeductions_usesNetCashAmount() {
+        FundLedgerSummaryReqVO reqVO = summaryReq();
+        ErpFinOwnerReceiptDO receipt = ownerReceiptWithNetCash(71L, ACCOUNT_ID,
+                LocalDate.of(2026, 11, 5), "1000.000000", "950.000000", "30.000000", "20.000000");
+        when(accountOpeningMapper.selectByAccountId(ACCOUNT_ID)).thenReturn(opening("100.000000"));
+        when(erpAdapter.getAccount(ACCOUNT_ID)).thenReturn(account());
+        when(erpAdapter.getApprovedPaymentList(ACCOUNT_ID, BEGIN_DATE.atStartOfDay(),
+                END_DATE.plusDays(1).atStartOfDay())).thenReturn(List.of());
+        when(ownerReceiptMapper.selectListForLedger(ACCOUNT_ID, null, BEGIN_DATE, END_DATE))
+                .thenReturn(List.of(receipt));
+        when(paymentMapper.selectListForLedger(ACCOUNT_ID, null, BEGIN_DATE, END_DATE))
+                .thenReturn(List.of());
+        when(erpAdapter.getApprovedPaymentList(ACCOUNT_ID, null,
+                END_DATE.plusDays(1).atStartOfDay())).thenReturn(List.of());
+        when(ownerReceiptMapper.selectListForLedger(ACCOUNT_ID, null, null, END_DATE))
+                .thenReturn(List.of(receipt));
+        when(paymentMapper.selectListForLedger(ACCOUNT_ID, null, null, END_DATE))
+                .thenReturn(List.of());
+
+        FundLedgerSummaryRespVO result = fundLedgerService.getFundLedgerSummary(reqVO);
+
+        assertThat(result.getConstructionReceiptAmount()).isEqualByComparingTo("950.000000");
+        assertThat(result.getBalance()).isEqualByComparingTo("1050.000000");
+    }
+
+    @Test
+    void accountBalances_ownerReceiptWithQualDeductions_usesNetCashAmount() {
+        ErpFinOwnerReceiptDO receipt = ownerReceiptWithNetCash(71L, ACCOUNT_ID,
+                LocalDate.of(2026, 11, 5), "1000.000000", "950.000000", "30.000000", "20.000000");
+        when(erpAdapter.getAccount(ACCOUNT_ID)).thenReturn(account());
+        when(accountOpeningMapper.selectByAccountId(ACCOUNT_ID)).thenReturn(opening("100.000000"));
+        when(erpAdapter.getApprovedPaymentList(ACCOUNT_ID, null, null)).thenReturn(List.of());
+        when(ownerReceiptMapper.selectListForLedger(ACCOUNT_ID, null, null, null))
+                .thenReturn(List.of(receipt));
+        when(paymentMapper.selectListForLedger(ACCOUNT_ID, null, null, null)).thenReturn(List.of());
+        when(accountTransferMapper.selectListForLedger(ACCOUNT_ID, null)).thenReturn(List.of());
+        when(otherEntryMapper.selectListForLedger(ACCOUNT_ID, null)).thenReturn(List.of());
+        when(erpAdapter.getAccountMap(anyCollection())).thenReturn(Map.of(ACCOUNT_ID, account()));
+
+        List<FundAccountBalanceRespVO> result = fundLedgerService.getAccountBalanceList(ACCOUNT_ID);
+
+        assertThat(result).hasSize(1);
+        FundAccountBalanceRespVO balance = result.get(0);
+        assertThat(balance.getOpeningBalance()).isEqualByComparingTo("100.000000");
+        assertThat(balance.getIncomeAmount()).isEqualByComparingTo("950.000000");
+        assertThat(balance.getBalance()).isEqualByComparingTo("1050.000000");
+    }
+
+    @Test
+    void ledgerPage_fullQualDeductionReceipt_generatesZeroBankLedgerLines() {
+        FundLedgerLinePageReqVO reqVO = ledgerPageReq();
+        ErpFinOwnerReceiptDO fullDeductReceipt = ownerReceiptWithNetCash(72L, ACCOUNT_ID,
+                LocalDate.of(2026, 11, 6), "500.000000", "0.000000", "300.000000", "200.000000");
+        when(accountOpeningMapper.selectByAccountId(ACCOUNT_ID)).thenReturn(null);
+        when(erpAdapter.getApprovedPaymentList(ACCOUNT_ID, null,
+                END_DATE.plusDays(1).atStartOfDay())).thenReturn(List.of());
+        when(ownerReceiptMapper.selectListForLedger(ACCOUNT_ID, null, null, END_DATE))
+                .thenReturn(List.of(fullDeductReceipt));
+        when(paymentMapper.selectListForLedger(ACCOUNT_ID, null, null, END_DATE))
+                .thenReturn(List.of());
+        when(accountTransferMapper.selectListForLedger(ACCOUNT_ID, END_DATE)).thenReturn(List.of());
+        when(otherEntryMapper.selectListForLedger(ACCOUNT_ID, END_DATE)).thenReturn(List.of());
+
+        FundLedgerPageRespVO result = fundLedgerService.getFundLedgerPage(reqVO);
+
+        assertThat(result.getList()).isEmpty();
+        assertThat(result.getTotal()).isZero();
+        assertThat(result.getTotalIncome()).isEqualByComparingTo("0.000000");
+        assertThat(result.getEndBalance()).isEqualByComparingTo("0.000000");
     }
 
     private static FundLedgerLinePageReqVO ledgerPageReq() {
@@ -1096,7 +1195,8 @@ class ErpFundLedgerServiceImplTest {
     }
 
     private static ErpAccountDO account() {
-        return ErpAccountDO.builder().id(ACCOUNT_ID).name("基本户").status(0).build();
+        return ErpAccountDO.builder().id(ACCOUNT_ID).name("基本户").status(0)
+                .accountType("PUBLIC").build();
     }
 
     private static ErpFinOwnerReceiptDO ownerReceipt(Long id, Long accountId,
@@ -1110,6 +1210,17 @@ class ErpFundLedgerServiceImplTest {
                 .status(10)
                 .amount(new BigDecimal(amount))
                 .build();
+    }
+
+    private static ErpFinOwnerReceiptDO ownerReceiptWithNetCash(Long id, Long accountId,
+                                                                LocalDate receiptDate, String amount,
+                                                                String netCashAmount, String qualTaxDeduct,
+                                                                String qualMgmtFee) {
+        ErpFinOwnerReceiptDO receipt = ownerReceipt(id, accountId, receiptDate, amount);
+        receipt.setNetCashAmount(new BigDecimal(netCashAmount));
+        receipt.setQualTaxDeductAmount(new BigDecimal(qualTaxDeduct));
+        receipt.setQualMgmtFeeAmount(new BigDecimal(qualMgmtFee));
+        return receipt;
     }
 
     private static ErpFinPaymentItemDO paymentItem(Long id, Long paymentId, String amount, Integer status) {

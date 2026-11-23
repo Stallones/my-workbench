@@ -33,4 +33,10 @@ public class ErpAccountSaveReqVO {
     @NotNull(message = "排序不能为空")
     private Integer sort;
 
+    @Schema(description = "账户类型：PUBLIC 银行公户 / PRIVATE 私户", example = "PUBLIC")
+    private String accountType;
+
+    @Schema(description = "持有人姓名（私户必填）", example = "老板微信")
+    private String holderName;
+
 }

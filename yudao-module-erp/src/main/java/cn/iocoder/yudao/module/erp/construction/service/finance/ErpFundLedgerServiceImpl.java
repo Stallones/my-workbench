@@ -381,6 +381,8 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
             balance.setAccountId(id);
             ErpAccountDO account = accountMap.get(id);
             balance.setAccountName(account != null ? account.getName() : null);
+            balance.setAccountType(account != null ? account.getAccountType() : null);
+            balance.setHolderName(account != null ? account.getHolderName() : null);
             balance.setOpeningDate(openingDateByAccount.get(id));
             BigDecimal openingBalance = normalizeAmount(
                     openingBalanceByAccount.getOrDefault(id, BigDecimal.ZERO));

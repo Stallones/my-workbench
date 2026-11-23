@@ -21,4 +21,7 @@ public class ErpAccountPageReqVO extends PageParam {
     @Schema(description = "备注", example = "随便")
     private String remark;
 
+    @Schema(description = "账户类型：PUBLIC / PRIVATE", example = "PUBLIC")
+    private String accountType;
+
 }

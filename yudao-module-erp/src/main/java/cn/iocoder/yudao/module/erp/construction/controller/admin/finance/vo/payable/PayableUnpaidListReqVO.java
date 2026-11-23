@@ -10,7 +10,7 @@ public class PayableUnpaidListReqVO {
     @Schema(description = "项目编号", example = "1024")
     private Long projectId;
 
-    @Schema(description = "应付来源类型：PURCHASE_IN/PURCHASE_RETURN/PAYROLL/REIMBURSE/MACHINE_SETTLEMENT", example = "PURCHASE_IN")
+    @Schema(description = "应付来源类型：PURCHASE_IN/PURCHASE_RETURN/PAYROLL/REIMBURSE/MACHINE_SETTLEMENT/MACHINE_SHIFT", example = "PURCHASE_IN")
     private String sourceType;
 
     @Schema(description = "供应商编号（仅采购入库/退货）", example = "2048")

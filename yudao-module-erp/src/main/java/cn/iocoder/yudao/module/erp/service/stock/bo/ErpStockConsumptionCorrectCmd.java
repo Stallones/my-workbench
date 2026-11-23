@@ -27,6 +27,8 @@ public class ErpStockConsumptionCorrectCmd {
     private String ownerType;
 
     private Long boqItemId;
+    private String itemSource;
+    private Long itemId;
     /**
      * 消耗行 id，作为更正流水的 source_item_id
      */

@@ -63,7 +63,8 @@ public class ErpProjectWarehouseController {
     @GetMapping("/list")
     @Operation(summary = "获得项目现场仓列表")
     @Parameter(name = "projectId", description = "项目编号", required = true, example = "1024")
-    @PreAuthorize("@ss.hasPermission('erp:project-warehouse:query')")
+    @PreAuthorize("@ss.hasAnyPermissions('erp:project-warehouse:query','erp:owner-supplied:query',"
+            + "'erp:owner-supplied:create','erp:owner-return:query','erp:owner-return:create')")
     public CommonResult<List<ProjectWarehouseRespVO>> getProjectWarehouseList(
             @RequestParam("projectId") Long projectId) {
         return success(projectWarehouseService.getProjectWarehouseListByProjectId(projectId));

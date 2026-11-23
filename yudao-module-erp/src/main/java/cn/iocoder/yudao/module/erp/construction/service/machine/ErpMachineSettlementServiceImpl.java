@@ -440,7 +440,9 @@ public class ErpMachineSettlementServiceImpl implements ErpMachineSettlementServ
                 DocumentBizTypeConstants.MACHINE_SETTLEMENT, settlementId);
         for (ErpFinPaymentItemDO item : items) {
             ErpFinPaymentDO payment = paymentMapper.selectById(item.getPaymentId());
-            if (payment != null && !Objects.equals(payment.getStatus(), PaymentStatusEnum.VOIDED.getStatus())) {
+            if (payment != null && (Objects.equals(payment.getStatus(), PaymentStatusEnum.DRAFT.getStatus())
+                    || Objects.equals(payment.getStatus(), PaymentStatusEnum.APPROVED.getStatus())
+                    || Objects.equals(payment.getStatus(), PaymentStatusEnum.POSTED.getStatus()))) {
                 return true;
             }
         }
@@ -505,6 +507,11 @@ public class ErpMachineSettlementServiceImpl implements ErpMachineSettlementServ
                 }
                 ErpMachineShiftDO shift = shiftMapper.selectById(reqItem.getShiftId());
                 if (shift == null || !Objects.equals(shift.getStatus(), MachineShiftStatusEnum.CONFIRMED.getStatus())) {
+                    throw exception(MACHINE_SETTLEMENT_SHIFT_NOT_SETTLEABLE, reqItem.getShiftId());
+                }
+                // V53 起台班确认即写 MACHINE_SHIFT 成本；历史月结 API 不得再次消费，避免双计。
+                if (projectCostService.hasUnreversedCost(
+                        DocumentBizTypeConstants.MACHINE_SHIFT, shift.getId())) {
                     throw exception(MACHINE_SETTLEMENT_SHIFT_NOT_SETTLEABLE, reqItem.getShiftId());
                 }
                 if (!Objects.equals(shift.getSupplierId(), reqVO.getSupplierId())) {

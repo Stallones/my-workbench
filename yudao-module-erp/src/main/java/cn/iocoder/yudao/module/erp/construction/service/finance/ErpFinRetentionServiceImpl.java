@@ -18,6 +18,7 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.rete
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.retention.RetentionReleaseSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.retention.RetentionRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.retention.RetentionSettleReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.retention.RetentionQuickReleaseReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReceivableDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinRetentionAdjustmentDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinRetentionDO;
@@ -79,7 +80,6 @@ public class ErpFinRetentionServiceImpl implements ErpFinRetentionService {
     private static final int RATE_SCALE = 6;
     private static final Integer RATE_STATUS_ENABLED = 0;
     private static final Integer RATE_STATUS_DISABLED = 20;
-    private static final String SETTLEMENT_REASON_DEFAULT = "竣工结算多退少补";
 
     @Resource
     private ErpFinRetentionMapper retentionMapper;
@@ -397,6 +397,82 @@ public class ErpFinRetentionServiceImpl implements ErpFinRetentionService {
                 null, null, null);
     }
 
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Long quickReleaseRetention(RetentionQuickReleaseReqVO reqVO) {
+        // 1. 锁台账：必须已结算且有可释放余额
+        ErpFinRetentionDO retention = retentionMapper.selectByIdForUpdate(reqVO.getRetentionId());
+        if (retention == null) {
+            throw exception(RETENTION_NOT_EXISTS);
+        }
+        validateRetentionSettled(retention);
+        validateNoPendingSettlementAdjustment(retention);
+        BigDecimal balance = normalizeAmount(retention.getBalanceAmount());
+        if (balance.signum() <= 0) {
+            throw exception(RETENTION_RELEASE_AMOUNT_INVALID);
+        }
+        // 2. 金额为空释放全部余额，否则校验 0 < 金额 <= 余额
+        BigDecimal amount = reqVO.getAmount() != null
+                ? normalizeAmount(reqVO.getAmount()) : balance;
+        if (amount.signum() <= 0) {
+            throw exception(RETENTION_RELEASE_AMOUNT_INVALID);
+        }
+        if (amount.compareTo(balance) > 0) {
+            throw exception(RETENTION_RELEASE_EXCEED_BALANCE, amount, balance);
+        }
+        String releaseType = amount.compareTo(balance) == 0
+                ? RetentionReleaseTypeEnum.FULL.getReleaseType()
+                : RetentionReleaseTypeEnum.PARTIAL.getReleaseType();
+        // 3. 直接插入已审批释放单，不经过草稿
+        ErpFinRetentionReleaseDO release = ErpFinRetentionReleaseDO.builder()
+                .no(noRedisDAO.generate(ErpNoRedisDAO.RETENTION_RELEASE_NO_PREFIX))
+                .retentionId(retention.getId())
+                .projectId(retention.getProjectId())
+                .contractId(retention.getContractId())
+                .releaseDate(reqVO.getReleaseDate())
+                .releaseType(releaseType)
+                .amount(amount)
+                .status(RetentionDocStatusEnum.APPROVED.getStatus())
+                .approveTime(LocalDateTime.now())
+                .approvedBy(SecurityFrameworkUtils.getLoginUserId())
+                .remark(reqVO.getRemark())
+                .build();
+        retentionReleaseMapper.insert(release);
+        // 4. 生成 RETAINAGE 应收，来源为本次释放单
+        LocalDate dueDate = receivableService.calculateDueDate(
+                release.getReleaseDate(), retention.getContractId());
+        ErpFinReceivableDO receivable;
+        try {
+            receivable = receivableService.createAutoReceivable(ReceivableSourceTypeEnum.RETAINAGE,
+                    release.getId(), release.getNo(), retention.getProjectId(), retention.getContractId(),
+                    release.getReleaseDate(), amount, null, dueDate, DueDateSourceEnum.TERMS,
+                    "质保金释放 " + release.getNo());
+        } catch (ServiceException ex) {
+            if (Objects.equals(ex.getCode(), RECEIVABLE_SOURCE_EXISTS.getCode())) {
+                throw exception(RETENTION_RELEASE_RECEIVABLE_EXISTS, release.getId());
+            }
+            throw ex;
+        }
+        // 5. 累计已释放、重算余额并同步状态
+        release.setReceivableId(receivable.getId());
+        retentionReleaseMapper.updateById(release);
+        BigDecimal releasedAmount = normalizeAmount(
+                nullToZero(retention.getReleasedAmount()).add(amount));
+        retention.setReleasedAmount(releasedAmount);
+        recalculateBalance(retention);
+        if (retention.getBalanceAmount().signum() == 0) {
+            retention.setStatus(RetentionStatusEnum.RELEASED.getStatus());
+        } else {
+            retention.setStatus(RetentionStatusEnum.SETTLED.getStatus());
+        }
+        retentionMapper.updateById(retention);
+        // 6. 记录快速释放事件
+        documentEventService.record(DocumentBizTypeConstants.RETENTION_RELEASE, release.getId(),
+                "QUICK_RELEASE", null, RetentionDocStatusEnum.APPROVED.getStatus(),
+                null, reqVO.getRemark(), null);
+        return release.getId();
+    }
+
     // ========== P2b：质保金调整 ==========
 
     @Override
@@ -556,12 +632,13 @@ public class ErpFinRetentionServiceImpl implements ErpFinRetentionService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long settleRetention(RetentionSettleReqVO settleReqVO) {
-        // 1. 锁台账：必须处于计提中，且未发生释放（先结算后释放）
+        // 1. 锁台账：计提中可首次结算，已结算且未释放可重算；已释放拒绝
         ErpFinRetentionDO retention = retentionMapper.selectByIdForUpdate(settleReqVO.getRetentionId());
         if (retention == null) {
             throw exception(RETENTION_NOT_EXISTS);
         }
-        if (!Objects.equals(retention.getStatus(), RetentionStatusEnum.ACCRUING.getStatus())) {
+        if (!Objects.equals(retention.getStatus(), RetentionStatusEnum.ACCRUING.getStatus())
+                && !Objects.equals(retention.getStatus(), RetentionStatusEnum.SETTLED.getStatus())) {
             throw exception(RETENTION_SETTLE_FAIL_STATUS, settleReqVO.getRetentionId());
         }
         if (normalizeAmount(retention.getReleasedAmount()).signum() != 0) {
@@ -573,23 +650,22 @@ public class ErpFinRetentionServiceImpl implements ErpFinRetentionService {
             throw exception(RETENTION_SETTLE_AMOUNT_INVALID);
         }
         BigDecimal rate = resolveSettlementRate(settleReqVO.getContractRetentionRate(), retention);
-        // 3. 目标金额 = 最终结算金额 × 比例；差额 = 目标 -（已扣 + 已调整）
+        // 3. 目标金额 = 最终结算金额 × 比例；差额直接累计到调整金额
         BigDecimal targetAmount = normalizeAmount(finalSettlementAmount.multiply(rate));
         BigDecimal currentAmount = normalizeAmount(nullToZero(retention.getRetainedAmount())
                 .add(nullToZero(retention.getAdjustedAmount())));
         BigDecimal adjustmentAmount = normalizeAmount(targetAmount.subtract(currentAmount));
-        // 4. 回写结算快照
+        // 4. 回写结算快照并直接落账，重算后余额应等于目标金额
         retention.setFinalSettlementAmount(finalSettlementAmount);
         retention.setContractRetentionRate(rate);
         retention.setTargetAmount(targetAmount);
+        retention.setAdjustedAmount(normalizeAmount(
+                nullToZero(retention.getAdjustedAmount()).add(adjustmentAmount)));
+        recalculateBalance(retention);
         retention.setStatus(RetentionStatusEnum.SETTLED.getStatus());
         retention.setSettledDate(LocalDate.now());
         retentionMapper.updateById(retention);
-        // 5. 差额非 0 时生成 SETTLEMENT 调整草稿（正数补扣、负数退还），由调整审批落账
-        if (adjustmentAmount.signum() == 0) {
-            return null;
-        }
-        return createSettlementAdjustment(retention, adjustmentAmount, settleReqVO.getReason());
+        return retention.getId();
     }
 
     private BigDecimal resolveSettlementRate(BigDecimal requestedRate, ErpFinRetentionDO retention) {
@@ -606,24 +682,6 @@ public class ErpFinRetentionServiceImpl implements ErpFinRetentionService {
             throw exception(RETENTION_RATE_INVALID);
         }
         return rate;
-    }
-
-    private Long createSettlementAdjustment(ErpFinRetentionDO retention, BigDecimal amount, String reason) {
-        ErpFinRetentionAdjustmentDO adjustment = ErpFinRetentionAdjustmentDO.builder()
-                .no(noRedisDAO.generate(ErpNoRedisDAO.RETENTION_ADJUSTMENT_NO_PREFIX))
-                .retentionId(retention.getId())
-                .projectId(retention.getProjectId())
-                .contractId(retention.getContractId())
-                .adjustmentType(RetentionAdjustmentTypeEnum.SETTLEMENT.getAdjustmentType())
-                .adjustmentDate(LocalDate.now())
-                .amount(amount)
-                .reason(StrUtil.isBlank(reason) ? SETTLEMENT_REASON_DEFAULT : reason)
-                .status(RetentionDocStatusEnum.DRAFT.getStatus())
-                .build();
-        retentionAdjustmentMapper.insert(adjustment);
-        documentEventService.record(DocumentBizTypeConstants.RETENTION_ADJUSTMENT, adjustment.getId(), "CREATE",
-                null, adjustment.getStatus(), null, "竣工结算生成", null);
-        return adjustment.getId();
     }
 
     @Override
@@ -718,15 +776,15 @@ public class ErpFinRetentionServiceImpl implements ErpFinRetentionService {
 
     @Override
     public BigDecimal resolveMonthlyRetentionRate(String periodYm, Long contractId) {
-        // 1. 当月有效比率优先
+        // 1. 合同比例优先
+        ErpContractDO contract = contractId != null ? contractMapper.selectById(contractId) : null;
+        if (contract != null && contract.getRetentionRate() != null) {
+            return normalizeRate(contract.getRetentionRate());
+        }
+        // 2. 合同为空/无比例时才回退当月有效比率
         ErpFinRetentionRateDO rate = retentionRateMapper.selectByPeriod(periodYm);
         if (rate != null && RATE_STATUS_ENABLED.equals(rate.getStatus()) && rate.getRate() != null) {
             return normalizeRate(rate.getRate());
-        }
-        // 2. 回退合同比例
-        ErpContractDO contract = contractMapper.selectById(contractId);
-        if (contract != null && contract.getRetentionRate() != null) {
-            return normalizeRate(contract.getRetentionRate());
         }
         // 3. 均无为 0
         return zeroRate();

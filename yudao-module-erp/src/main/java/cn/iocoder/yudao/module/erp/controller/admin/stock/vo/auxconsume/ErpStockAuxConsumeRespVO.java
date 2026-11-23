@@ -31,6 +31,9 @@ public class ErpStockAuxConsumeRespVO {
     public static class Item {
 
         private Long id;
+        private String itemSource;
+        private Long itemId;
+        private Long catalogId;
         private Long boqItemId;
         private String itemCode;
         private String itemName;

@@ -63,6 +63,47 @@ public class ReimburseRespVO {
     @Schema(description = "备注", example = "备注")
     private String remark;
 
+    // ========== V52 流水账式快捷报销 ==========
+
+    @Schema(description = "实际消费日期", example = "2025-05-11")
+    private LocalDate expenseDate;
+
+    @Schema(description = "报销人类型", example = "WORKER")
+    private String claimantType;
+
+    @Schema(description = "报销人编号", example = "2048")
+    private Long claimantId;
+
+    @Schema(description = "报销人姓名", example = "张三")
+    private String claimantName;
+
+    @Schema(description = "费用类别", example = "FUEL")
+    private String expenseCategory;
+
+    @Schema(description = "摘要/事由", example = "工程车加油")
+    private String summary;
+
+    @Schema(description = "单条报销金额", example = "200.000000")
+    private BigDecimal amount;
+
+    @Schema(description = "原私下支付方式", example = "WECHAT")
+    private String originalPayChannel;
+
+    @Schema(description = "支付截图/票据 URL 列表")
+    private List<String> proofImages;
+
+    @Schema(description = "核销方式", example = "ACCOUNT")
+    private String settlementMode;
+
+    @Schema(description = "核销结清时间")
+    private LocalDateTime settledTime;
+
+    @Schema(description = "关联采购入库单编号列表")
+    private List<Long> purchaseInIds;
+
+    @Schema(description = "关联采购入库单明细")
+    private List<ReimbursePurchaseInRespVO> purchaseIns;
+
     @Schema(description = "报销明细")
     private List<ReimburseItemRespVO> items;
 

@@ -10,7 +10,7 @@ import java.time.LocalDate;
 @Data
 public class PayableRespVO {
 
-    @Schema(description = "应付来源类型：PURCHASE_IN/PURCHASE_RETURN/PAYROLL/REIMBURSE/MACHINE_SETTLEMENT", requiredMode = Schema.RequiredMode.REQUIRED, example = "PURCHASE_IN")
+    @Schema(description = "应付来源类型：PURCHASE_IN/PURCHASE_RETURN/PAYROLL/REIMBURSE/MACHINE_SETTLEMENT/MACHINE_SHIFT", requiredMode = Schema.RequiredMode.REQUIRED, example = "PURCHASE_IN")
     private String sourceType;
 
     @Schema(description = "应付来源类型名称", example = "采购入库")
@@ -57,5 +57,11 @@ public class PayableRespVO {
 
     @Schema(description = "项目归属是否为按源单明细占比估算", requiredMode = Schema.RequiredMode.REQUIRED, example = "false")
     private Boolean projectAllocationEstimated;
+
+    @Schema(description = "采购结算方式：PAYABLE 对公应付 / PRIVATE_ADVANCE 私户垫付", example = "PRIVATE_ADVANCE")
+    private String settlementMode;
+
+    @Schema(description = "垫付人姓名（私户垫付）", example = "张三")
+    private String advancePayerName;
 
 }

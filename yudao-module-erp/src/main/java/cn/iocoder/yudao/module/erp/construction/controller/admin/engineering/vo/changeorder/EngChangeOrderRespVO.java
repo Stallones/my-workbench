@@ -30,14 +30,32 @@ public class EngChangeOrderRespVO {
     @Schema(description = "合同编码", example = "HT20261121000001")
     private String contractNo;
 
-    @Schema(description = "变更类型", example = "OWNER_CHANGE")
+    @Schema(description = "合同名称", example = "三车间安装工程合同")
+    private String contractName;
+
+    @Schema(description = "变更类型", example = "SITE_VISA")
     private String changeType;
 
-    @Schema(description = "变更类型名称", example = "业主变更")
+    @Schema(description = "变更类型名称", example = "现场签证")
     private String changeTypeName;
 
     @Schema(description = "变更签证主题", example = "新增设备基础")
     private String title;
+
+    @Schema(description = "每日签证工作内容")
+    private String workContent;
+
+    @Schema(description = "工人数")
+    private BigDecimal workerCount;
+
+    @Schema(description = "总工时（小时）")
+    private BigDecimal workHours;
+
+    @Schema(description = "工时单价")
+    private BigDecimal hourlyRate;
+
+    @Schema(description = "现场签证图片 URL 列表")
+    private List<String> imageUrls;
 
     @Schema(description = "发生/签证日期", example = "2026-11-20")
     private LocalDate occurDate;
@@ -74,6 +92,9 @@ public class EngChangeOrderRespVO {
 
     @Schema(description = "创建时间")
     private LocalDateTime createTime;
+
+    @Schema(description = "可选工人档案明细")
+    private List<EngChangeOrderWorkerRespVO> workers;
 
     @Schema(description = "变更签证明细")
     private List<EngChangeOrderItemRespVO> items;

@@ -70,4 +70,10 @@ public class ErpPurchaseInPageReqVO extends PageParam {
     @Schema(description = "收票状态", example = "UNRECEIVED")
     private String invoiceStatus;
 
+    @Schema(description = "结算方式：PAYABLE / PRIVATE_ADVANCE", example = "PRIVATE_ADVANCE")
+    private String settlementMode;
+
+    @Schema(description = "入库唯一标识（入库单号-物料编码）")
+    private String inKey;
+
 }

@@ -37,6 +37,7 @@ ErrorCode PURCHASE_ORDER_ITEM_RETURN_FAIL_IN_EXCEED = new ErrorCode(1_030_101_00
     ErrorCode PURCHASE_ORDER_INVOICE_TYPE_INVALID = new ErrorCode(1_030_101_019, "发票类型({})不合法");
     ErrorCode PURCHASE_ORDER_TAX_PERCENT_INVALID = new ErrorCode(1_030_101_020, "税率({})必须在 0 到 100 之间");
     ErrorCode PURCHASE_ORDER_HEADER_LOCKED_BY_ITEMS = new ErrorCode(1_030_101_021, "采购订单已有明细，不能修改项目/合同/现场仓/供应商");
+    ErrorCode PURCHASE_ORDER_PROCESS_FAIL_IN_APPROVED = new ErrorCode(1_030_101_022, "反审核失败，关联采购入库单({})已审核，请先反审核入库单");
 
     // ========== ERP 采购入库（1-030-102-000） ==========
     ErrorCode PURCHASE_IN_NOT_EXISTS = new ErrorCode(1_030_102_000, "采购入库单不存在");
@@ -56,6 +57,10 @@ ErrorCode PURCHASE_ORDER_ITEM_RETURN_FAIL_IN_EXCEED = new ErrorCode(1_030_101_00
     ErrorCode PURCHASE_IN_INVOICE_TYPE_INVALID = new ErrorCode(1_030_102_014, "发票类型({})不合法");
     ErrorCode PURCHASE_IN_INVOICE_STATUS_INVALID = new ErrorCode(1_030_102_015, "收票状态({})不合法");
     ErrorCode PURCHASE_IN_REGISTER_INVOICE_FAIL_STATUS = new ErrorCode(1_030_102_016, "采购入库单({})未审核，不能登记收票");
+    ErrorCode PURCHASE_IN_ORDER_ALREADY_EXISTS = new ErrorCode(1_030_102_017, "采购订单({})已存在对应的采购入库单({})");
+    ErrorCode PURCHASE_IN_ITEM_IN_KEY_DUPLICATE = new ErrorCode(1_030_102_018, "采购入库明细唯一标识({})重复");
+    ErrorCode PURCHASE_IN_SETTLEMENT_MODE_INVALID = new ErrorCode(1_030_102_019, "采购入库结算方式({})不合法");
+    ErrorCode PURCHASE_IN_PROCESS_FAIL_EXISTS_REIMBURSE = new ErrorCode(1_030_102_020, "反审核失败，采购入库单({})已被报销单关联，请先作废或删除报销单");
 
     // ========== ERP 采购退货（1-030-103-000） ==========
     ErrorCode PURCHASE_RETURN_NOT_EXISTS = new ErrorCode(1_030_103_000, "采购退货单不存在");
@@ -83,6 +88,7 @@ ErrorCode PURCHASE_ORDER_ITEM_RETURN_FAIL_IN_EXCEED = new ErrorCode(1_030_101_00
     ErrorCode PURCHASE_CATALOG_PRICE_INVALID = new ErrorCode(1_030_104_007, "采购清单参考单价不能为负");
     ErrorCode PURCHASE_CATALOG_TAX_INVALID = new ErrorCode(1_030_104_008, "采购清单税率({})必须在 0 到 100 之间");
     ErrorCode PURCHASE_CATALOG_INVOICE_TYPE_INVALID = new ErrorCode(1_030_104_009, "采购清单发票类型({})不合法");
+    ErrorCode PURCHASE_CATALOG_DISABLED = new ErrorCode(1_030_104_010, "物料清单项({})已停用");
 
     // ========== ERP 客户（1-030-200-000）==========
     ErrorCode CUSTOMER_NOT_EXISTS = new ErrorCode(1_020_200_000, "客户不存在");
@@ -219,6 +225,8 @@ ErrorCode PURCHASE_ORDER_ITEM_RETURN_FAIL_IN_EXCEED = new ErrorCode(1_030_101_00
     // ========== ERP 结算账户 1-030-600-000 ==========
     ErrorCode ACCOUNT_NOT_EXISTS = new ErrorCode(1_030_600_000, "结算账户不存在");
     ErrorCode ACCOUNT_NOT_ENABLE = new ErrorCode(1_030_600_001, "结算账户({})未启用");
+    ErrorCode ACCOUNT_TYPE_INVALID = new ErrorCode(1_030_600_002, "账户类型({})不合法，仅支持 PUBLIC/PRIVATE");
+    ErrorCode ACCOUNT_HOLDER_NAME_REQUIRED = new ErrorCode(1_030_600_003, "私户必须填写持有人姓名");
 
     // ========== ERP 付款单 1-030-601-000 ==========
     ErrorCode FINANCE_PAYMENT_NOT_EXISTS = new ErrorCode(1_030_601_000, "付款单不存在");

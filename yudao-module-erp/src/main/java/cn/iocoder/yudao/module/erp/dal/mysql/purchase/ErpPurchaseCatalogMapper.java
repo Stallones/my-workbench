@@ -65,4 +65,14 @@ public interface ErpPurchaseCatalogMapper extends BaseMapperX<ErpPurchaseCatalog
         return selectByIds(ids);
     }
 
+    default List<ErpPurchaseCatalogDO> selectListByKeyword(String keyword) {
+        String trimmed = keyword != null ? keyword.trim() : null;
+        return selectList(new LambdaQueryWrapperX<ErpPurchaseCatalogDO>()
+                .and(trimmed != null && !trimmed.isEmpty(), w -> w
+                        .like(ErpPurchaseCatalogDO::getCode, trimmed)
+                        .or().like(ErpPurchaseCatalogDO::getName, trimmed)
+                        .or().like(ErpPurchaseCatalogDO::getSpec, trimmed))
+                .select(ErpPurchaseCatalogDO::getId));
+    }
+
 }

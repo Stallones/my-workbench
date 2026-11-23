@@ -23,10 +23,14 @@ public interface ErpEngChangeOrderMapper extends BaseMapperX<ErpEngChangeOrderDO
                 .eqIfPresent(ErpEngChangeOrderDO::getProjectId, reqVO.getProjectId())
                 .eqIfPresent(ErpEngChangeOrderDO::getContractId, reqVO.getContractId())
                 .eqIfPresent(ErpEngChangeOrderDO::getChangeType, reqVO.getChangeType())
-                .likeIfPresent(ErpEngChangeOrderDO::getTitle, reqVO.getTitle())
                 .eqIfPresent(ErpEngChangeOrderDO::getPeriodYm, reqVO.getPeriodYm())
                 .eqIfPresent(ErpEngChangeOrderDO::getStatus, reqVO.getStatus())
                 .betweenIfPresent(ErpEngChangeOrderDO::getOccurDate, reqVO.getOccurDate());
+        if (reqVO.getTitle() != null && !reqVO.getTitle().trim().isEmpty()) {
+            String keyword = reqVO.getTitle().trim();
+            wrapper.and(w -> w.like(ErpEngChangeOrderDO::getTitle, keyword)
+                    .or().like(ErpEngChangeOrderDO::getWorkContent, keyword));
+        }
         if (Boolean.TRUE.equals(reqVO.getMeasured())) {
             wrapper.isNotNull(ErpEngChangeOrderDO::getMeasurementId);
         } else if (Boolean.FALSE.equals(reqVO.getMeasured())) {

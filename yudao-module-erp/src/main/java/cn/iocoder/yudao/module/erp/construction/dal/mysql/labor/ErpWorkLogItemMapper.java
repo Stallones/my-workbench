@@ -39,15 +39,19 @@ public interface ErpWorkLogItemMapper extends BaseMapperX<ErpWorkLogItemDO> {
     /**
      * 构造按工人的记工明细分页查询条件，供分页与单测复用
      *
-     * logStatus 过滤的是明细所属记工单的状态：通过相关 EXISTS 子查询只保留父单
-     * 处于指定状态且未逻辑删除的明细。
+     * 始终通过相关 EXISTS 子查询排除父记工单已逻辑删除的明细；传 logStatus 时
+     * 再叠加父单状态过滤，保证抽屉（全状态）与子表（已确认）口径下都不会出现
+     * 已删单据的孤儿明细。
      */
     static LambdaQueryWrapper<ErpWorkLogItemDO> buildPageByWorkerIdQuery(WorkLogItemPageReqVO reqVO) {
         LambdaQueryWrapperX<ErpWorkLogItemDO> wrapper = new LambdaQueryWrapperX<ErpWorkLogItemDO>()
                 .eq(ErpWorkLogItemDO::getWorkerId, reqVO.getWorkerId());
+        String existsNotDeleted = "SELECT 1 FROM erp_work_log wl"
+                + " WHERE wl.id = erp_work_log_item.log_id AND wl.deleted = 0";
         if (reqVO.getLogStatus() != null) {
-            wrapper.exists("SELECT 1 FROM erp_work_log wl WHERE wl.id = erp_work_log_item.log_id"
-                    + " AND wl.deleted = 0 AND wl.status = {0}", reqVO.getLogStatus());
+            wrapper.exists(existsNotDeleted + " AND wl.status = {0}", reqVO.getLogStatus());
+        } else {
+            wrapper.exists(existsNotDeleted);
         }
         return wrapper.orderByDesc(ErpWorkLogItemDO::getWorkDate)
                 .orderByDesc(ErpWorkLogItemDO::getId);

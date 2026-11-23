@@ -9,16 +9,18 @@ import java.util.Arrays;
 /**
  * erp 报销单状态枚举
  *
- * 状态机：0 草稿 -> 10 已审批 -> 20 已付款；30 已作废
+ * 状态机：0 待报销 -> 10 已审批待付款（内部中间态） -> 20 已报销（已结清）；40 已作废
+ *
+ * 前端/业务口径只暴露「待报销 / 已报销 / 已作废」，10 仅用于表达审批通过但尚未完成付款的过渡态。
  */
 @RequiredArgsConstructor
 @Getter
 public enum ReimburseStatusEnum implements ArrayValuable<Integer> {
 
     DRAFT(0, "草稿"),
-    APPROVED(10, "已审批"),
-    PAID(20, "已付款"),
-    VOIDED(30, "已作废");
+    APPROVED(10, "已审批待付款"),
+    PAID(20, "已报销"),
+    VOIDED(40, "已作废");
 
     public static final Integer[] ARRAYS = Arrays.stream(values()).map(ReimburseStatusEnum::getStatus).toArray(Integer[]::new);
 

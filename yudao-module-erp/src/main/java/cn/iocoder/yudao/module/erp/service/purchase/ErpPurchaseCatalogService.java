@@ -10,6 +10,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 /**
  * ERP 采购清单 Service 接口
@@ -25,6 +26,13 @@ public interface ErpPurchaseCatalogService {
     void updatePurchaseCatalogStatus(Long id, Integer status);
 
     ErpPurchaseCatalogDO getPurchaseCatalog(Long id);
+
+    /**
+     * 校验物料清单项存在且启用（status = 0），用于采购与库存过账。
+     */
+    ErpPurchaseCatalogDO validatePurchaseCatalogUsable(Long id);
+
+    Map<Long, ErpPurchaseCatalogDO> getPurchaseCatalogMap(Collection<Long> ids);
 
     PageResult<ErpPurchaseCatalogDO> getPurchaseCatalogPage(ErpPurchaseCatalogPageReqVO pageReqVO);
 

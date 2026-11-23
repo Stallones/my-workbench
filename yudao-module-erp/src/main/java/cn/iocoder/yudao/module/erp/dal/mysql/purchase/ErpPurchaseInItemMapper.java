@@ -57,4 +57,8 @@ public interface ErpPurchaseInItemMapper extends BaseMapperX<ErpPurchaseInItemDO
     default long selectCountByBoqItemId(Long boqItemId) {
         return selectCount(ErpPurchaseInItemDO::getBoqItemId, boqItemId);
     }
+
+    default long selectCountByCatalogId(Long catalogId) {
+        return selectCount(ErpPurchaseInItemDO::getCatalogId, catalogId);
+    }
 }

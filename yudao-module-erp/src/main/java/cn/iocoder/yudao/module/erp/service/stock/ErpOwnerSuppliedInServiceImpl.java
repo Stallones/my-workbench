@@ -2,11 +2,12 @@ package cn.iocoder.yudao.module.erp.service.stock;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.ObjectUtil;
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpPricingItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
-import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.owner.ErpOwnerSuppliedInPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.owner.ErpOwnerSuppliedInSaveReqVO;
@@ -16,6 +17,7 @@ import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockInItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockInMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
+import cn.iocoder.yudao.module.erp.enums.stock.ErpStockItemSourceEnum;
 import cn.iocoder.yudao.module.erp.enums.stock.ErpStockRecordBizTypeEnum;
 import cn.iocoder.yudao.module.erp.enums.stock.ErpStockSceneEnum;
 import cn.iocoder.yudao.module.erp.enums.stock.ErpStockSourceTypeEnum;
@@ -58,7 +60,7 @@ public class ErpOwnerSuppliedInServiceImpl implements ErpOwnerSuppliedInService 
     @Resource
     private ErpStockLedgerService stockLedgerService;
     @Resource
-    private ErpBoqItemService boqItemService;
+    private ErpPricingItemService pricingItemService;
     @Resource
     private ErpProjectWarehouseMapper projectWarehouseMapper;
     @Resource
@@ -73,7 +75,7 @@ public class ErpOwnerSuppliedInServiceImpl implements ErpOwnerSuppliedInService 
         validateHeader(createReqVO.getProjectId(), contractId, createReqVO.getWarehouseId(),
                 createReqVO.getCustomerId());
         List<ErpStockInItemDO> items = validateItems(createReqVO.getItems(),
-                createReqVO.getProjectId(), createReqVO.getWarehouseId());
+                createReqVO.getProjectId(), contractId, createReqVO.getWarehouseId());
         String no = noRedisDAO.generate(ErpNoRedisDAO.OWNER_SUPPLIED_NO_PREFIX);
         if (stockInMapper.selectByNo(no) != null) {
             throw exception(STOCK_IN_NO_EXISTS);
@@ -107,7 +109,7 @@ public class ErpOwnerSuppliedInServiceImpl implements ErpOwnerSuppliedInService 
         validateHeader(updateReqVO.getProjectId(), contractId, updateReqVO.getWarehouseId(),
                 updateReqVO.getCustomerId());
         List<ErpStockInItemDO> items = validateItems(updateReqVO.getItems(),
-                updateReqVO.getProjectId(), updateReqVO.getWarehouseId());
+                updateReqVO.getProjectId(), contractId, updateReqVO.getWarehouseId());
         ErpStockInDO updateObj = BeanUtils.toBean(updateReqVO, ErpStockInDO.class, in -> in
                 .setContractId(contractId)
                 .setTotalCount(sumCount(items))
@@ -157,6 +159,8 @@ public class ErpOwnerSuppliedInServiceImpl implements ErpOwnerSuppliedInService 
         for (ErpStockInItemDO item : items) {
             // A 甲供只记数量，成本恒 0
             postItems.add(ErpStockPostItem.builder()
+                    .itemSource(ErpStockItemSourceEnum.PRICING.getSource())
+                    .itemId(item.getPricingItemId() != null ? item.getPricingItemId() : item.getBoqItemId())
                     .boqItemId(item.getBoqItemId())
                     .sourceItemId(item.getId())
                     .quantity(item.getCount())
@@ -165,6 +169,7 @@ public class ErpOwnerSuppliedInServiceImpl implements ErpOwnerSuppliedInService 
                     .amountTaxIncl(BigDecimal.ZERO)
                     .itemCode(item.getItemCode())
                     .itemName(item.getItemName())
+                    .spec(item.getSpec())
                     .build());
         }
         stockLedgerService.post(ErpStockPostCmd.builder()
@@ -200,37 +205,33 @@ public class ErpOwnerSuppliedInServiceImpl implements ErpOwnerSuppliedInService 
     }
 
     private List<ErpStockInItemDO> validateItems(List<ErpOwnerSuppliedInSaveReqVO.Item> list,
-                                                 Long projectId, Long warehouseId) {
+                                                 Long projectId, Long contractId, Long warehouseId) {
         if (CollUtil.isEmpty(list)) {
             throw exception(OWNER_STOCK_ITEM_EMPTY);
         }
-        Set<Long> boqItemIds = new HashSet<>();
+        Long validContractId = contractId != null && contractId > 0 ? contractId : null;
+        Set<Long> pricingItemIds = new HashSet<>();
         List<ErpStockInItemDO> result = new ArrayList<>(list.size());
         for (ErpOwnerSuppliedInSaveReqVO.Item reqItem : list) {
-            ErpBoqItemDO boqItem;
-            if (reqItem.getBoqItemId() != null) {
-                boqItem = boqItemService.validateStockItemForOwnerA(
-                        reqItem.getBoqItemId(), projectId);
-            } else {
-                // 手填合同外甲供：按 (项目, 名称, 规格, 单位) 复用或自动创建 OWNER_EXTRA 物料
-                boqItem = boqItemService.findOrCreateOwnerExtraMaterial(projectId,
-                        reqItem.getMaterialName(), reqItem.getSpec(), reqItem.getUnit(),
-                        reqItem.getCategory());
-            }
-            if (!boqItemIds.add(boqItem.getId())) {
-                throw exception(OWNER_STOCK_ITEM_DUPLICATE, boqItem.getId());
+            ErpPricingItemDO pricingItem = pricingItemService.validatePricingItemUsable(
+                    reqItem.getPricingItemId(), projectId, validContractId);
+            if (!pricingItemIds.add(pricingItem.getId())) {
+                throw exception(OWNER_STOCK_ITEM_DUPLICATE, pricingItem.getId());
             }
             ErpStockInItemDO item = BeanUtils.toBean(reqItem, ErpStockInItemDO.class);
-            item.setBoqItemId(boqItem.getId());
+            item.setPricingItemId(pricingItem.getId());
+            item.setBoqItemId(pricingItem.getBoqItemId());
             item.setWarehouseId(warehouseId);
             item.setProductId(null);
             item.setProductUnitId(null);
             item.setProductPrice(BigDecimal.ZERO);
             item.setTotalPrice(BigDecimal.ZERO);
-            // WORK 项回退 unit，MATERIAL 取 stockUnit
-            item.setUnit(boqItemService.resolveEffectiveStockUnit(boqItem));
-            item.setItemCode(boqItem.getItemCode());
-            item.setItemName(boqItem.getItemName());
+            item.setUnit(StrUtil.nullToEmpty(pricingItem.getUnit()));
+            item.setItemCode(StrUtil.nullToEmpty(pricingItem.getCode()));
+            item.setItemName(StrUtil.nullToEmpty(pricingItem.getName()));
+            item.setSpec(ErpPricingItemService.buildSnapshotSpec(pricingItem));
+            item.setMaterial(StrUtil.nullToEmpty(pricingItem.getMaterial()));
+            item.setCategory(StrUtil.nullToEmpty(pricingItem.getCategory()));
             result.add(item);
         }
         return result;
