@@ -77,22 +77,54 @@ export function getShiftStatusTag(status?: number) {
 
 /** 错误信息兼容提取（后端业务异常或普通 Error） */
 export function getErrorMessage(error: unknown, fallback = '操作失败') {
-  if (
-    error !== null &&
-    typeof error === 'object' &&
-    'message' in error &&
-    typeof error.message === 'string' &&
-    error.message
-  ) {
-    return error.message;
+  if (error !== null && typeof error === 'object') {
+    const record = error as Record<string, unknown>;
+    const directMessage = extractMessage(record.data);
+    if (directMessage) {
+      return directMessage;
+    }
+    const response = record.response;
+    if (response !== null && typeof response === 'object') {
+      const responseMessage = extractMessage(
+        (response as Record<string, unknown>).data,
+      );
+      if (responseMessage) {
+        return responseMessage;
+      }
+    }
+    const ownMessage = extractMessage(error);
+    if (ownMessage) {
+      return ownMessage;
+    }
   }
   return fallback;
+}
+
+function extractMessage(value: unknown) {
+  if (value === null || typeof value !== 'object') {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  for (const key of ['msg', 'message', 'error']) {
+    const candidate = record[key];
+    if (typeof candidate === 'string' && candidate.trim()) {
+      return candidate;
+    }
+  }
+  return undefined;
 }
 
 /** 天数展示 */
 export function formatDays(value?: null | number | string) {
   const days = Number(value);
   return Number.isFinite(days) ? days.toFixed(2) : '-';
+}
+
+/** 台班未付金额：amount - paidAmount，负数兜底 0 */
+export function getShiftUnpaidAmount(
+  row: ErpConstructionMachineApi.MachineShift,
+) {
+  return Math.max((row.amount ?? 0) - (row.paidAmount ?? 0), 0);
 }
 
 /** 查询启用外租机械（台班仅可选外租机械） */
@@ -268,10 +300,10 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionMachineApi.
       slots: { default: 'status' },
     },
     {
-      field: 'settlementNo',
-      title: '月结单号',
-      minWidth: 145,
-      slots: { default: 'settlement' },
+      field: 'paidAmount',
+      title: '已付 / 未付',
+      minWidth: 200,
+      slots: { default: 'paid' },
     },
     {
       title: '操作',
@@ -315,7 +347,7 @@ export function useFormSchema(): VbenFormSchema[] {
         ...getLeasedMachineSelectProps(),
         placeholder: '请选择启用外租机械',
       },
-      help: '仅启用状态的外租机械可录台班；自有机械不参与台班结算',
+      help: '仅启用状态的外租机械可录台班；确认后直接计入项目成本并进入应付台账（无需月结）',
       rules: 'selectRequired',
     },
     {

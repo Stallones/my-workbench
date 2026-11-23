@@ -1,591 +1,128 @@
 <script lang="ts" setup>
-import type {
-  EngineeringQuotaSimple,
-  MeasurementImportedRow,
-  MeasurementManualRow,
-  MeasurementSourceDoc,
-} from '../data';
-
-import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionEngineeringApi } from '#/api/erp/construction/engineering';
 import type { ErpConstructionOwnerFinanceApi } from '#/api/erp/construction/owner-finance';
 
-import { computed, nextTick, ref } from 'vue';
+import { computed, ref } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 
-import { Button, message, Tabs } from 'ant-design-vue';
+import {
+  Alert,
+  Button,
+  Image,
+  message,
+  TabPane,
+  Tabs,
+  Table,
+  Tag,
+} from 'ant-design-vue';
 import dayjs from 'dayjs';
 
 import { useVbenForm } from '#/adapter/form';
-import { TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
+  getEngChangeOrder,
   getEngChangeOrderUnmeasuredList,
-  getEngQuotaSimpleList,
-  getEngReworkUnmeasuredOwnerList,
+  getEngDailyMeasure,
+  getEngDailyMeasureUnmeasuredList,
 } from '#/api/erp/construction/engineering';
 import {
   createMeasurement,
-  getBoqItemListByContract,
   getMeasurement,
   updateMeasurement,
 } from '#/api/erp/construction/owner-finance';
 import { $t } from '#/locales';
 
 import { formatMoney, toDateString } from '../../owner-constants';
-import {
-  flattenSourceDocRows,
-  getPricingSourceLabel,
-  groupMeasurementItemsAsSourceDocs,
-  MEASUREMENT_WORK_CATEGORY_LABELS,
-  nextManualRowKey,
-  useMeasurementFormSchema,
-} from '../data';
-import ManualItemTable from './manual-item-table.vue';
+import { useMeasurementFormSchema } from '../data';
 
-interface MeasurementFormData {
-  id?: number;
-}
+type SelectableDailyMeasure = ErpConstructionEngineeringApi.DailyMeasure & {
+  claimedByCurrentDraft?: boolean;
+};
 
-interface CategorySubtotal {
-  key: ErpConstructionOwnerFinanceApi.MeasurementWorkCategory;
-  label: string;
-  declaredAmount: number;
-}
+type SelectableChangeOrder = ErpConstructionEngineeringApi.ChangeOrder & {
+  claimedByCurrentDraft?: boolean;
+};
 
-type PickerMode = 'CHANGE_ORDER' | 'REWORK';
+const emit = defineEmits<{ success: [] }>();
 
-type EngineeringUnmeasuredDoc =
-  | ErpConstructionEngineeringApi.ChangeOrder
-  | ErpConstructionEngineeringApi.Rework;
+const formData = ref<ErpConstructionOwnerFinanceApi.Measurement>();
+const activeTab = ref<'CHANGE_ORDER' | 'DAILY_MEASURE'>('DAILY_MEASURE');
 
-const emit = defineEmits(['success']);
-const measurement = ref<ErpConstructionOwnerFinanceApi.Measurement>();
-const initializing = ref(false);
-const newInstallRows = ref<MeasurementManualRow[]>([]);
-const demolitionRows = ref<MeasurementManualRow[]>([]);
-const boqOptions = ref<ErpConstructionOwnerFinanceApi.BoqItemSimple[]>([]);
-const quotaOptions = ref<EngineeringQuotaSimple[]>([]);
 const currentProjectId = ref<number>();
 const currentContractId = ref<number>();
-const changeDocs = ref<MeasurementSourceDoc[]>([]);
-const reworkDocs = ref<MeasurementSourceDoc[]>([]);
-const activeTab =
-  ref<ErpConstructionOwnerFinanceApi.MeasurementWorkCategory>('NEW_INSTALL');
-const newInstallTableRef = ref<InstanceType<typeof ManualItemTable>>();
-const demolitionTableRef = ref<InstanceType<typeof ManualItemTable>>();
-const pickerMode = ref<PickerMode>('CHANGE_ORDER');
-const pickerDocs = ref<MeasurementSourceDoc[]>([]);
+const currentPeriodYm = ref<string>(dayjs().format('YYYY-MM'));
 
-const getTitle = computed(() => {
-  return measurement.value?.id
-    ? $t('ui.actionTitle.edit', ['月度计量'])
-    : $t('ui.actionTitle.create', ['月度计量']);
+const poolLoading = ref(false);
+const dailyMeasurePool = ref<SelectableDailyMeasure[]>([]);
+const changeOrderPool = ref<SelectableChangeOrder[]>([]);
+const selectedDailyMeasureIds = ref<number[]>([]);
+const selectedChangeOrderIds = ref<number[]>([]);
+
+/** 仅用于编辑历史旧草稿时无损保留，新增与常规流程均为 [] */
+const legacyReworkIds = ref<number[]>([]);
+const legacyManualItems = ref<
+  ErpConstructionOwnerFinanceApi.MeasurementItemSaveReq[]
+>([]);
+
+const claimedDailyMeasures = ref<SelectableDailyMeasure[]>([]);
+const claimedChangeOrders = ref<SelectableChangeOrder[]>([]);
+let hydratingDraft = false;
+
+const getTitle = computed(() =>
+  formData.value?.id
+    ? $t('ui.actionTitle.edit', ['月度计量单'])
+    : $t('ui.actionTitle.create', ['月度计量单']),
+);
+
+const selectedDailyMeasures = computed(() => {
+  const idSet = new Set(selectedDailyMeasureIds.value);
+  return dailyMeasurePool.value.filter(
+    (doc) => doc.id !== undefined && idSet.has(doc.id),
+  );
 });
 
-function getErrorMessage(error: unknown, fallback = '操作失败') {
-  return error instanceof Error ? error.message : fallback;
-}
-
-function getAmountClass(value?: number) {
-  const amount = Number(value ?? 0);
-  if (amount < 0) {
-    return 'text-red-500';
-  }
-  if (amount > 0) {
-    return 'text-green-600';
-  }
-  return '';
-}
-
-/** BOQ 剩余可计量合同量 */
-function getRemainingQuantity(boqItemId?: number) {
-  const option = boqOptions.value.find((item) => item.id === boqItemId);
-  if (!option) {
-    return undefined;
-  }
-  if (
-    option.remainingQuantity !== undefined &&
-    option.remainingQuantity !== null
-  ) {
-    return Number(option.remainingQuantity);
-  }
-  return Math.max(
-    Number(option.quantity ?? 0) - Number(option.measuredQuantity ?? 0),
-    0,
+const selectedChangeOrders = computed(() => {
+  const idSet = new Set(selectedChangeOrderIds.value);
+  return changeOrderPool.value.filter(
+    (doc) => doc.id !== undefined && idSet.has(doc.id),
   );
-}
+});
 
-/** 手动明细行金额 = 申报数量 × 单价快照 */
-function sumManualAmount(rows: MeasurementManualRow[]) {
-  return rows.reduce(
-    (total, row) =>
-      total + Number(row.declaredQuantity ?? 0) * Number(row.unitPrice ?? 0),
-    0,
-  );
-}
-
-const changeRows = computed(() =>
-  flattenSourceDocRows(changeDocs.value, 'CHANGE_ORDER'),
-);
-const reworkRows = computed(() =>
-  flattenSourceDocRows(reworkDocs.value, 'REWORK'),
-);
-const changeTotal = computed(() =>
-  changeRows.value.reduce((total, row) => total + row.amount, 0),
-);
-const reworkTotal = computed(() =>
-  reworkRows.value.reduce((total, row) => total + row.amount, 0),
-);
-
-/** 四类申报小计 + 本月申报合计 */
-const categorySubtotals = computed<CategorySubtotal[]>(() => [
-  {
-    key: 'NEW_INSTALL',
-    label: MEASUREMENT_WORK_CATEGORY_LABELS.NEW_INSTALL,
-    declaredAmount: sumManualAmount(newInstallRows.value),
-  },
-  {
-    key: 'DEMOLITION',
-    label: MEASUREMENT_WORK_CATEGORY_LABELS.DEMOLITION,
-    declaredAmount: sumManualAmount(demolitionRows.value),
-  },
-  {
-    key: 'CHANGE_VISA',
-    label: MEASUREMENT_WORK_CATEGORY_LABELS.CHANGE_VISA,
-    declaredAmount: changeTotal.value,
-  },
-  {
-    key: 'REWORK',
-    label: MEASUREMENT_WORK_CATEGORY_LABELS.REWORK,
-    declaredAmount: reworkTotal.value,
-  },
-]);
-const declaredTotal = computed(() =>
-  categorySubtotals.value.reduce(
-    (total, item) => total + item.declaredAmount,
+const dailyNewInstallTotal = computed(() =>
+  selectedDailyMeasures.value.reduce(
+    (sum, doc) => sum + Number(doc.newInstallAmount ?? 0),
     0,
   ),
 );
 
-/** 已导入来源单行（只读表格列） */
-function getImportedColumns(): VxeTableGridOptions<MeasurementImportedRow>['columns'] {
-  return [
-    { type: 'seq', title: '序号', width: 60 },
-    { field: 'sourceDocNo', title: '来源单号', minWidth: 160 },
-    {
-      field: 'pricingSource',
-      title: '计价来源',
-      width: 110,
-      formatter: ({ cellValue }) => getPricingSourceLabel(cellValue),
-    },
-    { field: 'itemCode', title: '编码', minWidth: 130 },
-    { field: 'itemName', title: '名称', minWidth: 180 },
-    { field: 'spec', title: '规格型号', minWidth: 110 },
-    { field: 'material', title: '材质', minWidth: 100 },
-    { field: 'unit', title: '单位', width: 80 },
-    {
-      field: 'quantity',
-      title: '数量（带方向）',
-      minWidth: 120,
-      align: 'right',
-      slots: { default: 'quantity' },
-    },
-    {
-      field: 'unitPrice',
-      title: '单价',
-      minWidth: 110,
-      align: 'right',
-      formatter: ({ cellValue }) => formatMoney(cellValue),
-    },
-    {
-      field: 'amount',
-      title: '金额（带符号）',
-      minWidth: 130,
-      align: 'right',
-      slots: { default: 'amount' },
-    },
-    {
-      title: '操作',
-      width: 110,
-      fixed: 'right',
-      slots: { default: 'actions' },
-    },
-  ];
-}
+const dailyDemolitionTotal = computed(() =>
+  selectedDailyMeasures.value.reduce(
+    (sum, doc) => sum + Number(doc.demolitionAmount ?? 0),
+    0,
+  ),
+);
 
-const [ChangeDocGrid, changeDocGridApi] = useVbenVxeGrid({
-  gridOptions: {
-    columns: getImportedColumns(),
-    data: [],
-    minHeight: 200,
-    border: true,
-    rowConfig: {
-      keyField: '_rowKey',
-      isHover: true,
-    },
-    pagerConfig: {
-      enabled: false,
-    },
-    toolbarConfig: {
-      enabled: false,
-    },
-  } as VxeTableGridOptions<MeasurementImportedRow>,
-});
+const dailyMeasureTotal = computed(
+  () => dailyNewInstallTotal.value + dailyDemolitionTotal.value,
+);
 
-const [ReworkDocGrid, reworkDocGridApi] = useVbenVxeGrid({
-  gridOptions: {
-    columns: getImportedColumns(),
-    data: [],
-    minHeight: 200,
-    border: true,
-    rowConfig: {
-      keyField: '_rowKey',
-      isHover: true,
-    },
-    pagerConfig: {
-      enabled: false,
-    },
-    toolbarConfig: {
-      enabled: false,
-    },
-  } as VxeTableGridOptions<MeasurementImportedRow>,
-});
+const changeOrderTotal = computed(() =>
+  selectedChangeOrders.value.reduce(
+    (sum, doc) => sum + Number(doc.totalAmount ?? 0),
+    0,
+  ),
+);
 
-async function syncDocGrids() {
-  await nextTick();
-  if (changeDocGridApi.grid) {
-    await changeDocGridApi.grid.reloadData(changeRows.value);
-  }
-  if (reworkDocGridApi.grid) {
-    await reworkDocGridApi.grid.reloadData(reworkRows.value);
-  }
-}
+const zeroAmountVisaCount = computed(
+  () =>
+    selectedChangeOrders.value.filter(
+      (doc) => Number(doc.totalAmount ?? 0) === 0,
+    ).length,
+);
 
-/** 来源主单唯一键（与 flattenSourceDocRows 保持一致） */
-function getDocKey(
-  sourceDocType: ErpConstructionOwnerFinanceApi.MeasurementSourceDocType,
-  doc: MeasurementSourceDoc,
-) {
-  return `${sourceDocType}-${doc.id ?? doc.no ?? ''}`;
-}
-
-const [PickerGrid, pickerGridApi] = useVbenVxeGrid({
-  gridOptions: {
-    columns: [
-      { type: 'checkbox', width: 44, fixed: 'left' },
-      { field: 'no', title: '单号', minWidth: 170 },
-      { field: 'title', title: '标题', minWidth: 220 },
-      { field: 'periodYm', title: '归属期间', width: 100 },
-      {
-        field: 'totalAmount',
-        title: '来源单净额',
-        minWidth: 130,
-        align: 'right',
-        slots: { default: 'totalAmount' },
-      },
-    ] as VxeTableGridOptions<MeasurementSourceDoc>['columns'],
-    data: [],
-    minHeight: 320,
-    border: true,
-    rowConfig: {
-      keyField: 'id',
-      isHover: true,
-    },
-    checkboxConfig: {
-      highlight: true,
-      range: true,
-    },
-    pagerConfig: {
-      enabled: false,
-    },
-    toolbarConfig: {
-      enabled: false,
-    },
-  } as VxeTableGridOptions<MeasurementSourceDoc>,
-});
-
-const [PickerModal, pickerModalApi] = useVbenModal({
-  onConfirm: handleImportDocs,
-  async onOpenChange(isOpen: boolean) {
-    if (!isOpen) {
-      pickerDocs.value = [];
-      return;
-    }
-    await nextTick();
-    if (pickerGridApi.grid) {
-      await pickerGridApi.grid.reloadData(pickerDocs.value);
-      await pickerGridApi.grid.clearCheckboxRow();
-    }
-  },
-});
-
-function toPricingSource(value?: string) {
-  if (value === 'BOQ' || value === 'QUOTA') {
-    return value as ErpConstructionOwnerFinanceApi.MeasurementPricingSource;
-  }
-  return undefined;
-}
-
-/** 待计量来源单 -> 表单只读单据 */
-function toSourceDoc(doc: EngineeringUnmeasuredDoc): MeasurementSourceDoc {
-  return {
-    id: doc.id,
-    no: doc.no,
-    title: doc.title,
-    periodYm: doc.periodYm,
-    totalAmount: Number(doc.totalAmount ?? 0),
-    items: (doc.items ?? []).map((item) => ({
-      id: item.id,
-      direction: 'direction' in item ? item.direction : 1,
-      pricingSource: toPricingSource(item.pricingSource),
-      itemCode: item.itemCode,
-      itemName: item.itemName,
-      spec: item.spec,
-      material: item.material,
-      unit: item.unit,
-      quantity: item.quantity,
-      unitPrice: item.unitPrice,
-      amount: item.amount,
-      remark: item.remark,
-    })),
-  };
-}
-
-/** 打开待计量单据导入弹窗 */
-async function handleOpenPicker(mode: PickerMode) {
-  const contractId = currentContractId.value;
-  const projectId = currentProjectId.value;
-  if (!projectId || !contractId) {
-    message.warning('请先选择项目与合同');
-    return;
-  }
-  pickerMode.value = mode;
-  const existingDocs =
-    mode === 'CHANGE_ORDER' ? changeDocs.value : reworkDocs.value;
-  const existingIds = new Set(
-    existingDocs
-      .map((doc) => doc.id)
-      .filter((id): id is number => id !== undefined),
-  );
-  const params = { contractId, projectId };
-  try {
-    const list =
-      mode === 'CHANGE_ORDER'
-        ? await getEngChangeOrderUnmeasuredList(params)
-        : await getEngReworkUnmeasuredOwnerList(params);
-    pickerDocs.value = (list ?? [])
-      .filter(
-        (doc) =>
-          doc.id !== undefined &&
-          !existingIds.has(doc.id) &&
-          (doc.items?.length ?? 0) > 0,
-      )
-      .map((doc) => toSourceDoc(doc));
-  } catch (error) {
-    message.error(getErrorMessage(error, '加载待计量单据失败'));
-    return;
-  }
-  if (pickerDocs.value.length === 0) {
-    message.info('暂无可导入的待计量单据');
-    return;
-  }
-  await pickerModalApi.open();
-}
-
-/** 确认导入整单（含全部正负明细） */
-async function handleImportDocs() {
-  const selected = (pickerGridApi.grid?.getCheckboxRecords?.() ??
-    []) as MeasurementSourceDoc[];
-  if (selected.length === 0) {
-    message.warning('请勾选要导入的来源单据');
-    return;
-  }
-  if (pickerMode.value === 'CHANGE_ORDER') {
-    changeDocs.value = [...changeDocs.value, ...selected];
-  } else {
-    reworkDocs.value = [...reworkDocs.value, ...selected];
-  }
-  await syncDocGrids();
-  await pickerModalApi.close();
-  message.success(
-    `已导入 ${selected.length} 张${
-      pickerMode.value === 'CHANGE_ORDER' ? '变更签证单' : '甲方返工单'
-    }`,
-  );
-}
-
-/** 整单移除来源单 */
-async function handleRemoveDoc(row: MeasurementImportedRow) {
-  if (row.sourceDocType === 'CHANGE_ORDER') {
-    changeDocs.value = changeDocs.value.filter(
-      (doc) => getDocKey('CHANGE_ORDER', doc) !== row.orderKey,
-    );
-  } else {
-    reworkDocs.value = reworkDocs.value.filter(
-      (doc) => getDocKey('REWORK', doc) !== row.orderKey,
-    );
-  }
-  await syncDocGrids();
-}
-
-async function loadBoqOptions(contractId?: number) {
-  if (!contractId) {
-    boqOptions.value = [];
-    return;
-  }
-  boqOptions.value = await getBoqItemListByContract(contractId, {
-    onlyLeaf: true,
-    status: 0,
-  });
-}
-
-/** 定额清单按项目 + 合同加载（含历史通用定额），加载失败时保留清单价录入能力 */
-async function loadQuotaOptions(projectId?: number, contractId?: number) {
-  if (!projectId || !contractId) {
-    quotaOptions.value = [];
-    return;
-  }
-  try {
-    const list = await getEngQuotaSimpleList({ projectId, contractId });
-    quotaOptions.value = (list ?? []).map((item) => ({
-      id: item.id,
-      code: item.code,
-      name: item.name,
-      category: item.category,
-      spec: item.spec,
-      material: item.material,
-      unit: item.unit,
-      unitPrice: item.unitPrice,
-    }));
-  } catch {
-    quotaOptions.value = [];
-  }
-}
-
-/** 编辑回填：后端明细 -> 手动行 */
-function toManualRow(
-  item: ErpConstructionOwnerFinanceApi.MeasurementItem,
-  workCategory: 'DEMOLITION' | 'NEW_INSTALL',
-): MeasurementManualRow {
-  return {
-    _rowKey: nextManualRowKey(),
-    workCategory,
-    pricingSource: item.pricingSource === 'QUOTA' ? 'QUOTA' : 'BOQ',
-    boqItemId: item.boqItemId,
-    quotaId: item.quotaId,
-    itemCode: item.itemCode ?? item.quotaCode,
-    itemName: item.itemName,
-    spec: item.spec,
-    material: item.material,
-    unit: item.unit,
-    unitPrice: Number(item.unitPrice ?? 0),
-    declaredQuantity: Number(item.declaredQuantity ?? 0),
-    remainingQuantity: getRemainingQuantity(item.boqItemId),
-    consumptions: (item.consumptions ?? []).map((consumption) => ({
-      boqItemId: consumption.boqItemId,
-      ownerType: consumption.ownerType ?? 'B',
-      warehouseId: consumption.warehouseId,
-      quantity: Number(consumption.quantity ?? 0),
-      itemCode: consumption.itemCode,
-      itemName: consumption.itemName,
-      unit: consumption.unit,
-      remark: consumption.remark,
-    })),
-    remark: item.remark,
-  };
-}
-
-function validateManualTable(
-  tableRef: InstanceType<typeof ManualItemTable> | undefined,
-  label: string,
-) {
-  try {
-    tableRef?.validate();
-  } catch (error) {
-    throw new Error(`${label}：${getErrorMessage(error)}`, { cause: error });
-  }
-}
-
-function validateRows() {
-  validateManualTable(newInstallTableRef.value, '装新清单工件');
-  validateManualTable(demolitionTableRef.value, '旧件拆除');
-  const itemCount =
-    newInstallRows.value.length +
-    demolitionRows.value.length +
-    changeRows.value.length +
-    reworkRows.value.length;
-  if (itemCount === 0) {
-    throw new Error('请至少添加一条计量明细或导入一张来源单据');
-  }
-  if (declaredTotal.value <= 0) {
-    throw new Error('本月申报合计必须大于 0');
-  }
-}
-
-/** 组装保存请求：手动行 + 整单导入来源单编号 */
-function buildSaveReq(
-  values: Record<string, any>,
-): ErpConstructionOwnerFinanceApi.MeasurementSaveReq {
-  const manualItems = [
-    ...(newInstallTableRef.value?.getSaveItems() ?? []),
-    ...(demolitionTableRef.value?.getSaveItems() ?? []),
-  ];
-  return {
-    projectId: values.projectId,
-    contractId: values.contractId,
-    periodYm: values.periodYm,
-    measureDate: values.measureDate,
-    remark: values.remark,
-    changeOrderIds: changeDocs.value
-      .map((doc) => doc.id)
-      .filter((id): id is number => id !== undefined),
-    reworkIds: reworkDocs.value
-      .map((doc) => doc.id)
-      .filter((id): id is number => id !== undefined),
-    items: manualItems,
-  };
-}
-
-const [Form, formApi] = useVbenForm({
-  commonConfig: {
-    componentProps: {
-      class: 'w-full',
-    },
-    labelWidth: 100,
-  },
-  wrapperClass: 'grid-cols-2',
-  layout: 'horizontal',
-  schema: useMeasurementFormSchema(),
-  showDefaultActions: false,
-  handleValuesChange: (values, changedFields) => {
-    if (initializing.value) {
-      return;
-    }
-    if (changedFields.includes('projectId')) {
-      formApi.setValues({ contractId: undefined });
-      currentProjectId.value = values.projectId;
-      currentContractId.value = undefined;
-      newInstallRows.value = [];
-      demolitionRows.value = [];
-      changeDocs.value = [];
-      reworkDocs.value = [];
-      boqOptions.value = [];
-      quotaOptions.value = [];
-      void syncDocGrids();
-    }
-    if (changedFields.includes('contractId')) {
-      currentContractId.value = values.contractId;
-      newInstallRows.value = [];
-      demolitionRows.value = [];
-      changeDocs.value = [];
-      reworkDocs.value = [];
-      void syncDocGrids();
-      void loadBoqOptions(values.contractId);
-      void loadQuotaOptions(currentProjectId.value, values.contractId);
-    }
-  },
-});
+const declaredGrandTotal = computed(
+  () => dailyMeasureTotal.value + changeOrderTotal.value,
+);
 
 const [Modal, modalApi] = useVbenModal({
   async onConfirm() {
@@ -593,281 +130,741 @@ const [Modal, modalApi] = useVbenModal({
     if (!valid) {
       return;
     }
-    try {
-      validateRows();
-    } catch (error) {
-      message.error(getErrorMessage(error, '计量明细校验失败'));
+    const values = await formApi.getValues();
+    if (
+      selectedDailyMeasureIds.value.length === 0 &&
+      selectedChangeOrderIds.value.length === 0 &&
+      legacyReworkIds.value.length === 0 &&
+      legacyManualItems.value.length === 0
+    ) {
+      message.error('请至少勾选一条「每日计量」或「每日签证」');
       return;
     }
+
+    const payload: ErpConstructionOwnerFinanceApi.MeasurementSaveReq = {
+      id: values.id,
+      projectId: values.projectId,
+      contractId: values.contractId,
+      periodYm: values.periodYm,
+      measureDate: values.measureDate,
+      remark: values.remark,
+      dailyMeasureIds: [...selectedDailyMeasureIds.value],
+      changeOrderIds: [...selectedChangeOrderIds.value],
+      reworkIds: [...legacyReworkIds.value],
+      items: [...legacyManualItems.value],
+    };
+
     modalApi.lock();
     try {
-      const values = await formApi.getValues();
-      const data = buildSaveReq(values);
-      if (measurement.value?.id) {
-        data.id = measurement.value.id;
-        await updateMeasurement(data);
+      if (formData.value?.id) {
+        await updateMeasurement(payload);
+        message.success('月度计量草稿已更新');
       } else {
-        await createMeasurement(data);
+        await createMeasurement(payload);
+        message.success('月度计量草稿已创建');
       }
       await modalApi.close();
       emit('success');
-      message.success($t('ui.actionMessage.operationSuccess'));
     } finally {
       modalApi.unlock();
     }
   },
   async onOpenChange(isOpen: boolean) {
     if (!isOpen) {
-      measurement.value = undefined;
-      newInstallRows.value = [];
-      demolitionRows.value = [];
-      boqOptions.value = [];
-      quotaOptions.value = [];
-      changeDocs.value = [];
-      reworkDocs.value = [];
-      currentProjectId.value = undefined;
-      currentContractId.value = undefined;
-      activeTab.value = 'NEW_INSTALL';
-      pickerDocs.value = [];
+      resetPools();
+      formData.value = undefined;
       return;
     }
-    const data = (modalApi.getData() as MeasurementFormData) ?? {};
-    if (!data.id) {
-      measurement.value = undefined;
-      initializing.value = true;
-      try {
-        await formApi.reset();
-        await formApi.setValues({
-          periodYm: dayjs().format('YYYY-MM'),
-          measureDate: dayjs().format('YYYY-MM-DD'),
-        });
-      } finally {
-        initializing.value = false;
-      }
-      newInstallRows.value = [];
-      demolitionRows.value = [];
-      boqOptions.value = [];
-      changeDocs.value = [];
-      reworkDocs.value = [];
+    const data = modalApi.getData() as
+      | ErpConstructionOwnerFinanceApi.Measurement
+      | undefined;
+    await formApi.resetForm();
+    resetPools();
+    activeTab.value = 'DAILY_MEASURE';
+
+    if (!data?.id) {
+      formData.value = undefined;
+      const today = dayjs().format('YYYY-MM-DD');
+      const ym = dayjs().format('YYYY-MM');
       currentProjectId.value = undefined;
       currentContractId.value = undefined;
-      activeTab.value = 'NEW_INSTALL';
-      await Promise.all([loadQuotaOptions(), syncDocGrids()]);
-      return;
-    }
-    modalApi.lock();
-    try {
-      measurement.value = await getMeasurement(data.id);
-      initializing.value = true;
-      await formApi.reset();
+      currentPeriodYm.value = ym;
       await formApi.setValues({
-        id: measurement.value.id,
-        projectId: measurement.value.projectId,
-        contractId: measurement.value.contractId,
-        periodYm: measurement.value.periodYm,
-        measureDate: toDateString(measurement.value.measureDate),
-        remark: measurement.value.remark,
+        measureDate: today,
+        periodYm: ym,
       });
-      currentProjectId.value = measurement.value.projectId;
-      currentContractId.value = measurement.value.contractId;
-      await Promise.all([
-        loadBoqOptions(measurement.value.contractId),
-        loadQuotaOptions(
-          measurement.value.projectId,
-          measurement.value.contractId,
-        ),
-      ]);
-      const items = measurement.value.items ?? [];
-      const manualItems = items.filter((item) => !item.sourceDocType);
-      newInstallRows.value = manualItems
-        .filter(
-          (item) => (item.workCategory ?? 'NEW_INSTALL') === 'NEW_INSTALL',
-        )
-        .map((item) => toManualRow(item, 'NEW_INSTALL'));
-      demolitionRows.value = manualItems
-        .filter((item) => item.workCategory === 'DEMOLITION')
-        .map((item) => toManualRow(item, 'DEMOLITION'));
-      changeDocs.value = groupMeasurementItemsAsSourceDocs(
-        items.filter((item) => item.sourceDocType === 'CHANGE_ORDER'),
-        'CHANGE_ORDER',
-      );
-      reworkDocs.value = groupMeasurementItemsAsSourceDocs(
-        items.filter((item) => item.sourceDocType === 'REWORK'),
-        'REWORK',
-      );
-      activeTab.value = 'NEW_INSTALL';
-      await syncDocGrids();
+      return;
+    }
+
+    modalApi.lock();
+    hydratingDraft = true;
+    try {
+      const detail = await getMeasurement(data.id);
+      formData.value = detail;
+      currentProjectId.value = detail.projectId;
+      currentContractId.value = detail.contractId;
+      currentPeriodYm.value =
+        detail.periodYm || dayjs().format('YYYY-MM');
+      await formApi.setValues({
+        id: detail.id,
+        projectId: detail.projectId,
+        contractId: detail.contractId,
+        periodYm: currentPeriodYm.value,
+        measureDate:
+          toDateString(detail.measureDate) || dayjs().format('YYYY-MM-DD'),
+        remark: detail.remark,
+      });
+      await hydrateClaimedSources(detail);
+      if (detail.contractId) {
+        await loadPools(detail.projectId, detail.contractId, true);
+      }
     } finally {
-      initializing.value = false;
+      hydratingDraft = false;
       modalApi.unlock();
     }
   },
 });
+
+const [Form, formApi] = useVbenForm({
+  commonConfig: {
+    componentProps: {
+      class: 'w-full',
+    },
+    formItemClass: 'col-span-1',
+    labelWidth: 96,
+  },
+  layout: 'horizontal',
+  schema: useMeasurementFormSchema(),
+  showDefaultActions: false,
+  wrapperClass: 'grid-cols-2',
+  handleValuesChange: (values, changedFields) => {
+    if (hydratingDraft) {
+      return;
+    }
+    if (changedFields.includes('periodYm') && values.periodYm) {
+      currentPeriodYm.value = values.periodYm;
+    }
+    if (changedFields.includes('projectId')) {
+      const nextPid = values.projectId as number | undefined;
+      if (nextPid !== currentProjectId.value) {
+        currentProjectId.value = nextPid;
+        currentContractId.value = undefined;
+        void formApi.setFieldValue('contractId', undefined);
+        resetPools();
+      }
+      return;
+    }
+    if (changedFields.includes('contractId')) {
+      const nextCid = values.contractId as number | undefined;
+      if (nextCid !== currentContractId.value) {
+        currentContractId.value = nextCid;
+        selectedDailyMeasureIds.value = [];
+        selectedChangeOrderIds.value = [];
+        if (nextCid) {
+          void loadPools(values.projectId as number | undefined, nextCid, false);
+        } else {
+          dailyMeasurePool.value = [];
+          changeOrderPool.value = [];
+        }
+      }
+    }
+  },
+});
+
+function resetPools() {
+  dailyMeasurePool.value = [];
+  changeOrderPool.value = [];
+  claimedDailyMeasures.value = [];
+  claimedChangeOrders.value = [];
+  selectedDailyMeasureIds.value = [];
+  selectedChangeOrderIds.value = [];
+  legacyReworkIds.value = [];
+  legacyManualItems.value = [];
+}
+
+async function hydrateClaimedSources(
+  detail: ErpConstructionOwnerFinanceApi.Measurement,
+) {
+  const items = detail.items ?? [];
+  const dailyIds = [
+    ...new Set(
+      items
+        .filter((it) => it.sourceDocType === 'DAILY_MEASURE' && it.sourceDocId)
+        .map((it) => it.sourceDocId as number),
+    ),
+  ];
+  const changeIds = [
+    ...new Set(
+      items
+        .filter((it) => it.sourceDocType === 'CHANGE_ORDER' && it.sourceDocId)
+        .map((it) => it.sourceDocId as number),
+    ),
+  ];
+  legacyReworkIds.value = [
+    ...new Set(
+      items
+        .filter((it) => it.sourceDocType === 'REWORK' && it.sourceDocId)
+        .map((it) => it.sourceDocId as number),
+    ),
+  ];
+  legacyManualItems.value = items
+    .filter((it) => !it.sourceDocType || it.sourceDocType === 'MANUAL')
+    .map((it) => ({
+      workCategory: it.workCategory,
+      pricingSource: it.pricingSource,
+      boqItemId: it.boqItemId,
+      quotaId: it.quotaId,
+      pricingItemId: it.pricingItemId,
+      unitPrice: it.unitPrice,
+      declaredQuantity: Number(it.declaredQuantity ?? 0),
+      remark: it.remark,
+    }));
+
+  const [dailyDocs, changeDocs] = await Promise.all([
+    Promise.all(
+      dailyIds.map(async (id) => {
+        try {
+          const doc = await getEngDailyMeasure(id);
+          return { ...doc, claimedByCurrentDraft: true };
+        } catch {
+          return buildFallbackDailyMeasure(id, items);
+        }
+      }),
+    ),
+    Promise.all(
+      changeIds.map(async (id) => {
+        try {
+          const doc = await getEngChangeOrder(id);
+          return { ...doc, claimedByCurrentDraft: true };
+        } catch {
+          return buildFallbackChangeOrder(id, items);
+        }
+      }),
+    ),
+  ]);
+
+  claimedDailyMeasures.value = dailyDocs;
+  claimedChangeOrders.value = changeDocs;
+  selectedDailyMeasureIds.value = dailyIds;
+  selectedChangeOrderIds.value = changeIds;
+}
+
+function buildFallbackDailyMeasure(
+  id: number,
+  items: ErpConstructionOwnerFinanceApi.MeasurementItem[],
+): SelectableDailyMeasure {
+  const docItems = items.filter(
+    (it) => it.sourceDocType === 'DAILY_MEASURE' && it.sourceDocId === id,
+  );
+  const newInstallAmount = docItems
+    .filter((it) => it.workCategory === 'NEW_INSTALL')
+    .reduce((s, it) => s + Number(it.declaredAmount ?? 0), 0);
+  const demolitionAmount = docItems
+    .filter((it) => it.workCategory === 'DEMOLITION')
+    .reduce((s, it) => s + Number(it.declaredAmount ?? 0), 0);
+  return {
+    id,
+    no: docItems[0]?.sourceDocNo ?? `DJ#${id}`,
+    itemCount: docItems.length,
+    newInstallAmount,
+    demolitionAmount,
+    totalAmount: newInstallAmount + demolitionAmount,
+    claimedByCurrentDraft: true,
+  };
+}
+
+function buildFallbackChangeOrder(
+  id: number,
+  items: ErpConstructionOwnerFinanceApi.MeasurementItem[],
+): SelectableChangeOrder {
+  const docItems = items.filter(
+    (it) => it.sourceDocType === 'CHANGE_ORDER' && it.sourceDocId === id,
+  );
+  const totalAmount = docItems.reduce(
+    (s, it) => s + Number(it.declaredAmount ?? 0),
+    0,
+  );
+  return {
+    id,
+    no: docItems[0]?.sourceDocNo ?? `BG#${id}`,
+    workContent: docItems[0]?.itemName ?? '',
+    totalAmount,
+    claimedByCurrentDraft: true,
+  };
+}
+
+function mergeById<T extends { id?: number }>(claimed: T[], unmeasured: T[]) {
+  const map = new Map<number, T>();
+  for (const item of claimed) {
+    if (item.id !== undefined) {
+      map.set(item.id, item);
+    }
+  }
+  for (const item of unmeasured) {
+    if (item.id !== undefined && !map.has(item.id)) {
+      map.set(item.id, item);
+    }
+  }
+  return [...map.values()];
+}
+
+async function loadPools(
+  projectId: number | undefined,
+  contractId: number | undefined,
+  keepSelection: boolean,
+) {
+  if (!contractId) {
+    return;
+  }
+  poolLoading.value = true;
+  try {
+    const [unmeasuredDaily, unmeasuredChange] = await Promise.all([
+      getEngDailyMeasureUnmeasuredList({ contractId, projectId }),
+      getEngChangeOrderUnmeasuredList({ contractId, projectId }),
+    ]);
+
+    const sameDraftContract =
+      Boolean(formData.value?.id) &&
+      formData.value?.contractId === contractId;
+
+    dailyMeasurePool.value = sameDraftContract
+      ? mergeById(claimedDailyMeasures.value, unmeasuredDaily ?? [])
+      : (unmeasuredDaily ?? []);
+    changeOrderPool.value = sameDraftContract
+      ? mergeById(claimedChangeOrders.value, unmeasuredChange ?? [])
+      : (unmeasuredChange ?? []);
+
+    if (!keepSelection) {
+      selectedDailyMeasureIds.value = [];
+      selectedChangeOrderIds.value = [];
+    }
+  } catch (error: unknown) {
+    message.error(
+      error instanceof Error ? error.message : '加载待计量单据失败',
+    );
+  } finally {
+    poolLoading.value = false;
+  }
+}
+
+function selectDailyByMonth() {
+  const ym = currentPeriodYm.value;
+  if (!ym) {
+    message.info('请先选择期间月份');
+    return;
+  }
+  const monthIds = dailyMeasurePool.value
+    .filter((doc) => doc.periodYm === ym && doc.id !== undefined)
+    .map((doc) => doc.id as number);
+  selectedDailyMeasureIds.value = [
+    ...new Set([...selectedDailyMeasureIds.value, ...monthIds]),
+  ];
+}
+
+function selectAllDaily() {
+  selectedDailyMeasureIds.value = dailyMeasurePool.value
+    .filter((doc) => doc.id !== undefined)
+    .map((doc) => doc.id as number);
+}
+
+function selectChangeByMonth() {
+  const ym = currentPeriodYm.value;
+  if (!ym) {
+    message.info('请先选择期间月份');
+    return;
+  }
+  const monthIds = changeOrderPool.value
+    .filter((doc) => doc.periodYm === ym && doc.id !== undefined)
+    .map((doc) => doc.id as number);
+  selectedChangeOrderIds.value = [
+    ...new Set([...selectedChangeOrderIds.value, ...monthIds]),
+  ];
+}
+
+function selectAllChange() {
+  selectedChangeOrderIds.value = changeOrderPool.value
+    .filter((doc) => doc.id !== undefined)
+    .map((doc) => doc.id as number);
+}
+
+function onDailyRowSelectionChange(keys: Array<number | string>) {
+  selectedDailyMeasureIds.value = keys.map(Number);
+}
+
+function onChangeRowSelectionChange(keys: Array<number | string>) {
+  selectedChangeOrderIds.value = keys.map(Number);
+}
+
+const dailyColumns = [
+  { key: 'no', title: '单号', width: 165 },
+  { key: 'measureDate', title: '计量日期', width: 110 },
+  { dataIndex: 'periodYm', key: 'periodYm', title: '月份', width: 85 },
+  { dataIndex: 'warehouseName', key: 'warehouseName', title: '现场仓', width: 130 },
+  {
+    dataIndex: 'itemCount',
+    key: 'itemCount',
+    title: '条目数',
+    width: 75,
+    align: 'right' as const,
+  },
+  {
+    key: 'newInstallAmount',
+    title: '装新小计',
+    width: 110,
+    align: 'right' as const,
+  },
+  {
+    key: 'demolitionAmount',
+    title: '旧件拆除小计',
+    width: 120,
+    align: 'right' as const,
+  },
+  {
+    key: 'totalAmount',
+    title: '当日合计',
+    width: 115,
+    align: 'right' as const,
+  },
+  { dataIndex: 'remark', key: 'remark', title: '备注' },
+];
+
+const dailyExpandColumns = [
+  { key: 'workCategory', title: '分类', width: 95 },
+  { dataIndex: 'itemCode', key: 'itemCode', title: '编码', width: 125 },
+  { dataIndex: 'itemName', key: 'itemName', title: '名称', width: 160 },
+  { dataIndex: 'spec', key: 'spec', title: '规格口径', width: 180 },
+  { dataIndex: 'unit', key: 'unit', title: '单位', width: 65 },
+  {
+    dataIndex: 'quantity',
+    key: 'quantity',
+    title: '数量',
+    width: 90,
+    align: 'right' as const,
+  },
+  {
+    key: 'unitPrice',
+    title: '折算单价',
+    width: 100,
+    align: 'right' as const,
+  },
+  { key: 'amount', title: '金额', width: 105, align: 'right' as const },
+];
+
+const changeColumns = [
+  { key: 'no', title: '单号', width: 165 },
+  { key: 'occurDate', title: '签证日期', width: 110 },
+  { dataIndex: 'periodYm', key: 'periodYm', title: '月份', width: 85 },
+  { key: 'workContent', title: '工作内容', minWidth: 220 },
+  {
+    dataIndex: 'workerCount',
+    key: 'workerCount',
+    title: '工人数',
+    width: 80,
+    align: 'right' as const,
+  },
+  {
+    dataIndex: 'workHours',
+    key: 'workHours',
+    title: '总工时',
+    width: 85,
+    align: 'right' as const,
+  },
+  { key: 'images', title: '现场照片', width: 130 },
+  {
+    key: 'totalAmount',
+    title: '金额',
+    width: 130,
+    align: 'right' as const,
+  },
+  { dataIndex: 'remark', key: 'remark', title: '备注', width: 140 },
+];
 </script>
 
 <template>
-  <Modal :title="getTitle" class="w-4/5">
+  <Modal :title="getTitle" class="w-[90vw] max-w-[1380px]">
     <Form class="mx-3">
       <template #items>
-        <Tabs v-model:active-key="activeTab">
-          <Tabs.TabPane key="NEW_INSTALL" tab="装新清单工件" force-render>
-            <ManualItemTable
-              ref="newInstallTableRef"
-              v-model:rows="newInstallRows"
-              category="NEW_INSTALL"
-              :boq-options="boqOptions"
-              :quota-options="quotaOptions"
-              :project-id="currentProjectId"
-              :contract-id="currentContractId"
-            />
-          </Tabs.TabPane>
-          <Tabs.TabPane key="DEMOLITION" tab="旧件拆除" force-render>
-            <div class="mb-2 text-xs text-gray-500">
-              旧件拆除可参照合同清单选价或选定额，不累计消耗、不占用主清单安装量。
-            </div>
-            <ManualItemTable
-              ref="demolitionTableRef"
-              v-model:rows="demolitionRows"
-              category="DEMOLITION"
-              :boq-options="boqOptions"
-              :quota-options="quotaOptions"
-              :project-id="currentProjectId"
-              :contract-id="currentContractId"
-            />
-          </Tabs.TabPane>
-          <Tabs.TabPane key="CHANGE_VISA" tab="签证变更" force-render>
-            <div class="mb-2 flex flex-wrap items-center gap-2">
-              <Button
-                type="primary"
-                :disabled="!currentContractId"
-                @click="handleOpenPicker('CHANGE_ORDER')"
-              >
-                导入待计量变更单
-              </Button>
-              <span class="text-xs text-gray-500">
-                整单导入已确认未计量的变更签证单，核减行以负数量和负金额红字展示。
+        <div class="flex flex-col gap-3">
+          <Alert
+            v-if="!currentContractId"
+            message="请先选择「项目」与「合同」，系统将自动列出该合同下已确认、未月度计量的「每日计量单」与「每日签证单」供直接勾选。"
+            show-icon
+            type="info"
+          />
+
+          <Alert
+            v-if="
+              legacyReworkIds.length > 0 || legacyManualItems.length > 0
+            "
+            :message="`当前历史草稿包含 ${legacyReworkIds.length} 份旧返工单与 ${legacyManualItems.length} 条旧手工行，本次编辑将原样保留。`"
+            show-icon
+            type="warning"
+          />
+
+          <div
+            class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 p-3 text-sm"
+          >
+            <div class="flex flex-wrap items-center gap-4">
+              <span>
+                已选每日计量：<strong>{{ selectedDailyMeasureIds.length }}</strong>
+                份（装新 {{ formatMoney(dailyNewInstallTotal) }} / 拆旧
+                {{ formatMoney(dailyDemolitionTotal) }}）
+              </span>
+              <span>
+                已选每日签证：<strong>{{ selectedChangeOrderIds.length }}</strong>
+                份（{{ formatMoney(changeOrderTotal) }}
+                <span
+                  v-if="zeroAmountVisaCount > 0"
+                  class="text-xs text-muted-foreground"
+                >
+                  ，含 {{ zeroAmountVisaCount }} 份 0 元待审定定价
+                </span>
+                ）
               </span>
             </div>
-            <ChangeDocGrid class="w-full">
-              <template #quantity="{ row }">
-                <span :class="row.quantity < 0 ? 'text-red-500' : ''">
-                  {{ formatMoney(row.quantity) }}
-                </span>
-              </template>
-              <template #amount="{ row }">
-                <span :class="row.amount < 0 ? 'text-red-500' : ''">
-                  {{ formatMoney(row.amount) }}
-                </span>
-              </template>
-              <template #actions="{ row }">
-                <TableAction
-                  :actions="[
-                    {
-                      label: '移除整单',
-                      type: 'link',
-                      danger: true,
-                      popConfirm: {
-                        title: `确认移除来源单 ${
-                          row.sourceDocNo || ''
-                        } 的全部明细吗？`,
-                        confirm: handleRemoveDoc.bind(null, row),
-                      },
-                    },
-                  ]"
-                />
-              </template>
-            </ChangeDocGrid>
-          </Tabs.TabPane>
-          <Tabs.TabPane key="REWORK" tab="返工计量" force-render>
-            <div class="mb-2 flex flex-wrap items-center gap-2">
-              <Button
-                type="primary"
-                :disabled="!currentContractId"
-                @click="handleOpenPicker('REWORK')"
-              >
-                导入甲方返工单
-              </Button>
-              <span class="text-xs text-gray-500">
-                仅责任在甲方的已确认返工单可整单导入计量。
-              </span>
+            <div>
+              本月申报合计：<strong class="text-base text-primary">{{
+                formatMoney(declaredGrandTotal)
+              }}</strong>
             </div>
-            <ReworkDocGrid class="w-full">
-              <template #quantity="{ row }">
-                <span :class="row.quantity < 0 ? 'text-red-500' : ''">
-                  {{ formatMoney(row.quantity) }}
+          </div>
+
+          <Tabs v-model:active-key="activeTab">
+            <TabPane
+              key="DAILY_MEASURE"
+              :tab="`每日计量勾选池（已选 ${selectedDailyMeasureIds.length}/${dailyMeasurePool.length}）`"
+            >
+              <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-2">
+                  <Button
+                    :disabled="!currentContractId || dailyMeasurePool.length === 0"
+                    size="small"
+                    type="primary"
+                    @click="selectDailyByMonth"
+                  >
+                    全选本月 ({{ currentPeriodYm || '-' }})
+                  </Button>
+                  <Button
+                    :disabled="!currentContractId || dailyMeasurePool.length === 0"
+                    size="small"
+                    @click="selectAllDaily"
+                  >
+                    全选全部
+                  </Button>
+                  <Button
+                    :disabled="selectedDailyMeasureIds.length === 0"
+                    size="small"
+                    @click="selectedDailyMeasureIds = []"
+                  >
+                    清空已选
+                  </Button>
+                  <Button
+                    :disabled="!currentContractId"
+                    :loading="poolLoading"
+                    size="small"
+                    @click="loadPools(currentProjectId, currentContractId, true)"
+                  >
+                    刷新待计量列表
+                  </Button>
+                </div>
+                <span class="text-xs text-muted-foreground">
+                  仅列示「已确认且未计量」的每日计量单；点击行首 + 号可展开查看当日装新/拆旧明细
                 </span>
-              </template>
-              <template #amount="{ row }">
-                <span :class="row.amount < 0 ? 'text-red-500' : ''">
-                  {{ formatMoney(row.amount) }}
+              </div>
+
+              <Table
+                :columns="dailyColumns"
+                :data-source="dailyMeasurePool"
+                :loading="poolLoading"
+                :pagination="false"
+                :row-selection="{
+                  selectedRowKeys: selectedDailyMeasureIds,
+                  onChange: onDailyRowSelectionChange,
+                }"
+                :scroll="{ x: 960, y: 340 }"
+                bordered
+                row-key="id"
+                size="small"
+              >
+                <template #bodyCell="{ column, record }">
+                  <template v-if="column.key === 'no'">
+                    <span>{{ record.no }}</span>
+                    <Tag
+                      v-if="record.claimedByCurrentDraft"
+                      class="ml-1"
+                      color="processing"
+                    >
+                      本草稿已选
+                    </Tag>
+                  </template>
+                  <template v-else-if="column.key === 'measureDate'">
+                    {{ toDateString(record.measureDate) || '-' }}
+                  </template>
+                  <template v-else-if="column.key === 'newInstallAmount'">
+                    {{ formatMoney(record.newInstallAmount) }}
+                  </template>
+                  <template v-else-if="column.key === 'demolitionAmount'">
+                    {{ formatMoney(record.demolitionAmount) }}
+                  </template>
+                  <template v-else-if="column.key === 'totalAmount'">
+                    <strong>{{ formatMoney(record.totalAmount) }}</strong>
+                  </template>
+                </template>
+                <template #expandedRowRender="{ record }">
+                  <Table
+                    v-if="record.items && record.items.length > 0"
+                    :columns="dailyExpandColumns"
+                    :data-source="record.items"
+                    :pagination="false"
+                    bordered
+                    row-key="id"
+                    size="small"
+                  >
+                    <template #bodyCell="{ column, record: item }">
+                      <template v-if="column.key === 'workCategory'">
+                        <Tag
+                          :color="
+                            item.workCategory === 'NEW_INSTALL'
+                              ? 'blue'
+                              : 'orange'
+                          "
+                        >
+                          {{
+                            item.workCategory === 'NEW_INSTALL'
+                              ? '装新'
+                              : '旧件拆除'
+                          }}
+                        </Tag>
+                      </template>
+                      <template v-else-if="column.key === 'unitPrice'">
+                        {{ formatMoney(item.unitPrice) }}
+                      </template>
+                      <template v-else-if="column.key === 'amount'">
+                        {{ formatMoney(item.amount) }}
+                      </template>
+                    </template>
+                  </Table>
+                  <span v-else class="text-xs text-muted-foreground">
+                    暂无明细
+                  </span>
+                </template>
+              </Table>
+            </TabPane>
+
+            <TabPane
+              key="CHANGE_ORDER"
+              :tab="`每日签证勾选池（已选 ${selectedChangeOrderIds.length}/${changeOrderPool.length}）`"
+            >
+              <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-2">
+                  <Button
+                    :disabled="!currentContractId || changeOrderPool.length === 0"
+                    size="small"
+                    type="primary"
+                    @click="selectChangeByMonth"
+                  >
+                    全选本月 ({{ currentPeriodYm || '-' }})
+                  </Button>
+                  <Button
+                    :disabled="!currentContractId || changeOrderPool.length === 0"
+                    size="small"
+                    @click="selectAllChange"
+                  >
+                    全选全部
+                  </Button>
+                  <Button
+                    :disabled="selectedChangeOrderIds.length === 0"
+                    size="small"
+                    @click="selectedChangeOrderIds = []"
+                  >
+                    清空已选
+                  </Button>
+                  <Button
+                    :disabled="!currentContractId"
+                    :loading="poolLoading"
+                    size="small"
+                    @click="loadPools(currentProjectId, currentContractId, true)"
+                  >
+                    刷新待计量列表
+                  </Button>
+                </div>
+                <span class="text-xs text-muted-foreground">
+                  仅记录工期与照片的 0 元每日签证同样支持导入，可在月底「审定计量单」时统一核定单价
                 </span>
-              </template>
-              <template #actions="{ row }">
-                <TableAction
-                  :actions="[
-                    {
-                      label: '移除整单',
-                      type: 'link',
-                      danger: true,
-                      popConfirm: {
-                        title: `确认移除来源单 ${
-                          row.sourceDocNo || ''
-                        } 的全部明细吗？`,
-                        confirm: handleRemoveDoc.bind(null, row),
-                      },
-                    },
-                  ]"
-                />
-              </template>
-            </ReworkDocGrid>
-          </Tabs.TabPane>
-        </Tabs>
+              </div>
+
+              <Table
+                :columns="changeColumns"
+                :data-source="changeOrderPool"
+                :loading="poolLoading"
+                :pagination="false"
+                :row-selection="{
+                  selectedRowKeys: selectedChangeOrderIds,
+                  onChange: onChangeRowSelectionChange,
+                }"
+                :scroll="{ x: 960, y: 340 }"
+                bordered
+                row-key="id"
+                size="small"
+              >
+                <template #bodyCell="{ column, record }">
+                  <template v-if="column.key === 'no'">
+                    <span>{{ record.no }}</span>
+                    <Tag
+                      v-if="record.claimedByCurrentDraft"
+                      class="ml-1"
+                      color="processing"
+                    >
+                      本草稿已选
+                    </Tag>
+                  </template>
+                  <template v-else-if="column.key === 'occurDate'">
+                    {{ toDateString(record.occurDate) || '-' }}
+                  </template>
+                  <template v-else-if="column.key === 'workContent'">
+                    <span class="line-clamp-2">
+                      {{ record.workContent || record.title || '-' }}
+                    </span>
+                  </template>
+                  <template v-else-if="column.key === 'images'">
+                    <div
+                      v-if="record.imageUrls && record.imageUrls.length > 0"
+                      class="flex items-center gap-1"
+                    >
+                      <Image.PreviewGroup>
+                        <Image
+                          v-for="(url, idx) in record.imageUrls.slice(0, 2)"
+                          :key="idx"
+                          :height="24"
+                          :src="url"
+                          :width="24"
+                          class="rounded object-cover"
+                        />
+                      </Image.PreviewGroup>
+                      <span
+                        v-if="record.imageUrls.length > 2"
+                        class="text-xs text-muted-foreground"
+                      >
+                        +{{ record.imageUrls.length - 2 }}
+                      </span>
+                    </div>
+                    <span v-else class="text-xs text-muted-foreground">-</span>
+                  </template>
+                  <template v-else-if="column.key === 'totalAmount'">
+                    <span
+                      v-if="Number(record.totalAmount ?? 0) === 0"
+                      class="text-xs text-muted-foreground"
+                    >
+                      0.00（待审定）
+                    </span>
+                    <span v-else>{{ formatMoney(record.totalAmount) }}</span>
+                  </template>
+                </template>
+              </Table>
+            </TabPane>
+          </Tabs>
+        </div>
       </template>
     </Form>
-
-    <div
-      class="bg-card sticky bottom-0 z-10 mx-3 mt-3 flex flex-wrap items-center gap-x-6 gap-y-2 rounded border px-4 py-3 shadow-sm"
-    >
-      <span class="font-medium">本月总账</span>
-      <div
-        v-for="item in categorySubtotals"
-        :key="item.key"
-        class="flex items-baseline gap-2 text-sm"
-      >
-        <span class="text-gray-500">{{ item.label }}</span>
-        <span :class="getAmountClass(item.declaredAmount)">
-          {{ formatMoney(item.declaredAmount) }}
-        </span>
-      </div>
-      <div class="ml-auto flex items-baseline gap-2">
-        <span class="text-sm text-gray-500">本月拟转总预收（申报合计）</span>
-        <span
-          class="text-lg font-semibold"
-          :class="getAmountClass(declaredTotal)"
-        >
-          {{ formatMoney(declaredTotal) }}
-        </span>
-      </div>
-    </div>
-
-    <PickerModal
-      :title="
-        pickerMode === 'CHANGE_ORDER'
-          ? '导入待计量变更签证单'
-          : '导入待计量甲方返工单'
-      "
-      class="w-3/4"
-    >
-      <div class="mx-3 mb-3 text-sm text-gray-500">
-        按来源主单整单导入全部明细（含正负核减行）；保存后来源单锁定，移除后释放回待计量池。
-      </div>
-      <PickerGrid table-title="待计量单据">
-        <template #totalAmount="{ row }">
-          <span :class="getAmountClass(row.totalAmount)">
-            {{ formatMoney(row.totalAmount) }}
-          </span>
-        </template>
-      </PickerGrid>
-    </PickerModal>
   </Modal>
 </template>

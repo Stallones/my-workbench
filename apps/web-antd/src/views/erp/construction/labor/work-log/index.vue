@@ -421,8 +421,12 @@ const [Grid, gridApi] = useVbenVxeGrid({
         @pointerdown="handleDividerPointerDown"
       >
         <span
-          class="h-1 w-16 rounded-full bg-gray-300 transition-colors group-hover:bg-blue-500"
+          class="h-1 w-16 rounded-full bg-muted transition-colors group-hover:bg-primary"
         ></span>
+      </div>
+
+      <div class="shrink-0 rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+        确认记工后自动并入「当月 × 项目」草稿工资单；作废已确认记工会从工资单回退，工资单已付款时拒绝作废。
       </div>
 
       <div class="min-h-0 flex-1">

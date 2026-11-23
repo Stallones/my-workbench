@@ -95,6 +95,8 @@ export namespace ErpConstructionOwnerFinanceApi {
   export interface MeasurementConsumption {
     id?: number;
     sourceItemId?: number;
+    itemSource?: string;
+    itemId?: number;
     boqItemId?: number;
     itemCode?: string;
     itemName?: string;
@@ -112,6 +114,7 @@ export namespace ErpConstructionOwnerFinanceApi {
     projectId?: number;
     contractId?: number;
     itemType?: string;
+    materialSource?: string;
     category?: string;
     itemCode?: string;
     itemName?: string;
@@ -160,7 +163,11 @@ export namespace ErpConstructionOwnerFinanceApi {
   export type MeasurementPricingSource = 'BOQ' | 'NEGOTIATED' | 'QUOTA';
 
   /** 计量明细来源单据类型 */
-  export type MeasurementSourceDocType = 'CHANGE_ORDER' | 'REWORK';
+  export type MeasurementSourceDocType =
+    | 'CHANGE_ORDER'
+    | 'DAILY_MEASURE'
+    | 'MANUAL'
+    | 'REWORK';
 
   /** 计量明细 */
   export interface MeasurementItem {
@@ -171,6 +178,7 @@ export namespace ErpConstructionOwnerFinanceApi {
     pricingSource?: MeasurementPricingSource; // 计价来源（缺省 BOQ）
     boqItemId?: number; // BOQ 清单项编号（定额/变更行为空）
     quotaId?: number; // 定额编号
+    pricingItemId?: number; // 统一计价清单编号
     quotaCode?: string; // 定额编码快照
     itemCode?: string; // 清单/定额编码快照
     itemName?: string; // 清单/定额名称快照
@@ -244,7 +252,9 @@ export namespace ErpConstructionOwnerFinanceApi {
 
   /** 计量材料消耗新增/修改请求 */
   export interface MeasurementConsumptionSaveReq {
-    boqItemId: number;
+    itemSource?: string;
+    itemId?: number;
+    boqItemId?: number;
     ownerType: string;
     warehouseId?: number;
     quantity: number;
@@ -257,6 +267,7 @@ export namespace ErpConstructionOwnerFinanceApi {
     pricingSource?: MeasurementPricingSource; // 合同清单价 / 定额价
     boqItemId?: number; // 清单价时必填
     quotaId?: number; // 定额价时必填
+    pricingItemId?: number; // 统一计价清单编号（优先传此字段）
     unitPrice?: number; // 申报单价（QUOTA 行允许微调；BOQ 行后端强制合同价）
     declaredQuantity: number; // 申报数量
     approvedQuantity?: number; // 审定数量（兼容旧字段）
@@ -272,9 +283,10 @@ export namespace ErpConstructionOwnerFinanceApi {
     periodYm: string;
     measureDate: string;
     remark?: string;
-    changeOrderIds?: number[]; // 整单导入的变更签证单编号
-    reworkIds?: number[]; // 整单导入的甲方返工单编号
-    items: MeasurementItemSaveReq[]; // 手动录入的装新/拆除明细
+    dailyMeasureIds?: number[]; // 整单导入的每日计量单编号
+    changeOrderIds?: number[]; // 整单导入的每日签证单编号
+    reworkIds?: number[]; // 历史兼容：甲方返工单编号
+    items: MeasurementItemSaveReq[]; // 手动录入的装新/拆除明细（新流程传空数组）
   }
 
   /** 计量审定明细 */
@@ -1203,11 +1215,21 @@ export function voidRetentionAdjustment(id: number) {
   return requestClient.post<boolean>(`/erp/retention/adjustment/void?id=${id}`);
 }
 
-/** 质保金结算确认（生成结算调整草稿） */
+/** 质保金结算确认（直接落账，不生成调整单） */
 export function settleRetention(
   data: ErpConstructionOwnerFinanceApi.RetentionSettleReq,
 ) {
   return requestClient.post<number>('/erp/retention/settle', data);
+}
+
+/** 质保金快速释放（直接生成 RETAINAGE 应收） */
+export function quickReleaseRetention(data: {
+  retentionId: number;
+  amount?: number;
+  releaseDate: string;
+  remark?: string;
+}) {
+  return requestClient.post<number>('/erp/retention/quick-release', data);
 }
 
 // ==================== 付款计划 ====================

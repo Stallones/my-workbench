@@ -21,7 +21,7 @@ export const MEASUREMENT_WORK_CATEGORY_LABELS: Record<
 > = {
   NEW_INSTALL: '装新清单工件',
   DEMOLITION: '旧件拆除',
-  CHANGE_VISA: '签证变更',
+  CHANGE_VISA: '每日签证',
   REWORK: '返工计量',
 };
 
@@ -87,6 +87,8 @@ export interface MeasurementCategorySubtotal {
 
 /** 计量材料消耗行（表单编辑态，可暂未选择材料） */
 export interface MeasurementConsumptionRow {
+  itemSource?: string;
+  itemId?: number;
   boqItemId?: number;
   ownerType: string;
   warehouseId?: number;
@@ -102,6 +104,7 @@ export interface MeasurementManualRow {
   _rowKey: number;
   workCategory: 'DEMOLITION' | 'NEW_INSTALL';
   pricingSource: ErpConstructionOwnerFinanceApi.MeasurementPricingSource;
+  pricingItemId?: number;
   boqItemId?: number;
   quotaId?: number;
   itemCode?: string;
@@ -266,11 +269,11 @@ export function nextManualRowKey() {
   return manualRowKeySeed;
 }
 
-/** 读取本月四类申报/审定小计（缺省按 0 兜底） */
+/** 读取本月分类申报/审定小计（缺省按 0 兜底；无返工金额时隐藏返工列） */
 export function getMeasurementCategorySubtotals(
   measurement: ErpConstructionOwnerFinanceApi.Measurement,
 ): MeasurementCategorySubtotal[] {
-  return [
+  const result: MeasurementCategorySubtotal[] = [
     {
       key: 'NEW_INSTALL',
       label: MEASUREMENT_WORK_CATEGORY_LABELS.NEW_INSTALL,
@@ -289,13 +292,18 @@ export function getMeasurementCategorySubtotals(
       declaredAmount: measurement.changeVisaDeclaredAmount ?? 0,
       approvedAmount: measurement.changeVisaApprovedAmount ?? 0,
     },
-    {
+  ];
+  const reworkDeclared = measurement.reworkDeclaredAmount ?? 0;
+  const reworkApproved = measurement.reworkApprovedAmount ?? 0;
+  if (Math.abs(reworkDeclared) > 1e-6 || Math.abs(reworkApproved) > 1e-6) {
+    result.push({
       key: 'REWORK',
       label: MEASUREMENT_WORK_CATEGORY_LABELS.REWORK,
       declaredAmount: measurement.reworkDeclaredAmount ?? 0,
       approvedAmount: measurement.reworkApprovedAmount ?? 0,
-    },
-  ];
+    });
+  }
+  return result;
 }
 
 /** 项目合同联动下拉（仅业主/补充且生效） */

@@ -16,6 +16,7 @@ import {
   getProjectPage,
 } from '#/api/erp/construction/project';
 import { $t } from '#/locales';
+import { useResizablePane } from '#/views/erp/construction/shared/use-resizable-pane';
 
 import { useGridColumns, useGridFormSchema } from './data';
 import ContractSubTable from './modules/contract-sub-table.vue';
@@ -26,6 +27,18 @@ import ProjectDetail from './modules/project-detail.vue';
 defineOptions({ name: 'ErpConstructionProject' });
 
 const selectedProject = ref<ErpConstructionProjectApi.Project>();
+
+/** 主表高度（可拖拽调整），默认约占可视区 45% */
+const {
+  paneHeight: masterHeight,
+  setSplitContainer,
+  handleDividerPointerDown,
+} = useResizablePane({
+  storageKey: 'erp:project:master-height',
+  defaultRatio: 0.45,
+  minHeight: 220,
+  bottomMinHeight: 220,
+});
 
 const [FormModal, formModalApi] = useVbenModal({
   connectedComponent: Form,
@@ -87,7 +100,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
   },
   gridOptions: {
     columns: useGridColumns(),
-    height: '380px',
+    height: 'auto',
     keepSource: true,
     proxyConfig: {
       ajax: {
@@ -145,60 +158,87 @@ const [Grid, gridApi] = useVbenVxeGrid({
   <Page auto-content-height>
     <FormModal @success="handleRefresh" />
     <ProjectDetailModal />
-    <div>
-      <Grid table-title="项目台账">
-        <template #toolbar-tools>
-          <TableAction
-            :actions="[
-              {
-                label: $t('ui.actionTitle.create', ['项目']),
-                type: 'primary',
-                icon: ACTION_ICON.ADD,
-                auth: ['erp:project:create'],
-                onClick: handleCreate,
-              },
-              {
-                label: $t('ui.actionTitle.export'),
-                type: 'primary',
-                icon: ACTION_ICON.DOWNLOAD,
-                auth: ['erp:project:export'],
-                onClick: handleExport,
-              },
-            ]"
-          />
-        </template>
-        <template #actions="{ row }">
-          <TableAction
-            :actions="[
-              {
-                label: '详情',
-                type: 'link',
-                auth: ['erp:project:query'],
-                onClick: handleProjectDetail.bind(null, row),
-              },
-              {
-                label: $t('common.edit'),
-                type: 'link',
-                icon: ACTION_ICON.EDIT,
-                auth: ['erp:project:update'],
-                onClick: handleEdit.bind(null, row),
-              },
-              {
-                label: $t('common.delete'),
-                type: 'link',
-                danger: true,
-                icon: ACTION_ICON.DELETE,
-                auth: ['erp:project:delete'],
-                popConfirm: {
-                  title: $t('ui.actionMessage.deleteConfirm', [row.name]),
-                  confirm: handleDelete.bind(null, row),
+    <div :ref="setSplitContainer" class="flex h-full min-h-0 flex-col">
+      <!-- 主表：项目台账，高度可拖拽调整 -->
+      <div
+        class="shrink-0"
+        :style="{
+          height: `${masterHeight}px`,
+          maxHeight: 'calc(100% - 220px)',
+          minHeight: '220px',
+        }"
+      >
+        <Grid table-title="项目台账">
+          <template #toolbar-tools>
+            <TableAction
+              :actions="[
+                {
+                  label: $t('ui.actionTitle.create', ['项目']),
+                  type: 'primary',
+                  icon: ACTION_ICON.ADD,
+                  auth: ['erp:project:create'],
+                  onClick: handleCreate,
                 },
-              },
-            ]"
-          />
-        </template>
-      </Grid>
-      <ContractSubTable class="mt-4" :project-id="selectedProject?.id" />
+                {
+                  label: $t('ui.actionTitle.export'),
+                  type: 'primary',
+                  icon: ACTION_ICON.DOWNLOAD,
+                  auth: ['erp:project:export'],
+                  onClick: handleExport,
+                },
+              ]"
+            />
+          </template>
+          <template #actions="{ row }">
+            <TableAction
+              :actions="[
+                {
+                  label: '详情',
+                  type: 'link',
+                  auth: ['erp:project:query'],
+                  onClick: handleProjectDetail.bind(null, row),
+                },
+                {
+                  label: $t('common.edit'),
+                  type: 'link',
+                  icon: ACTION_ICON.EDIT,
+                  auth: ['erp:project:update'],
+                  onClick: handleEdit.bind(null, row),
+                },
+                {
+                  label: $t('common.delete'),
+                  type: 'link',
+                  danger: true,
+                  icon: ACTION_ICON.DELETE,
+                  auth: ['erp:project:delete'],
+                  popConfirm: {
+                    title: $t('ui.actionMessage.deleteConfirm', [row.name]),
+                    confirm: handleDelete.bind(null, row),
+                  },
+                },
+              ]"
+            />
+          </template>
+        </Grid>
+      </div>
+
+      <!-- 拖拽分隔条 -->
+      <div
+        class="group flex h-3 shrink-0 cursor-row-resize items-center justify-center"
+        role="separator"
+        aria-orientation="horizontal"
+        title="拖动调整主表高度"
+        @pointerdown="handleDividerPointerDown"
+      >
+        <span
+          class="h-1 w-16 rounded-full bg-gray-300 transition-colors group-hover:bg-blue-500"
+        ></span>
+      </div>
+
+      <!-- 子表：项目合同 -->
+      <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <ContractSubTable :project-id="selectedProject?.id" />
+      </div>
     </div>
   </Page>
 </template>

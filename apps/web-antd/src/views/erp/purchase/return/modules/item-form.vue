@@ -167,8 +167,8 @@ function validate() {
   for (let i = 0; i < tableData.value.length; i++) {
     const item = tableData.value[i];
     if (item) {
-      if (!item.boqItemId) {
-        throw new Error(`第 ${i + 1} 行：材料不能为空`);
+      if (!item.catalogId && !item.boqItemId) {
+        throw new Error(`第 ${i + 1} 行：物料不能为空`);
       }
       if (!item.sourcePurchaseInItemId) {
         throw new Error(`第 ${i + 1} 行：原采购入库行不能为空`);

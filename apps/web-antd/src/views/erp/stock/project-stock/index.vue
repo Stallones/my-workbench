@@ -3,7 +3,7 @@ import type { VbenFormSchema } from '#/adapter/form';
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpStockLedgerApi } from '#/api/erp/stock/ledger';
 
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 
 import { Page, useVbenModal } from '@vben/common-ui';
 import { DICT_TYPE } from '@vben/constants';
@@ -22,6 +22,7 @@ import {
   getStockSummary,
 } from '#/api/erp/stock/ledger';
 import { getWarehouseSimpleList } from '#/api/erp/stock/warehouse';
+import { useResizablePane } from '#/views/erp/construction/shared/use-resizable-pane';
 
 import AuxConsumeModal from './modules/aux-consume-modal.vue';
 import AuxConsumeRecordsModal from './modules/aux-consume-records-modal.vue';
@@ -29,10 +30,10 @@ import AuxConsumeRecordsModal from './modules/aux-consume-records-modal.vue';
 /** ERP 项目库存（主子表台账 + B 料辅材核销） */
 defineOptions({ name: 'ErpStockProjectStock' });
 
-const MATERIAL_SOURCE_OPTIONS = [
-  { label: '合同清单', value: 'CONTRACT' },
-  { label: '采购辅材', value: 'PURCHASE' },
-  { label: '合同外甲供', value: 'OWNER_EXTRA' },
+const ITEM_SOURCE_OPTIONS = [
+  { label: '计价清单', value: 'PRICING' },
+  { label: '物料清单', value: 'CATALOG' },
+  { label: '历史BOQ', value: 'BOQ_LEGACY' },
 ];
 
 interface BatchRow {
@@ -54,6 +55,19 @@ const summary = ref<ErpStockLedgerApi.StockSummary>({});
 const activeDetailTab = ref('batches');
 const batchOnlyPositive = ref(true);
 const allBatchRows = ref<BatchRow[]>([]);
+const recordRows = ref<ErpStockLedgerApi.StockRecord[]>([]);
+
+/** 主表高度（可拖拽调整），默认约占可视区 42% */
+const {
+  paneHeight: masterHeight,
+  setSplitContainer,
+  handleDividerPointerDown,
+} = useResizablePane({
+  storageKey: 'erp:project-stock:master-height',
+  defaultRatio: 0.42,
+  minHeight: 220,
+  bottomMinHeight: 220,
+});
 
 const [AuxConsumeFormModal, auxConsumeModalApi] = useVbenModal({
   connectedComponent: AuxConsumeModal,
@@ -81,10 +95,29 @@ onMounted(async () => {
   );
 });
 
-function getSourceLabel(source?: string) {
-  return (
-    MATERIAL_SOURCE_OPTIONS.find((item) => item.value === source)?.label ?? '-'
-  );
+function getSourceLabel(row: ErpStockLedgerApi.ProjectStock) {
+  if (row.itemSource === 'PRICING') {
+    if (row.scopeType === 'CONTRACT_OUT') {
+      return '计价清单 · 合同外';
+    }
+    if (row.scopeType === 'CONTRACT_IN') {
+      return '计价清单 · 合同内';
+    }
+    return '计价清单';
+  }
+  if (row.itemSource === 'CATALOG') {
+    return row.supplierName ? `物料清单 · ${row.supplierName}` : '物料清单';
+  }
+  if (row.materialSource === 'CONTRACT') {
+    return '合同清单';
+  }
+  if (row.materialSource === 'PURCHASE') {
+    return '物料清单';
+  }
+  if (row.materialSource === 'OWNER_EXTRA') {
+    return '合同外甲供';
+  }
+  return '-';
 }
 
 /** 搜索表单 */
@@ -127,11 +160,11 @@ function useGridFormSchema(): VbenFormSchema[] {
       },
     },
     {
-      fieldName: 'materialSource',
+      fieldName: 'itemSource',
       label: '物料来源',
       component: 'Select',
       componentProps: {
-        options: MATERIAL_SOURCE_OPTIONS,
+        options: ITEM_SOURCE_OPTIONS,
         placeholder: '请选择物料来源',
         allowClear: true,
       },
@@ -186,10 +219,10 @@ function useGridColumns(): VxeTableGridOptions['columns'] {
       },
     },
     {
-      field: 'materialSource',
+      field: 'itemSource',
       title: '物料来源',
-      width: 110,
-      formatter: ({ cellValue }) => getSourceLabel(cellValue),
+      minWidth: 140,
+      formatter: ({ row }) => getSourceLabel(row),
     },
     {
       field: 'itemCode',
@@ -216,7 +249,7 @@ function useGridColumns(): VxeTableGridOptions['columns'] {
       title: '合同清单量',
       minWidth: 110,
       formatter: ({ row }) =>
-        row.materialSource === 'CONTRACT'
+        row.itemSource === 'PRICING' || row.materialSource === 'CONTRACT'
           ? erpCountInputFormatter(row.contractQuantity) || '-'
           : '-',
     },
@@ -265,8 +298,10 @@ function useGridColumns(): VxeTableGridOptions['columns'] {
 /** 加载主表选中行的批次与流水 */
 async function loadDetails(row?: ErpStockLedgerApi.ProjectStock) {
   selectedStock.value = row;
-  if (!row?.projectId || !row.warehouseId || !row.boqItemId || !row.ownerType) {
+  const effectiveItemId = row?.itemId ?? row?.boqItemId;
+  if (!row?.projectId || !row.warehouseId || !effectiveItemId || !row.ownerType) {
     allBatchRows.value = [];
+    recordRows.value = [];
     await batchGridApi.grid?.reloadData([]);
     await recordGridApi.grid?.reloadData([]);
     return;
@@ -275,7 +310,10 @@ async function loadDetails(row?: ErpStockLedgerApi.ProjectStock) {
     getStockBatchPage({
       pageNo: 1,
       pageSize: 50,
+      itemSource: row.itemSource,
+      itemId: effectiveItemId,
       boqItemId: row.boqItemId,
+      fifoOrder: true,
       ownerType: row.ownerType,
       projectId: row.projectId,
       status: 20,
@@ -284,6 +322,8 @@ async function loadDetails(row?: ErpStockLedgerApi.ProjectStock) {
     getStockRecordPage({
       pageNo: 1,
       pageSize: 100,
+      itemSource: row.itemSource,
+      itemId: effectiveItemId,
       boqItemId: row.boqItemId,
       ownerType: row.ownerType,
       projectId: row.projectId,
@@ -293,11 +333,19 @@ async function loadDetails(row?: ErpStockLedgerApi.ProjectStock) {
   const batchDetails = await Promise.all(
     (batchPage.list || [])
       .filter((batch) => batch.id)
-      .map((batch) => getStockBatch(batch.id as number)),
+      .map((batch) =>
+        Array.isArray(batch.items)
+          ? Promise.resolve(batch)
+          : getStockBatch(batch.id as number),
+      ),
   );
   allBatchRows.value = batchDetails.flatMap((batch) =>
     (batch.items || [])
-      .filter((item) => item.boqItemId === row.boqItemId)
+      .filter(
+        (item) =>
+          (item.itemId ?? item.boqItemId) === effectiveItemId &&
+          (!row.itemSource || !item.itemSource || item.itemSource === row.itemSource),
+      )
       .map((item) => ({
         id: `${batch.id}-${item.id}`,
         arrivalDate: batch.arrivalDate,
@@ -314,9 +362,21 @@ async function loadDetails(row?: ErpStockLedgerApi.ProjectStock) {
             : (item.remainCount || 0) * (item.unitCostTaxIncl || 0),
       })),
   );
+  recordRows.value = recordPage.list || [];
   applyBatchFilter();
-  await recordGridApi.grid?.reloadData(recordPage.list || []);
+  await recordGridApi.grid?.reloadData(recordRows.value);
 }
+
+watch(activeDetailTab, async (tab) => {
+  await nextTick();
+  if (tab === 'records') {
+    await recordGridApi.grid?.reloadData(recordRows.value);
+    await recordGridApi.grid?.recalculate?.(true);
+  } else {
+    applyBatchFilter();
+    await batchGridApi.grid?.recalculate?.(true);
+  }
+});
 
 function applyBatchFilter() {
   const rows = batchOnlyPositive.value
@@ -331,7 +391,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
   },
   gridOptions: {
     columns: useGridColumns(),
-    height: '430px',
+    height: 'auto',
     keepSource: true,
     proxyConfig: {
       ajax: {
@@ -444,7 +504,8 @@ const [BatchGrid, batchGridApi] = useVbenVxeGrid({
     ] as VxeTableGridOptions['columns'],
     border: true,
     data: [],
-    height: 240,
+    height: 'auto',
+    minHeight: 0,
     pagerConfig: { enabled: false },
     rowConfig: { keyField: 'id', isHover: true },
   },
@@ -488,13 +549,19 @@ const [RecordGrid, recordGridApi] = useVbenVxeGrid({
         field: 'unitCostTaxIncl',
         title: '含税单价',
         minWidth: 110,
-        formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
+        formatter: ({ cellValue }) =>
+          selectedStock.value?.ownerType === 'A'
+            ? '-'
+            : erpCountInputFormatter(cellValue) || '-',
       },
       {
         field: 'amountTaxIncl',
         title: '成本额',
         minWidth: 120,
-        formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
+        formatter: ({ cellValue }) =>
+          selectedStock.value?.ownerType === 'A'
+            ? '-'
+            : erpCountInputFormatter(cellValue) || '-',
       },
       {
         field: 'postingVersion',
@@ -504,7 +571,8 @@ const [RecordGrid, recordGridApi] = useVbenVxeGrid({
     ] as VxeTableGridOptions['columns'],
     border: true,
     data: [],
-    height: 240,
+    height: 'auto',
+    minHeight: 0,
     pagerConfig: { enabled: false },
     rowConfig: { keyField: 'id', isHover: true },
   },
@@ -517,6 +585,8 @@ function handleAuxConsume(
 ) {
   auxConsumeModalApi
     .setData({
+      catalogId: row?.itemId ?? row?.boqItemId,
+      itemId: row?.itemId ?? row?.boqItemId,
       boqItemId: row?.boqItemId,
       itemName: row?.itemName,
       opType,
@@ -545,6 +615,8 @@ function handleBatchAuxConsume(opType: 'MARK_EMPTY' | 'PHYSICAL_ADJUST') {
   auxConsumeModalApi
     .setData({
       items: selectedRows.value.map((row) => ({
+        catalogId: row.itemId ?? row.boqItemId,
+        itemId: row.itemId ?? row.boqItemId,
         boqItemId: row.boqItemId,
         itemName: row.itemName,
         unit: row.unit,
@@ -585,91 +657,165 @@ const summaryCards = computed(() => [
   <Page auto-content-height>
     <AuxConsumeFormModal @success="handleAuxConsumeSuccess" />
     <AuxConsumeRecords @success="handleAuxConsumeSuccess" />
-    <div class="mb-2 grid grid-cols-3 gap-3">
-      <div
-        v-for="card in summaryCards"
-        :key="card.label"
-        class="rounded border border-border bg-card p-3"
-      >
-        <div class="text-xs text-muted-foreground">{{ card.label }}</div>
-        <div class="mt-1 text-xl font-semibold">{{ card.value }}</div>
-      </div>
-    </div>
-    <div>
-      <Grid table-title="项目库存">
-        <template #toolbar-tools>
-          <TableAction
-            :actions="[
-              {
-                label: '批量标记用完',
-                type: 'primary',
-                icon: ACTION_ICON.ADD,
-                auth: ['erp:stock:aux-consume'],
-                disabled: selectedRows.length === 0,
-                onClick: handleBatchAuxConsume.bind(null, 'MARK_EMPTY'),
-              },
-              {
-                label: '实盘余量核销',
-                type: 'primary',
-                auth: ['erp:stock:aux-consume'],
-                disabled: selectedRows.length === 0,
-                onClick: handleBatchAuxConsume.bind(null, 'PHYSICAL_ADJUST'),
-              },
-              {
-                label: '辅材核销记录',
-                type: 'primary',
-                auth: ['erp:stock:query'],
-                onClick: () => auxConsumeRecordsApi.open(),
-              },
-            ]"
-          />
-        </template>
-        <template #actions="{ row }">
-          <TableAction
-            v-if="row.ownerType === 'B'"
-            :actions="[
-              {
-                label: '标记用完',
-                type: 'link',
-                auth: ['erp:stock:aux-consume'],
-                onClick: handleAuxConsume.bind(null, row, 'MARK_EMPTY'),
-              },
-              {
-                label: '实盘调整',
-                type: 'link',
-                auth: ['erp:stock:aux-consume'],
-                onClick: handleAuxConsume.bind(null, row, 'PHYSICAL_ADJUST'),
-              },
-            ]"
-          />
-        </template>
-      </Grid>
-    </div>
-    <div class="mt-3 rounded border border-border bg-card p-2">
-      <div class="mb-2 flex items-center justify-between">
-        <div class="text-sm font-medium">
-          {{ selectedStock?.itemCode }} {{ selectedStock?.itemName }}
-          <span class="text-muted-foreground">
-            （{{ selectedStock?.ownerType === 'A' ? '甲供' : '乙自购' }}）
-          </span>
+    <div class="flex h-full min-h-0 flex-col gap-2">
+      <!-- 顶部汇总卡片 -->
+      <div class="grid shrink-0 grid-cols-3 gap-3">
+        <div
+          v-for="card in summaryCards"
+          :key="card.label"
+          class="rounded border border-border bg-card p-3"
+        >
+          <div class="text-xs text-muted-foreground">{{ card.label }}</div>
+          <div class="mt-1 text-xl font-semibold">{{ card.value }}</div>
         </div>
-        <label class="flex items-center gap-1 text-xs text-muted-foreground">
-          <input
-            v-model="batchOnlyPositive"
-            type="checkbox"
-            @change="applyBatchFilter"
-          />
-          批次仅看剩余 &gt; 0
-        </label>
       </div>
-      <Tabs v-model:active-key="activeDetailTab" size="small">
-        <Tabs.TabPane key="batches" tab="批次结存">
-          <BatchGrid table-title="批次结存" />
-        </Tabs.TabPane>
-        <Tabs.TabPane key="records" tab="库存流水">
-          <RecordGrid table-title="库存流水" />
-        </Tabs.TabPane>
-      </Tabs>
+
+      <!-- 主子表可拖拽分栏区 -->
+      <div :ref="setSplitContainer" class="flex min-h-0 flex-1 flex-col">
+        <!-- 主表：项目库存，高度可拖拽调整 -->
+        <div
+          class="shrink-0"
+          :style="{
+            height: `${masterHeight}px`,
+            maxHeight: 'calc(100% - 220px)',
+            minHeight: '220px',
+          }"
+        >
+          <Grid table-title="项目库存">
+            <template #toolbar-tools>
+              <TableAction
+                :actions="[
+                  {
+                    label: '批量标记用完',
+                    type: 'primary',
+                    icon: ACTION_ICON.ADD,
+                    auth: ['erp:stock:aux-consume'],
+                    disabled: selectedRows.length === 0,
+                    onClick: handleBatchAuxConsume.bind(null, 'MARK_EMPTY'),
+                  },
+                  {
+                    label: '实盘余量核销',
+                    type: 'primary',
+                    auth: ['erp:stock:aux-consume'],
+                    disabled: selectedRows.length === 0,
+                    onClick: handleBatchAuxConsume.bind(
+                      null,
+                      'PHYSICAL_ADJUST',
+                    ),
+                  },
+                  {
+                    label: '辅材核销记录',
+                    type: 'primary',
+                    auth: ['erp:stock:query'],
+                    onClick: () => auxConsumeRecordsApi.open(),
+                  },
+                ]"
+              />
+            </template>
+            <template #actions="{ row }">
+              <TableAction
+                v-if="row.ownerType === 'B' && Number(row.count ?? 0) > 0"
+                :actions="[
+                  {
+                    label: '标记用完',
+                    type: 'link',
+                    auth: ['erp:stock:aux-consume'],
+                    onClick: handleAuxConsume.bind(null, row, 'MARK_EMPTY'),
+                  },
+                  {
+                    label: '实盘调整',
+                    type: 'link',
+                    auth: ['erp:stock:aux-consume'],
+                    onClick: handleAuxConsume.bind(
+                      null,
+                      row,
+                      'PHYSICAL_ADJUST',
+                    ),
+                  },
+                ]"
+              />
+            </template>
+          </Grid>
+        </div>
+
+        <!-- 拖拽分隔条 -->
+        <div
+          class="group flex h-3 shrink-0 cursor-row-resize items-center justify-center"
+          role="separator"
+          aria-orientation="horizontal"
+          title="拖动调整主表高度"
+          @pointerdown="handleDividerPointerDown"
+        >
+          <span
+            class="h-1 w-16 rounded-full bg-gray-300 transition-colors group-hover:bg-blue-500"
+          ></span>
+        </div>
+
+        <!-- 子表：批次结存与库存流水 -->
+        <div
+          class="project-stock-detail-tabs flex min-h-0 flex-1 flex-col overflow-hidden rounded border border-border bg-card p-2"
+        >
+          <div class="mb-2 flex shrink-0 items-center justify-between">
+            <div class="text-sm font-medium">
+              <template v-if="selectedStock">
+                {{ selectedStock.itemCode }} {{ selectedStock.itemName }}
+                <span class="text-muted-foreground">
+                  （{{ selectedStock.ownerType === 'A' ? '甲供' : '乙自购' }}）
+                </span>
+              </template>
+              <span v-else class="text-muted-foreground">
+                请选择一条库存记录查看批次与流水
+              </span>
+            </div>
+            <label class="flex items-center gap-1 text-xs text-muted-foreground">
+              <input
+                v-model="batchOnlyPositive"
+                type="checkbox"
+                @change="applyBatchFilter"
+              />
+              批次仅看剩余 &gt; 0
+            </label>
+          </div>
+          <Tabs
+            v-model:active-key="activeDetailTab"
+            class="min-h-0 flex-1"
+            size="small"
+          >
+            <Tabs.TabPane key="batches" tab="批次结存">
+              <BatchGrid table-title="批次结存" />
+            </Tabs.TabPane>
+            <Tabs.TabPane key="records" tab="库存流水" force-render>
+              <RecordGrid table-title="库存流水" />
+            </Tabs.TabPane>
+          </Tabs>
+        </div>
+      </div>
     </div>
   </Page>
 </template>
+
+<style scoped>
+.project-stock-detail-tabs :deep(.ant-tabs) {
+  display: flex;
+  flex-direction: column;
+}
+
+.project-stock-detail-tabs :deep(.ant-tabs-nav) {
+  margin-bottom: 8px;
+}
+
+.project-stock-detail-tabs :deep(.ant-tabs-content-holder) {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.project-stock-detail-tabs :deep(.ant-tabs-content) {
+  flex: 1;
+  min-height: 0;
+}
+
+.project-stock-detail-tabs :deep(.ant-tabs-tabpane) {
+  height: 100%;
+}
+</style>

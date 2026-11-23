@@ -12,6 +12,16 @@ export namespace ErpAccountApi {
     sort: number; // 排序
     defaultStatus: boolean; // 是否默认
     name: string; // 账户名称
+    accountType?: 'PRIVATE' | 'PUBLIC'; // 账户类型：PUBLIC 银行公户 / PRIVATE 私户
+    holderName?: string; // 持有人姓名（私户）
+  }
+
+  /** 结算账户分页查询参数 */
+  export interface AccountPageParam extends PageParam {
+    no?: string;
+    name?: string;
+    remark?: string;
+    accountType?: 'PRIVATE' | 'PUBLIC';
   }
 
   /** 账户余额（资金台账实时计算） */
@@ -23,6 +33,8 @@ export namespace ErpAccountApi {
     incomeAmount: number; // 累计流入
     expenseAmount: number; // 累计流出
     balance: number; // 当前余额
+    accountType?: 'PRIVATE' | 'PUBLIC'; // 账户类型
+    holderName?: string; // 持有人姓名（私户）
   }
 
   /** 账户转账 */
@@ -60,7 +72,7 @@ export namespace ErpAccountApi {
 }
 
 /** 查询结算账户分页 */
-export function getAccountPage(params: PageParam) {
+export function getAccountPage(params: ErpAccountApi.AccountPageParam) {
   return requestClient.get<PageResult<ErpAccountApi.Account>>(
     '/erp/account/page',
     { params },

@@ -9,8 +9,10 @@ import { Descriptions, message } from 'ant-design-vue';
 
 import { useVbenForm } from '#/adapter/form';
 import { settleRetention } from '#/api/erp/construction/owner-finance';
+import { DictTag } from '#/components/dict-tag';
 
 import {
+  ERP_OWNER_DICT,
   formatMoney,
   fromPercentValue,
   toPercentValue,
@@ -69,7 +71,7 @@ const [Modal, modalApi] = useVbenModal({
     modalApi.lock();
     try {
       const values = await formApi.getValues();
-      const adjustmentId = await settleRetention({
+      await settleRetention({
         retentionId: retention.value.id,
         finalSettlementAmount: Number(values.finalSettlementAmount ?? 0),
         contractRetentionRate: fromPercentValue(values.contractRetentionRate),
@@ -77,9 +79,7 @@ const [Modal, modalApi] = useVbenModal({
       });
       await modalApi.close();
       emit('success');
-      message.success(
-        `结算确认成功，已生成结算调整草稿${adjustmentId ? `（ID ${adjustmentId}）` : ''}，请到「调整」页签审批`,
-      );
+      message.success('核定总结算成功，质保金台账已更新');
     } finally {
       modalApi.unlock();
     }
@@ -112,7 +112,7 @@ const [Modal, modalApi] = useVbenModal({
 
 <template>
   <Modal
-    :title="retention ? `质保金结算确认 - ${retention.no}` : '质保金结算确认'"
+    :title="retention ? `核定总结算 - ${retention.no}` : '核定总结算'"
     class="w-2/3"
   >
     <template v-if="retention">
@@ -124,7 +124,10 @@ const [Modal, modalApi] = useVbenModal({
           {{ retention.contractName || '-' }}
         </Descriptions.Item>
         <Descriptions.Item label="当前状态">
-          {{ retention.status }}
+          <DictTag
+            :type="ERP_OWNER_DICT.RETENTION_STATUS"
+            :value="retention.status"
+          />
         </Descriptions.Item>
         <Descriptions.Item label="当前最终结算额">
           {{ formatMoney(retention.finalSettlementAmount) }}

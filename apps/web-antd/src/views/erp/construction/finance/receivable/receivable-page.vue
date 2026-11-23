@@ -2,12 +2,17 @@
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionOwnerFinanceApi } from '#/api/erp/construction/owner-finance';
 
+import { ref } from 'vue';
+import { useRouter } from 'vue-router';
+
 import { useVbenModal } from '@vben/common-ui';
 
-import { message } from 'ant-design-vue';
+import { InputNumber, message, Modal } from 'ant-design-vue';
+import dayjs from 'dayjs';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
+  createOwnerReceipt,
   deleteReceivable,
   getReceivablePage,
   voidReceivable,
@@ -15,6 +20,7 @@ import {
 import { $t } from '#/locales';
 
 import {
+  formatMoney,
   isManualReceivableSource,
   RECEIVABLE_STATUS,
 } from '../owner-constants';
@@ -25,6 +31,11 @@ import Form from './modules/form.vue';
 /** 应收台账 */
 defineOptions({ name: 'ErpConstructionFinanceReceivableContent' });
 
+const router = useRouter();
+const selectedRows = ref<ErpConstructionOwnerFinanceApi.Receivable[]>([]);
+const receiptRow = ref<ErpConstructionOwnerFinanceApi.Receivable>();
+const receiptAmount = ref<number | string>(0);
+
 const [FormModal, formModalApi] = useVbenModal({
   connectedComponent: Form,
   destroyOnClose: true,
@@ -33,6 +44,57 @@ const [FormModal, formModalApi] = useVbenModal({
 const [DetailModal, detailModalApi] = useVbenModal({
   connectedComponent: Detail,
   destroyOnClose: true,
+});
+
+const [ReceiptModal, receiptModalApi] = useVbenModal({
+  cancelText: '取消',
+  confirmText: '推送收款',
+  async onConfirm() {
+    const row = receiptRow.value;
+    if (!row?.id) {
+      return;
+    }
+    const maxAmount = Number(row.unreceivedAmount ?? 0);
+    const amount = Number(receiptAmount.value);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      message.warning('本次收款金额必须大于 0');
+      return;
+    }
+    if (amount > maxAmount + 1e-6) {
+      message.warning('本次收款金额不能超过未收金额');
+      return;
+    }
+    if (!row.projectId) {
+      message.warning('应收缺少项目信息，无法发起收款');
+      return;
+    }
+    receiptModalApi.lock();
+    try {
+      await createOwnerReceipt(buildReceiptPayload(row, amount));
+      await receiptModalApi.close();
+      handleRefresh();
+      showPushedSuccess(1);
+    } catch (error: unknown) {
+      message.error(getApiErrorMessage(error, '发起收款失败'));
+    } finally {
+      receiptModalApi.unlock();
+    }
+  },
+  onOpenChange(isOpen: boolean) {
+    if (!isOpen) {
+      receiptRow.value = undefined;
+      receiptAmount.value = 0;
+      return;
+    }
+    const data =
+      (receiptModalApi.getData() as ErpConstructionOwnerFinanceApi.Receivable) ??
+      undefined;
+    if (!data?.id) {
+      return;
+    }
+    receiptRow.value = data;
+    receiptAmount.value = Number(data.unreceivedAmount ?? 0);
+  },
 });
 
 /** 刷新表格 */
@@ -117,6 +179,133 @@ function voidDisabledTip(row: ErpConstructionOwnerFinanceApi.Receivable) {
   return Number(row.receivedAmount ?? 0) > 0 ? '已有收款，不能作废' : undefined;
 }
 
+/** 仅待收款/部分收款且仍有未收金额时允许发起收款 */
+function canStartReceipt(row: ErpConstructionOwnerFinanceApi.Receivable) {
+  return (
+    (row.status === RECEIVABLE_STATUS.PENDING ||
+      row.status === RECEIVABLE_STATUS.PARTIAL) &&
+    Number(row.unreceivedAmount ?? 0) > 0
+  );
+}
+
+/** 行内发起收款 */
+function handleStartReceipt(row: ErpConstructionOwnerFinanceApi.Receivable) {
+  if (!canStartReceipt(row)) {
+    message.warning('仅待收款/部分收款且未收金额大于 0 的应收可发起收款');
+    return;
+  }
+  receiptModalApi.setData(row).open();
+}
+
+/** 勾选批量发起收款：按各行未收金额逐条生成草稿 */
+function handleBatchStartReceipt() {
+  const rows = selectedRows.value.filter(canStartReceipt);
+  if (rows.length === 0) {
+    message.warning('请勾选待收款/部分收款且未收金额大于 0 的应收');
+    return;
+  }
+  if (rows.length < selectedRows.value.length) {
+    message.info(
+      `已忽略 ${selectedRows.value.length - rows.length} 条不可发起收款的应收`,
+    );
+  }
+  Modal.confirm({
+    title: `批量发起收款（${rows.length} 笔）`,
+    content:
+      '将按各行未收金额逐条生成待确认收款草稿，并推送至收付款管理，是否继续？',
+    okText: '推送收款',
+    cancelText: '取消',
+    async onOk() {
+      let successCount = 0;
+      for (const row of rows) {
+        try {
+          await createOwnerReceipt(
+            buildReceiptPayload(row, Number(row.unreceivedAmount ?? 0)),
+          );
+          successCount += 1;
+        } catch (error: unknown) {
+          const errorMessage = getApiErrorMessage(error, '发起收款失败');
+          message.error(`${row.no ? `应收 ${row.no}：` : ''}${errorMessage}`);
+        }
+      }
+      if (successCount > 0) {
+        handleRefresh();
+        showPushedSuccess(successCount);
+      }
+    },
+  });
+}
+
+function buildReceiptPayload(
+  row: ErpConstructionOwnerFinanceApi.Receivable,
+  amount: number,
+) {
+  return {
+    projectId: row.projectId as number,
+    contractId: row.contractId,
+    customerId: row.customerId,
+    receiptType: 'PROGRESS',
+    settlementType: 'CASH',
+    receiptDate: dayjs().format('YYYY-MM-DD'),
+    amount,
+    remark: `来源应收：${row.no ?? row.id}`,
+    allocations: [{ receivableId: row.id as number, amount }],
+  } satisfies ErpConstructionOwnerFinanceApi.OwnerReceiptSaveReq;
+}
+
+function getApiErrorMessage(error: unknown, fallback: string) {
+  if (error !== null && typeof error === 'object') {
+    const record = error as Record<string, unknown>;
+    const directMessage = extractMessage(record.data);
+    if (directMessage) {
+      return directMessage;
+    }
+    const response = record.response;
+    if (response !== null && typeof response === 'object') {
+      const responseMessage = extractMessage(
+        (response as Record<string, unknown>).data,
+      );
+      if (responseMessage) {
+        return responseMessage;
+      }
+    }
+    const ownMessage = extractMessage(error);
+    if (ownMessage) {
+      return ownMessage;
+    }
+  }
+  return fallback;
+}
+
+function extractMessage(value: unknown) {
+  if (value === null || typeof value !== 'object') {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  for (const key of ['msg', 'message', 'error']) {
+    const candidate = record[key];
+    if (typeof candidate === 'string' && candidate.trim()) {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
+/** 成功后提示并引导出纳确认 */
+function showPushedSuccess(count: number) {
+  Modal.success({
+    title: '已推送至收付款管理',
+    content:
+      count > 1
+        ? `已生成 ${count} 笔待确认收款草稿，等待出纳确认。`
+        : '已生成待确认收款草稿，等待出纳确认。',
+    okText: '前往收付款管理',
+    onOk: () => {
+      void router.push('/erp/finance/cash-settlement');
+    },
+  });
+}
+
 const [Grid, gridApi] = useVbenVxeGrid({
   formOptions: {
     schema: useGridFormSchema(),
@@ -140,27 +329,97 @@ const [Grid, gridApi] = useVbenVxeGrid({
       keyField: 'id',
       isHover: true,
     },
+    checkboxConfig: {
+      highlight: true,
+      range: true,
+    },
     toolbarConfig: {
       refresh: true,
       search: true,
     },
   } as VxeTableGridOptions<ErpConstructionOwnerFinanceApi.Receivable>,
+  gridEvents: {
+    // 数据刷新后清空旧勾选，避免批量发起引用了不在当前结果集的应收
+    dataChange: () => {
+      selectedRows.value = [];
+    },
+    checkboxAll: ({
+      records,
+    }: {
+      records: ErpConstructionOwnerFinanceApi.Receivable[];
+    }) => {
+      selectedRows.value = records;
+    },
+    checkboxChange: ({
+      records,
+    }: {
+      records: ErpConstructionOwnerFinanceApi.Receivable[];
+    }) => {
+      selectedRows.value = records;
+    },
+  },
 });
 </script>
 
 <template>
   <FormModal @success="handleRefresh" />
   <DetailModal />
+  <ReceiptModal
+    :title="receiptRow?.no ? `发起收款 - ${receiptRow.no}` : '发起收款'"
+    class="w-[440px]"
+  >
+    <div class="space-y-3 px-4 py-2">
+      <div class="space-y-1 rounded-md bg-muted/40 p-3 text-sm">
+        <div class="flex items-center justify-between">
+          <span class="text-muted-foreground">应收金额</span>
+          <span class="text-foreground">
+            {{ formatMoney(receiptRow?.amount) }}
+          </span>
+        </div>
+        <div class="flex items-center justify-between">
+          <span class="text-muted-foreground">未收金额</span>
+          <span class="font-medium text-foreground">
+            {{ formatMoney(receiptRow?.unreceivedAmount) }}
+          </span>
+        </div>
+      </div>
+      <div>
+        <div class="mb-1 text-sm text-foreground">本次收款金额</div>
+        <InputNumber
+          v-model:value="receiptAmount"
+          class="!w-full"
+          :min="0.01"
+          :max="receiptRow?.unreceivedAmount ?? 0"
+          :precision="2"
+          :step="0.01"
+          placeholder="请输入本次收款金额"
+        />
+      </div>
+      <div class="text-xs text-muted-foreground">
+        默认等于未收金额，可修改但不得超过未收金额；提交后生成待出纳确认的收款草稿。
+      </div>
+    </div>
+  </ReceiptModal>
   <Grid table-title="应收台账">
     <template #toolbar-tools>
       <TableAction
         :actions="[
           {
-            label: $t('ui.actionTitle.create', ['应收']),
+            label: '新增手工应收/预收款',
             type: 'primary',
             icon: ACTION_ICON.ADD,
             auth: ['erp:receivable:create'],
             onClick: handleCreate,
+          },
+          {
+            label: '批量发起收款',
+            type: 'primary',
+            icon: ACTION_ICON.AUDIT,
+            auth: ['erp:owner-receipt:create'],
+            disabled: selectedRows.length === 0,
+            tooltip:
+              selectedRows.length === 0 ? '请先勾选待收款的应收' : undefined,
+            onClick: handleBatchStartReceipt,
           },
         ]"
       />
@@ -174,6 +433,14 @@ const [Grid, gridApi] = useVbenVxeGrid({
             icon: ACTION_ICON.VIEW,
             auth: ['erp:receivable:query'],
             onClick: handleDetail.bind(null, row),
+          },
+          {
+            label: '发起收款',
+            type: 'link',
+            icon: ACTION_ICON.AUDIT,
+            auth: ['erp:owner-receipt:create'],
+            ifShow: () => canStartReceipt(row),
+            onClick: handleStartReceipt.bind(null, row),
           },
           {
             label: $t('common.edit'),

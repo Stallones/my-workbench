@@ -19,6 +19,8 @@ import { toDateString } from '../../owner-constants';
 interface OtherEntryFormData {
   /** 预填方向：IN 其他收入 / OUT 其他支出 */
   direction?: 'IN' | 'OUT';
+  /** 预填账户（账户与收支页选中账户时） */
+  accountId?: number;
 }
 
 const emit = defineEmits(['success']);
@@ -420,6 +422,7 @@ const [Modal, modalApi] = useVbenModal({
       await formApi.reset();
       await formApi.setValues({
         direction: presetDirection,
+        accountId: data.accountId,
         entryDate: dayjs().format('YYYY-MM-DD'),
         includeInCost: false,
       });

@@ -2,9 +2,9 @@
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpOwnerReturnApi } from '#/api/erp/stock/owner-return';
 
-import { onMounted, ref } from 'vue';
+import { nextTick, onMounted, ref } from 'vue';
 
-import { Page, useVbenModal } from '@vben/common-ui';
+import { Page, useVbenDrawer } from '@vben/common-ui';
 import { isEmpty } from '@vben/utils';
 
 import { message } from 'ant-design-vue';
@@ -18,15 +18,31 @@ import {
 } from '#/api/erp/stock/owner-return';
 import { getWarehouseSimpleList } from '#/api/erp/stock/warehouse';
 import { $t } from '#/locales';
+import { useResizablePane } from '#/views/erp/construction/shared/use-resizable-pane';
 
 import { useGridColumns, useGridFormSchema } from './data';
 import Form from './modules/form.vue';
+import ItemSubTable from './modules/item-sub-table.vue';
 
-/** ERP 甲供退回 */
+/** ERP 甲供退回（主表 + 下方明细子表） */
 defineOptions({ name: 'ErpStockOwnerReturn' });
 
 const projectNames = ref<Record<number, string>>({});
 const warehouseNames = ref<Record<number, string>>({});
+const selectedDoc = ref<ErpOwnerReturnApi.OwnerReturn>();
+const itemSubTableRef = ref<InstanceType<typeof ItemSubTable>>();
+
+/** 主表高度（可拖拽调整），默认约占可视区 45% */
+const {
+  paneHeight: masterHeight,
+  setSplitContainer,
+  handleDividerPointerDown,
+} = useResizablePane({
+  storageKey: 'erp:owner-return:master-height',
+  defaultRatio: 0.45,
+  minHeight: 220,
+  bottomMinHeight: 220,
+});
 
 onMounted(async () => {
   const [projects, warehouses] = await Promise.all([
@@ -41,7 +57,7 @@ onMounted(async () => {
   );
 });
 
-const [FormModal, formModalApi] = useVbenModal({
+const [FormDrawer, formDrawerApi] = useVbenDrawer({
   connectedComponent: Form,
   destroyOnClose: true,
 });
@@ -49,21 +65,17 @@ const [FormModal, formModalApi] = useVbenModal({
 /** 刷新表格 */
 function handleRefresh() {
   gridApi.query();
+  void itemSubTableRef.value?.refresh();
 }
 
 /** 新增 */
 function handleCreate() {
-  formModalApi.setData({ formType: 'create' }).open();
+  formDrawerApi.setData({ formType: 'create' }).open();
 }
 
 /** 编辑 */
 function handleEdit(row: ErpOwnerReturnApi.OwnerReturn) {
-  formModalApi.setData({ formType: 'edit', id: row.id }).open();
-}
-
-/** 详情 */
-function handleDetail(row: ErpOwnerReturnApi.OwnerReturn) {
-  formModalApi.setData({ formType: 'detail', id: row.id }).open();
+  formDrawerApi.setData({ formType: 'edit', id: row.id }).open();
 }
 
 /** 删除 */
@@ -137,17 +149,33 @@ const [Grid, gridApi] = useVbenVxeGrid({
     proxyConfig: {
       ajax: {
         query: async ({ page }, formValues) => {
-          return await getOwnerReturnPage({
+          const result = await getOwnerReturnPage({
             pageNo: page.currentPage,
             pageSize: page.pageSize,
             ...formValues,
           });
+          const rows = result.list ?? [];
+          const selectedId = selectedDoc.value?.id;
+          const matched = selectedId
+            ? rows.find((row) => row.id === selectedId)
+            : undefined;
+          const nextSelected = matched ?? rows[0];
+          selectedDoc.value = nextSelected;
+          void nextTick(() => {
+            if (nextSelected) {
+              gridApi.grid?.setCurrentRow?.(nextSelected);
+            } else {
+              gridApi.grid?.clearCurrentRow?.();
+            }
+          });
+          return result;
         },
       },
     },
     rowConfig: {
       keyField: 'id',
       isHover: true,
+      isCurrent: true,
     },
     toolbarConfig: {
       refresh: true,
@@ -157,86 +185,134 @@ const [Grid, gridApi] = useVbenVxeGrid({
   gridEvents: {
     checkboxAll: handleRowCheckboxChange,
     checkboxChange: handleRowCheckboxChange,
+    cellClick: ({
+      row,
+      column,
+    }: {
+      column?: { type?: string };
+      row: ErpOwnerReturnApi.OwnerReturn;
+    }) => {
+      if (column?.type !== 'checkbox') {
+        selectedDoc.value = row;
+      }
+    },
   },
 });
 </script>
 
 <template>
   <Page auto-content-height>
-    <FormModal @success="handleRefresh" />
-    <Grid table-title="甲供退回">
-      <template #toolbar-tools>
-        <TableAction
-          :actions="[
-            {
-              label: $t('ui.actionTitle.create', ['甲供退回单']),
-              type: 'primary',
-              icon: ACTION_ICON.ADD,
-              auth: ['erp:owner-return:create'],
-              onClick: handleCreate,
-            },
-            {
-              label: '批量删除',
-              type: 'primary',
-              danger: true,
-              disabled: isEmpty(checkedIds),
-              icon: ACTION_ICON.DELETE,
-              auth: ['erp:owner-return:delete'],
-              popConfirm: {
-                title: '是否删除所选中数据？',
-                confirm: handleDelete.bind(null, checkedIds),
-              },
-            },
-          ]"
+    <FormDrawer @success="handleRefresh" />
+    <div :ref="setSplitContainer" class="flex h-full min-h-0 flex-col">
+      <!-- 主表：甲供退回单，高度可拖拽调整 -->
+      <div
+        class="shrink-0"
+        :style="{
+          height: `${masterHeight}px`,
+          maxHeight: 'calc(100% - 220px)',
+          minHeight: '220px',
+        }"
+      >
+        <Grid table-title="甲供退回">
+          <template #toolbar-tools>
+            <TableAction
+              :actions="[
+                {
+                  label: $t('ui.actionTitle.create', ['甲供退回单']),
+                  type: 'primary',
+                  icon: ACTION_ICON.ADD,
+                  auth: ['erp:owner-return:create'],
+                  onClick: handleCreate,
+                },
+                {
+                  label: '批量删除',
+                  type: 'primary',
+                  danger: true,
+                  disabled: isEmpty(checkedIds),
+                  icon: ACTION_ICON.DELETE,
+                  auth: ['erp:owner-return:delete'],
+                  popConfirm: {
+                    title: '是否删除所选中数据？',
+                    confirm: handleDelete.bind(null, checkedIds),
+                  },
+                },
+              ]"
+            />
+          </template>
+          <template #actions="{ row }">
+            <TableAction
+              :actions="[
+                {
+                  label: $t('common.edit'),
+                  type: 'link',
+                  icon: ACTION_ICON.EDIT,
+                  auth: ['erp:owner-return:update'],
+                  ifShow: () => row.status !== 20,
+                  onClick: handleEdit.bind(null, row),
+                },
+                {
+                  label: row.status === 20 ? '反审核' : '审核',
+                  type: 'link',
+                  icon: ACTION_ICON.AUDIT,
+                  auth: ['erp:owner-return:update-status'],
+                  popConfirm: {
+                    title: `确认${row.status === 20 ? '反审核' : '审核'}${row.no}吗？`,
+                    confirm: handleUpdateStatus.bind(
+                      null,
+                      row,
+                      row.status === 20 ? 10 : 20,
+                    ),
+                  },
+                },
+                {
+                  label: $t('common.delete'),
+                  type: 'link',
+                  danger: true,
+                  icon: ACTION_ICON.DELETE,
+                  auth: ['erp:owner-return:delete'],
+                  ifShow: () => row.status !== 20,
+                  popConfirm: {
+                    title: $t('ui.actionMessage.deleteConfirm', [row.no]),
+                    confirm: handleDelete.bind(null, [row.id!]),
+                  },
+                },
+              ]"
+            />
+          </template>
+        </Grid>
+      </div>
+
+      <!-- 拖拽分隔条 -->
+      <div
+        class="group flex h-3 shrink-0 cursor-row-resize items-center justify-center"
+        role="separator"
+        aria-orientation="horizontal"
+        title="拖动调整主表高度"
+        @pointerdown="handleDividerPointerDown"
+      >
+        <span
+          class="h-1 w-16 rounded-full bg-gray-300 transition-colors group-hover:bg-blue-500"
+        ></span>
+      </div>
+
+      <!-- 明细子表 -->
+      <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <ItemSubTable
+          ref="itemSubTableRef"
+          :doc="selectedDoc"
+          :project-name="
+            selectedDoc?.projectId
+              ? projectNames[selectedDoc.projectId]
+              : undefined
+          "
+          :warehouse-name="
+            selectedDoc?.warehouseId
+              ? warehouseNames[selectedDoc.warehouseId]
+              : undefined
+          "
+          @edit="handleEdit"
         />
-      </template>
-      <template #actions="{ row }">
-        <TableAction
-          :actions="[
-            {
-              label: $t('common.detail'),
-              type: 'link',
-              icon: ACTION_ICON.VIEW,
-              auth: ['erp:owner-return:query'],
-              onClick: handleDetail.bind(null, row),
-            },
-            {
-              label: $t('common.edit'),
-              type: 'link',
-              icon: ACTION_ICON.EDIT,
-              auth: ['erp:owner-return:update'],
-              ifShow: () => row.status !== 20,
-              onClick: handleEdit.bind(null, row),
-            },
-            {
-              label: row.status === 20 ? '反审核' : '审核',
-              type: 'link',
-              icon: ACTION_ICON.AUDIT,
-              auth: ['erp:owner-return:update-status'],
-              popConfirm: {
-                title: `确认${row.status === 20 ? '反审核' : '审核'}${row.no}吗？`,
-                confirm: handleUpdateStatus.bind(
-                  null,
-                  row,
-                  row.status === 20 ? 10 : 20,
-                ),
-              },
-            },
-            {
-              label: $t('common.delete'),
-              type: 'link',
-              danger: true,
-              icon: ACTION_ICON.DELETE,
-              auth: ['erp:owner-return:delete'],
-              ifShow: () => row.status !== 20,
-              popConfirm: {
-                title: $t('ui.actionMessage.deleteConfirm', [row.no]),
-                confirm: handleDelete.bind(null, [row.id!]),
-              },
-            },
-          ]"
-        />
-      </template>
-    </Grid>
+      </div>
+    </div>
   </Page>
 </template>

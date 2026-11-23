@@ -67,6 +67,21 @@ export namespace ErpPurchaseOrderApi {
     returnCount?: number; // 已退货数量
   }
 
+  /** 采购订单分页查询参数 */
+  export interface PurchaseOrderPageParam extends PageParam {
+    no?: string;
+    projectId?: number;
+    supplierId?: number;
+    orderTime?: string[];
+    invoiceType?: InvoiceType;
+    creator?: string;
+    status?: number;
+    remark?: string;
+    inStatus?: number;
+    returnStatus?: number;
+    inEnable?: boolean;
+  }
+
   /** 采购订单明细新增/修改请求 */
   export interface PurchaseOrderItemSaveReq {
     id?: number; // 明细编号
@@ -82,10 +97,32 @@ export namespace ErpPurchaseOrderApi {
     taxPercent?: number; // 税率
     remark?: string; // 备注
   }
+
+  /** 采购订单整单保存请求明细 */
+  export interface PurchaseOrderSaveItem {
+    id?: number;
+    catalogId?: number;
+    boqItemId?: number;
+    category?: string;
+    itemName: string;
+    spec?: string;
+    unit: string;
+    count: number;
+    purchasePrice: number;
+    taxPercent: number;
+    remark?: string;
+  }
+
+  /** 采购订单整单保存请求 */
+  export interface PurchaseOrderSaveReq extends Omit<PurchaseOrder, 'items'> {
+    items: PurchaseOrderSaveItem[];
+  }
 }
 
 /** 查询采购订单分页 */
-export function getPurchaseOrderPage(params: PageParam) {
+export function getPurchaseOrderPage(
+  params: ErpPurchaseOrderApi.PurchaseOrderPageParam,
+) {
   return requestClient.get<PageResult<ErpPurchaseOrderApi.PurchaseOrder>>(
     '/erp/purchase-order/page',
     { params },
@@ -100,12 +137,16 @@ export function getPurchaseOrder(id: number) {
 }
 
 /** 新增采购订单 */
-export function createPurchaseOrder(data: ErpPurchaseOrderApi.PurchaseOrder) {
+export function createPurchaseOrder(
+  data: ErpPurchaseOrderApi.PurchaseOrder | ErpPurchaseOrderApi.PurchaseOrderSaveReq,
+) {
   return requestClient.post<number>('/erp/purchase-order/create', data);
 }
 
 /** 修改采购订单 */
-export function updatePurchaseOrder(data: ErpPurchaseOrderApi.PurchaseOrder) {
+export function updatePurchaseOrder(
+  data: ErpPurchaseOrderApi.PurchaseOrder | ErpPurchaseOrderApi.PurchaseOrderSaveReq,
+) {
   return requestClient.put('/erp/purchase-order/update', data);
 }
 

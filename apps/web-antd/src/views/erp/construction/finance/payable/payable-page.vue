@@ -5,9 +5,9 @@ import type { ErpConstructionFinanceApi } from '#/api/erp/construction/finance';
 import { computed, ref } from 'vue';
 
 import { useAccess } from '@vben/access';
-import { useVbenModal } from '@vben/common-ui';
+import { useVbenDrawer, useVbenModal } from '@vben/common-ui';
 
-import { Descriptions, message, Tag } from 'ant-design-vue';
+import { Button, Descriptions, message, Tag } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -20,25 +20,28 @@ import {
   formatMoneyOrDash,
   PAYABLE_SOURCE_TO_PAYMENT_TYPE,
 } from '../payment/data';
-import PaymentForm from '../payment/modules/payment-form.vue';
 import { getPayableStatusTag, useGridColumns, useGridFormSchema } from './data';
+import PaymentPushModal from './modules/payment-push-modal.vue';
+import SourceDetailDrawer from './modules/source-detail-drawer.vue';
+
+interface PayableRow extends ErpConstructionFinanceApi.Payable {
+  _rowKey: string;
+}
 
 /** 统一应付台账 */
 defineOptions({ name: 'ErpConstructionFinancePayableContent' });
 
-const props = withDefaults(defineProps<{ hubMode?: boolean }>(), {
-  hubMode: false,
-});
-const emit = defineEmits<{
-  pay: [preset: Partial<ErpConstructionFinanceApi.PaymentSaveReq>];
-}>();
-
 const { hasAccessByCodes } = useAccess();
 const summary = ref<ErpConstructionFinanceApi.PayableSummary[]>([]);
-const selectedRows = ref<ErpConstructionFinanceApi.Payable[]>([]);
+const selectedRows = ref<PayableRow[]>([]);
 
-const [PaymentFormModal, paymentFormModalApi] = useVbenModal({
-  connectedComponent: PaymentForm,
+const [SourceDetailDrawerComp, sourceDetailDrawerApi] = useVbenDrawer({
+  connectedComponent: SourceDetailDrawer,
+  destroyOnClose: true,
+});
+
+const [PaymentPushModalComp, paymentPushModalApi] = useVbenModal({
+  connectedComponent: PaymentPushModal,
   destroyOnClose: true,
 });
 
@@ -47,8 +50,11 @@ function handleRefresh() {
   gridApi.query();
 }
 
-/** 是否允许发起付款 */
+/** 是否允许发起付款：私户垫付由报销核销，不走对公付款 */
 function canPay(row: ErpConstructionFinanceApi.Payable) {
+  if (row.settlementMode === 'PRIVATE_ADVANCE') {
+    return false;
+  }
   return row.status !== 20 && Number(row.unpaidAmount ?? 0) !== 0;
 }
 
@@ -75,12 +81,21 @@ const unpaidAmount = computed(() =>
   ),
 );
 
-/** 从应付行构建付款单（同付款类型、同收款方、可跨项目） */
-function buildPaymentPreset(rows: ErpConstructionFinanceApi.Payable[]) {
+/** 打开来源单详情 */
+function handleDetail(row: ErpConstructionFinanceApi.Payable) {
+  sourceDetailDrawerApi.setData(row).open();
+}
+
+/** 发起付款：仅推送付款草稿，由出纳确认过账 */
+function handlePay(rows: ErpConstructionFinanceApi.Payable[]) {
+  if (!hasAccessByCodes(['erp:payment:create'])) {
+    message.warning('发起付款需要「付款新增」权限');
+    return;
+  }
   const payableRows = rows.filter((row) => canPay(row));
   if (payableRows.length === 0) {
     message.warning('所选单据已付清，无可付金额');
-    return null;
+    return;
   }
   const paymentTypes = new Set(
     payableRows.map(
@@ -89,72 +104,18 @@ function buildPaymentPreset(rows: ErpConstructionFinanceApi.Payable[]) {
   );
   if (paymentTypes.size > 1) {
     message.warning('请选择同一付款类型的应付单据（采购/工资/报销/机械）');
-    return null;
+    return;
   }
   const payees = new Set(
-    payableRows.map((row) => `${row.payeeType ?? ''}:${row.payeeId ?? ''}`),
+    payableRows.map(
+      (row) => `${row.payeeType ?? ''}:${row.payeeId ?? row.payeeName ?? ''}`,
+    ),
   );
   if (payees.size > 1) {
     message.warning('请选择同一收款方的应付单据');
-    return null;
-  }
-  const paymentType = [...paymentTypes][0]!;
-  const first = payableRows[0]!;
-  const projectIds = new Set(
-    payableRows
-      .map((row) => row.projectId)
-      .filter((projectId): projectId is number => !!projectId),
-  );
-  const payeeType = paymentType === 'PURCHASE' ? 'SUPPLIER' : first.payeeType;
-  return {
-    paymentType,
-    payeeType,
-    payeeId: first.payeeId,
-    projectId: projectIds.size === 1 ? [...projectIds][0] : undefined,
-    remark: `应付台账付款：${payableRows
-      .map((row) => row.sourceNo)
-      .filter(Boolean)
-      .join('、')}`,
-    items: payableRows.map((row) => ({
-      amount: Number(row.unpaidAmount ?? 0),
-      bizId: row.sourceId,
-      bizNo: row.sourceNo,
-      bizType: row.sourceType,
-      projectId: row.projectId,
-    })),
-  } satisfies Partial<ErpConstructionFinanceApi.PaymentSaveReq>;
-}
-
-/** 发起付款 */
-function handlePay(rows: ErpConstructionFinanceApi.Payable[]) {
-  if (!hasAccessByCodes(['erp:payment:create'])) {
-    message.warning('发起付款需要「付款新增」权限');
     return;
   }
-  const preset = buildPaymentPreset(rows);
-  if (!preset) {
-    return;
-  }
-  if (
-    preset.paymentType === 'PURCHASE' &&
-    (preset.items ?? []).reduce(
-      (sum, item) => sum + Number(item.amount ?? 0),
-      0,
-    ) <= 0
-  ) {
-    message.info('当前仅为退货负向抵扣，请在付款单中继续选择采购入库单轧差');
-  }
-  // 聚合页内：切到「付款管理」Tab 并带入待付单据
-  if (props.hubMode) {
-    emit('pay', preset);
-    return;
-  }
-  paymentFormModalApi
-    .setData({
-      title: '发起付款（应付台账）',
-      preset,
-    })
-    .open();
+  paymentPushModalApi.setData({ rows: payableRows }).open();
 }
 
 /** 勾选批量发起付款 */
@@ -177,7 +138,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
     proxyConfig: {
       ajax: {
         query: async ({ page }, formValues) => {
-          // 刷新/查询后清空旧勾选，避免对已不在结果集中的单据发起付款
           selectedRows.value = [];
           await gridApi.grid?.clearCheckboxRow();
           const result = await getPayablePage({
@@ -186,17 +146,22 @@ const [Grid, gridApi] = useVbenVxeGrid({
             ...formValues,
           });
           try {
-            // 汇总与列表使用同一组筛选条件（项目/来源/供应商/状态）
             summary.value = await getPayableSummary({ ...formValues });
           } catch {
             summary.value = [];
           }
-          return result;
+          return {
+            ...result,
+            list: (result.list ?? []).map((row) => ({
+              ...row,
+              _rowKey: `${row.sourceType}_${row.sourceId}`,
+            })),
+          };
         },
       },
     },
     rowConfig: {
-      keyField: 'sourceNo',
+      keyField: '_rowKey',
       isHover: true,
     },
     checkboxConfig: {
@@ -207,20 +172,12 @@ const [Grid, gridApi] = useVbenVxeGrid({
       refresh: true,
       search: true,
     },
-  } as VxeTableGridOptions<ErpConstructionFinanceApi.Payable>,
+  } as VxeTableGridOptions<PayableRow>,
   gridEvents: {
-    checkboxAll: ({
-      records,
-    }: {
-      records: ErpConstructionFinanceApi.Payable[];
-    }) => {
+    checkboxAll: ({ records }: { records: PayableRow[] }) => {
       selectedRows.value = records;
     },
-    checkboxChange: ({
-      records,
-    }: {
-      records: ErpConstructionFinanceApi.Payable[];
-    }) => {
+    checkboxChange: ({ records }: { records: PayableRow[] }) => {
       selectedRows.value = records;
     },
   },
@@ -228,9 +185,10 @@ const [Grid, gridApi] = useVbenVxeGrid({
 </script>
 
 <template>
-  <PaymentFormModal @success="handleRefresh" />
+  <SourceDetailDrawerComp />
+  <PaymentPushModalComp @success="handleRefresh" />
   <div class="flex h-full min-h-0 flex-col gap-3">
-    <div class="shrink-0 rounded-md bg-card p-3">
+    <div class="shrink-0 rounded-md border border-border bg-card p-3">
       <Descriptions bordered :column="4" size="small">
         <Descriptions.Item label="单据数">
           {{ summaryCount || '-' }}
@@ -247,9 +205,9 @@ const [Grid, gridApi] = useVbenVxeGrid({
           </span>
         </Descriptions.Item>
       </Descriptions>
-      <div class="mt-2 text-xs text-gray-500">
+      <div class="mt-2 text-xs text-muted-foreground">
         未付为负数表示采购退货待抵扣（与同一供应商采购入库正数同单轧差）；
-        跨项目工资/报销显示“估算”归属。
+        跨项目工资/报销显示“估算”归属。付款先推送到收付款管理，由出纳确认后过账。
       </div>
     </div>
     <div class="min-h-0 flex-1">
@@ -267,6 +225,18 @@ const [Grid, gridApi] = useVbenVxeGrid({
             ]"
           />
         </template>
+        <template #sourceNo="{ row }">
+          <Button
+            v-if="row.sourceNo"
+            type="link"
+            size="small"
+            class="!h-auto !px-0"
+            @click="handleDetail(row)"
+          >
+            {{ row.sourceNo }}
+          </Button>
+          <span v-else>-</span>
+        </template>
         <template #unpaidAmount="{ row }">
           <span
             :class="Number(row.unpaidAmount ?? 0) < 0 ? 'text-red-500' : ''"
@@ -275,17 +245,30 @@ const [Grid, gridApi] = useVbenVxeGrid({
           </span>
         </template>
         <template #estimated="{ row }">
-          <Tag v-if="row.projectAllocationEstimated" color="orange"> 估算 </Tag>
+          <Tag v-if="row.projectAllocationEstimated" color="orange">估算</Tag>
           <span v-else>-</span>
         </template>
         <template #status="{ row }">
-          <Tag :color="getPayableStatusTag(row.status).color">
-            {{ getPayableStatusTag(row.status).label }}
+          <Tag
+            :color="
+              row.settlementMode === 'PRIVATE_ADVANCE'
+                ? 'orange'
+                : getPayableStatusTag(row.status).color
+            "
+          >
+            {{ row.statusName || getPayableStatusTag(row.status).label }}
           </Tag>
         </template>
         <template #actions="{ row }">
           <TableAction
             :actions="[
+              {
+                label: '详情',
+                type: 'link',
+                icon: ACTION_ICON.VIEW,
+                auth: ['erp:payable:query'],
+                onClick: handleDetail.bind(null, row),
+              },
               {
                 label: '发起付款',
                 type: 'link',

@@ -532,6 +532,7 @@ export interface ReworkItemRow {
   _rowKey: number;
   id?: number;
   pricingSource: string;
+  pricingItemId?: number;
   boqItemId?: number;
   quotaId?: number;
   itemCode: string;

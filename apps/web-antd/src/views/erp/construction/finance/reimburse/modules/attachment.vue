@@ -4,7 +4,7 @@ import type { UploadRequestOption } from 'ant-design-vue/es/vc-upload/interface'
 
 import type { ErpConstructionFinanceApi } from '#/api/erp/construction/finance';
 
-import { onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 
 import { useAccess } from '@vben/access';
 
@@ -17,13 +17,29 @@ import {
 } from '#/api/erp/construction/finance';
 import { uploadFile } from '#/api/infra/file';
 
-const props = defineProps<{ reimburseId: number }>();
+import { REIMBURSE_STATUS } from '../../constants';
+
+const props = defineProps<{ reimburseId: number; status?: number }>();
 const emit = defineEmits(['success']);
 
 const loading = ref(false);
 const uploading = ref(false);
 const attachments = ref<ErpConstructionFinanceApi.ReimburseAttachment[]>([]);
 const { hasAccessByCodes } = useAccess();
+
+/** 已作废单据禁止补充上传附件 */
+const canUpload = computed(
+  () =>
+    hasAccessByCodes(['erp:reimburse:create']) &&
+    props.status !== REIMBURSE_STATUS.VOIDED,
+);
+
+/** 仅草稿（或未传入状态）允许删除附件 */
+const canDelete = computed(
+  () =>
+    hasAccessByCodes(['erp:reimburse:delete']) &&
+    (props.status === undefined || props.status === REIMBURSE_STATUS.DRAFT),
+);
 
 const columns: TableColumnsType<ErpConstructionFinanceApi.ReimburseAttachment> =
   [
@@ -71,22 +87,27 @@ async function customRequest(options: UploadRequestOption) {
   const file = options.file as File;
   uploading.value = true;
   try {
-    const res = await uploadFile({ file });
-    if (!res?.url) {
+    const res: any = await uploadFile({ file });
+    const fileUrl = typeof res === 'string' ? res : res?.url || res?.data;
+    if (!fileUrl) {
       throw new Error('上传失败：未返回文件地址');
     }
+    const fileObj = res && typeof res === 'object' ? res : undefined;
     await createReimburseAttachment({
       bizId: props.reimburseId,
-      fileId: res.id,
-      fileUrl: res.url,
-      fileName: res.name || file.name,
-      fileSize: res.size > 0 ? res.size : file.size,
+      fileId: fileObj?.id,
+      fileUrl,
+      fileName: fileObj?.name || file.name,
+      fileSize:
+        (Number(fileObj?.size) > 0 ? Number(fileObj.size) : undefined) ??
+        file.size,
     });
     options.onSuccess?.(res);
     message.success('附件上传成功');
     await loadAttachments();
     emit('success');
   } catch (error) {
+    message.error((error as Error).message || '上传失败');
     options.onError?.(error as Error);
   } finally {
     uploading.value = false;
@@ -114,10 +135,7 @@ onMounted(loadAttachments);
 
 <template>
   <div>
-    <div
-      v-if="hasAccessByCodes(['erp:reimburse:create'])"
-      class="mb-2 flex justify-end"
-    >
+    <div v-if="canUpload" class="mb-2 flex justify-end">
       <Upload
         :custom-request="customRequest"
         :disabled="uploading"
@@ -151,12 +169,13 @@ onMounted(loadAttachments);
         </template>
         <template v-else-if="column.key === 'actions'">
           <Popconfirm
-            v-if="hasAccessByCodes(['erp:reimburse:delete'])"
+            v-if="canDelete"
             title="确认删除该附件吗？"
             @confirm="handleDelete(record)"
           >
             <Button type="link" danger size="small">删除</Button>
           </Popconfirm>
+          <span v-else>-</span>
         </template>
       </template>
     </Table>

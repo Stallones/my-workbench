@@ -3,18 +3,44 @@ import type { PageParam, PageResult } from '@vben/request';
 import { requestClient } from '#/api/request';
 
 export namespace ErpOwnerSuppliedInApi {
+  /** 甲供入库可选计价清单项 */
+  export interface SelectablePricingItem {
+    pricingItemId: number;
+    boqItemId?: number;
+    projectId?: number;
+    contractId?: number;
+    scopeType?: string; // CONTRACT_IN / CONTRACT_OUT
+    category?: string;
+    code?: string;
+    name?: string;
+    material?: string;
+    materialGrade?: string;
+    connMethod?: string;
+    dn?: string;
+    spec?: string;
+    unit?: string;
+    pricingQuantity?: number;
+    approvedInCount?: number;
+    description?: string;
+    remark?: string;
+  }
+
   /** 甲供入库明细 */
   export interface OwnerSuppliedInItem {
     id?: number;
+    pricingItemId?: number;
     boqItemId?: number;
+    scopeType?: string;
     itemCode?: string;
     itemName?: string;
     unit?: string;
-    /** 手填合同外甲供材料名称（boqItemId 为空时必填） */
-    materialName?: string;
-    /** 手填规格型号 */
     spec?: string;
-    /** 手填专业分类，缺省 OTHER */
+    material?: string; // 材质
+    materialGrade?: string; // 牌号
+    connMethod?: string; // 连接方式
+    dn?: string;
+    description?: string;
+    groupName?: string; // 表内分组
     category?: string;
     count: number;
     remark?: string;
@@ -66,16 +92,26 @@ export namespace ErpOwnerSuppliedInApi {
     fileUrl?: string;
     remark?: string;
     items: Array<{
-      id?: number;
-      boqItemId?: number;
-      materialName?: string;
-      spec?: string;
-      unit?: string;
-      category?: string;
       count: number;
+      id?: number;
+      pricingItemId: number;
       remark?: string;
     }>;
   }
+}
+
+/** 查询甲供入库可选计价清单 */
+export function getSelectablePricingList(params: {
+  category?: string;
+  contractId?: number;
+  keyword?: string;
+  projectId: number;
+  scopeType?: string;
+}) {
+  return requestClient.get<ErpOwnerSuppliedInApi.SelectablePricingItem[]>(
+    '/erp/owner-supplied-in/selectable-list',
+    { params },
+  );
 }
 
 /** 查询甲供入库分页 */

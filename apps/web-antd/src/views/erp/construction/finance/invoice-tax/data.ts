@@ -31,6 +31,25 @@ export function getInvoiceReceiverOptions() {
   return options.length > 0 ? options : INVOICE_RECEIVER_TYPE_OPTIONS;
 }
 
+/** 按发票方向过滤允许的受票方选项（与后端 validateReceiverType 对齐） */
+export function getInvoiceReceiverOptionsByDirection(direction?: string) {
+  const options = getInvoiceReceiverOptions();
+  switch (direction) {
+    case 'QUAL_TO_OWNER': {
+      return options.filter((option) => option.value === 'OWNER');
+    }
+    case 'SELF_TO_QUAL': {
+      return options.filter((option) => option.value === 'QUAL_COMPANY');
+    }
+    case 'SUPPLIER_IN': {
+      return options.filter((option) => option.value !== 'OWNER');
+    }
+    default: {
+      return options;
+    }
+  }
+}
+
 /** 发票类型选项 */
 export const INVOICE_TYPE_OPTIONS = [
   { label: '普票', value: 'NORMAL' },
@@ -254,8 +273,9 @@ export function useInvoiceFormSchema(): VbenFormSchema[] {
       label: '合同',
       component: 'ApiSelect',
       dependencies: {
-        ...disabledWhenSynced,
         triggerFields: ['projectId', 'purchaseInSynced'],
+        disabled: (values: Record<string, any>) =>
+          Boolean(values.purchaseInSynced) || !values.projectId,
         componentProps: (values: Record<string, any>) =>
           getInvoiceContractSelectProps(values.projectId),
       },
@@ -276,7 +296,14 @@ export function useInvoiceFormSchema(): VbenFormSchema[] {
       fieldName: 'receiverType',
       label: '受票方',
       component: 'Select',
-      // 采购入库同步票仅允许改抬头归属
+      // 采购入库同步票仅允许改抬头归属，选项受发票方向约束
+      dependencies: {
+        triggerFields: ['direction'],
+        componentProps: (values: Record<string, any>) => ({
+          options: getInvoiceReceiverOptionsByDirection(values.direction),
+          placeholder: '请选择受票方',
+        }),
+      },
       componentProps: {
         options: getInvoiceReceiverOptions(),
         placeholder: '请选择受票方',
@@ -445,7 +472,7 @@ export function useInvoiceFormSchema(): VbenFormSchema[] {
       component: 'FileUpload',
       dependencies: disabledWhenSynced,
       componentProps: {
-        accept: '.pdf,.jpg,.jpeg,.png',
+        accept: ['pdf', 'jpg', 'jpeg', 'png'],
         maxNumber: 1,
         helpText: '支持 PDF / 图片，单张',
       },
@@ -475,6 +502,6 @@ export function getInvoiceContractSelectProps(projectId?: number) {
     valueField: 'id',
     allowClear: true,
     showSearch: true,
-    placeholder: '请选择合同（可空）',
+    placeholder: projectId ? '请选择合同（可空）' : '请先选择项目',
   } satisfies Record<string, any>;
 }

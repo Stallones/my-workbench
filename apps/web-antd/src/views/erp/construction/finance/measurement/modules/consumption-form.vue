@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import type { ErpConstructionOwnerFinanceApi } from '#/api/erp/construction/owner-finance';
-import type { ErpStockMaterialItemApi } from '#/api/erp/stock/material-item';
+import type { StockSelectableItem } from '../../../../stock/shared/stock-item-select.vue';
 
 import { computed, ref } from 'vue';
 
@@ -27,6 +27,8 @@ import { getWorkCategoryLabel } from '../data';
 interface ConsumptionDraftRow {
   _key: number;
   sourceItemId?: number;
+  itemSource?: string;
+  itemId?: number;
   boqItemId?: number;
   ownerType: string;
   warehouseId?: number;
@@ -78,11 +80,15 @@ const columns = [
 function toDraftRow(
   consumption: ErpConstructionOwnerFinanceApi.MeasurementConsumption,
 ): ConsumptionDraftRow {
+  const ownerType = consumption.ownerType ?? 'B';
   return {
     _key: ++rowSeq,
     sourceItemId: consumption.sourceItemId,
+    itemSource:
+      consumption.itemSource || (ownerType === 'A' ? 'PRICING' : 'CATALOG'),
+    itemId: consumption.itemId ?? consumption.boqItemId,
     boqItemId: consumption.boqItemId,
-    ownerType: consumption.ownerType ?? 'B',
+    ownerType,
     warehouseId: consumption.warehouseId,
     quantity: Number(consumption.quantity ?? 0),
     remark: consumption.remark,
@@ -116,6 +122,7 @@ function handleAddRow() {
   rows.value.push({
     _key: ++rowSeq,
     sourceItemId: itemOptions.value[0]?.value,
+    itemSource: 'CATALOG',
     ownerType: 'B',
     warehouseId: sharedWarehouseId.value,
     quantity: 1,
@@ -127,18 +134,30 @@ function handleRemoveRow(row: ConsumptionDraftRow) {
   rows.value = rows.value.filter((item) => item._key !== row._key);
 }
 
+function handleOwnerTypeChange(row: ConsumptionDraftRow) {
+  row.itemSource = row.ownerType === 'A' ? 'PRICING' : 'CATALOG';
+  row.itemId = undefined;
+  row.boqItemId = undefined;
+  row.itemCode = undefined;
+  row.itemName = undefined;
+  row.unit = undefined;
+}
+
 function handleMaterialChange(
-  item: ErpStockMaterialItemApi.StockSelectableItem | undefined,
+  item: StockSelectableItem | undefined,
   row: ConsumptionDraftRow,
 ) {
-  if (!item?.id) {
+  if (!item?.itemId) {
+    row.itemId = undefined;
     row.boqItemId = undefined;
     row.itemCode = undefined;
     row.itemName = undefined;
     row.unit = undefined;
     return;
   }
-  row.boqItemId = item.id;
+  row.itemSource = item.itemSource;
+  row.itemId = item.itemId;
+  row.boqItemId = item.itemSource === 'PRICING' ? undefined : item.itemId;
   row.itemCode = item.itemCode;
   row.itemName = item.itemName;
   row.unit = item.stockUnit || item.unit;
@@ -151,7 +170,8 @@ function validateRows() {
     if (!row.sourceItemId) {
       throw new Error(`${prefix}请选择计量行`);
     }
-    if (!row.boqItemId) {
+    const effectiveItemId = row.itemId ?? row.boqItemId;
+    if (!effectiveItemId) {
       throw new Error(`${prefix}请选择材料`);
     }
     if (row.ownerType !== 'A' && row.ownerType !== 'B') {
@@ -161,7 +181,9 @@ function validateRows() {
     if (!Number.isFinite(quantity) || quantity <= 0) {
       throw new Error(`${prefix}消耗数量必须大于 0`);
     }
-    const key = `${row.sourceItemId}-${row.boqItemId}-${row.ownerType}`;
+    const source =
+      row.itemSource || (row.ownerType === 'A' ? 'PRICING' : 'CATALOG');
+    const key = `${row.sourceItemId}-${source}-${effectiveItemId}-${row.ownerType}`;
     if (keys.has(key)) {
       throw new Error(`${prefix}同一计量行、材料与货主重复`);
     }
@@ -196,7 +218,10 @@ const [Modal, modalApi] = useVbenModal({
         measurementId: measurement.value.id,
         items: rows.value.map((row) => ({
           sourceItemId: row.sourceItemId as number,
-          boqItemId: row.boqItemId as number,
+          itemSource:
+            row.itemSource || (row.ownerType === 'A' ? 'PRICING' : 'CATALOG'),
+          itemId: (row.itemId ?? row.boqItemId) as number,
+          boqItemId: row.boqItemId,
           ownerType: row.ownerType,
           warehouseId: row.warehouseId,
           quantity: Number(row.quantity ?? 0),
@@ -270,7 +295,8 @@ const [Modal, modalApi] = useVbenModal({
         </template>
         <template v-else-if="column.key === 'boqItemId'">
           <StockItemSelect
-            v-model:value="record.boqItemId"
+            :value="record.itemId ?? record.boqItemId"
+            :item-source="record.itemSource"
             :contract-id="measurement?.contractId"
             :include-work="record.ownerType === 'A'"
             :owner-type="record.ownerType === 'A' ? 'A' : 'B'"
@@ -289,6 +315,7 @@ const [Modal, modalApi] = useVbenModal({
               { label: '乙自购', value: 'B' },
             ]"
             class="w-full"
+            @change="handleOwnerTypeChange(record as ConsumptionDraftRow)"
           />
         </template>
         <template v-else-if="column.key === 'quantity'">

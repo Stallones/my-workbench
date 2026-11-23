@@ -166,8 +166,8 @@ function validate() {
   for (let i = 0; i < tableData.value.length; i++) {
     const item = tableData.value[i];
     if (item) {
-      if (!item.boqItemId) {
-        throw new Error(`第 ${i + 1} 行：材料不能为空`);
+      if (!item.catalogId && !item.boqItemId) {
+        throw new Error(`第 ${i + 1} 行：物料不能为空`);
       }
       if (!item.count || item.count <= 0) {
         throw new Error(`第 ${i + 1} 行：材料数量不能为空`);
@@ -183,6 +183,9 @@ defineExpose({
 
 <template>
   <Grid class="w-full">
+    <template #inKey="{ row }">
+      <span class="font-mono text-xs">{{ row.inKey || '-' }}</span>
+    </template>
     <template #boqItemId="{ row }">
       <span>{{ row.itemName || '-' }}</span>
     </template>
@@ -201,7 +204,7 @@ defineExpose({
         v-if="!disabled"
         v-model:value="row.purchasePrice"
         :min="0"
-        :precision="2"
+        :precision="6"
         @change="handleRowChange(row)"
       />
       <span v-else>{{ erpPriceInputFormatter(row.purchasePrice) || '-' }}</span>

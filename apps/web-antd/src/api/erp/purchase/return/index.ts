@@ -41,9 +41,11 @@ export namespace ErpPurchaseReturnApi {
     orderItemId?: number; // 采购订单项编号
     sourcePurchaseInItemId?: number; // 原采购入库行编号
     warehouseId?: number; // 仓库编号（必须等于表头现场仓）
-    boqItemId?: number; // BOQ 材料项编号
+    catalogId?: number; // 物料清单编号
+    boqItemId?: number; // BOQ 材料项编号（兼容旧字段）
     itemCode?: string; // 材料编码快照
     itemName?: string; // 材料名称快照
+    spec?: string; // 规格型号
     unit?: string; // 单位快照
     purchasePrice?: number; // 采购单价
     count?: number; // 数量

@@ -65,7 +65,10 @@ const [Modal, modalApi] = useVbenModal({
 </script>
 
 <template>
-  <Modal title="生成工资" class="w-1/2">
+  <Modal title="补录同步工资" class="w-1/2">
+    <div class="mx-4 mb-2 rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+      记工确认时已自动归集到当月项目草稿工资单。仅当需要从历史记工补录或手工重算时使用本入口。
+    </div>
     <Form class="mx-4" />
   </Modal>
 </template>

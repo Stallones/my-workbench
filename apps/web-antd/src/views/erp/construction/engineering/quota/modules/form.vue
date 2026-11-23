@@ -19,6 +19,7 @@ import { getErrorMessage, useFormSchema } from '../data';
 
 const emit = defineEmits(['success']);
 const quota = ref<ErpConstructionEngineeringApi.Quota>();
+const initializing = ref(false);
 
 const getTitle = computed(() =>
   quota.value?.id
@@ -37,6 +38,14 @@ const [Form, formApi] = useVbenForm({
   layout: 'horizontal',
   schema: useFormSchema(),
   showDefaultActions: false,
+  handleValuesChange: (_values, changedFields) => {
+    if (initializing.value) {
+      return;
+    }
+    if (changedFields.includes('projectId')) {
+      void formApi.setValues({ contractId: undefined });
+    }
+  },
 });
 
 const [Modal, modalApi] = useVbenModal({
@@ -87,10 +96,16 @@ const [Modal, modalApi] = useVbenModal({
       (modalApi.getData() as ErpConstructionEngineeringApi.Quota) ?? undefined;
     if (!data?.id) {
       quota.value = undefined;
-      await formApi.reset();
+      initializing.value = true;
+      try {
+        await formApi.reset();
+      } finally {
+        initializing.value = false;
+      }
       return;
     }
     modalApi.lock();
+    initializing.value = true;
     try {
       quota.value = await getEngQuota(data.id);
       await formApi.reset();
@@ -117,6 +132,7 @@ const [Modal, modalApi] = useVbenModal({
       message.error(getErrorMessage(error, '加载定额失败'));
       await modalApi.close();
     } finally {
+      initializing.value = false;
       modalApi.unlock();
     }
   },

@@ -43,11 +43,6 @@ const columns: TableColumnsType<ErpConstructionFinanceApi.FundAccountOpening> =
     { title: '操作', key: 'actions', width: 140 },
   ];
 
-const [FormModal, formModalApi] = useVbenModal({
-  connectedComponent: OpeningForm,
-  destroyOnClose: true,
-});
-
 /** 加载期初列表 */
 async function loadOpenings() {
   loading.value = true;
@@ -101,6 +96,11 @@ const [Modal, modalApi] = useVbenModal({
       modalApi.unlock();
     }
   },
+});
+
+const [FormModal, formModalApi] = useVbenModal({
+  connectedComponent: OpeningForm,
+  destroyOnClose: true,
 });
 
 defineExpose({ loadOpenings });

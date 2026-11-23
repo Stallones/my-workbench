@@ -8,15 +8,16 @@ import {
   getTeamSimpleList,
   getWorkerSimpleList,
 } from '#/api/erp/construction/labor';
+import { getReimbursePurchaseInOptions } from '#/api/erp/construction/finance';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 import { getSimpleUserList } from '#/api/system/user';
 
 import {
   ERP_FINANCE_DICT,
   formatMoney,
-  getOptionLabel,
   PAY_WITH_SALARY_OPTIONS,
   REIMBURSE_APPLICANT_TYPE_OPTIONS,
+  REIMBURSE_STATUS,
 } from '../constants';
 import { toDateString } from '../owner-constants';
 
@@ -30,7 +31,95 @@ export const EXPENSE_CATEGORY_FALLBACK_OPTIONS = [
   { label: '机械油料', value: 'MACHINE_FUEL' },
   { label: '机械维修', value: 'MACHINE_REPAIR' },
   { label: '其他', value: 'MISC' },
+  { label: '加油/车辆', value: 'FUEL' },
+  { label: '采购垫付', value: 'PURCHASE_ADVANCE' },
+  { label: '机械维修/耗材', value: 'REPAIR' },
+  { label: '办公/通讯', value: 'OFFICE' },
+  { label: '其他杂费', value: 'OTHER' },
 ];
+
+/** 原私下支付方式（V52） */
+export const REIMBURSE_PAY_CHANNEL_OPTIONS = [
+  { label: '微信', value: 'WECHAT' },
+  { label: '支付宝', value: 'ALIPAY' },
+  { label: '个人卡', value: 'PERSONAL_CARD' },
+  { label: '现金', value: 'CASH' },
+];
+
+/** 核销方式标签 */
+export const REIMBURSE_SETTLEMENT_MODE_OPTIONS = [
+  { label: '账户打款', value: 'ACCOUNT' },
+  { label: '冲借支+补付', value: 'LOAN_OFFSET' },
+  { label: '混合核销', value: 'MIXED' },
+];
+
+/** 关联采购入库下拉展示 */
+export function mapReimbursePurchaseInOptions(
+  list: ErpConstructionFinanceApi.ReimbursePurchaseIn[],
+) {
+  return list.map((item) => ({
+    ...item,
+    label: `${item.purchaseInNo ?? item.purchaseInId}（可核销 ${formatMoney(
+      item.remainingAmount,
+    )}）`,
+    value: item.purchaseInId,
+  }));
+}
+
+/** 报销状态展示（10 为内部已审批待付款，业务口径仍显示待报销） */
+export function getReimburseStatusLabel(status?: null | number) {
+  switch (status) {
+    case REIMBURSE_STATUS.DRAFT: {
+      return '待报销';
+    }
+    case REIMBURSE_STATUS.APPROVED: {
+      return '待报销';
+    }
+    case REIMBURSE_STATUS.PAID: {
+      return '已报销';
+    }
+    case REIMBURSE_STATUS.VOIDED: {
+      return '已作废';
+    }
+    default: {
+      return '-';
+    }
+  }
+}
+
+/** 报销状态标签颜色 */
+export function getReimburseStatusColor(status?: null | number) {
+  if (status === REIMBURSE_STATUS.DRAFT) {
+    return 'orange';
+  }
+  if (status === REIMBURSE_STATUS.APPROVED) {
+    return 'orange';
+  }
+  if (status === REIMBURSE_STATUS.PAID) {
+    return 'green';
+  }
+  return 'red';
+}
+
+/** 原私下支付方式展示 */
+export function getPayChannelLabel(value?: null | string) {
+  return (
+    REIMBURSE_PAY_CHANNEL_OPTIONS.find((option) => option.value === value)
+      ?.label ??
+    value ??
+    '-'
+  );
+}
+
+/** 核销方式展示 */
+export function getSettlementModeLabel(value?: null | string) {
+  return (
+    REIMBURSE_SETTLEMENT_MODE_OPTIONS.find((option) => option.value === value)
+      ?.label ??
+    value ??
+    '-'
+  );
+}
 
 /** 费用分类下拉：字典驱动，缺少 V33 新分类时本地兜底补齐 */
 export function getExpenseCategoryOptions() {
@@ -118,6 +207,15 @@ export function useGridFormSchema(options?: {
       },
     },
     {
+      fieldName: 'claimantName',
+      label: '报销人',
+      component: 'Input',
+      componentProps: {
+        placeholder: '报销人姓名',
+        allowClear: true,
+      },
+    },
+    {
       fieldName: 'projectId',
       label: '项目',
       component: 'ApiSelect',
@@ -131,27 +229,14 @@ export function useGridFormSchema(options?: {
       },
     },
     {
-      fieldName: 'applicantType',
-      label: '申请人类型',
-      component: 'Select',
+      fieldName: 'expenseDate',
+      label: '消费日期',
+      component: 'RangePicker',
       componentProps: {
-        options: REIMBURSE_APPLICANT_TYPE_OPTIONS,
+        format: 'YYYY-MM-DD',
+        valueFormat: 'YYYY-MM-DD',
         allowClear: true,
-        placeholder: '请选择申请人类型',
-      },
-    },
-    {
-      fieldName: 'applicantId',
-      label: '申请人',
-      component: 'ApiSelect',
-      dependencies: {
-        triggerFields: ['applicantType'],
-        componentProps: (values) => getApplicantOptions(values.applicantType),
-      },
-      componentProps: {
-        ...getApplicantOptions(),
-        allowClear: true,
-        showSearch: true,
+        placeholder: ['开始日期', '结束日期'],
       },
     },
     {
@@ -159,7 +244,11 @@ export function useGridFormSchema(options?: {
       label: '状态',
       component: 'Select',
       componentProps: {
-        options: getDictOptions(ERP_FINANCE_DICT.REIMBURSE_STATUS, 'number'),
+        options: [
+          { label: '待报销', value: REIMBURSE_STATUS.DRAFT },
+          { label: '已报销', value: REIMBURSE_STATUS.PAID },
+          { label: '已作废', value: REIMBURSE_STATUS.VOIDED },
+        ],
         allowClear: true,
         placeholder: '请选择状态',
       },
@@ -174,28 +263,16 @@ export function useGridFormSchema(options?: {
         placeholder: '请选择',
       },
     },
-    {
-      fieldName: 'reimburseDate',
-      label: '报销日期',
-      component: 'RangePicker',
-      componentProps: {
-        format: 'YYYY-MM-DD',
-        valueFormat: 'YYYY-MM-DD',
-        allowClear: true,
-        placeholder: ['开始日期', '结束日期'],
-      },
-    },
   ];
-  // 工人车船杂费入口固定费用类型，不展示筛选项
   if (!options?.fixedExpenseCategory) {
     schema.push({
       fieldName: 'expenseCategory',
-      label: '费用类型',
+      label: '费用类别',
       component: 'Select',
       componentProps: {
         options: getExpenseCategoryOptions(),
         allowClear: true,
-        placeholder: '请选择费用类型',
+        placeholder: '请选择费用类别',
       },
     });
   }
@@ -206,79 +283,85 @@ export function useGridFormSchema(options?: {
 export function useGridColumns(): VxeTableGridOptions<ErpConstructionFinanceApi.Reimburse>['columns'] {
   return [
     {
+      type: 'checkbox',
+      width: 50,
+      fixed: 'left',
+    },
+    {
       field: 'no',
       title: '报销单号',
-      minWidth: 160,
+      width: 160,
+      fixed: 'left',
+    },
+    {
+      field: 'expenseDate',
+      title: '消费日期',
+      width: 110,
+      formatter: ({ cellValue }) => toDateString(cellValue) ?? '-',
+    },
+    {
+      field: 'claimantName',
+      title: '报销人',
+      width: 110,
     },
     {
       field: 'projectName',
       title: '项目',
+      minWidth: 160,
+    },
+    {
+      field: 'expenseCategory',
+      title: '费用类别',
+      width: 130,
+      formatter: ({ cellValue }) => getExpenseCategoryLabel(cellValue),
+    },
+    {
+      field: 'summary',
+      title: '摘要/事由',
       minWidth: 180,
+      showOverflow: 'tooltip',
     },
     {
-      field: 'applicantType',
-      title: '申请人类型',
-      minWidth: 110,
-      formatter: ({ cellValue }) =>
-        getOptionLabel(REIMBURSE_APPLICANT_TYPE_OPTIONS, cellValue),
-    },
-    {
-      field: 'applicantName',
-      title: '申请人',
-      minWidth: 120,
-    },
-    {
-      field: 'reimburseDate',
-      title: '报销日期',
-      minWidth: 120,
-      formatter: ({ cellValue }) => toDateString(cellValue) ?? '-',
-    },
-    {
-      field: 'totalAmount',
-      title: '报销金额',
-      minWidth: 120,
+      field: 'amount',
+      title: '金额',
+      width: 110,
       align: 'right',
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
-      field: 'approvedAmount',
-      title: '审批金额',
-      minWidth: 120,
-      align: 'right',
-      formatter: ({ cellValue }) => formatMoney(cellValue),
-    },
-    {
-      field: 'paidAmount',
-      title: '已付金额',
-      minWidth: 110,
-      align: 'right',
-      formatter: ({ cellValue }) => formatMoney(cellValue),
+      field: 'originalPayChannel',
+      title: '原支付',
+      width: 100,
+      formatter: ({ cellValue }) => getPayChannelLabel(cellValue),
     },
     {
       field: 'payWithSalary',
       title: '随工资',
-      minWidth: 90,
+      width: 90,
       formatter: ({ cellValue }) => (cellValue ? '是' : '否'),
+    },
+    {
+      field: 'settlementMode',
+      title: '核销方式',
+      width: 120,
+      formatter: ({ cellValue }) => getSettlementModeLabel(cellValue),
     },
     {
       field: 'status',
       title: '状态',
-      minWidth: 100,
-      cellRender: {
-        name: 'CellDict',
-        props: { type: ERP_FINANCE_DICT.REIMBURSE_STATUS },
-      },
+      width: 100,
+      slots: { default: 'status' },
     },
     {
       title: '操作',
-      width: 300,
+      width: 280,
       fixed: 'right',
       slots: { default: 'actions' },
     },
   ];
 }
 
-/** 新增/修改报销单的表单 */
+/** 新增/修改报销单的表单（V52 流水账式快捷录入） */
 export function useReimburseFormSchema(): VbenFormSchema[] {
   return [
     {
@@ -290,26 +373,37 @@ export function useReimburseFormSchema(): VbenFormSchema[] {
       },
     },
     {
-      fieldName: 'applicantType',
-      label: '申请人类型',
+      fieldName: 'expenseDate',
+      label: '消费日期',
+      component: 'DatePicker',
+      componentProps: {
+        valueFormat: 'YYYY-MM-DD',
+        format: 'YYYY-MM-DD',
+        placeholder: '实际消费日期',
+      },
+      rules: 'required',
+    },
+    {
+      fieldName: 'claimantType',
+      label: '报销人类型',
       component: 'Select',
       componentProps: {
         options: REIMBURSE_APPLICANT_TYPE_OPTIONS,
-        placeholder: '请选择申请人类型',
+        placeholder: '请选择报销人类型',
       },
       defaultValue: 'WORKER',
       rules: 'selectRequired',
     },
     {
-      fieldName: 'applicantId',
-      label: '申请人',
+      fieldName: 'claimantId',
+      label: '报销人',
       component: 'ApiSelect',
       dependencies: {
-        triggerFields: ['applicantType'],
-        show: (values) => values.applicantType !== 'OTHER',
+        triggerFields: ['claimantType'],
+        show: (values) => values.claimantType !== 'OTHER',
         rules: (values) =>
-          values.applicantType === 'OTHER' ? null : 'selectRequired',
-        componentProps: (values) => getApplicantOptions(values.applicantType),
+          values.claimantType === 'OTHER' ? null : 'selectRequired',
+        componentProps: (values) => getApplicantOptions(values.claimantType),
       },
       componentProps: {
         ...getApplicantOptions('WORKER'),
@@ -318,20 +412,18 @@ export function useReimburseFormSchema(): VbenFormSchema[] {
       },
     },
     {
-      fieldName: 'applicantIdOther',
-      label: '申请人编号',
-      component: 'InputNumber',
+      fieldName: 'claimantName',
+      label: '报销人姓名',
+      component: 'Input',
       dependencies: {
-        triggerFields: ['applicantType'],
-        show: (values) => values.applicantType === 'OTHER',
+        triggerFields: ['claimantType'],
+        show: (values) => values.claimantType === 'OTHER',
         rules: (values) =>
-          values.applicantType === 'OTHER' ? 'required' : null,
+          values.claimantType === 'OTHER' ? 'required' : null,
       },
       componentProps: {
-        class: '!w-full',
-        min: 1,
-        precision: 0,
-        placeholder: '请输入申请人编号',
+        placeholder: '自由输入报销人姓名',
+        allowClear: true,
       },
     },
     {
@@ -344,28 +436,87 @@ export function useReimburseFormSchema(): VbenFormSchema[] {
         valueField: 'id',
         allowClear: true,
         showSearch: true,
-        placeholder: '请选择项目（随工资发放时必填）',
+        placeholder: '可选；公司公共费用不选项目',
       },
     },
     {
-      fieldName: 'reimburseDate',
-      label: '报销日期',
-      component: 'DatePicker',
+      fieldName: 'expenseCategory',
+      label: '费用类别',
+      component: 'Select',
       componentProps: {
-        valueFormat: 'YYYY-MM-DD',
-        format: 'YYYY-MM-DD',
-        placeholder: '请选择报销日期',
+        options: getExpenseCategoryOptions(),
+        placeholder: '请选择费用类别',
+      },
+      rules: 'selectRequired',
+    },
+    {
+      fieldName: 'summary',
+      label: '摘要/事由',
+      component: 'Input',
+      componentProps: {
+        placeholder: '如：工程车加油 / 买水泥 / 班组车费',
+        maxlength: 255,
+        allowClear: true,
       },
       rules: 'required',
+    },
+    {
+      fieldName: 'amount',
+      label: '金额',
+      component: 'InputNumber',
+      componentProps: {
+        class: '!w-full',
+        min: 0.01,
+        precision: 2,
+        placeholder: '实际垫付金额',
+      },
+      rules: 'required',
+    },
+    {
+      fieldName: 'originalPayChannel',
+      label: '原支付方式',
+      component: 'Select',
+      componentProps: {
+        options: REIMBURSE_PAY_CHANNEL_OPTIONS,
+        placeholder: '申请前你用什么垫付的',
+      },
+      defaultValue: 'WECHAT',
+      rules: 'selectRequired',
+    },
+    {
+      fieldName: 'purchaseInIds',
+      label: '关联采购入库',
+      component: 'ApiSelect',
+      dependencies: {
+        triggerFields: ['expenseCategory'],
+        show: (values) => values.expenseCategory === 'PURCHASE_ADVANCE',
+      },
+      componentProps: {
+        api: async () => {
+          const list = await getReimbursePurchaseInOptions();
+          return mapReimbursePurchaseInOptions(list);
+        },
+        labelField: 'label',
+        valueField: 'value',
+        mode: 'multiple',
+        allowClear: true,
+        showSearch: true,
+        placeholder: '选择私户垫付的采购入库单（核销后不再重复记成本）',
+      },
+      formItemClass: 'col-span-2',
     },
     {
       fieldName: 'payWithSalary',
       label: '随工资发放',
       component: 'Switch',
+      dependencies: {
+        triggerFields: ['claimantType'],
+        show: (values) => values.claimantType === 'WORKER',
+      },
       defaultValue: false,
       componentProps: {
         checkedChildren: '随工资',
-        unCheckedChildren: '单独付款',
+        unCheckedChildren: '单独核销',
       },
     },
     {
@@ -373,14 +524,9 @@ export function useReimburseFormSchema(): VbenFormSchema[] {
       label: '备注',
       component: 'Textarea',
       componentProps: {
-        placeholder: '请输入备注',
+        placeholder: '备注（可选）',
         rows: 2,
       },
-    },
-    {
-      fieldName: 'items',
-      label: '报销明细',
-      component: 'Input',
       formItemClass: 'col-span-2',
     },
   ];

@@ -66,9 +66,13 @@ function toggle(id: number, checked: boolean) {
   }
 }
 
+function getItemKey(item: ErpPurchaseInApi.PreviousBStock): number {
+  return item.catalogId ?? item.boqItemId ?? 0;
+}
+
 function toggleAll(checked: boolean) {
   checkedIds.value = checked
-    ? previousStocks.value.map((item) => item.boqItemId)
+    ? previousStocks.value.map((item) => getItemKey(item)).filter((id) => id > 0)
     : [];
 }
 </script>
@@ -76,7 +80,7 @@ function toggleAll(checked: boolean) {
 <template>
   <Modal title="审批采购入库" class="w-2/3" :close-on-click-modal="false">
     <div class="text-muted-foreground mb-2 text-xs">
-      本次入库物料在项目现场仓仍有 B 料结存。勾选后将在新批次入库前按 FIFO
+      本次入库物料在项目现场仓仍有前批 B 料结存。勾选后将在新批次入库前按 FIFO
       先核销旧结存（只扣数量账，不产生成本），避免新批次被误当旧料扣减。默认不勾选。
     </div>
     <div v-if="loading" class="py-6 text-center text-muted-foreground">
@@ -115,13 +119,13 @@ function toggleAll(checked: boolean) {
         <tbody>
           <tr
             v-for="item in previousStocks"
-            :key="item.boqItemId"
+            :key="getItemKey(item)"
             class="border-t"
           >
             <td class="px-2 py-1">
               <Checkbox
-                :checked="checkedIds.includes(item.boqItemId)"
-                @change="toggle(item.boqItemId, ($event.target as any).checked)"
+                :checked="checkedIds.includes(getItemKey(item))"
+                @change="toggle(getItemKey(item), ($event.target as any).checked)"
               />
             </td>
             <td class="px-2 py-1">{{ item.itemCode || '-' }}</td>
@@ -135,7 +139,7 @@ function toggleAll(checked: boolean) {
         </tbody>
       </table>
     </div>
-    <div class="mt-2 text-right">
+    <div v-if="previousStocks.length > 0" class="mt-2 text-right">
       <Button type="link" size="small" @click="toggleAll(true)"> 全选 </Button>
     </div>
   </Modal>

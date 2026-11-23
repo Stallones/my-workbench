@@ -136,7 +136,7 @@ const [Modal, modalApi] = useVbenModal({
     :title="reimburse ? `审批报销单 - ${reimburse.no}` : '审批报销单'"
     class="w-1/2"
   >
-    <div v-if="reimburse" class="mx-3 mb-3 text-sm text-gray-500">
+    <div v-if="reimburse" class="mx-3 mb-3 text-sm text-muted-foreground">
       申请人：{{ reimburse.applicantName || '-' }}；报销金额：
       {{ formatMoney(reimburse.totalAmount) }}；随工资发放：
       {{ reimburse.payWithSalary ? '是' : '否' }}
@@ -152,7 +152,7 @@ const [Modal, modalApi] = useVbenModal({
               :height="80"
               :src="item.fileUrl"
               :width="80"
-              class="rounded-md border border-gray-200 object-cover"
+              class="rounded-md border border-border object-cover"
             />
           </div>
         </Image.PreviewGroup>
@@ -174,7 +174,7 @@ const [Modal, modalApi] = useVbenModal({
       </template>
       <div
         v-else
-        class="rounded border border-red-300 bg-red-50 p-2 text-sm text-red-500"
+        class="rounded border border-destructive/30 bg-destructive/10 p-2 text-sm text-destructive"
       >
         该报销单没有付款截图凭证，请先在编辑页补传后再审批。
       </div>

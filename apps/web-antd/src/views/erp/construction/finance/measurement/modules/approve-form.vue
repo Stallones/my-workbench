@@ -183,7 +183,7 @@ const approvedAmountTotal = computed(() =>
   rows.value.reduce((total, row) => total + getRowApprovedAmount(row), 0),
 );
 
-/** 审定时四类审定小计（实时） */
+/** 审定时各类审定小计（实时；无返工明细时隐藏返工项） */
 const approvedCategorySubtotals = computed(() => {
   const subtotals: Record<string, number> = {
     NEW_INSTALL: 0,
@@ -191,19 +191,28 @@ const approvedCategorySubtotals = computed(() => {
     CHANGE_VISA: 0,
     REWORK: 0,
   };
+  let hasRework = false;
   rows.value.forEach((row) => {
     const key = row.workCategory ?? 'NEW_INSTALL';
+    if (key === 'REWORK') {
+      hasRework = true;
+    }
     subtotals[key] = (subtotals[key] ?? 0) + getRowApprovedAmount(row);
   });
   return (
     Object.keys(
       MEASUREMENT_WORK_CATEGORY_LABELS,
     ) as Array<ErpConstructionOwnerFinanceApi.MeasurementWorkCategory>
-  ).map((key) => ({
-    key,
-    label: MEASUREMENT_WORK_CATEGORY_LABELS[key],
-    amount: subtotals[key] ?? 0,
-  }));
+  )
+    .filter(
+      (key) =>
+        key !== 'REWORK' || hasRework || Math.abs(subtotals.REWORK ?? 0) > 1e-6,
+    )
+    .map((key) => ({
+      key,
+      label: MEASUREMENT_WORK_CATEGORY_LABELS[key],
+      amount: subtotals[key] ?? 0,
+    }));
 });
 
 const retentionRate = computed(() =>
@@ -446,7 +455,7 @@ const [Modal, modalApi] = useVbenModal({
         class="mx-3 mb-3"
         type="info"
         show-icon
-        message="装新合同清单内（BOQ）行审定单价锁定合同单价不可改；定额价/协商定价行允许甲方核定单价（留空 = 沿用申报价，0 = 零价核定，负数不允许）。正数量行审定数量须在 0～申报数量之间，负核减行须在申报负值～0 之间。"
+        message="装新合同清单内（BOQ）行审定单价锁定合同单价不可改；拆旧/合同外/每日签证（含 0 元签证核定单价）允许甲方审定改价（留空 = 沿用申报价，填数 = 按审定单价核定，0 = 零价核定，负数不允许）。"
       />
       <Form class="mx-3" />
       <div class="mx-3 mt-3">

@@ -24,8 +24,8 @@ const catalog = ref<ErpPurchaseCatalogApi.Catalog>();
 
 const getTitle = computed(() =>
   catalog.value?.id
-    ? $t('ui.actionTitle.edit', ['采购清单'])
-    : $t('ui.actionTitle.create', ['采购清单']),
+    ? $t('ui.actionTitle.edit', ['物料清单'])
+    : $t('ui.actionTitle.create', ['物料清单']),
 );
 
 const [Form, formApi] = useVbenForm({
@@ -51,7 +51,7 @@ function getErrorMessage(error: unknown) {
   ) {
     return error.message;
   }
-  return '保存采购清单失败';
+  return '保存物料清单失败';
 }
 
 const [Modal, modalApi] = useVbenModal({

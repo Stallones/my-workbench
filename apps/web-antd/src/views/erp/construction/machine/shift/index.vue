@@ -17,9 +17,11 @@ import {
   voidMachineShift,
 } from '#/api/erp/construction/machine';
 import { $t } from '#/locales';
+import { formatMoney } from '#/views/erp/construction/finance/constants';
 
 import {
   getErrorMessage,
+  getShiftUnpaidAmount,
   getShiftStatusTag,
   useGridColumns,
   useGridFormSchema,
@@ -33,7 +35,7 @@ defineOptions({ name: 'ErpConstructionMachineShift' });
 const selectedRows = ref<ErpConstructionMachineApi.MachineShift[]>([]);
 const confirmableRows = computed(() =>
   selectedRows.value.filter(
-    (row) => row.status === 0 && !isSettled(row) && row.id !== undefined,
+    (row) => isDraftOperable(row) && row.id !== undefined,
   ),
 );
 
@@ -50,6 +52,16 @@ const [BatchDrawer, batchDrawerApi] = useVbenDrawer({
 /** 是否已被月结占用 */
 function isSettled(row: ErpConstructionMachineApi.MachineShift) {
   return row.settlementId !== null && row.settlementId !== undefined;
+}
+
+/** 是否已有付款核销 */
+function isPaid(row: ErpConstructionMachineApi.MachineShift) {
+  return Number(row.paidAmount ?? 0) > 0;
+}
+
+/** 草稿且未结算、未付款时才允许编辑/确认/删除 */
+function isDraftOperable(row: ErpConstructionMachineApi.MachineShift) {
+  return row.status === 0 && !isSettled(row) && !isPaid(row);
 }
 
 /** 刷新表格 */
@@ -247,7 +259,15 @@ const [Grid, gridApi] = useVbenVxeGrid({
               type: 'primary',
               icon: ACTION_ICON.AUDIT,
               auth: ['erp:machine-shift:confirm'],
-              onClick: handleBatchConfirm,
+              disabled: confirmableRows.length === 0,
+              tooltip:
+                confirmableRows.length === 0
+                  ? '请先勾选草稿且未结算的台班'
+                  : undefined,
+              popConfirm: {
+                title: `确认批量确认 ${confirmableRows.length} 条台班吗？确认后直接计入项目成本并进入应付台账（无需月结）。`,
+                confirm: handleBatchConfirm,
+              },
             },
           ]"
         />
@@ -260,9 +280,18 @@ const [Grid, gridApi] = useVbenVxeGrid({
           {{ getShiftStatusTag(row.status).label }}
         </Tag>
       </template>
-      <template #settlement="{ row }">
-        <Tag v-if="row.settlementNo" color="blue">{{ row.settlementNo }}</Tag>
-        <Tag v-else color="orange">未结算</Tag>
+      <template #paid="{ row }">
+        <div class="flex flex-col items-start gap-1">
+          <div class="flex flex-wrap gap-1">
+            <Tag color="green"> 已付 {{ formatMoney(row.paidAmount) }} </Tag>
+            <Tag :color="getShiftUnpaidAmount(row) > 0 ? 'orange' : 'default'">
+              未付 {{ formatMoney(getShiftUnpaidAmount(row)) }}
+            </Tag>
+          </div>
+          <Tag v-if="isSettled(row)" color="blue">
+            历史月结：{{ row.settlementNo || row.settlementId }}
+          </Tag>
+        </div>
       </template>
       <template #actions="{ row }">
         <TableAction
@@ -272,7 +301,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
               type: 'link',
               icon: ACTION_ICON.EDIT,
               auth: ['erp:machine-shift:update'],
-              ifShow: () => row.status === 0 && !isSettled(row),
+              ifShow: () => isDraftOperable(row),
               onClick: handleEdit.bind(null, row),
             },
             {
@@ -280,9 +309,9 @@ const [Grid, gridApi] = useVbenVxeGrid({
               type: 'link',
               icon: ACTION_ICON.AUDIT,
               auth: ['erp:machine-shift:confirm'],
-              ifShow: () => row.status === 0,
+              ifShow: () => isDraftOperable(row),
               popConfirm: {
-                title: `确认台班 ${row.no} 吗？确认后进入待结算池。`,
+                title: `确认台班 ${row.no} 吗？确认后直接计入项目成本并进入应付台账（无需月结）。`,
                 confirm: handleConfirm.bind(null, row),
               },
             },
@@ -291,7 +320,8 @@ const [Grid, gridApi] = useVbenVxeGrid({
               type: 'link',
               icon: ACTION_ICON.REFRESH,
               auth: ['erp:machine-shift:confirm'],
-              ifShow: () => row.status === 10 && !isSettled(row),
+              ifShow: () =>
+                row.status === 10 && !isSettled(row) && !isPaid(row),
               popConfirm: {
                 title: `确认将台班 ${row.no} 反确认回草稿吗？`,
                 confirm: handleUnconfirm.bind(null, row),
@@ -303,7 +333,8 @@ const [Grid, gridApi] = useVbenVxeGrid({
               danger: true,
               icon: ACTION_ICON.CLOSE,
               auth: ['erp:machine-shift:void'],
-              ifShow: () => row.status === 10 && !isSettled(row),
+              ifShow: () =>
+                row.status === 10 && !isSettled(row) && !isPaid(row),
               popConfirm: {
                 title: `确认作废台班 ${row.no} 吗？`,
                 confirm: handleVoid.bind(null, row),
@@ -315,7 +346,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
               danger: true,
               icon: ACTION_ICON.DELETE,
               auth: ['erp:machine-shift:delete'],
-              ifShow: () => row.status === 0,
+              ifShow: () => isDraftOperable(row),
               popConfirm: {
                 title: $t('ui.actionMessage.deleteConfirm', [row.no]),
                 confirm: handleDelete.bind(null, row),

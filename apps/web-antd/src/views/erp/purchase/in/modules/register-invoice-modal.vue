@@ -139,15 +139,15 @@ const [Modal, modalApi] = useVbenModal({
       modalApi.unlock();
     }
   },
-  onOpenChange(isOpen: boolean) {
+  async onOpenChange(isOpen: boolean) {
     if (!isOpen) {
       purchaseIn.value = undefined;
       return;
     }
     const row = modalApi.getData() as ErpPurchaseInApi.PurchaseIn;
     purchaseIn.value = row;
-    void formApi.reset();
-    void formApi.setValues({
+    await formApi.reset();
+    await formApi.setValues({
       invoiceType:
         row.invoiceType && row.invoiceType !== 'NONE'
           ? row.invoiceType

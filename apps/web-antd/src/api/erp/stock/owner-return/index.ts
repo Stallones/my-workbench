@@ -6,9 +6,19 @@ export namespace ErpOwnerReturnApi {
   /** 甲供退回明细 */
   export interface OwnerReturnItem {
     id?: number;
-    boqItemId: number;
+    pricingItemId?: number;
+    boqItemId?: number;
+    scopeType?: string;
     itemCode?: string;
     itemName?: string;
+    spec?: string; // 规格型号
+    material?: string; // 材质
+    materialGrade?: string; // 牌号
+    connMethod?: string; // 连接方式
+    dn?: string;
+    description?: string;
+    category?: string; // 专业分类
+    groupName?: string; // 表内分组
     unit?: string;
     ownerType?: string; // 固定 A
     batchItemId?: number;
@@ -58,10 +68,11 @@ export namespace ErpOwnerReturnApi {
     fileUrl?: string;
     remark?: string;
     items: Array<{
-      id?: number;
-      boqItemId: number;
       batchItemId?: number;
+      boqItemId?: number;
       count: number;
+      id?: number;
+      pricingItemId: number;
       remark?: string;
     }>;
   }

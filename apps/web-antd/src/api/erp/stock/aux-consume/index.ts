@@ -7,7 +7,10 @@ export namespace ErpStockAuxConsumeApi {
   export interface AuxConsumeItem {
     id?: number;
     consumeId?: number;
-    boqItemId: number;
+    itemSource?: string;
+    itemId?: number;
+    catalogId?: number;
+    boqItemId?: number;
     itemCode?: string;
     itemName?: string;
     spec?: string;
@@ -53,8 +56,9 @@ export namespace ErpStockAuxConsumeApi {
     sourcePurchaseInId?: number;
     remark?: string;
     items: Array<{
-      boqItemId: number;
       actualRemainCount: number;
+      boqItemId?: number;
+      catalogId?: number;
     }>;
   }
 }

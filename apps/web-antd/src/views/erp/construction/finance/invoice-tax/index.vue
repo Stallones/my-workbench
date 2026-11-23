@@ -4,7 +4,7 @@ import type { TableColumnsType } from 'ant-design-vue';
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionFinanceInvoiceApi } from '#/api/erp/construction/finance/invoice';
 
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 
 import { Page, useVbenModal } from '@vben/common-ui';
 
@@ -44,9 +44,12 @@ const [FormModal, formModalApi] = useVbenModal({
   destroyOnClose: true,
 });
 
-/** 刷新台账 */
+/** 刷新台账（同步刷新汇总） */
 function handleRefresh() {
   gridApi.query();
+  if (activeTab.value === 'summary') {
+    void loadSummary();
+  }
 }
 
 /** 新增发票 */
@@ -173,6 +176,12 @@ async function resetSummary() {
   summaryPeriodYm.value = '';
   await loadSummary();
 }
+
+watch(activeTab, (tab) => {
+  if (tab === 'summary') {
+    void loadSummary();
+  }
+});
 
 onMounted(async () => {
   try {

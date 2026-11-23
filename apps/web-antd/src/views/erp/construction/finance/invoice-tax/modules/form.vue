@@ -53,12 +53,52 @@ const [Form, formApi] = useVbenForm({
     if (initializing.value) {
       return;
     }
+    if (changedFields.includes('projectId')) {
+      formApi.setValues({ contractId: undefined });
+    }
     // 发票方向切换时联动默认受票方（与后端默认一致）
     if (changedFields.includes('direction')) {
       formApi.setValues({
         receiverType:
           INVOICE_DIRECTION_DEFAULT_RECEIVER[values.direction] ?? undefined,
       });
+    }
+    // 含税金额或税率变更时同步重算不含税金额与税额，避免残留旧值触发后端等式校验失败
+    if (
+      changedFields.includes('amountTaxIncl') ||
+      changedFields.includes('taxPercent')
+    ) {
+      const rawIncl = values.amountTaxIncl;
+      if (rawIncl === undefined || rawIncl === null || rawIncl === '') {
+        formApi.setValues({
+          amountTaxExcl: undefined,
+          taxAmount: undefined,
+        });
+      } else {
+        const incl = Number(rawIncl);
+        const taxPercent = Number(values.taxPercent ?? 0);
+        if (
+          Number.isFinite(incl) &&
+          Number.isFinite(taxPercent) &&
+          taxPercent >= 0
+        ) {
+          if (taxPercent === 0) {
+            formApi.setValues({
+              amountTaxExcl: Number(incl.toFixed(2)),
+              taxAmount: 0,
+            });
+          } else {
+            const tax = Number(
+              ((incl * taxPercent) / (100 + taxPercent)).toFixed(2),
+            );
+            const excl = Number((incl - tax).toFixed(2));
+            formApi.setValues({
+              amountTaxExcl: excl,
+              taxAmount: tax,
+            });
+          }
+        }
+      }
     }
   },
 });

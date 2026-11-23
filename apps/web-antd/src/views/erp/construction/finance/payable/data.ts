@@ -73,10 +73,16 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionFinanceApi.
     {
       field: 'sourceType',
       title: '来源类型',
-      minWidth: 110,
-      formatter: ({ cellValue }) => getPayableSourceTypeLabel(cellValue),
+      minWidth: 130,
+      formatter: ({ row }) =>
+        row.sourceTypeName || getPayableSourceTypeLabel(row.sourceType),
     },
-    { field: 'sourceNo', title: '来源单号', minWidth: 160 },
+    {
+      field: 'sourceNo',
+      title: '来源单号',
+      minWidth: 170,
+      slots: { default: 'sourceNo' },
+    },
     {
       field: 'sourceDate',
       title: '应付日期',
@@ -120,7 +126,7 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionFinanceApi.
     },
     {
       title: '操作',
-      width: 110,
+      width: 180,
       fixed: 'right',
       slots: { default: 'actions' },
     },

@@ -277,6 +277,12 @@ export function useFormItemColumns(
       minWidth: 120,
     },
     {
+      field: 'spec',
+      title: '规格型号',
+      minWidth: 130,
+      showOverflow: 'tooltip',
+    },
+    {
       field: 'unit',
       title: '单位',
       minWidth: 80,

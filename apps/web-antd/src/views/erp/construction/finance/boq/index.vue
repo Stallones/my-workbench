@@ -131,6 +131,8 @@ const [Grid, gridApi] = useVbenVxeGrid({
             pageNo: page.currentPage,
             pageSize: page.pageSize,
             ...formValues,
+            itemType: 'WORK',
+            materialSource: 'CONTRACT',
             projectId: treeSelection.value.projectId,
             contractId: treeSelection.value.contractId,
           });

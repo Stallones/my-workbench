@@ -69,6 +69,12 @@ export namespace ErpStockMaterialItemApi {
     unitPrice?: number; // 单价
     spec?: string; // 规格
     material?: string; // 材质
+    category?: string; // 专业分类
+    groupName?: string; // 表内分组
+    materialSource?: string; // 物料来源：CONTRACT / PURCHASE / OWNER_EXTRA
+    remark?: string; // 备注
+    ownerSuppliedInCount?: number; // 累计甲供入库数量
+    availableStockCount?: number; // 现场仓可用库存（传入 warehouseId 时返回）
   }
 
   /** 库存选品查询参数 */
@@ -77,6 +83,7 @@ export namespace ErpStockMaterialItemApi {
     contractId?: number; // 合同编号，可选（0 视为不传）
     ownerType: 'A' | 'B'; // 货主类型：A 甲供 / B 乙自购
     includeWork?: boolean; // 是否包含合同清单 WORK 叶子项
+    warehouseId?: number; // 现场仓编号（可选，传入时回填可用库存）
   }
 }
 

@@ -155,7 +155,7 @@ const [Modal] = useVbenModal({
 </script>
 
 <template>
-  <Modal title="辅材核销记录" class="w-4/5">
+  <Modal title="辅材核销记录" class="w-4/5" :show-confirm-button="false">
     <div class="mb-2 flex flex-wrap items-center gap-2">
       <select
         v-model="filters.projectId"

@@ -407,12 +407,6 @@ export function useItemGridColumns(): VxeTableGridOptions['columns'] {
       minWidth: 120,
       showOverflow: 'tooltip',
     },
-    {
-      title: '操作',
-      width: 120,
-      fixed: 'right',
-      slots: { default: 'actions' },
-    },
   ];
 }
 

@@ -1,749 +1,840 @@
 <script lang="ts" setup>
-import type { ChangeOrderItemRow } from '../data';
-
-import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionEngineeringApi } from '#/api/erp/construction/engineering';
-import type { ErpConstructionOwnerFinanceApi } from '#/api/erp/construction/owner-finance';
+import type { ErpConstructionLaborApi } from '#/api/erp/construction/labor';
 
-import { computed, nextTick, ref } from 'vue';
+import { computed, ref } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 
 import {
   Alert,
   Button,
+  Collapse,
+  CollapsePanel,
+  DatePicker,
+  Descriptions,
+  Image,
   Input,
   InputNumber,
   message,
   Select,
+  Table,
+  Tag,
 } from 'ant-design-vue';
 import dayjs from 'dayjs';
 
-import { useVbenForm } from '#/adapter/form';
-import { TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
+  confirmEngChangeOrder,
   createAndConfirmEngChangeOrder,
   createEngChangeOrder,
   getEngChangeOrder,
-  getEngQuotaSimpleList,
   updateEngChangeOrder,
 } from '#/api/erp/construction/engineering';
-import { getBoqItemListByContract } from '#/api/erp/construction/owner-finance';
-import { $t } from '#/locales';
-import { toDateString } from '#/views/erp/construction/finance/owner-constants';
+import { getWorkerSimpleList } from '#/api/erp/construction/labor';
+import { getProjectSimpleList } from '#/api/erp/construction/project';
+import { ImageUpload } from '#/components/upload';
+import { loadProjectContractOptions } from '#/views/erp/stock/shared/owner-workbench';
 
-import Attachment from '../../modules/attachment.vue';
+import { formatMoney, toDateString } from '../../../finance/owner-constants';
 import {
-  calcSignedLineAmount,
-  DIRECTION_OPTIONS,
   formatSignedMoney,
   getAmountClass,
+  getChangeStatusTag,
   getErrorMessage,
-  getPricingSourceOptions,
-  roundMoney,
-  useFormSchema,
-  useItemColumns,
 } from '../data';
 
-const emit = defineEmits(['success']);
-const changeOrder = ref<ErpConstructionEngineeringApi.ChangeOrder>();
-const rows = ref<ChangeOrderItemRow[]>([]);
-const boqOptions = ref<ErpConstructionOwnerFinanceApi.BoqItemSimple[]>([]);
-const quotaOptions = ref<ErpConstructionEngineeringApi.QuotaSimple[]>([]);
-const currentProjectId = ref<number>();
-const currentContractId = ref<number>();
-const initializing = ref(false);
-const savingAndConfirm = ref(false);
-const readonly = ref(false);
-const quickBoqId = ref<number>();
-const quickQuotaId = ref<number>();
-let rowKeySeed = 0;
+interface SelectOption {
+  label: string;
+  value: number;
+}
 
-const getTitle = computed(() => {
-  if (readonly.value && changeOrder.value?.id) {
-    return `签证变更详情 - ${changeOrder.value.no ?? ''}`;
+interface WorkerDraftRow {
+  _rowKey: number;
+  hourlyRate?: number;
+  remark?: string;
+  workHours?: number;
+  workTypeName?: string;
+  workerId?: number;
+  workerName: string;
+}
+
+const emit = defineEmits<{ success: [] }>();
+
+const mode = ref<'create' | 'detail' | 'edit'>('create');
+const readonly = computed(() => mode.value === 'detail');
+const detailDoc = ref<ErpConstructionEngineeringApi.ChangeOrder>();
+
+const projectId = ref<number>();
+const contractId = ref<number>();
+const occurDate = ref<string>(dayjs().format('YYYY-MM-DD'));
+const periodYm = ref<string>(dayjs().format('YYYY-MM'));
+const title = ref<string>('');
+const workContent = ref<string>('');
+const workerCount = ref<number>();
+const workHours = ref<number>();
+const hourlyRate = ref<number>();
+const totalAmount = ref<number>();
+const imageUrls = ref<string[]>([]);
+const reason = ref<string>('');
+const remark = ref<string>('');
+
+const projectOptions = ref<SelectOption[]>([]);
+const contractOptions = ref<SelectOption[]>([]);
+const workerArchive = ref<ErpConstructionLaborApi.Worker[]>([]);
+const activeWorkerCollapse = ref<string[]>([]);
+
+let workerKeySeed = 0;
+const workerRows = ref<WorkerDraftRow[]>([]);
+const submitting = ref(false);
+
+const hasLegacyItems = computed(
+  () => (detailDoc.value?.items?.length ?? 0) > 0 && !workContent.value.trim(),
+);
+
+const workerSubTableHours = computed(() =>
+  workerRows.value.reduce((sum, row) => sum + Number(row.workHours ?? 0), 0),
+);
+
+const workerSubTableAmount = computed(() =>
+  workerRows.value.reduce(
+    (sum, row) =>
+      sum + Number(row.workHours ?? 0) * Number(row.hourlyRate ?? 0),
+    0,
+  ),
+);
+
+const modalTitle = computed(() => {
+  if (mode.value === 'detail') {
+    return detailDoc.value?.no
+      ? `每日签证详情 - ${detailDoc.value.no}`
+      : '每日签证详情';
   }
-  return changeOrder.value?.id
-    ? $t('ui.actionTitle.edit', ['变更签证'])
-    : $t('ui.actionTitle.create', ['变更签证']);
+  if (mode.value === 'edit') {
+    return detailDoc.value?.no
+      ? `编辑每日签证草稿 - ${detailDoc.value.no}`
+      : '编辑每日签证草稿';
+  }
+  return '新增每日签证';
 });
 
-const boqSelectOptions = computed(() =>
-  boqOptions.value
-    .filter(
-      (
-        item,
-      ): item is ErpConstructionOwnerFinanceApi.BoqItemSimple & {
-        id: number;
-      } => item.id !== undefined,
-    )
-    .map((item) => ({
-      label: [item.itemCode, item.itemName, item.spec ? `(${item.spec})` : '']
-        .filter(Boolean)
-        .join(' '),
-      value: item.id,
-    })),
-);
-
-const quotaSelectOptions = computed(() =>
-  quotaOptions.value
-    .filter(
-      (
-        item,
-      ): item is ErpConstructionEngineeringApi.QuotaSimple & {
-        id: number;
-      } => item.id !== undefined,
-    )
-    .map((item) => ({
-      label: [item.code, item.name, item.spec ? `(${item.spec})` : '']
-        .filter(Boolean)
-        .join(' '),
-      value: item.id,
-    })),
-);
-
-const totalAmount = computed(() =>
-  roundMoney(rows.value.reduce((sum, row) => sum + getRowAmount(row), 0)),
-);
-
-function getRowAmount(row: ChangeOrderItemRow) {
-  return calcSignedLineAmount(row.direction, row.quantity, row.unitPrice);
-}
-
-const [ItemGrid, itemGridApi] = useVbenVxeGrid({
-  gridOptions: {
-    columns: useItemColumns(),
-    data: [],
-    minHeight: 220,
-    maxHeight: 360,
-    border: true,
-    rowConfig: {
-      keyField: '_rowKey',
-      isHover: true,
-    },
-    pagerConfig: {
-      enabled: false,
-    },
-    toolbarConfig: {
-      enabled: false,
-    },
-  } as VxeTableGridOptions<ChangeOrderItemRow>,
-});
-
-async function syncItemGrid() {
-  await nextTick();
-  await itemGridApi.grid?.reloadData(rows.value);
-}
-
-async function loadBoqOptions(contractId?: number) {
-  if (!contractId) {
-    boqOptions.value = [];
-    return;
-  }
-  boqOptions.value = await getBoqItemListByContract(contractId, {
-    onlyLeaf: true,
-    status: 0,
-  });
-}
-
-async function loadQuotaOptions(projectId?: number, contractId?: number) {
-  try {
-    quotaOptions.value = await getEngQuotaSimpleList({
-      projectId,
-      contractId,
-    });
-  } catch (error: unknown) {
-    quotaOptions.value = [];
-    message.warning(
-      getErrorMessage(error, '定额清单加载失败，定额价行暂不可选'),
-    );
-  }
-}
-
-function itemToRow(
-  item: ErpConstructionEngineeringApi.ChangeOrderItem,
-): ChangeOrderItemRow {
-  return {
-    _rowKey: ++rowKeySeed,
-    id: item.id,
-    direction: item.direction === -1 ? -1 : 1,
-    pricingSource: item.pricingSource ?? 'NEGOTIATED',
-    boqItemId: item.boqItemId,
-    quotaId: item.quotaId,
-    itemCode: item.itemCode ?? '',
-    itemName: item.itemName ?? '',
-    spec: item.spec ?? '',
-    material: item.material ?? '',
-    unit: item.unit ?? '',
-    quantity: Number(item.quantity ?? 0),
-    unitPrice: Number(item.unitPrice ?? 0),
-    remark: item.remark,
-  };
-}
-
-function handleAddRow() {
-  rows.value.push({
-    _rowKey: ++rowKeySeed,
-    direction: 1,
-    pricingSource: 'NEGOTIATED',
-    itemCode: '',
-    itemName: '',
-    spec: '',
-    material: '',
-    unit: '项',
-    quantity: 1,
-    unitPrice: 0,
-  });
-  void syncItemGrid();
-}
-
-/** 从合同清单快捷带入一行（仍可现场调整协商单价） */
-function handleQuickBoq(boqItemId: unknown) {
-  if (boqItemId === undefined || boqItemId === null) {
-    return;
-  }
-  const row: ChangeOrderItemRow = {
-    _rowKey: ++rowKeySeed,
-    direction: 1,
-    pricingSource: 'BOQ',
-    boqItemId: Number(boqItemId),
-    itemCode: '',
-    itemName: '',
-    spec: '',
-    material: '',
-    unit: '',
-    quantity: 1,
-    unitPrice: 0,
-  };
-  handleBoqSelect(row, boqItemId);
-  rows.value.push(row);
-  quickBoqId.value = undefined;
-  void syncItemGrid();
-}
-
-/** 从定额清单快捷带入一行 */
-function handleQuickQuota(quotaId: unknown) {
-  if (quotaId === undefined || quotaId === null) {
-    return;
-  }
-  const row: ChangeOrderItemRow = {
-    _rowKey: ++rowKeySeed,
-    direction: 1,
-    pricingSource: 'QUOTA',
-    quotaId: Number(quotaId),
-    itemCode: '',
-    itemName: '',
-    spec: '',
-    material: '',
-    unit: '',
-    quantity: 1,
-    unitPrice: 0,
-  };
-  handleQuotaSelect(row, quotaId);
-  rows.value.push(row);
-  quickQuotaId.value = undefined;
-  void syncItemGrid();
-}
-
-function handleDeleteRow(row: ChangeOrderItemRow) {
-  rows.value = rows.value.filter((item) => item._rowKey !== row._rowKey);
-  void syncItemGrid();
-}
-
-/** 切换计价来源后清空快照，避免清单/定额字段串用 */
-function handlePricingSourceChange(row: ChangeOrderItemRow) {
-  row.boqItemId = undefined;
-  row.quotaId = undefined;
-  row.itemCode = '';
-  row.itemName = '';
-  row.spec = '';
-  row.material = '';
-  row.unit = row.pricingSource === 'NEGOTIATED' ? '项' : '';
-  row.unitPrice = 0;
-}
-
-function handleBoqSelect(row: ChangeOrderItemRow, value: unknown) {
-  const boqItemId =
-    value === undefined || value === null ? undefined : Number(value);
-  row.boqItemId = boqItemId;
-  const item = boqOptions.value.find((option) => option.id === boqItemId);
-  if (!item) {
-    row.itemCode = '';
-    row.itemName = '';
-    row.spec = '';
-    row.material = '';
-    row.unit = '';
-    row.unitPrice = 0;
-    return;
-  }
-  row.itemCode = item.itemCode ?? '';
-  row.itemName = item.itemName ?? '';
-  row.spec = item.spec ?? '';
-  row.material = item.material ?? '';
-  row.unit = item.unit ?? '';
-  row.unitPrice = Number(item.unitPrice ?? 0);
-}
-
-function handleQuotaSelect(row: ChangeOrderItemRow, value: unknown) {
-  const quotaId =
-    value === undefined || value === null ? undefined : Number(value);
-  row.quotaId = quotaId;
-  const item = quotaOptions.value.find((option) => option.id === quotaId);
-  if (!item) {
-    row.itemCode = '';
-    row.itemName = '';
-    row.spec = '';
-    row.material = '';
-    row.unit = '';
-    row.unitPrice = 0;
-    return;
-  }
-  row.itemCode = item.code ?? '';
-  row.itemName = item.name ?? '';
-  row.spec = item.spec ?? '';
-  row.material = item.material ?? '';
-  row.unit = item.unit ?? '';
-  row.unitPrice = Number(item.unitPrice ?? 0);
-}
-
-function validateRows() {
-  if (rows.value.length === 0) {
-    throw new Error('请至少添加 1 条变更明细');
-  }
-  rows.value.forEach((row, index) => {
-    const prefix = `第 ${index + 1} 行：`;
-    if (row.direction !== 1 && row.direction !== -1) {
-      throw new Error(`${prefix}请选择增项或核减方向`);
-    }
-    if (row.pricingSource === 'BOQ' && !row.boqItemId) {
-      throw new Error(`${prefix}请选择 BOQ 清单项`);
-    }
-    if (row.pricingSource === 'QUOTA' && !row.quotaId) {
-      throw new Error(`${prefix}请选择定额`);
-    }
-    if (!row.itemName.trim()) {
-      throw new Error(`${prefix}名称不能为空`);
-    }
-    const quantity = Number(row.quantity ?? 0);
-    if (!Number.isFinite(quantity) || quantity <= 0) {
-      throw new Error(`${prefix}数量必须大于 0`);
-    }
-    const unitPrice = Number(row.unitPrice ?? 0);
-    if (!Number.isFinite(unitPrice) || unitPrice < 0) {
-      throw new Error(`${prefix}单价必须大于等于 0`);
-    }
-  });
-}
-
-function buildItems(): ErpConstructionEngineeringApi.ChangeOrderItemSaveReq[] {
-  validateRows();
-  return rows.value.map((row) => ({
-    id: row.id,
-    direction: row.direction === -1 ? -1 : 1,
-    pricingSource: row.pricingSource,
-    boqItemId: row.pricingSource === 'BOQ' ? row.boqItemId : undefined,
-    quotaId: row.pricingSource === 'QUOTA' ? row.quotaId : undefined,
-    itemCode: row.itemCode || undefined,
-    itemName: row.itemName.trim(),
-    spec: row.spec || undefined,
-    material: row.material || undefined,
-    unit: row.unit || undefined,
-    quantity: Number(row.quantity ?? 0),
-    unitPrice: Number(row.unitPrice ?? 0),
-    remark: row.remark || undefined,
-  }));
-}
-
-const [Form, formApi] = useVbenForm({
-  commonConfig: {
-    componentProps: {
-      class: 'w-full',
-    },
-    labelWidth: 100,
-  },
-  wrapperClass: 'grid-cols-2',
-  layout: 'horizontal',
-  schema: useFormSchema(),
-  showDefaultActions: false,
-  handleValuesChange: (values, changedFields) => {
-    if (initializing.value) {
+const [Modal, modalApi] = useVbenModal({
+  onOpenChange: async (isOpen) => {
+    if (!isOpen) {
+      resetState();
       return;
     }
-    if (changedFields.includes('projectId')) {
-      void formApi.setValues({ contractId: undefined });
-      currentProjectId.value = values.projectId as number | undefined;
-      currentContractId.value = undefined;
-      rows.value = [];
-      boqOptions.value = [];
-      quotaOptions.value = [];
-      void syncItemGrid();
-    }
-    if (changedFields.includes('contractId')) {
-      currentContractId.value = values.contractId as number | undefined;
-      rows.value = [];
-      void loadBoqOptions(values.contractId as number | undefined)
-        .then(syncItemGrid)
-        .catch((error: unknown) => {
-          message.error(getErrorMessage(error, '加载合同清单失败'));
-        });
-      void loadQuotaOptions(
-        currentProjectId.value,
-        values.contractId as number | undefined,
-      );
-    }
+    await initModal();
+  },
+  async onConfirm() {
+    await handleSubmit(false);
   },
 });
 
-async function handleSubmit(confirmImmediately: boolean) {
-  const { valid } = await formApi.validate();
-  if (!valid) {
-    return;
-  }
-  let items: ErpConstructionEngineeringApi.ChangeOrderItemSaveReq[];
-  try {
-    items = buildItems();
-  } catch (error: unknown) {
-    message.warning(getErrorMessage(error, '变更明细校验失败'));
-    return;
-  }
-  const values = (await formApi.getValues()) as Record<string, unknown>;
-  const data: ErpConstructionEngineeringApi.ChangeOrderSaveReq = {
-    projectId: Number(values.projectId),
-    contractId: Number(values.contractId),
-    changeType: String(values.changeType ?? ''),
-    title: String(values.title ?? '').trim(),
-    occurDate: String(values.occurDate ?? ''),
-    periodYm: String(values.periodYm ?? ''),
-    reason: (values.reason as string | undefined) || undefined,
-    remark: (values.remark as string | undefined) || undefined,
-    items,
+function resetState() {
+  mode.value = 'create';
+  detailDoc.value = undefined;
+  projectId.value = undefined;
+  contractId.value = undefined;
+  occurDate.value = dayjs().format('YYYY-MM-DD');
+  periodYm.value = dayjs().format('YYYY-MM');
+  title.value = '';
+  workContent.value = '';
+  workerCount.value = undefined;
+  workHours.value = undefined;
+  hourlyRate.value = undefined;
+  totalAmount.value = undefined;
+  imageUrls.value = [];
+  reason.value = '';
+  remark.value = '';
+  contractOptions.value = [];
+  workerRows.value = [];
+  activeWorkerCollapse.value = [];
+}
+
+async function initModal() {
+  const data = (modalApi.getData() || {}) as {
+    mode?: 'create' | 'detail' | 'edit';
+    record?: ErpConstructionEngineeringApi.ChangeOrder;
   };
-  const isEdit = Boolean(changeOrder.value?.id);
-  if (isEdit) {
-    data.id = changeOrder.value?.id;
+  mode.value = data.mode ?? 'create';
+  await Promise.all([loadProjects(), loadWorkers()]);
+
+  if (data.record?.id && (mode.value === 'edit' || mode.value === 'detail')) {
+    modalApi.lock();
+    try {
+      const detail = await getEngChangeOrder(data.record.id);
+      detailDoc.value = detail;
+      projectId.value = detail.projectId;
+      contractOptions.value = await loadProjectContractOptions(
+        detail.projectId,
+      );
+      contractId.value = detail.contractId;
+      occurDate.value =
+        toDateString(detail.occurDate) || dayjs().format('YYYY-MM-DD');
+      periodYm.value = detail.periodYm ?? occurDate.value.slice(0, 7);
+      title.value = detail.title ?? '';
+      workContent.value = detail.workContent ?? '';
+      workerCount.value =
+        detail.workerCount === undefined
+          ? undefined
+          : Number(detail.workerCount);
+      workHours.value =
+        detail.workHours === undefined ? undefined : Number(detail.workHours);
+      hourlyRate.value =
+        detail.hourlyRate === undefined ? undefined : Number(detail.hourlyRate);
+      totalAmount.value =
+        detail.totalAmount === undefined
+          ? undefined
+          : Number(detail.totalAmount);
+      imageUrls.value = [...(detail.imageUrls ?? [])];
+      reason.value = detail.reason ?? '';
+      remark.value = detail.remark ?? '';
+      workerRows.value = (detail.workers ?? []).map((w) => ({
+        _rowKey: ++workerKeySeed,
+        workerId: w.workerId,
+        workerName: w.workerName ?? '',
+        workTypeName: w.workTypeName ?? '',
+        workHours:
+          w.workHours === undefined ? undefined : Number(w.workHours),
+        hourlyRate:
+          w.hourlyRate === undefined ? undefined : Number(w.hourlyRate),
+        remark: w.remark ?? '',
+      }));
+      if (workerRows.value.length > 0) {
+        activeWorkerCollapse.value = ['workers'];
+      }
+    } finally {
+      modalApi.unlock();
+    }
+    return;
   }
+
+  occurDate.value = dayjs().format('YYYY-MM-DD');
+  periodYm.value = occurDate.value.slice(0, 7);
+  if (projectOptions.value.length === 1 && projectOptions.value[0]) {
+    projectId.value = projectOptions.value[0].value;
+    await onProjectChange(projectId.value);
+  }
+}
+
+async function loadProjects() {
+  try {
+    const list = await getProjectSimpleList();
+    projectOptions.value = (list ?? []).flatMap((item) =>
+      item.id === undefined
+        ? []
+        : [{ label: item.name || `项目#${item.id}`, value: item.id }],
+    );
+  } catch (error: unknown) {
+    projectOptions.value = [];
+    message.warning(getErrorMessage(error, '项目列表加载失败'));
+  }
+}
+
+async function loadWorkers() {
+  try {
+    workerArchive.value = (await getWorkerSimpleList({ status: 0 })) ?? [];
+  } catch {
+    workerArchive.value = [];
+  }
+}
+
+const workerArchiveOptions = computed(() =>
+  workerArchive.value.flatMap((w) =>
+    w.id === undefined
+      ? []
+      : [
+          {
+            label: w.workTypeName ? `${w.name}（${w.workTypeName}）` : w.name,
+            value: w.id,
+          },
+        ],
+  ),
+);
+
+async function onProjectChange(val: unknown) {
+  const pid = typeof val === 'number' ? val : undefined;
+  projectId.value = pid;
+  contractOptions.value = await loadProjectContractOptions(pid);
+  contractId.value =
+    contractOptions.value.length === 1
+      ? contractOptions.value[0]?.value
+      : undefined;
+}
+
+function onOccurDateChange(date: unknown) {
+  let dateStr = '';
+  if (typeof date === 'string') {
+    dateStr = date;
+  } else if (dayjs.isDayjs(date)) {
+    dateStr = date.format('YYYY-MM-DD');
+  }
+  occurDate.value = dateStr;
+  if (dateStr && dateStr.length >= 7) {
+    periodYm.value = dateStr.slice(0, 7);
+  }
+}
+
+function asWorkerRow(record: Record<string, any>) {
+  return record as WorkerDraftRow;
+}
+
+function handleCalcHeaderAmount() {
+  const hours = Number(workHours.value ?? 0);
+  const rate = Number(hourlyRate.value ?? 0);
+  if (hours > 0 && rate >= 0) {
+    totalAmount.value = Number((hours * rate).toFixed(2));
+  }
+}
+
+function handleAddWorkerRow() {
+  workerRows.value.push({
+    _rowKey: ++workerKeySeed,
+    workerId: undefined,
+    workerName: '',
+    workTypeName: '',
+    workHours: undefined,
+    hourlyRate: undefined,
+    remark: '',
+  });
+  if (!activeWorkerCollapse.value.includes('workers')) {
+    activeWorkerCollapse.value = ['workers'];
+  }
+}
+
+function handleWorkerArchiveSelect(row: WorkerDraftRow, val: unknown) {
+  const wid = typeof val === 'number' ? val : undefined;
+  row.workerId = wid;
+  const found = workerArchive.value.find((w) => w.id === wid);
+  if (found) {
+    row.workerName = found.name ?? '';
+    row.workTypeName = found.workTypeName ?? '';
+  }
+}
+
+function handleDeleteWorkerRow(row: WorkerDraftRow) {
+  workerRows.value = workerRows.value.filter(
+    (item) => item._rowKey !== row._rowKey,
+  );
+}
+
+function handleApplyWorkersToHeader() {
+  if (workerRows.value.length === 0) {
+    message.info('当前暂无工人明细行');
+    return;
+  }
+  workerCount.value = workerRows.value.length;
+  workHours.value = Number(workerSubTableHours.value.toFixed(2));
+  if (workerSubTableAmount.value > 0) {
+    totalAmount.value = Number(workerSubTableAmount.value.toFixed(2));
+  }
+  message.success('已将工人子表汇总填入主表计量（仍可在主表直接修改覆盖）');
+}
+
+function validateAndBuildPayload(): ErpConstructionEngineeringApi.ChangeOrderSaveReq {
+  if (!projectId.value) {
+    throw new Error('请选择所属项目');
+  }
+  if (!contractId.value) {
+    throw new Error('请选择业主合同');
+  }
+  if (!occurDate.value) {
+    throw new Error('请选择签证日期');
+  }
+  if (!workContent.value.trim()) {
+    throw new Error('请填写每日签证工作内容');
+  }
+
+  const validWorkers: ErpConstructionEngineeringApi.ChangeOrderWorkerSaveReq[] =
+    workerRows.value
+      .filter((row) => row.workerId || row.workerName.trim())
+      .map((row) => ({
+        workerId: row.workerId,
+        workerName: row.workerName.trim() || undefined,
+        workTypeName: row.workTypeName?.trim() || undefined,
+        workHours: row.workHours,
+        hourlyRate: row.hourlyRate,
+        remark: row.remark?.trim() || undefined,
+      }));
+
+  return {
+    id: detailDoc.value?.id,
+    projectId: projectId.value,
+    contractId: contractId.value,
+    changeType: detailDoc.value?.changeType || 'SITE_VISA',
+    title: title.value.trim() || undefined,
+    occurDate: occurDate.value,
+    periodYm: periodYm.value || occurDate.value.slice(0, 7),
+    workContent: workContent.value.trim(),
+    workerCount: workerCount.value,
+    workHours: workHours.value,
+    hourlyRate: hourlyRate.value,
+    totalAmount: totalAmount.value,
+    imageUrls: imageUrls.value,
+    workers: validWorkers,
+    reason: reason.value.trim() || undefined,
+    remark: remark.value.trim() || undefined,
+  };
+}
+
+async function handleSubmit(confirmImmediately: boolean) {
+  if (readonly.value) {
+    await modalApi.close();
+    return;
+  }
+  let payload: ErpConstructionEngineeringApi.ChangeOrderSaveReq;
+  try {
+    payload = validateAndBuildPayload();
+  } catch (error: unknown) {
+    message.error(getErrorMessage(error, '校验失败'));
+    return;
+  }
+
+  submitting.value = true;
   modalApi.lock();
   try {
-    if (isEdit) {
-      await updateEngChangeOrder(data);
-    } else if (confirmImmediately) {
-      await createAndConfirmEngChangeOrder(data);
+    if (confirmImmediately) {
+      if (mode.value === 'edit' && detailDoc.value?.id) {
+        await updateEngChangeOrder(payload);
+        await confirmEngChangeOrder(detailDoc.value.id);
+      } else {
+        await createAndConfirmEngChangeOrder(payload);
+      }
+      message.success('每日签证已确认，进入待月度计量池');
+    } else if (mode.value === 'edit' && detailDoc.value?.id) {
+      await updateEngChangeOrder(payload);
+      message.success('每日签证草稿已更新');
     } else {
-      await createEngChangeOrder(data);
+      await createEngChangeOrder(payload);
+      message.success('每日签证草稿已保存');
     }
     await modalApi.close();
     emit('success');
-    let successMessage = $t('ui.actionMessage.operationSuccess');
-    if (!isEdit) {
-      successMessage = confirmImmediately
-        ? '变更签证已创建并确认，进入待计量池'
-        : '变更签证草稿已创建';
-    }
-    message.success(successMessage);
   } catch (error: unknown) {
-    message.error(getErrorMessage(error, '保存变更签证失败'));
+    message.error(getErrorMessage(error, '保存每日签证失败'));
   } finally {
+    submitting.value = false;
     modalApi.unlock();
   }
 }
 
-async function handleSaveAndConfirm() {
-  savingAndConfirm.value = true;
-  try {
-    await handleSubmit(true);
-  } finally {
-    savingAndConfirm.value = false;
-  }
-}
+const workerColumns = [
+  { key: 'worker', title: '关联工人档案（可选）', width: 210 },
+  { key: 'workerName', title: '姓名', width: 130 },
+  { key: 'workTypeName', title: '工种', width: 120 },
+  { key: 'workHours', title: '工时(h)', width: 110 },
+  { key: 'hourlyRate', title: '工时单价(元/h)', width: 130 },
+  { key: 'amount', title: '小计', width: 100, align: 'right' as const },
+  { key: 'remark', title: '备注', width: 160 },
+  { key: 'actions', title: '操作', width: 70 },
+];
 
-const [Modal, modalApi] = useVbenModal({
-  class: 'w-[1250px]',
-  async onConfirm() {
-    await handleSubmit(false);
-  },
-  async onOpenChange(isOpen: boolean) {
-    if (!isOpen) {
-      changeOrder.value = undefined;
-      rows.value = [];
-      boqOptions.value = [];
-      quotaOptions.value = [];
-      currentProjectId.value = undefined;
-      currentContractId.value = undefined;
-      readonly.value = false;
-      return;
-    }
-    const data =
-      (modalApi.getData() as undefined | { id?: number; readonly?: boolean }) ??
-      {};
-    readonly.value = Boolean(data.readonly);
-    modalApi.setState({
-      showConfirmButton: !readonly.value,
-      cancelText: readonly.value ? '关闭' : '取消',
-    });
-    initializing.value = true;
-    modalApi.lock();
-    try {
-      changeOrder.value = undefined;
-      rows.value = [];
-      boqOptions.value = [];
-      currentProjectId.value = undefined;
-      currentContractId.value = undefined;
-      await formApi.reset();
-      formApi.setDisabled(readonly.value);
-      if (data.id) {
-        changeOrder.value = await getEngChangeOrder(data.id);
-        await formApi.setValues({
-          id: changeOrder.value.id,
-          projectId: changeOrder.value.projectId,
-          contractId: changeOrder.value.contractId,
-          changeType: changeOrder.value.changeType,
-          title: changeOrder.value.title,
-          occurDate: toDateString(changeOrder.value.occurDate),
-          periodYm: changeOrder.value.periodYm,
-          reason: changeOrder.value.reason,
-          remark: changeOrder.value.remark,
-        });
-        currentProjectId.value = changeOrder.value.projectId;
-        currentContractId.value = changeOrder.value.contractId;
-        await loadBoqOptions(changeOrder.value.contractId);
-        await loadQuotaOptions(
-          changeOrder.value.projectId,
-          changeOrder.value.contractId,
-        );
-        rows.value = (changeOrder.value.items ?? []).map((item) =>
-          itemToRow(item),
-        );
-      } else {
-        await formApi.setValues({
-          occurDate: dayjs().format('YYYY-MM-DD'),
-          periodYm: dayjs().format('YYYY-MM'),
-        });
-      }
-      await syncItemGrid();
-    } catch (error: unknown) {
-      message.error(getErrorMessage(error, '加载变更签证失败'));
-      await modalApi.close();
-    } finally {
-      initializing.value = false;
-      modalApi.unlock();
-    }
-  },
-});
+const legacyItemColumns = [
+  { dataIndex: 'itemCode', key: 'itemCode', title: '编码', width: 120 },
+  { dataIndex: 'itemName', key: 'itemName', title: '名称', width: 180 },
+  { dataIndex: 'spec', key: 'spec', title: '规格', width: 150 },
+  { dataIndex: 'unit', key: 'unit', title: '单位', width: 70 },
+  { dataIndex: 'quantity', key: 'quantity', title: '数量', width: 90 },
+  { dataIndex: 'unitPrice', key: 'unitPrice', title: '单价', width: 100 },
+  { dataIndex: 'amount', key: 'amount', title: '金额', width: 110 },
+];
 </script>
 
 <template>
-  <Modal :title="getTitle" class="w-[1250px]">
-    <Form class="mx-3" />
-    <div class="mx-3 mt-3 flex flex-col gap-3">
-      <div class="rounded-md border border-gray-200 p-3">
-        <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <div class="font-semibold">
-            变更明细
-            <span class="ml-2 text-xs font-normal text-gray-500">
-              默认协商定价（工作内容 + 单位「项」+ 数量 1 +
-              协商单价），也可从合同清单/定额清单带入
-            </span>
-          </div>
-          <div v-if="!readonly" class="flex flex-wrap items-center gap-2">
-            <Select
-              v-model:value="quickBoqId"
-              :options="boqSelectOptions"
-              :disabled="!currentContractId"
-              allow-clear
-              show-search
-              option-filter-prop="label"
-              class="w-52"
-              :placeholder="
-                currentContractId ? '从合同清单带入' : '先选项目与合同'
-              "
-              @change="handleQuickBoq"
-            />
-            <Select
-              v-model:value="quickQuotaId"
-              :options="quotaSelectOptions"
-              :disabled="!currentContractId"
-              allow-clear
-              show-search
-              option-filter-prop="label"
-              class="w-52"
-              :placeholder="
-                currentContractId ? '从定额清单带入' : '先选项目与合同'
-              "
-              @change="handleQuickQuota"
-            />
-            <Button @click="handleAddRow">新增明细</Button>
-          </div>
-        </div>
-        <ItemGrid>
-          <template #direction="{ row }">
-            <Select
-              v-model:value="row.direction"
-              :disabled="readonly"
-              :options="DIRECTION_OPTIONS"
-              class="w-full"
-            />
-          </template>
-          <template #pricingSource="{ row }">
-            <Select
-              v-model:value="row.pricingSource"
-              :disabled="readonly"
-              :options="getPricingSourceOptions()"
-              class="w-full"
-              @change="() => handlePricingSourceChange(row)"
-            />
-          </template>
-          <template #itemSelect="{ row }">
-            <Select
-              v-if="row.pricingSource === 'BOQ'"
-              v-model:value="row.boqItemId"
-              :disabled="readonly || !currentContractId"
-              :options="boqSelectOptions"
-              allow-clear
-              show-search
-              option-filter-prop="label"
-              class="w-full"
-              :placeholder="
-                currentContractId ? '请选择 BOQ 清单项' : '请先选择项目与合同'
-              "
-              @change="(value) => handleBoqSelect(row, value)"
-            />
-            <Select
-              v-else-if="row.pricingSource === 'QUOTA'"
-              v-model:value="row.quotaId"
-              :disabled="readonly"
-              :options="quotaSelectOptions"
-              allow-clear
-              show-search
-              option-filter-prop="label"
-              class="w-full"
-              placeholder="请选择定额"
-              @change="(value) => handleQuotaSelect(row, value)"
-            />
-            <Input
-              v-else
-              v-model:value="row.itemName"
-              :disabled="readonly"
-              placeholder="工作内容（必填），如：管道穿墙洞口封堵"
-            />
-          </template>
-          <template #spec="{ row }">
-            <Input
-              v-model:value="row.spec"
-              :disabled="readonly || row.pricingSource !== 'NEGOTIATED'"
-              placeholder="规格/说明"
-            />
-          </template>
-          <template #material="{ row }">
-            <Input
-              v-model:value="row.material"
-              :disabled="readonly || row.pricingSource !== 'NEGOTIATED'"
-              placeholder="材质"
-            />
-          </template>
-          <template #unit="{ row }">
-            <Input
-              v-model:value="row.unit"
-              :disabled="readonly || row.pricingSource !== 'NEGOTIATED'"
-              placeholder="单位"
-            />
-          </template>
-          <template #quantity="{ row }">
-            <InputNumber
-              v-model:value="row.quantity"
-              :disabled="readonly"
-              :min="0"
-              :step="0.01"
-              class="w-full"
-              placeholder="数量"
-            />
-          </template>
-          <template #unitPrice="{ row }">
-            <InputNumber
-              v-model:value="row.unitPrice"
-              :disabled="readonly"
-              :min="0"
-              :step="0.01"
-              class="w-full"
-              placeholder="单价"
-            />
-          </template>
-          <template #amount="{ row }">
-            <span :class="getAmountClass(getRowAmount(row))">
-              {{ formatSignedMoney(getRowAmount(row)) }}
-            </span>
-          </template>
-          <template #remark="{ row }">
-            <Input
-              v-model:value="row.remark"
-              :disabled="readonly"
-              placeholder="备注"
-            />
-          </template>
-          <template #actions="{ row }">
-            <span v-if="readonly">-</span>
-            <TableAction
-              v-else
-              :actions="[
-                {
-                  label: '删除',
-                  type: 'link',
-                  danger: true,
-                  popConfirm: {
-                    title: '确认删除该明细行吗？',
-                    confirm: handleDeleteRow.bind(null, row),
-                  },
-                },
-              ]"
-            />
-          </template>
-        </ItemGrid>
-        <div class="mt-2 flex items-center justify-end gap-2 text-sm">
-          <span class="text-gray-500">带符号合计：</span>
-          <span
-            class="text-base font-semibold"
-            :class="getAmountClass(totalAmount)"
-          >
-            {{ formatSignedMoney(totalAmount) }}
-          </span>
-        </div>
-        <Alert
-          class="mt-2"
-          type="info"
-          show-icon
-          message="行金额 = ± 数量 × 单价（按 2 位小数显示），主单净额 = SUM(行金额)；纯核减签证可为负数。"
-        />
-      </div>
-
-      <div v-if="changeOrder?.id" class="rounded-md border border-gray-200 p-3">
-        <div class="mb-2 font-semibold">
-          附件
-          <span class="ml-2 text-xs font-normal text-gray-500">
-            甲方签认单、现场签证照片等
-          </span>
-        </div>
-        <Attachment
-          biz-type="CHANGE_ORDER"
-          :biz-id="changeOrder.id"
-          permission-prefix="erp:change-order"
-          :readonly="readonly"
-        />
-      </div>
-      <Alert
-        v-else
-        type="info"
-        show-icon
-        message="保存草稿后可再次编辑上传甲方签认单与现场签证照片"
-      />
-    </div>
-    <template #append-footer>
-      <Button
-        v-if="!changeOrder?.id"
-        :loading="savingAndConfirm"
-        type="primary"
-        @click="handleSaveAndConfirm"
+  <Modal
+    :footer="!readonly"
+    :show-cancel-button="false"
+    :show-confirm-button="false"
+    :title="modalTitle"
+    class="w-[82vw] max-w-[1100px]"
+  >
+    <div class="flex flex-col gap-3">
+      <Descriptions
+        v-if="readonly && detailDoc"
+        :column="3"
+        bordered
+        size="small"
       >
-        保存并确认
-      </Button>
+        <Descriptions.Item label="单号">
+          {{ detailDoc.no || '-' }}
+        </Descriptions.Item>
+        <Descriptions.Item label="状态">
+          <Tag :color="getChangeStatusTag(detailDoc.status).color">
+            {{ getChangeStatusTag(detailDoc.status).label }}
+          </Tag>
+        </Descriptions.Item>
+        <Descriptions.Item label="月度计量">
+          {{ detailDoc.measurementNo || '未导入' }}
+        </Descriptions.Item>
+        <Descriptions.Item label="所属项目">
+          {{ detailDoc.projectName || '-' }}
+        </Descriptions.Item>
+        <Descriptions.Item label="业主合同">
+          {{ detailDoc.contractName || '-' }}
+        </Descriptions.Item>
+        <Descriptions.Item label="签证日期">
+          {{ toDateString(detailDoc.occurDate) || '-' }}（{{
+            detailDoc.periodYm || '-'
+          }}）
+        </Descriptions.Item>
+        <Descriptions.Item label="工人数">
+          {{ detailDoc.workerCount ?? '-' }}
+        </Descriptions.Item>
+        <Descriptions.Item label="总工时">
+          {{ detailDoc.workHours ?? '-' }}
+        </Descriptions.Item>
+        <Descriptions.Item label="签证金额">
+          <span
+            v-if="Number(detailDoc.totalAmount ?? 0) === 0"
+            class="text-muted-foreground"
+          >
+            0.00（待月度审定定价）
+          </span>
+          <span v-else :class="getAmountClass(detailDoc.totalAmount)">
+            {{ formatSignedMoney(detailDoc.totalAmount) }}
+          </span>
+        </Descriptions.Item>
+        <Descriptions.Item :span="3" label="工作内容">
+          <div class="whitespace-pre-wrap">
+            {{ detailDoc.workContent || detailDoc.title || '-' }}
+          </div>
+        </Descriptions.Item>
+        <Descriptions.Item :span="3" label="现场照片">
+          <Image.PreviewGroup
+            v-if="detailDoc.imageUrls && detailDoc.imageUrls.length > 0"
+          >
+            <div class="flex flex-wrap gap-2">
+              <Image
+                v-for="(url, idx) in detailDoc.imageUrls"
+                :key="idx"
+                :height="80"
+                :src="url"
+                :width="80"
+                class="rounded object-cover"
+              />
+            </div>
+          </Image.PreviewGroup>
+          <span v-else class="text-muted-foreground">无</span>
+        </Descriptions.Item>
+        <Descriptions.Item v-if="detailDoc.reason" :span="3" label="依据/原因">
+          {{ detailDoc.reason }}
+        </Descriptions.Item>
+        <Descriptions.Item v-if="detailDoc.remark" :span="3" label="备注">
+          {{ detailDoc.remark }}
+        </Descriptions.Item>
+      </Descriptions>
+
+      <template v-else>
+        <div
+          class="grid grid-cols-1 gap-3 rounded-lg border border-border bg-card p-3 md:grid-cols-4"
+        >
+          <div>
+            <div class="mb-1 text-xs text-muted-foreground">
+              <span class="text-red-500">*</span> 所属项目
+            </div>
+            <Select
+              v-model:value="projectId"
+              :disabled="mode === 'edit'"
+              :options="projectOptions"
+              class="w-full"
+              option-filter-prop="label"
+              placeholder="选择项目"
+              show-search
+              @change="onProjectChange"
+            />
+          </div>
+          <div>
+            <div class="mb-1 text-xs text-muted-foreground">
+              <span class="text-red-500">*</span> 业主合同
+            </div>
+            <Select
+              v-model:value="contractId"
+              :options="contractOptions"
+              class="w-full"
+              option-filter-prop="label"
+              placeholder="选择合同"
+              show-search
+            />
+          </div>
+          <div>
+            <div class="mb-1 text-xs text-muted-foreground">
+              <span class="text-red-500">*</span> 签证日期
+            </div>
+            <DatePicker
+              :value="occurDate"
+              class="w-full"
+              placeholder="选择签证日期"
+              value-format="YYYY-MM-DD"
+              @update:value="onOccurDateChange"
+            />
+          </div>
+          <div>
+            <div class="mb-1 text-xs text-muted-foreground">签证摘要标题（选填）</div>
+            <Input
+              v-model:value="title"
+              placeholder="留空自动截取工作内容"
+            />
+          </div>
+        </div>
+
+        <div class="rounded-lg border border-border bg-card p-3">
+          <div class="mb-1 text-xs font-medium text-foreground">
+            <span class="text-red-500">*</span> 每日工作内容记录
+          </div>
+          <Input.TextArea
+            v-model:value="workContent"
+            :rows="3"
+            placeholder="填写当日现场签证施工内容、部位、甲方指令情况等..."
+          />
+          <div class="mt-3 mb-1 text-xs font-medium text-foreground">
+            现场签证照片（支持多图上传，最多 9 张）
+          </div>
+          <ImageUpload
+            v-model:value="imageUrls"
+            :max-number="9"
+            :multiple="true"
+            list-type="picture-card"
+          />
+        </div>
+
+        <div class="rounded-lg border border-border bg-card p-3">
+          <div class="mb-2 flex items-center justify-between">
+            <div class="text-sm font-semibold text-foreground">
+              主表人工与计价（主表优先；均选填，留空或 0 元可于月度审定定价）
+            </div>
+            <Button
+              v-if="workHours && hourlyRate !== undefined"
+              size="small"
+              type="link"
+              @click="handleCalcHeaderAmount"
+            >
+              按工时×单价试算金额
+            </Button>
+          </div>
+          <div class="grid grid-cols-2 gap-3 md:grid-cols-4">
+            <div>
+              <div class="mb-1 text-xs text-muted-foreground">工人数（人）</div>
+              <InputNumber
+                v-model:value="workerCount"
+                :min="0"
+                :precision="0"
+                class="w-full"
+                placeholder="选填"
+              />
+            </div>
+            <div>
+              <div class="mb-1 text-xs text-muted-foreground">总工时（小时）</div>
+              <InputNumber
+                v-model:value="workHours"
+                :min="0"
+                :precision="2"
+                class="w-full"
+                placeholder="选填"
+              />
+            </div>
+            <div>
+              <div class="mb-1 text-xs text-muted-foreground">
+                工时单价（元/h）
+              </div>
+              <InputNumber
+                v-model:value="hourlyRate"
+                :min="0"
+                :precision="2"
+                class="w-full"
+                placeholder="选填"
+              />
+            </div>
+            <div>
+              <div class="mb-1 text-xs text-muted-foreground">
+                主表签证金额（元）
+              </div>
+              <InputNumber
+                v-model:value="totalAmount"
+                :precision="2"
+                class="w-full"
+                placeholder="留空=0（待月度审定）"
+              />
+            </div>
+          </div>
+          <div class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div>
+              <div class="mb-1 text-xs text-muted-foreground">签证依据 / 原因</div>
+              <Input
+                v-model:value="reason"
+                placeholder="例如：甲方现场口头/书面指令"
+              />
+            </div>
+            <div>
+              <div class="mb-1 text-xs text-muted-foreground">备注</div>
+              <Input v-model:value="remark" placeholder="选填备注" />
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <Collapse
+        v-if="!readonly || workerRows.length > 0"
+        v-model:active-key="activeWorkerCollapse"
+      >
+        <CollapsePanel
+          key="workers"
+          :header="`可选工人档案明细（仅辅助记录，主表计量优先 · 当前 ${workerRows.length} 人）`"
+        >
+          <div
+            v-if="!readonly"
+            class="mb-2 flex flex-wrap items-center justify-between gap-2"
+          >
+            <div class="text-xs text-muted-foreground">
+              可关联工人档案记录出勤明细；主表金额/人数/工时优先作为月度计量依据。
+            </div>
+            <div class="flex items-center gap-2">
+              <Button size="small" @click="handleApplyWorkersToHeader">
+                将工人汇总填入主表
+              </Button>
+              <Button size="small" type="primary" @click="handleAddWorkerRow">
+                + 添加工人
+              </Button>
+            </div>
+          </div>
+          <Table
+            :columns="workerColumns"
+            :data-source="workerRows"
+            :pagination="false"
+            bordered
+            row-key="_rowKey"
+            size="small"
+          >
+            <template #bodyCell="{ column, record }">
+              <template v-if="column.key === 'worker'">
+                <span v-if="readonly">
+                  {{ record.workerId ? `#${record.workerId}` : '手动填写' }}
+                </span>
+                <Select
+                  v-else
+                  :options="workerArchiveOptions"
+                  :value="record.workerId"
+                  allow-clear
+                  class="w-full"
+                  option-filter-prop="label"
+                  placeholder="可选工人档案"
+                  show-search
+                  size="small"
+                  @change="
+                    handleWorkerArchiveSelect(asWorkerRow(record), $event)
+                  "
+                />
+              </template>
+              <template v-else-if="column.key === 'workerName'">
+                <span v-if="readonly">{{ record.workerName || '-' }}</span>
+                <Input
+                  v-else
+                  v-model:value="record.workerName"
+                  placeholder="工人姓名"
+                  size="small"
+                />
+              </template>
+              <template v-else-if="column.key === 'workTypeName'">
+                <span v-if="readonly">{{ record.workTypeName || '-' }}</span>
+                <Input
+                  v-else
+                  v-model:value="record.workTypeName"
+                  placeholder="工种"
+                  size="small"
+                />
+              </template>
+              <template v-else-if="column.key === 'workHours'">
+                <span v-if="readonly">{{ record.workHours ?? '-' }}</span>
+                <InputNumber
+                  v-else
+                  v-model:value="record.workHours"
+                  :min="0"
+                  :precision="2"
+                  class="w-full"
+                  placeholder="工时"
+                  size="small"
+                />
+              </template>
+              <template v-else-if="column.key === 'hourlyRate'">
+                <span v-if="readonly">{{ record.hourlyRate ?? '-' }}</span>
+                <InputNumber
+                  v-else
+                  v-model:value="record.hourlyRate"
+                  :min="0"
+                  :precision="2"
+                  class="w-full"
+                  placeholder="单价"
+                  size="small"
+                />
+              </template>
+              <template v-else-if="column.key === 'amount'">
+                {{
+                  formatMoney(
+                    Number(record.workHours ?? 0) *
+                      Number(record.hourlyRate ?? 0),
+                  )
+                }}
+              </template>
+              <template v-else-if="column.key === 'remark'">
+                <span v-if="readonly">{{ record.remark || '-' }}</span>
+                <Input
+                  v-else
+                  v-model:value="record.remark"
+                  placeholder="备注"
+                  size="small"
+                />
+              </template>
+              <template v-else-if="column.key === 'actions'">
+                <span v-if="readonly">-</span>
+                <Button
+                  v-else
+                  danger
+                  size="small"
+                  type="link"
+                  @click="handleDeleteWorkerRow(asWorkerRow(record))"
+                >
+                  删除
+                </Button>
+              </template>
+            </template>
+          </Table>
+        </CollapsePanel>
+      </Collapse>
+
+      <div
+        v-if="hasLegacyItems && detailDoc?.items"
+        class="rounded-lg border border-border bg-card p-3"
+      >
+        <Alert
+          class="mb-2"
+          message="历史多明细签证单兼容展示（只读）"
+          show-icon
+          type="info"
+        />
+        <Table
+          :columns="legacyItemColumns"
+          :data-source="detailDoc.items"
+          :pagination="false"
+          bordered
+          row-key="id"
+          size="small"
+        />
+      </div>
+    </div>
+
+    <template v-if="!readonly" #footer>
+      <div class="flex items-center justify-end gap-2">
+        <Button @click="modalApi.close()">取消</Button>
+        <Button :loading="submitting" @click="handleSubmit(false)">
+          保存草稿
+        </Button>
+        <Button
+          :loading="submitting"
+          type="primary"
+          @click="handleSubmit(true)"
+        >
+          保存并确认
+        </Button>
+      </div>
     </template>
   </Modal>
 </template>

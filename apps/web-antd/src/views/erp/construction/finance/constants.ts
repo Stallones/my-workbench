@@ -63,7 +63,7 @@ export const REIMBURSE_STATUS = {
   DRAFT: 0,
   APPROVED: 10,
   PAID: 20,
-  VOIDED: 30,
+  VOIDED: 40,
 } as const;
 
 /** 付款状态值 */
@@ -121,6 +121,7 @@ export const PAYMENT_METHOD_OPTIONS = [
 
 /** 付款明细业务类型（后端 PaymentItemBizTypeEnum） */
 export const PAYMENT_ITEM_BIZ_TYPE_OPTIONS = [
+  { label: '机械台班', value: 'MACHINE_SHIFT' },
   { label: '工资', value: 'PAYROLL' },
   { label: '报销', value: 'REIMBURSE' },
   { label: '分包结算', value: 'SUBCONTRACT_SETTLEMENT' },

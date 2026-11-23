@@ -3,6 +3,7 @@ import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpAccountApi } from '#/api/erp/finance/account';
 
 import { ref } from 'vue';
+import { useRouter } from 'vue-router';
 
 import { confirm, DocAlert, Page, useVbenModal } from '@vben/common-ui';
 import { downloadFileFromBlobPart } from '@vben/utils';
@@ -27,6 +28,8 @@ import TransferList from './modules/transfer-list.vue';
 
 /** 结算账户管理 */
 defineOptions({ name: 'ErpAccount' });
+
+const router = useRouter();
 
 /** 账户数 */
 const accountCount = ref(0);
@@ -61,6 +64,11 @@ function handleTransfer() {
 /** 刷新表格 */
 function handleRefresh() {
   gridApi.query();
+}
+
+/** 返回账户与收支 */
+function handleBackToLedger() {
+  router.push('/erp/finance/account-ledger');
 }
 
 /** 导出表格 */
@@ -187,11 +195,11 @@ const [Grid, gridApi] = useVbenVxeGrid({
       class="mb-3 flex flex-wrap items-center gap-6 rounded-lg border bg-card px-4 py-2"
     >
       <div class="flex items-baseline gap-2">
-        <span class="text-sm text-gray-500">账户数</span>
+        <span class="text-sm text-muted-foreground">账户数</span>
         <span class="text-base font-semibold">{{ accountCount }}</span>
       </div>
       <div class="flex items-baseline gap-2">
-        <span class="text-sm text-gray-500">账户余额合计</span>
+        <span class="text-sm text-muted-foreground">账户余额合计</span>
         <span class="text-base font-semibold">
           {{ formatMoney(totalBalance) }}
         </span>
@@ -201,6 +209,11 @@ const [Grid, gridApi] = useVbenVxeGrid({
       <template #toolbar-tools>
         <TableAction
           :actions="[
+            {
+              label: '← 返回账户与收支',
+              auth: ['erp:account:query'],
+              onClick: handleBackToLedger,
+            },
             {
               label: $t('ui.actionTitle.create', ['结算账户']),
               type: 'primary',

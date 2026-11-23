@@ -45,10 +45,41 @@ export namespace ErpConstructionFinanceApi {
     payWithSalary?: boolean; // 是否随工资发放
     payrollId?: number; // 关联工资单编号
     paymentId?: number; // 付款单编号
-    status?: number; // 状态：0 草稿，10 已审批，20 已付款，30 已作废
+    status?: number; // 状态：0 待报销，10 内部已审批兼容，20 已报销，40 已作废
     remark?: string; // 备注
     items?: ReimburseItem[]; // 报销明细
     createTime?: string; // 创建时间
+    // V52 流水账式快捷报销
+    expenseDate?: string; // 实际消费日期
+    claimantType?: string; // 报销人类型
+    claimantId?: number; // 报销人编号
+    claimantName?: string; // 报销人姓名（支持自由输入）
+    expenseCategory?: string; // 费用类别
+    summary?: string; // 摘要/事由
+    amount?: number; // 单条报销金额
+    originalPayChannel?: string; // 原私下支付方式
+    proofImages?: string[]; // 支付截图/票据 URL
+    settlementMode?: string; // 核销方式：ACCOUNT/LOAN_OFFSET/MIXED
+    settledTime?: string; // 核销结清时间
+    purchaseInIds?: number[]; // 关联采购入库单编号
+    purchaseIns?: ReimbursePurchaseIn[]; // 关联采购入库单明细
+  }
+
+  /** 报销关联采购入库单 */
+  export interface ReimbursePurchaseIn {
+    purchaseInId?: number;
+    purchaseInNo?: string;
+    projectId?: number;
+    projectName?: string;
+    supplierId?: number;
+    supplierName?: string;
+    inTime?: string;
+    settlementMode?: string;
+    advancePayerName?: string;
+    totalPrice?: number;
+    paymentPrice?: number;
+    amount?: number;
+    remainingAmount?: number;
   }
 
   /** 报销单分页查询参数 */
@@ -61,20 +92,44 @@ export namespace ErpConstructionFinanceApi {
     payWithSalary?: boolean;
     expenseCategory?: string;
     reimburseDate?: string[];
+    claimantName?: string;
+    expenseDate?: string[];
+    purchaseInId?: number;
   }
 
   /** 报销单新增/修改请求 */
   export interface ReimburseSaveReq {
     id?: number;
     projectId?: number;
-    applicantType: string;
-    applicantId: number;
-    reimburseDate: string;
+    applicantType?: string;
+    applicantId?: number;
+    reimburseDate?: string;
     payWithSalary?: boolean;
     loanOffsetAmount?: number;
     remark?: string;
-    items: ReimburseItem[];
+    items?: ReimburseItem[];
     attachments?: ReimburseAttachmentSaveReq[]; // 附件（付款截图凭证，审批前必填）
+    // V52 流水账式快捷报销
+    expenseDate?: string;
+    claimantType?: string;
+    claimantId?: number;
+    claimantName?: string;
+    expenseCategory?: string;
+    summary?: string;
+    amount?: number;
+    originalPayChannel?: string;
+    proofImages?: string[];
+    purchaseInIds?: number[];
+  }
+
+  /** 报销批量核销请求 */
+  export interface ReimburseBatchSettleReq {
+    ids: number[];
+    settlementMode: 'ACCOUNT' | 'LOAN_OFFSET' | 'MIXED';
+    accountId?: number;
+    loanOffsetAmount?: number;
+    settleDate?: string;
+    remark?: string;
   }
 
   /** 报销单审批请求 */
@@ -83,6 +138,11 @@ export namespace ErpConstructionFinanceApi {
     approvedAmount: number;
     loanOffsetAmount?: number;
     comment?: string;
+  }
+
+  /** 报销单批量全额审批请求 */
+  export interface ReimburseBatchApproveReq {
+    ids: number[];
   }
 
   /** 报销附件 */
@@ -148,7 +208,7 @@ export namespace ErpConstructionFinanceApi {
     payeeType: string; // 收款对象类型
     payeeId?: number; // 收款对象编号
     payeeName?: string; // 收款对象名称
-    accountId: number; // 付款账户编号
+    accountId?: number; // 付款账户编号（待出纳确认的草稿可为空）
     accountName?: string; // 付款账户名称
     paymentMethod?: string; // 付款方式
     paymentDate: string; // 付款日期
@@ -158,6 +218,7 @@ export namespace ErpConstructionFinanceApi {
     projectName?: string; // 项目名称
     batchNo?: string; // 批次号
     postedTime?: string; // 过账时间
+    returnReason?: string; // 出纳退回原因
     remark?: string; // 备注
     items?: PaymentItem[]; // 付款明细
     createTime?: string; // 创建时间
@@ -182,7 +243,7 @@ export namespace ErpConstructionFinanceApi {
     paymentType: string;
     payeeType: string;
     payeeId?: number;
-    accountId: number;
+    accountId?: number;
     paymentMethod?: string;
     paymentDate: string;
     projectId?: number;
@@ -257,7 +318,6 @@ export namespace ErpConstructionFinanceApi {
     balance?: number; // 账户余额（Running Balance）
     projectId?: number; // 项目编号
     projectName?: string; // 项目名称
-    projectAmount?: number; // 按项目分摊后的本项目金额（项目筛选时后端返回）
     allocationBasis?: string; // 付款项目分摊依据：EXACT/PROPORTIONAL
     projectAllocationEstimated?: boolean; // 是否跨项目估算归属
     includeInCost?: boolean; // 其他收支是否计入项目成本
@@ -405,7 +465,8 @@ export namespace ErpConstructionFinanceApi {
   /** 应付台账行（只读聚合） */
   export interface Payable {
     id?: number; // 行编号（聚合行可能没有物理主键）
-    sourceType: string; // 来源类型：PURCHASE_IN/PURCHASE_RETURN/PAYROLL/REIMBURSE/MACHINE_SETTLEMENT
+    _rowKey?: string; // 前端行唯一键：sourceType_sourceId
+    sourceType: string; // 来源类型：PURCHASE_IN/PURCHASE_RETURN/PAYROLL/REIMBURSE/MACHINE_SHIFT/MACHINE_SETTLEMENT
     sourceId: number; // 来源单据编号
     sourceNo?: string; // 来源单据号
     sourceDate?: number[] | string; // 应付基准日
@@ -418,6 +479,10 @@ export namespace ErpConstructionFinanceApi {
     paidAmount?: number; // 已付/已退金额
     unpaidAmount?: number; // 未付余额（采购退货为负数）
     status?: number; // 状态：0 未付，10 部分付款，20 已付清
+    statusName?: string; // 状态文案（私户垫付未结清 = 待私户报销）
+    sourceTypeName?: string; // 来源类型文案（采购入库（私户垫付））
+    settlementMode?: string; // 采购结算方式：PAYABLE/PRIVATE_ADVANCE
+    advancePayerName?: string; // 私户垫付人
     projectAllocationEstimated?: boolean; // 跨项目工资/报销按占比估算归属
   }
 
@@ -448,6 +513,102 @@ export namespace ErpConstructionFinanceApi {
     totalPayableAmount?: number; // 应付总额（字段别名兜底）
     totalPaidAmount?: number; // 已付金额（字段别名兜底）
     totalUnpaidAmount?: number; // 未付金额（字段别名兜底）
+  }
+
+  // ==================== 收付款管理（出纳池） ====================
+
+  /** 收付款方向 */
+  export type CashSettlementDirection = 'PAYMENT' | 'RECEIPT';
+
+  /** 收付款待确认/已确认/已退回的统一出纳池行 */
+  export interface CashSettlement {
+    id?: number; // 来源收款/付款单编号
+    settlementKey?: string; // 行唯一键
+    direction: CashSettlementDirection; // RECEIPT 收款 / PAYMENT 付款
+    directionName?: string; // 方向名称
+    bizType?: string; // 业务类型
+    bizTypeName?: string; // 业务类型名称
+    no?: string; // 收款单号/付款单号
+    businessNo?: string; // 单号别名
+    projectId?: number; // 项目编号
+    projectName?: string; // 项目名称
+    counterpartyName?: string; // 往来对象
+    counterparty?: string; // 往来对象别名
+    payeeName?: string; // 收款对象别名
+    customerName?: string; // 客户名称别名
+    sourceNo?: string; // 来源单号摘要
+    sourceNoSummary?: string; // 来源单号摘要别名
+    sourceSummary?: string; // 来源摘要别名
+    amount?: number; // 金额
+    confirmAmount?: number; // 应确认金额
+    totalAmount?: number; // 应确认金额别名
+    accountId?: number; // 确认账户编号
+    accountName?: string; // 确认账户名称
+    settlementType?: string; // 收款结算方式
+    paymentMethod?: string; // 付款方式
+    status?: number; // 原始状态
+    statusName?: string; // 原始状态名称
+    confirmStatus?: number; // 统一状态：0 待确认，10 已确认，40 已退回
+    returnReason?: string; // 退回原因
+    bizDate?: number[] | string; // 业务日期
+    receiptDate?: number[] | string; // 收款日期别名
+    paymentDate?: number[] | string; // 付款日期别名
+    bankTxnNo?: string; // 银行流水号
+    qualTaxDeductAmount?: number; // 资质扣税
+    qualMgmtFeeAmount?: number; // 资质管理费
+    netCashAmount?: number; // 收款净现金到账
+    createTime?: string; // 创建时间
+    postedTime?: string; // 过账时间
+  }
+
+  /** 收付款统一出纳池分页查询参数 */
+  export interface CashSettlementPageParam extends PageParam {
+    direction?: CashSettlementDirection; // 收款/付款；为空表示全部
+    status?: number; // 统一状态：0 待确认，10 已确认，40 已退回
+    projectId?: number; // 项目编号
+    keyword?: string; // 单号/往来对象/来源单号关键字
+    bizDate?: string[]; // 业务日期区间 [开始, 结束]
+  }
+
+  /** 收付款出纳池顶部统计 */
+  export interface CashSettlementSummary {
+    pendingReceiptCount?: number; // 待确认收款笔数
+    pendingReceiptAmount?: number; // 待确认收款金额
+    pendingPaymentCount?: number; // 待确认付款笔数
+    pendingPaymentAmount?: number; // 待确认付款金额
+    todayReceiptCount?: number; // 今日已确认收款笔数
+    todayReceiptAmount?: number; // 今日已确认收款金额
+    todayPaymentCount?: number; // 今日已确认付款笔数
+    todayPaymentAmount?: number; // 今日已确认付款金额
+    todayConfirmedReceiptAmount?: number; // 今日已确认收款金额别名
+    todayConfirmedPaymentAmount?: number; // 今日已确认付款金额别名
+  }
+
+  /** 收款确认过账请求 */
+  export interface OwnerReceiptConfirmPostReq {
+    id: number;
+    accountId?: number;
+    receiptDate?: string;
+    settlementType?: string;
+    bankTxnNo?: string;
+    qualTaxDeductAmount?: number;
+    qualMgmtFeeAmount?: number;
+    remark?: string;
+  }
+
+  /** 付款确认过账请求 */
+  export interface PaymentConfirmPostReq {
+    id: number;
+    accountId?: number;
+    paymentDate?: string;
+    paymentMethod?: string;
+    remark?: string;
+  }
+
+  /** 出纳退回请求 */
+  export interface CashSettlementReturnReq {
+    id: number;
+    returnReason: string;
   }
 }
 
@@ -496,9 +657,39 @@ export function approveReimburse(
   return requestClient.post<boolean>('/erp/reimburse/approve', data);
 }
 
+/** 批量按申请金额全额审批报销单 */
+export function batchApproveReimburse(
+  data: ErpConstructionFinanceApi.ReimburseBatchApproveReq,
+) {
+  return requestClient.post<boolean>('/erp/reimburse/batch-approve', data);
+}
+
 /** 作废报销单 */
 export function voidReimburse(id: number) {
   return requestClient.post<boolean>(`/erp/reimburse/void?id=${id}`);
+}
+
+/** 批量核销报销单 */
+export function batchSettleReimburse(
+  data: ErpConstructionFinanceApi.ReimburseBatchSettleReq,
+) {
+  return requestClient.post<boolean>('/erp/reimburse/batch-settle', data);
+}
+
+/** 取消报销核销 */
+export function unsettleReimburse(id: number) {
+  return requestClient.post<boolean>(`/erp/reimburse/unsettle?id=${id}`);
+}
+
+/** 查询可关联的采购垫付入库单 */
+export function getReimbursePurchaseInOptions(params?: {
+  keyword?: string;
+  projectId?: number;
+}) {
+  return requestClient.get<ErpConstructionFinanceApi.ReimbursePurchaseIn[]>(
+    '/erp/reimburse/purchase-in-options',
+    { params },
+  );
 }
 
 /** 新增报销附件 */
@@ -743,4 +934,54 @@ export function getPayableSummary(
     '/erp/payable/summary',
     { params },
   );
+}
+
+// ==================== 收付款管理（出纳池） ====================
+
+/** 查询收付款统一出纳池分页 */
+export function getCashSettlementPage(
+  params: ErpConstructionFinanceApi.CashSettlementPageParam,
+) {
+  return requestClient.get<
+    PageResult<ErpConstructionFinanceApi.CashSettlement>
+  >('/erp/fin-cash-settlement/page', { params });
+}
+
+/** 查询收付款统一出纳池顶部统计 */
+export function getCashSettlementSummary(projectId?: number) {
+  return requestClient.get<ErpConstructionFinanceApi.CashSettlementSummary>(
+    '/erp/fin-cash-settlement/summary',
+    { params: projectId ? { projectId } : undefined },
+  );
+}
+
+/** 出纳确认收款过账 */
+export function confirmPostOwnerReceipt(
+  data: ErpConstructionFinanceApi.OwnerReceiptConfirmPostReq,
+) {
+  return requestClient.post<boolean>(
+    '/erp/fin-owner-receipt/confirm-post',
+    data,
+  );
+}
+
+/** 出纳退回收款 */
+export function returnOwnerReceipt(
+  data: ErpConstructionFinanceApi.CashSettlementReturnReq,
+) {
+  return requestClient.post<boolean>('/erp/fin-owner-receipt/return', data);
+}
+
+/** 出纳确认付款过账 */
+export function confirmPostPayment(
+  data: ErpConstructionFinanceApi.PaymentConfirmPostReq,
+) {
+  return requestClient.post<boolean>('/erp/payment/confirm-post', data);
+}
+
+/** 出纳退回付款 */
+export function returnPayment(
+  data: ErpConstructionFinanceApi.CashSettlementReturnReq,
+) {
+  return requestClient.post<boolean>('/erp/payment/return', data);
 }

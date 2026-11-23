@@ -56,6 +56,7 @@ const PAYMENT_TYPE_LABELS: Record<string, string> = {
 const PAYMENT_ITEM_BIZ_TYPE_LABELS: Record<string, string> = {
   PURCHASE_IN: '采购入库',
   PURCHASE_RETURN: '采购退货',
+  MACHINE_SHIFT: '机械台班',
   MACHINE_SETTLEMENT: '机械月结',
   PAYROLL: '工资',
   REIMBURSE: '报销',
@@ -69,7 +70,7 @@ const PAYMENT_ITEM_BIZ_TYPE_LABELS: Record<string, string> = {
 /** 付款类型 -> 可选付款明细业务类型 */
 export const PAYMENT_TYPE_BIZ_TYPES: Record<string, string[]> = {
   PURCHASE: ['PURCHASE_IN', 'PURCHASE_RETURN'],
-  MACHINE: ['MACHINE_SETTLEMENT'],
+  MACHINE: ['MACHINE_SHIFT', 'MACHINE_SETTLEMENT'],
   SALARY: ['PAYROLL'],
   REIMBURSE: ['REIMBURSE'],
   TAX: ['TAX'],
@@ -82,7 +83,7 @@ export const PAYMENT_TYPE_BIZ_TYPES: Record<string, string[]> = {
 /** 付款类型 -> 应付台账来源类型（用于选源单） */
 export const PAYMENT_TYPE_SOURCE_TYPES: Record<string, string[]> = {
   PURCHASE: ['PURCHASE_IN', 'PURCHASE_RETURN'],
-  MACHINE: ['MACHINE_SETTLEMENT'],
+  MACHINE: ['MACHINE_SHIFT', 'MACHINE_SETTLEMENT'],
   SALARY: ['PAYROLL'],
   REIMBURSE: ['REIMBURSE'],
 };
@@ -91,6 +92,7 @@ export const PAYMENT_TYPE_SOURCE_TYPES: Record<string, string[]> = {
 export const PAYABLE_SOURCE_TO_PAYMENT_TYPE: Record<string, string> = {
   PURCHASE_IN: 'PURCHASE',
   PURCHASE_RETURN: 'PURCHASE',
+  MACHINE_SHIFT: 'MACHINE',
   MACHINE_SETTLEMENT: 'MACHINE',
   PAYROLL: 'SALARY',
   REIMBURSE: 'REIMBURSE',
@@ -102,6 +104,7 @@ export const PAYABLE_SOURCE_TYPE_OPTIONS = [
   { label: '采购退货', value: 'PURCHASE_RETURN' },
   { label: '工资单', value: 'PAYROLL' },
   { label: '报销单', value: 'REIMBURSE' },
+  { label: '机械台班', value: 'MACHINE_SHIFT' },
   { label: '机械月结', value: 'MACHINE_SETTLEMENT' },
 ];
 
@@ -142,7 +145,7 @@ export function getPayableStatusLabel(value?: null | number) {
 /** 付款类型 -> 默认付款明细业务类型 */
 export const PAYMENT_TYPE_TO_BIZ_TYPE: Record<string, string> = {
   PURCHASE: 'PURCHASE_IN',
-  MACHINE: 'MACHINE_SETTLEMENT',
+  MACHINE: 'MACHINE_SHIFT',
   SALARY: 'PAYROLL',
   REIMBURSE: 'REIMBURSE',
   SUBCONTRACT: 'SUBCONTRACT_SETTLEMENT',

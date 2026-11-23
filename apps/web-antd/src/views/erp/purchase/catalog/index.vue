@@ -2,9 +2,7 @@
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpPurchaseCatalogApi } from '#/api/erp/purchase/catalog';
 
-import { ref } from 'vue';
-
-import { Page, useVbenModal } from '@vben/common-ui';
+import { Page, useVbenDrawer, useVbenModal } from '@vben/common-ui';
 
 import { message } from 'ant-design-vue';
 
@@ -18,23 +16,24 @@ import { $t } from '#/locales';
 
 import { useGridColumns, useGridFormSchema } from './data';
 import Form from './modules/form.vue';
-import SupplierCatalogSubTable from './modules/supplier-catalog-sub-table.vue';
+import SupplierCatalogDrawer from './modules/supplier-catalog-drawer.vue';
 
-/** 采购清单：公用供应商维度的辅材历史价台账 */
+/** 物料清单：公用供应商维度的辅材历史价台账 */
 defineOptions({ name: 'ErpPurchaseCatalog' });
-
-const selectedCatalog = ref<ErpPurchaseCatalogApi.Catalog>();
-const subTableRef = ref<InstanceType<typeof SupplierCatalogSubTable>>();
 
 const [FormModal, formModalApi] = useVbenModal({
   connectedComponent: Form,
   destroyOnClose: true,
 });
 
+const [SupplierCatalogDrawerComp, supplierCatalogDrawerApi] = useVbenDrawer({
+  connectedComponent: SupplierCatalogDrawer,
+  destroyOnClose: true,
+});
+
 /** 刷新列表 */
 function handleRefresh() {
   gridApi.query();
-  void subTableRef.value?.refresh();
 }
 
 /** 新增 */
@@ -45,6 +44,19 @@ function handleCreate() {
 /** 编辑 */
 function handleEdit(row: ErpPurchaseCatalogApi.Catalog) {
   formModalApi.setData(row).open();
+}
+
+/** 查看同供应商供货清单抽屉 */
+function handleViewSupplierCatalog(row: ErpPurchaseCatalogApi.Catalog) {
+  if (!row.supplierId) {
+    return;
+  }
+  supplierCatalogDrawerApi
+    .setData({
+      supplierId: row.supplierId,
+      supplierName: row.supplierName,
+    })
+    .open();
 }
 
 /** 启用/停用 */
@@ -80,7 +92,7 @@ async function handleDelete(row: ErpPurchaseCatalogApi.Catalog) {
       'message' in error &&
       typeof error.message === 'string'
         ? error.message
-        : '删除采购清单失败';
+        : '删除物料清单失败';
     message.error(text);
   } finally {
     hideLoading();
@@ -93,7 +105,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
   },
   gridOptions: {
     columns: useGridColumns(),
-    height: '380px',
+    height: 'auto',
     keepSource: true,
     proxyConfig: {
       ajax: {
@@ -109,100 +121,84 @@ const [Grid, gridApi] = useVbenVxeGrid({
     rowConfig: {
       keyField: 'id',
       isHover: true,
-      isCurrent: true,
     },
     toolbarConfig: {
       refresh: true,
       search: true,
     },
   } as VxeTableGridOptions<ErpPurchaseCatalogApi.Catalog>,
-  gridEvents: {
-    cellClick: ({ row }: { row: ErpPurchaseCatalogApi.Catalog }) => {
-      selectedCatalog.value = row;
-    },
-    dataChange: ({
-      visibleData,
-    }: {
-      visibleData?: ErpPurchaseCatalogApi.Catalog[];
-    }) => {
-      const rows = visibleData ?? [];
-      const selectedId = selectedCatalog.value?.id;
-      const currentRow = selectedId
-        ? rows.find((row) => row.id === selectedId)
-        : undefined;
-      if (currentRow) {
-        selectedCatalog.value = currentRow;
-        return;
-      }
-      const firstRow = rows[0];
-      if (!firstRow?.id) {
-        selectedCatalog.value = undefined;
-        return;
-      }
-      gridApi.grid?.setCurrentRow?.(firstRow);
-      selectedCatalog.value = firstRow;
-    },
-  },
 });
 </script>
 
 <template>
   <Page auto-content-height>
     <FormModal @success="handleRefresh" />
-    <div>
-      <Grid table-title="采购清单">
-        <template #toolbar-tools>
-          <TableAction
-            :actions="[
-              {
-                label: $t('ui.actionTitle.create', ['采购清单']),
-                type: 'primary',
-                icon: ACTION_ICON.ADD,
-                auth: ['erp:purchase-catalog:create'],
-                onClick: handleCreate,
+    <SupplierCatalogDrawerComp />
+    <Grid table-title="物料清单">
+      <template #toolbar-tools>
+        <TableAction
+          :actions="[
+            {
+              label: $t('ui.actionTitle.create', ['物料清单']),
+              type: 'primary',
+              icon: ACTION_ICON.ADD,
+              auth: ['erp:purchase-catalog:create'],
+              onClick: handleCreate,
+            },
+          ]"
+        />
+      </template>
+      <template #supplierName="{ row }">
+        <button
+          v-if="row.supplierId && row.supplierName"
+          type="button"
+          class="cursor-pointer text-left text-primary hover:underline"
+          title="查看该供应商供货清单"
+          @click.stop="handleViewSupplierCatalog(row)"
+        >
+          {{ row.supplierName }}
+        </button>
+        <span v-else>{{ row.supplierName || '-' }}</span>
+      </template>
+      <template #actions="{ row }">
+        <TableAction
+          :actions="[
+            {
+              label: '同供应商清单',
+              type: 'link',
+              ifShow: () => Boolean(row.supplierId),
+              onClick: handleViewSupplierCatalog.bind(null, row),
+            },
+            {
+              label: $t('common.edit'),
+              type: 'link',
+              icon: ACTION_ICON.EDIT,
+              auth: ['erp:purchase-catalog:update'],
+              onClick: handleEdit.bind(null, row),
+            },
+            {
+              label: row.status === 0 ? '停用' : '启用',
+              type: 'link',
+              auth: ['erp:purchase-catalog:update'],
+              popConfirm: {
+                title: `确认${row.status === 0 ? '停用' : '启用'}${row.name}吗？`,
+                confirm: handleToggleStatus.bind(null, row),
               },
-            ]"
-          />
-        </template>
-        <template #actions="{ row }">
-          <TableAction
-            :actions="[
-              {
-                label: $t('common.edit'),
-                type: 'link',
-                icon: ACTION_ICON.EDIT,
-                auth: ['erp:purchase-catalog:update'],
-                onClick: handleEdit.bind(null, row),
+            },
+            {
+              label: $t('common.delete'),
+              type: 'link',
+              danger: true,
+              icon: ACTION_ICON.DELETE,
+              auth: ['erp:purchase-catalog:delete'],
+              popConfirm: {
+                title: $t('ui.actionMessage.deleteConfirm', [row.name]),
+                confirm: handleDelete.bind(null, row),
               },
-              {
-                label: row.status === 0 ? '停用' : '启用',
-                type: 'link',
-                auth: ['erp:purchase-catalog:update'],
-                popConfirm: {
-                  title: `确认${row.status === 0 ? '停用' : '启用'}${row.name}吗？`,
-                  confirm: handleToggleStatus.bind(null, row),
-                },
-              },
-              {
-                label: $t('common.delete'),
-                type: 'link',
-                danger: true,
-                icon: ACTION_ICON.DELETE,
-                auth: ['erp:purchase-catalog:delete'],
-                popConfirm: {
-                  title: $t('ui.actionMessage.deleteConfirm', [row.name]),
-                  confirm: handleDelete.bind(null, row),
-                },
-              },
-            ]"
-          />
-        </template>
-      </Grid>
-      <SupplierCatalogSubTable
-        ref="subTableRef"
-        :supplier-id="selectedCatalog?.supplierId"
-        :supplier-name="selectedCatalog?.supplierName"
-      />
-    </div>
+            },
+          ]"
+        />
+      </template>
+    </Grid>
   </Page>
 </template>

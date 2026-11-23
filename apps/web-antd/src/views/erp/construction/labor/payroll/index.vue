@@ -193,13 +193,15 @@ const [Grid, gridApi] = useVbenVxeGrid({
     <GenerateModal @success="handleRefresh" />
     <DetailModal @success="handleRefresh" />
     <PaymentModal @success="handleRefresh" />
+    <div class="mb-3 shrink-0 rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+      记工确认后会自动并入「当月 × 项目」草稿工资单；「补录同步」仅用于历史记工或手工补录，正常月份无需手动生成。
+    </div>
     <Grid table-title="工资单">
       <template #toolbar-tools>
         <TableAction
           :actions="[
             {
-              label: '生成工资',
-              type: 'primary',
+              label: '补录同步',
               icon: ACTION_ICON.ADD,
               auth: ['erp:payroll:create'],
               onClick: handleGenerate,

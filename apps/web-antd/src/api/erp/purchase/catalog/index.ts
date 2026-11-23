@@ -40,6 +40,7 @@ export namespace ErpPurchaseCatalogApi {
     unit: string;
     category?: string;
     supplierId?: number;
+    supplierName?: string;
     refUnitPrice?: number;
     defaultInvoiceType?: InvoiceType;
     defaultTaxPercent?: number;

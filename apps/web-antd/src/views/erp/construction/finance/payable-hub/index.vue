@@ -1,44 +1,67 @@
 <script lang="ts" setup>
-import type { ErpConstructionFinanceApi } from '#/api/erp/construction/finance';
+import { computed, ref, watch } from 'vue';
 
-import { nextTick, ref } from 'vue';
-
+import { useAccess } from '@vben/access';
 import { Page } from '@vben/common-ui';
 
-import { Tabs } from 'ant-design-vue';
+import { Empty, Tabs } from 'ant-design-vue';
 
+import PayrollPage from '../../labor/payroll/index.vue';
 import PayablePage from '../payable/payable-page.vue';
-import PaymentPage from '../payment/payment-page.vue';
 
-/** 应付与付款（聚合页：应付台账 / 付款管理） */
+/** 应付管理（聚合页：应付台账 / 工资单） */
 defineOptions({ name: 'ErpConstructionFinancePayableHub' });
 
-const activeTab = ref('payable');
-const paymentPageRef = ref<InstanceType<typeof PaymentPage>>();
+const HUB_TABS = [
+  { key: 'payable', tab: '应付台账', perm: 'erp:payable:query' },
+  { key: 'payroll', tab: '工资单', perm: 'erp:payroll:query' },
+] as const;
 
-/** 应付台账「去付款」：切到付款管理 Tab 并带入待付单据 */
-async function handlePay(
-  preset: Partial<ErpConstructionFinanceApi.PaymentSaveReq>,
-) {
-  activeTab.value = 'payment';
-  await nextTick();
-  paymentPageRef.value?.openPayment(preset);
-}
+const { hasAccessByCodes } = useAccess();
+const visibleTabs = computed(() =>
+  HUB_TABS.filter((tab) => hasAccessByCodes([tab.perm])),
+);
+const visibleTabKeys = computed(
+  () => new Set<string>(visibleTabs.value.map((tab) => tab.key)),
+);
+const activeTab = ref(visibleTabs.value[0]?.key ?? '');
+
+watch(
+  visibleTabs,
+  (tabs) => {
+    if (!tabs.some((tab) => tab.key === activeTab.value)) {
+      activeTab.value = tabs[0]?.key ?? '';
+    }
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
   <Page auto-content-height>
     <div class="finance-hub flex h-full min-h-0 flex-col px-2 pt-2">
-      <Tabs v-model:active-key="activeTab" class="min-h-0 flex-1">
-        <Tabs.TabPane key="payable" tab="应付台账" force-render>
-          <PayablePage
-            v-if="activeTab === 'payable'"
-            hub-mode
-            @pay="handlePay"
-          />
+      <div
+        v-if="visibleTabs.length === 0"
+        class="flex flex-1 items-center justify-center"
+      >
+        <Empty description="暂无访问权限" />
+      </div>
+      <Tabs v-else v-model:active-key="activeTab" class="min-h-0 flex-1">
+        <Tabs.TabPane
+          v-if="visibleTabKeys.has('payable')"
+          key="payable"
+          tab="应付台账"
+          force-render
+        >
+          <PayablePage v-if="activeTab === 'payable'" />
         </Tabs.TabPane>
-        <Tabs.TabPane key="payment" tab="付款管理" force-render>
-          <PaymentPage v-if="activeTab === 'payment'" ref="paymentPageRef" />
+        <Tabs.TabPane
+          v-if="visibleTabKeys.has('payroll')"
+          key="payroll"
+          tab="工资单"
+          force-render
+        >
+          <PayrollPage v-if="activeTab === 'payroll'" />
         </Tabs.TabPane>
       </Tabs>
     </div>

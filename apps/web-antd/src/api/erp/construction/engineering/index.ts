@@ -116,6 +116,7 @@ export namespace ErpConstructionEngineeringApi {
     pricingSource?: string; // 计价来源：BOQ 合同清单价 / QUOTA 定额价
     boqItemId?: number; // BOQ 清单项编号（BOQ 时必填）
     quotaId?: number; // 定额编号（QUOTA 时可选）
+    pricingItemId?: number; // 统一计价清单编号
     itemCode?: string; // 清单编码 / 定额编码快照
     itemName?: string; // 工件/工作名称
     spec?: string; // 规格型号
@@ -127,21 +128,49 @@ export namespace ErpConstructionEngineeringApi {
     remark?: string; // 备注
   }
 
-  /** 变更签证单 */
+  /** 每日签证工人明细 */
+  export interface ChangeOrderWorker {
+    id?: number;
+    changeOrderId?: number;
+    workerId?: number;
+    workerName?: string;
+    workTypeName?: string;
+    workHours?: number;
+    hourlyRate?: number;
+    amount?: number;
+    remark?: string;
+  }
+
+  /** 每日签证工人明细保存请求 */
+  export interface ChangeOrderWorkerSaveReq {
+    workerId?: number;
+    workerName?: string;
+    workTypeName?: string;
+    workHours?: number;
+    hourlyRate?: number;
+    remark?: string;
+  }
+
+  /** 每日签证（变更签证单） */
   export interface ChangeOrder {
-    id?: number; // 变更单编号
+    id?: number; // 签证单编号
     no?: string; // 单号（BG 前缀）
     projectId?: number; // 项目编号
     projectName?: string; // 项目名称
     contractId?: number; // 业主合同编号
     contractNo?: string; // 合同编号
     contractName?: string; // 合同名称
-    changeType?: string; // 类型：OWNER_CHANGE / SITE_VISA / DESIGN_CHANGE
+    changeType?: string; // 类型：SITE_VISA / OWNER_CHANGE / DESIGN_CHANGE
     changeTypeName?: string; // 类型名称
-    title?: string; // 变更签证主题
+    title?: string; // 签证主题
+    workContent?: string; // 每日签证工作内容
+    workerCount?: number; // 工人数（主表优先）
+    workHours?: number; // 总工时（小时，主表优先）
+    hourlyRate?: number; // 工时单价（选填）
+    imageUrls?: string[]; // 现场签证图片 URL 列表
     occurDate?: number[] | string; // 发生/签证日期
     periodYm?: string; // 归属月份 YYYY-MM
-    totalAmount?: number; // 带符号估算净额
+    totalAmount?: number; // 带符号估算净额（0=待月度审定定价）
     reason?: string; // 变更/签证原因
     status?: number; // 状态：0 草稿 / 10 已确认 / 40 已作废
     statusName?: string;
@@ -151,11 +180,12 @@ export namespace ErpConstructionEngineeringApi {
     confirmedBy?: string;
     remark?: string;
     createTime?: string;
+    workers?: ChangeOrderWorker[];
     items?: ChangeOrderItem[];
     attachments?: EngAttachment[];
   }
 
-  /** 变更签证分页查询参数 */
+  /** 每日签证分页查询参数 */
   export interface ChangeOrderPageParam extends PageParam {
     no?: string;
     projectId?: number;
@@ -175,6 +205,7 @@ export namespace ErpConstructionEngineeringApi {
     pricingSource: string;
     boqItemId?: number;
     quotaId?: number;
+    pricingItemId?: number;
     itemCode?: string;
     itemName: string;
     spec?: string;
@@ -185,18 +216,25 @@ export namespace ErpConstructionEngineeringApi {
     remark?: string;
   }
 
-  /** 变更签证新增/修改请求 */
+  /** 每日签证新增/修改请求 */
   export interface ChangeOrderSaveReq {
     id?: number;
     projectId: number;
     contractId: number;
-    changeType: string;
-    title: string;
+    changeType?: string;
+    title?: string;
     occurDate: string;
-    periodYm: string;
+    periodYm?: string;
+    workContent?: string;
+    workerCount?: number;
+    workHours?: number;
+    hourlyRate?: number;
+    totalAmount?: number;
+    imageUrls?: string[];
+    workers?: ChangeOrderWorkerSaveReq[];
     reason?: string;
     remark?: string;
-    items: ChangeOrderItemSaveReq[];
+    items?: ChangeOrderItemSaveReq[];
   }
 
   /** 待计量变更签证查询参数 */
@@ -215,6 +253,7 @@ export namespace ErpConstructionEngineeringApi {
     pricingSource?: string; // 计价来源：BOQ / QUOTA
     boqItemId?: number; // BOQ 清单项编号
     quotaId?: number; // 定额编号
+    pricingItemId?: number; // 统一计价清单编号
     itemCode?: string; // 清单编码 / 定额编码快照
     itemName?: string; // 工件/工作名称
     spec?: string; // 规格型号
@@ -286,6 +325,7 @@ export namespace ErpConstructionEngineeringApi {
     pricingSource: string;
     boqItemId?: number;
     quotaId?: number;
+    pricingItemId?: number;
     itemCode?: string;
     itemName: string;
     spec?: string;
@@ -328,6 +368,131 @@ export namespace ErpConstructionEngineeringApi {
     sourceId?: number; // 来源单据编号
     amount: number; // 本次关联金额
     note?: string; // 追溯备注
+  }
+
+  // ==================== 每日计量单 ====================
+
+  /** 每日计量作业分类 */
+  export type DailyMeasureWorkCategory = 'DEMOLITION' | 'NEW_INSTALL';
+
+  /** 每日计量来源模式 */
+  export type DailyMeasureSourceMode = 'CUSTOM' | 'PRICING';
+
+  /** 可选甲供库存计价项（不区分合同内外） */
+  export interface DailyMeasureSelectableStock {
+    pricingItemId: number;
+    code?: string;
+    category?: string;
+    specMode?: string;
+    name?: string;
+    material?: string;
+    materialGrade?: string;
+    connMethod?: string;
+    dn?: string;
+    description?: string;
+    unit?: string;
+    unitPrice?: number;
+    availableStock?: number;
+  }
+
+  /** 每日计量明细 */
+  export interface DailyMeasureItem {
+    id?: number;
+    dailyMeasureId?: number;
+    projectId?: number;
+    workCategory?: DailyMeasureWorkCategory;
+    workCategoryName?: string;
+    sourceMode?: DailyMeasureSourceMode;
+    pricingItemId?: number;
+    boqItemId?: number;
+    category?: string;
+    itemCode?: string;
+    itemName?: string;
+    material?: string;
+    materialGrade?: string;
+    connMethod?: string;
+    dn?: string;
+    spec?: string;
+    unit?: string;
+    availableStock?: number;
+    currentStock?: number;
+    quantity?: number;
+    baseUnitPrice?: number;
+    priceFactor?: number;
+    unitPrice?: number;
+    amount?: number;
+    remark?: string;
+  }
+
+  /** 每日计量单 */
+  export interface DailyMeasure {
+    id?: number;
+    no?: string; // 单号（DJ 前缀）
+    projectId?: number;
+    projectName?: string;
+    contractId?: number;
+    contractNo?: string;
+    contractName?: string;
+    warehouseId?: number;
+    warehouseName?: string;
+    measureDate?: number[] | string;
+    periodYm?: string;
+    newInstallAmount?: number;
+    demolitionAmount?: number;
+    totalAmount?: number;
+    status?: number; // 0 草稿 / 10 已确认 / 40 已作废
+    statusName?: string;
+    measurementId?: number;
+    measurementNo?: string;
+    confirmTime?: string;
+    confirmedBy?: string;
+    remark?: string;
+    createTime?: string;
+    itemCount?: number;
+    items?: DailyMeasureItem[];
+  }
+
+  /** 每日计量分页查询参数 */
+  export interface DailyMeasurePageParam extends PageParam {
+    no?: string;
+    projectId?: number;
+    contractId?: number;
+    warehouseId?: number;
+    periodYm?: string;
+    status?: number;
+    measured?: boolean;
+    measureDate?: string[];
+  }
+
+  /** 每日计量明细新增/修改请求 */
+  export interface DailyMeasureItemSaveReq {
+    workCategory: DailyMeasureWorkCategory;
+    sourceMode?: DailyMeasureSourceMode;
+    pricingItemId?: number;
+    category?: string;
+    itemCode?: string;
+    itemName?: string;
+    material?: string;
+    materialGrade?: string;
+    connMethod?: string;
+    dn?: string;
+    spec?: string;
+    unit?: string;
+    quantity: number;
+    priceFactor?: number;
+    unitPrice?: number;
+    remark?: string;
+  }
+
+  /** 每日计量新增/修改请求 */
+  export interface DailyMeasureSaveReq {
+    id?: number;
+    projectId: number;
+    contractId: number;
+    warehouseId: number;
+    measureDate: string;
+    remark?: string;
+    items: DailyMeasureItemSaveReq[];
   }
 }
 
@@ -584,4 +749,92 @@ export function deleteEngReworkAttachment(id: number) {
   return requestClient.delete<boolean>(
     `/erp/eng-rework/attachment/delete?id=${id}`,
   );
+}
+
+// ==================== 每日计量单 ====================
+
+/** 查询可选甲供库存计价项（按项目+现场仓，不区分合同内外） */
+export function getEngDailyMeasureSelectableStockList(params: {
+  projectId: number;
+  warehouseId: number;
+}) {
+  return requestClient.get<
+    ErpConstructionEngineeringApi.DailyMeasureSelectableStock[]
+  >('/erp/eng-daily-measure/selectable-stock-list', { params });
+}
+
+/** 查询每日计量单分页 */
+export function getEngDailyMeasurePage(
+  params: ErpConstructionEngineeringApi.DailyMeasurePageParam,
+) {
+  return requestClient.get<
+    PageResult<ErpConstructionEngineeringApi.DailyMeasure>
+  >('/erp/eng-daily-measure/page', { params });
+}
+
+/** 查询每日计量单详情 */
+export function getEngDailyMeasure(id: number) {
+  return requestClient.get<ErpConstructionEngineeringApi.DailyMeasure>(
+    '/erp/eng-daily-measure/get',
+    { params: { id } },
+  );
+}
+
+/** 查询待月度计量每日计量单列表 */
+export function getEngDailyMeasureUnmeasuredList(params?: {
+  contractId?: number;
+  projectId?: number;
+}) {
+  return requestClient.get<ErpConstructionEngineeringApi.DailyMeasure[]>(
+    '/erp/eng-daily-measure/unmeasured-list',
+    { params },
+  );
+}
+
+/** 新增每日计量单草稿 */
+export function createEngDailyMeasure(
+  data: ErpConstructionEngineeringApi.DailyMeasureSaveReq,
+) {
+  return requestClient.post<number>('/erp/eng-daily-measure/create', data);
+}
+
+/** 新增并确认每日计量单（立即扣甲供库存） */
+export function createAndConfirmEngDailyMeasure(
+  data: ErpConstructionEngineeringApi.DailyMeasureSaveReq,
+) {
+  return requestClient.post<number>(
+    '/erp/eng-daily-measure/create-and-confirm',
+    data,
+  );
+}
+
+/** 修改每日计量单草稿 */
+export function updateEngDailyMeasure(
+  data: ErpConstructionEngineeringApi.DailyMeasureSaveReq,
+) {
+  return requestClient.put<boolean>('/erp/eng-daily-measure/update', data);
+}
+
+/** 删除每日计量单草稿 */
+export function deleteEngDailyMeasure(id: number) {
+  return requestClient.delete<boolean>(`/erp/eng-daily-measure/delete?id=${id}`);
+}
+
+/** 确认每日计量单（扣减甲供库存） */
+export function confirmEngDailyMeasure(id: number) {
+  return requestClient.post<boolean>(
+    `/erp/eng-daily-measure/confirm?id=${id}`,
+  );
+}
+
+/** 反确认每日计量单（红冲回库） */
+export function unconfirmEngDailyMeasure(id: number) {
+  return requestClient.post<boolean>(
+    `/erp/eng-daily-measure/unconfirm?id=${id}`,
+  );
+}
+
+/** 作废每日计量单（红冲回库） */
+export function voidEngDailyMeasure(id: number) {
+  return requestClient.post<boolean>(`/erp/eng-daily-measure/void?id=${id}`);
 }

@@ -94,11 +94,6 @@ function getAccountName(accountId?: number, accountName?: string): string {
   return accountNameMap.value[accountId] ?? String(accountId);
 }
 
-const [FormModal, formModalApi] = useVbenModal({
-  connectedComponent: TransferForm,
-  destroyOnClose: true,
-});
-
 /** 加载转账列表 */
 async function loadData() {
   loading.value = true;
@@ -181,6 +176,11 @@ const [Modal, modalApi] = useVbenModal({
       modalApi.unlock();
     }
   },
+});
+
+const [FormModal, formModalApi] = useVbenModal({
+  connectedComponent: TransferForm,
+  destroyOnClose: true,
 });
 </script>
 

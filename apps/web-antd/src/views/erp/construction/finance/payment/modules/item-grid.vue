@@ -43,6 +43,7 @@ const isPurchase = computed(() => props.paymentType === 'PURCHASE');
 
 /** 必须绑定源单编号的业务类型；其余手工类型 bizId 允许为空 */
 const SOURCE_BOUND_BIZ_TYPES = new Set([
+  'MACHINE_SHIFT',
   'MACHINE_SETTLEMENT',
   'PAYROLL',
   'PURCHASE_IN',

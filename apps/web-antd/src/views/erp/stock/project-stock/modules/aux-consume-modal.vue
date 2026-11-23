@@ -1,8 +1,8 @@
 <script lang="ts" setup>
 import type { ErpStockAuxConsumeApi } from '#/api/erp/stock/aux-consume';
-import type { ErpStockMaterialItemApi } from '#/api/erp/stock/material-item';
+import type { StockSelectableItem } from '../../shared/stock-item-select.vue';
 
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 import { erpCountInputFormatter } from '@vben/utils';
@@ -24,6 +24,7 @@ import { getWarehouseSimpleList } from '#/api/erp/stock/warehouse';
 import StockItemSelect from '../../shared/stock-item-select.vue';
 
 interface Row {
+  catalogId?: number;
   boqItemId?: number;
   itemName?: string;
   unit?: string;
@@ -54,11 +55,20 @@ const canSubmit = computed(
     rows.value.length > 0 &&
     rows.value.every(
       (row) =>
-        !!row.boqItemId &&
-        row.actualRemainCount !== undefined &&
-        row.actualRemainCount >= 0,
+        !!(row.catalogId ?? row.boqItemId) &&
+        (opType.value === 'MARK_EMPTY' ||
+          (row.actualRemainCount !== undefined && row.actualRemainCount >= 0)),
     ),
 );
+
+/** 切换为标记用完时统一将实盘余量归零 */
+watch(opType, (value) => {
+  if (value === 'MARK_EMPTY') {
+    for (const row of rows.value) {
+      row.actualRemainCount = 0;
+    }
+  }
+});
 
 async function loadOptions() {
   if (projectOptions.value.length === 0) {
@@ -77,14 +87,15 @@ async function loadOptions() {
   }
 }
 
-function addRow(boqItemId?: number, itemName?: string, unit?: string) {
+function addRow(catalogId?: number, itemName?: string, unit?: string) {
   rows.value.push({
-    boqItemId,
+    catalogId,
+    boqItemId: catalogId,
     actualRemainCount: 0,
     itemName,
     unit,
   });
-  if (boqItemId && projectId.value && warehouseId.value) {
+  if (catalogId && projectId.value && warehouseId.value) {
     void refreshBookCount(rows.value[rows.value.length - 1] as Row);
   }
 }
@@ -94,12 +105,14 @@ function removeRow(index: number) {
 }
 
 async function refreshBookCount(row: Row) {
-  if (!row.boqItemId || !projectId.value || !warehouseId.value) {
+  const effectiveId = row.catalogId ?? row.boqItemId;
+  if (!effectiveId || !projectId.value || !warehouseId.value) {
     row.bookCount = undefined;
     return;
   }
   row.bookCount = await getStockAvailable({
-    boqItemId: row.boqItemId,
+    itemSource: 'CATALOG',
+    itemId: effectiveId,
     ownerType: 'B',
     projectId: projectId.value,
     warehouseId: warehouseId.value,
@@ -107,10 +120,11 @@ async function refreshBookCount(row: Row) {
 }
 
 async function handleItemChange(
-  item: ErpStockMaterialItemApi.StockSelectableItem | undefined,
+  item: StockSelectableItem | undefined,
   row: Row,
 ) {
-  row.boqItemId = item?.id;
+  row.catalogId = item?.itemId;
+  row.boqItemId = item?.itemId;
   row.itemName = item?.itemName;
   row.unit = item?.stockUnit || item?.unit;
   row.actualRemainCount = 0;
@@ -132,8 +146,9 @@ const [Modal, modalApi] = useVbenModal({
         opType: opType.value,
         remark: remark.value,
         items: rows.value.map((row) => ({
-          boqItemId: row.boqItemId!,
-          actualRemainCount: row.actualRemainCount,
+          catalogId: (row.catalogId ?? row.boqItemId)!,
+          actualRemainCount:
+            opType.value === 'MARK_EMPTY' ? 0 : row.actualRemainCount,
         })),
       };
       await createAuxConsume(data);
@@ -151,8 +166,16 @@ const [Modal, modalApi] = useVbenModal({
     }
     const data = modalApi.getData() as {
       boqItemId?: number;
+      catalogId?: number;
+      itemId?: number;
       itemName?: string;
-      items?: Array<{ boqItemId?: number; itemName?: string; unit?: string }>;
+      items?: Array<{
+        boqItemId?: number;
+        catalogId?: number;
+        itemId?: number;
+        itemName?: string;
+        unit?: string;
+      }>;
       opType?: string;
       projectId?: number;
       unit?: string;
@@ -167,10 +190,18 @@ const [Modal, modalApi] = useVbenModal({
     rows.value = [];
     if (data.items && data.items.length > 0) {
       for (const item of data.items) {
-        addRow(item.boqItemId, item.itemName, item.unit);
+        addRow(
+          item.catalogId ?? item.itemId ?? item.boqItemId,
+          item.itemName,
+          item.unit,
+        );
       }
-    } else if (data.boqItemId) {
-      addRow(data.boqItemId, data.itemName, data.unit);
+    } else if (data.catalogId || data.itemId || data.boqItemId) {
+      addRow(
+        data.catalogId ?? data.itemId ?? data.boqItemId,
+        data.itemName,
+        data.unit,
+      );
     }
   },
 });
@@ -245,11 +276,12 @@ const [Modal, modalApi] = useVbenModal({
             <tr v-for="(row, index) in rows" :key="index" class="border-t">
               <td class="px-2 py-1">
                 <StockItemSelect
-                  v-model:value="row.boqItemId"
+                  :value="row.catalogId ?? row.boqItemId"
+                  item-source="CATALOG"
                   :project-id="projectId"
                   owner-type="B"
                   :include-work="false"
-                  placeholder="请选择 B 料"
+                  placeholder="请选择物料清单物料"
                   @change="handleItemChange($event, row)"
                 />
               </td>
@@ -259,6 +291,7 @@ const [Modal, modalApi] = useVbenModal({
               <td class="px-2 py-1 text-right">
                 <InputNumber
                   v-model:value="row.actualRemainCount"
+                  :disabled="opType === 'MARK_EMPTY'"
                   :min="0"
                   :precision="6"
                   class="w-32"

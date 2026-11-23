@@ -165,53 +165,6 @@ const [CorrectForm, correctFormApi] = useVbenForm({
   showDefaultActions: false,
 });
 
-const [CorrectModal, correctModalApi] = useVbenModal({
-  async onConfirm() {
-    const { valid } = await correctFormApi.validate();
-    if (!valid || !correctingConsumption.value?.id) {
-      return;
-    }
-    const measurementId = measurement.value?.id;
-    const values = await correctFormApi.getValues();
-    correctModalApi.lock();
-    try {
-      await correctMeasurementConsumption({
-        consumptionId: correctingConsumption.value.id,
-        quantity: Number(values.quantity),
-        reason: values.reason,
-        batchItemId:
-          values.batchItemId === null || values.batchItemId === undefined
-            ? undefined
-            : Number(values.batchItemId),
-      });
-      await correctModalApi.close();
-      if (measurementId) {
-        await loadDetail(measurementId);
-      }
-      message.success('消耗更正成功，已生成 104 更正流水');
-    } finally {
-      correctModalApi.unlock();
-    }
-  },
-  async onOpenChange(isOpen: boolean) {
-    if (!isOpen) {
-      correctingConsumption.value = undefined;
-      return;
-    }
-    const data =
-      correctModalApi.getData() as ErpConstructionOwnerFinanceApi.MeasurementConsumption;
-    correctingConsumption.value = data;
-    await correctFormApi.reset();
-    await correctFormApi.setValues({
-      itemName: `${data.itemCode ?? ''} ${data.itemName ?? ''}`.trim(),
-      oldQuantity: String(data.quantity ?? ''),
-      quantity: Number(data.quantity ?? 0),
-      batchItemId: undefined,
-      reason: '',
-    });
-  },
-});
-
 /** 打开消耗更正弹窗 */
 function handleCorrectConsumption(
   consumption: ErpConstructionOwnerFinanceApi.MeasurementConsumption,
@@ -328,6 +281,54 @@ const [Modal, modalApi] = useVbenModal({
     } finally {
       modalApi.unlock();
     }
+  },
+});
+
+// 嵌套弹窗须在主 Modal 之后声明，避免抢占 connectedComponent 注入的外部 modalApi
+const [CorrectModal, correctModalApi] = useVbenModal({
+  async onConfirm() {
+    const { valid } = await correctFormApi.validate();
+    if (!valid || !correctingConsumption.value?.id) {
+      return;
+    }
+    const measurementId = measurement.value?.id;
+    const values = await correctFormApi.getValues();
+    correctModalApi.lock();
+    try {
+      await correctMeasurementConsumption({
+        consumptionId: correctingConsumption.value.id,
+        quantity: Number(values.quantity),
+        reason: values.reason,
+        batchItemId:
+          values.batchItemId === null || values.batchItemId === undefined
+            ? undefined
+            : Number(values.batchItemId),
+      });
+      await correctModalApi.close();
+      if (measurementId) {
+        await loadDetail(measurementId);
+      }
+      message.success('消耗更正成功，已生成 104 更正流水');
+    } finally {
+      correctModalApi.unlock();
+    }
+  },
+  async onOpenChange(isOpen: boolean) {
+    if (!isOpen) {
+      correctingConsumption.value = undefined;
+      return;
+    }
+    const data =
+      correctModalApi.getData() as ErpConstructionOwnerFinanceApi.MeasurementConsumption;
+    correctingConsumption.value = data;
+    await correctFormApi.reset();
+    await correctFormApi.setValues({
+      itemName: `${data.itemCode ?? ''} ${data.itemName ?? ''}`.trim(),
+      oldQuantity: String(data.quantity ?? ''),
+      quantity: Number(data.quantity ?? 0),
+      batchItemId: undefined,
+      reason: '',
+    });
   },
 });
 </script>

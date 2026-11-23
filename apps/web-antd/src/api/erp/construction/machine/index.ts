@@ -105,14 +105,16 @@ export namespace ErpConstructionMachineApi {
     shiftDays?: number; // 台班天数
     dailyRate?: number; // 日租单价
     amount?: number; // 台班金额
+    paidAmount?: number; // 已付金额（机械付款直接核销）
+    unpaidAmount?: number; // 未付金额（后端计算；前端可按 amount - paidAmount 兜底）
     overtimeConfirmed?: boolean; // 同机同日超 1 天确认标志
     overtimeReason?: string; // 同机同日超 1 天原因
     operatorName?: string; // 机手/联系人
     workContent?: string; // 作业内容/部位摘要
     status?: number; // 状态：0 草稿 / 10 已确认 / 40 已作废
     statusName?: string;
-    settlementId?: number; // 月结单编号，未结算为空
-    settlementNo?: string; // 月结单号
+    settlementId?: number; // 历史月结单编号；V53 后不再主动生成
+    settlementNo?: string; // 历史月结单号
     confirmTime?: string;
     confirmedBy?: string;
     remark?: string;

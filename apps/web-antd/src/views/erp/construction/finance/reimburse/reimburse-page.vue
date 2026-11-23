@@ -2,23 +2,31 @@
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionFinanceApi } from '#/api/erp/construction/finance';
 
-import { useAccess } from '@vben/access';
-import { Page, useVbenModal } from '@vben/common-ui';
+import { ref } from 'vue';
 
-import { message } from 'ant-design-vue';
+import { confirm, Page, useVbenModal } from '@vben/common-ui';
+
+import { message, Tag } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
+  batchApproveReimburse,
   deleteReimburse,
   getReimbursePage,
+  unsettleReimburse,
   voidReimburse,
 } from '#/api/erp/construction/finance';
 import { $t } from '#/locales';
 
 import { REIMBURSE_STATUS } from '../constants';
-import PaymentForm from '../payment/modules/payment-form.vue';
-import { useGridColumns, useGridFormSchema } from './data';
+import {
+  getReimburseStatusColor,
+  getReimburseStatusLabel,
+  useGridColumns,
+  useGridFormSchema,
+} from './data';
 import ApproveForm from './modules/approve-form.vue';
+import BatchSettleForm from './modules/batch-settle-form.vue';
 import Detail from './modules/detail.vue';
 import Form from './modules/form.vue';
 
@@ -35,7 +43,7 @@ const props = withDefaults(
   },
 );
 
-const { hasAccessByCodes } = useAccess();
+const selectedRows = ref<ErpConstructionFinanceApi.Reimburse[]>([]);
 
 const [FormModal, formModalApi] = useVbenModal({
   connectedComponent: Form,
@@ -47,19 +55,89 @@ const [ApproveModal, approveModalApi] = useVbenModal({
   destroyOnClose: true,
 });
 
+const [BatchSettleModal, batchSettleModalApi] = useVbenModal({
+  connectedComponent: BatchSettleForm,
+  destroyOnClose: true,
+});
+
 const [DetailModal, detailModalApi] = useVbenModal({
   connectedComponent: Detail,
   destroyOnClose: true,
 });
 
-const [PaymentFormModal, paymentFormModalApi] = useVbenModal({
-  connectedComponent: PaymentForm,
-  destroyOnClose: true,
-});
-
 /** 刷新表格 */
 function handleRefresh() {
+  selectedRows.value = [];
   gridApi.query();
+}
+
+/** 批量核销：只允许同一报销人、待报销/已审批且未随工资的记录 */
+function handleBatchSettle() {
+  const rows = selectedRows.value;
+  if (rows.length === 0) {
+    message.warning('请先勾选要核销的报销记录');
+    return;
+  }
+  const invalid = rows.find(
+    (row) =>
+      row.status !== REIMBURSE_STATUS.DRAFT &&
+      row.status !== REIMBURSE_STATUS.APPROVED,
+  );
+  if (invalid) {
+    message.warning(
+      `报销单 ${invalid.no} 不满足核销条件（仅待审批或已审批待付款）`,
+    );
+    return;
+  }
+  const claimantKeys = [
+    ...new Set(
+      rows.map(
+        (row) =>
+          `${row.claimantType ?? row.applicantType ?? ''}:${
+            row.claimantId ?? row.claimantName ?? ''
+          }`,
+      ),
+    ),
+  ];
+  if (claimantKeys.length > 1) {
+    message.warning('批量核销必须选择同一报销人的记录');
+    return;
+  }
+  batchSettleModalApi.setData({ rows }).open();
+}
+
+/** 批量审批：按申请金额全额审批并进入应付台账，可跨报销人 */
+async function handleBatchApprove() {
+  const rows = selectedRows.value;
+  if (rows.length === 0) {
+    message.warning('请先勾选待审批的报销记录');
+    return;
+  }
+  const invalid = rows.find((row) => row.status !== REIMBURSE_STATUS.DRAFT);
+  if (invalid) {
+    message.warning(`报销单 ${invalid.no} 不是待审批状态，不能批量审批`);
+    return;
+  }
+  try {
+    await confirm(
+      `已选 ${rows.length} 笔报销单，将按申请金额全额审批并进入应付台账，是否继续？`,
+    );
+  } catch {
+    return;
+  }
+  const hideLoading = message.loading({
+    content: '批量审批中...',
+    duration: 0,
+  });
+  try {
+    await batchApproveReimburse({
+      ids: rows.map((row) => row.id as number),
+    });
+    message.success('批量审批成功，可在应付管理发起付款');
+    handleRefresh();
+  } finally {
+    hideLoading();
+  }
 }
 
 /** 新增报销单 */
@@ -82,14 +160,14 @@ function handleEdit(row: ErpConstructionFinanceApi.Reimburse) {
     .open();
 }
 
+/** 审批报销单（随工资发放的报销也必须先审批进入待付款） */
+function handleApprove(row: ErpConstructionFinanceApi.Reimburse) {
+  approveModalApi.setData(row).open();
+}
+
 /** 查看详情 */
 function handleDetail(row: ErpConstructionFinanceApi.Reimburse) {
   detailModalApi.setData(row).open();
-}
-
-/** 审批 */
-function handleApprove(row: ErpConstructionFinanceApi.Reimburse) {
-  approveModalApi.setData(row).open();
 }
 
 /** 删除报销单 */
@@ -119,60 +197,29 @@ async function handleVoid(row: ErpConstructionFinanceApi.Reimburse) {
   }
 }
 
-/** 可付金额 = 审批金额 - 冲借支金额 - 已付金额 */
-function getPayableAmount(row: ErpConstructionFinanceApi.Reimburse) {
-  return Math.max(
-    Number(row.approvedAmount ?? 0) -
-      Number(row.loanOffsetAmount ?? 0) -
-      Number(row.paidAmount ?? 0),
-    0,
-  );
+/** 取消核销：已报销且未随工资，回到待报销并反冲资金/借支/采购核销 */
+async function handleUnsettle(row: ErpConstructionFinanceApi.Reimburse) {
+  const hideLoading = message.loading({
+    content: '取消核销中...',
+    duration: 0,
+  });
+  try {
+    await unsettleReimburse(row.id as number);
+    message.success('已取消核销，可重新编辑或再次核销');
+    handleRefresh();
+  } finally {
+    hideLoading();
+  }
 }
 
-/** 报销付款（一步创建并过账） */
-function handlePay(row: ErpConstructionFinanceApi.Reimburse) {
-  // hasAccessByCodes 是 any-of 语义，一步付款必须分别校验创建与过账
-  if (
-    !hasAccessByCodes(['erp:payment:create']) ||
-    !hasAccessByCodes(['erp:payment:post'])
-  ) {
-    message.warning('付款需要权限 erp:payment:create 和 erp:payment:post');
-    return;
-  }
-  const amount = getPayableAmount(row);
-  if (amount <= 0) {
-    message.warning('该报销单无可付金额');
-    return;
-  }
-  paymentFormModalApi
-    .setData({
-      title: '创建报销付款单',
-      successMessage: '付款成功',
-      postImmediately: true,
-      preset: {
-        paymentType: 'REIMBURSE',
-        payeeType: row.applicantType,
-        payeeId: row.applicantType === 'OTHER' ? undefined : row.applicantId,
-        projectId: row.projectId,
-        remark: `报销单 ${row.no}`,
-        items: [
-          {
-            bizType: 'REIMBURSE',
-            bizId: row.id as number,
-            amount,
-          },
-        ],
-      },
-    })
-    .open();
+/** 是否允许取消核销 */
+function canUnsettle(row: ErpConstructionFinanceApi.Reimburse) {
+  return row.status === REIMBURSE_STATUS.PAID && !row.payrollId;
 }
 
-/** 是否允许作废：已审批/审批即结清，且未发生任何付款或工资归集 */
+/** 是否允许作废：已审批且未发生任何付款或工资归集 */
 function canVoid(row: ErpConstructionFinanceApi.Reimburse) {
-  if (
-    row.status !== REIMBURSE_STATUS.APPROVED &&
-    row.status !== REIMBURSE_STATUS.PAID
-  ) {
+  if (row.status !== REIMBURSE_STATUS.APPROVED) {
     return false;
   }
   return Number(row.paidAmount ?? 0) === 0 && !row.paymentId && !row.payrollId;
@@ -191,6 +238,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
     proxyConfig: {
       ajax: {
         query: async ({ page }, formValues) => {
+          selectedRows.value = [];
           return await getReimbursePage({
             pageNo: page.currentPage,
             pageSize: page.pageSize,
@@ -206,11 +254,30 @@ const [Grid, gridApi] = useVbenVxeGrid({
       keyField: 'id',
       isHover: true,
     },
+    checkboxConfig: {
+      highlight: true,
+    },
     toolbarConfig: {
       refresh: true,
       search: true,
     },
   } as VxeTableGridOptions<ErpConstructionFinanceApi.Reimburse>,
+  gridEvents: {
+    checkboxAll: ({
+      records,
+    }: {
+      records: ErpConstructionFinanceApi.Reimburse[];
+    }) => {
+      selectedRows.value = records;
+    },
+    checkboxChange: ({
+      records,
+    }: {
+      records: ErpConstructionFinanceApi.Reimburse[];
+    }) => {
+      selectedRows.value = records;
+    },
+  },
 });
 </script>
 
@@ -218,8 +285,8 @@ const [Grid, gridApi] = useVbenVxeGrid({
   <Page auto-content-height>
     <FormModal @success="handleRefresh" />
     <ApproveModal @success="handleRefresh" />
+    <BatchSettleModal @success="handleRefresh" />
     <DetailModal />
-    <PaymentFormModal @success="handleRefresh" />
     <Grid :table-title="title">
       <template #toolbar-tools>
         <TableAction
@@ -231,8 +298,37 @@ const [Grid, gridApi] = useVbenVxeGrid({
               auth: ['erp:reimburse:create'],
               onClick: handleCreate,
             },
+            {
+              label: `批量审批${selectedRows.length > 0 ? `（${selectedRows.length}）` : ''}`,
+              type: 'primary',
+              icon: ACTION_ICON.AUDIT,
+              auth: ['erp:reimburse:approve'],
+              disabled: selectedRows.length === 0,
+              tooltip:
+                selectedRows.length === 0
+                  ? '请先勾选待审批的报销记录'
+                  : '按申请金额全额审批并进入应付台账',
+              onClick: handleBatchApprove,
+            },
+            {
+              label: `批量核销${selectedRows.length > 0 ? `（${selectedRows.length}）` : ''}`,
+              type: 'primary',
+              icon: ACTION_ICON.EDIT,
+              auth: ['erp:reimburse:settle'],
+              disabled: selectedRows.length === 0,
+              tooltip:
+                selectedRows.length === 0
+                  ? '请先勾选同一报销人的核销记录'
+                  : '批量核销（私户/冲借支）',
+              onClick: handleBatchSettle,
+            },
           ]"
         />
+      </template>
+      <template #status="{ row }">
+        <Tag :color="getReimburseStatusColor(row.status)">
+          {{ getReimburseStatusLabel(row.status) }}
+        </Tag>
       </template>
       <template #actions="{ row }">
         <TableAction
@@ -255,20 +351,19 @@ const [Grid, gridApi] = useVbenVxeGrid({
             {
               label: '审批',
               type: 'link',
-              icon: ACTION_ICON.AUDIT,
               auth: ['erp:reimburse:approve'],
               ifShow: () => row.status === REIMBURSE_STATUS.DRAFT,
               onClick: handleApprove.bind(null, row),
             },
             {
-              label: '付款',
+              label: '取消核销',
               type: 'link',
-              auth: ['erp:reimburse:pay'],
-              ifShow: () =>
-                row.status === REIMBURSE_STATUS.APPROVED &&
-                !row.payWithSalary &&
-                getPayableAmount(row) > 0,
-              onClick: handlePay.bind(null, row),
+              auth: ['erp:reimburse:unsettle'],
+              ifShow: () => canUnsettle(row),
+              popConfirm: {
+                title: `确认取消报销单 ${row.no} 的核销吗？`,
+                confirm: handleUnsettle.bind(null, row),
+              },
             },
             {
               label: '作废',

@@ -358,7 +358,12 @@ const [Drawer, drawerApi] = useVbenDrawer({
         message="检测到同机同日累计超过 1 天"
         description="请勾选加班确认并填写原因，否则后端会以 MACHINE_SHIFT_DAILY_EXCEED_ONE_DAY 拒绝提交。确认后将对该机该日的全部行留痕。"
       />
-      <div class="flex flex-wrap items-center gap-3 rounded-md bg-amber-50 p-3">
+      <Alert
+        type="info"
+        show-icon
+        message="台班确认后直接计入项目成本并进入应付台账（无需月结）"
+      />
+      <div class="flex flex-wrap items-center gap-3 rounded-md bg-muted/40 p-3">
         <Checkbox v-model:checked="overtimeConfirmed"> 加班/换班确认 </Checkbox>
         <Input
           v-model:value="overtimeReason"
@@ -366,12 +371,12 @@ const [Drawer, drawerApi] = useVbenDrawer({
           class="w-96"
           placeholder="请输入夜间加班/换班等原因（勾选后必填）"
         />
-        <span class="text-xs text-gray-500">
+        <span class="text-xs text-muted-foreground">
           库中已有同机同日台班也可能累计超标，届时需勾选此项并填写原因
         </span>
       </div>
       <div class="flex items-center justify-between">
-        <div class="text-xs text-gray-500">
+        <div class="text-xs text-muted-foreground">
           日租默认带出机械档案单价，可手改且不回写档案；合同为可选项。
         </div>
         <Button type="primary" @click="handleAddRow">新增一行</Button>

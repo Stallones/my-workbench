@@ -156,7 +156,7 @@ const gridColumns: VxeTableGridOptions<ErpConstructionProjectApi.Contract>['colu
 const [Grid, gridApi] = useVbenVxeGrid({
   gridOptions: {
     columns: gridColumns,
-    maxHeight: 420,
+    height: 'auto',
     pagerConfig: {
       enabled: false,
     },
@@ -241,11 +241,12 @@ watch(
 </script>
 
 <template>
-  <div class="px-4 py-3">
+  <div class="flex h-full min-h-0 flex-col">
     <ContractFormModal @success="handleRefresh" />
     <ContractDetailModal />
     <ContractPreviewModal />
-    <Grid table-title="合同">
+    <div class="min-h-0 flex-1">
+      <Grid table-title="合同">
       <template #toolbar-tools>
         <TableAction
           :actions="[
@@ -300,6 +301,7 @@ watch(
           ]"
         />
       </template>
-    </Grid>
+      </Grid>
+    </div>
   </div>
 </template>

@@ -93,6 +93,8 @@ export namespace ErpConstructionLaborApi {
     logStatus?: number; // 记工单状态
     workerId?: number; // 工人编号
     workerName?: string; // 工人姓名
+    bankName?: string; // 开户行快照
+    bankAccount?: string; // 银行卡号快照（脱敏）
     teamId?: number; // 班组编号
     workTypeId?: number; // 工种编号
     workTypeName?: string; // 工种名称

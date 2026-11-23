@@ -34,6 +34,10 @@ export namespace ErpPurchaseInApi {
     totalCount?: number; // 合计数量
     totalPrice?: number; // 含税金额合计
     paymentPrice?: number; // 已付款金额
+    remainingPayableAmount?: number; // 待付/待核销金额（V52）
+    settlementMode?: 'PAYABLE' | 'PRIVATE_ADVANCE'; // 结算方式（V52）
+    advancePayerName?: string; // 私户垫付人
+    advanceReimburseId?: number; // 已核销报销单编号
     totalProductPrice?: number; // 未税金额合计
     totalTaxPrice?: number; // 税额合计
     discountPercent?: number; // 优惠率，百分比
@@ -48,15 +52,38 @@ export namespace ErpPurchaseInApi {
     items?: PurchaseInItem[]; // 采购入库明细
   }
 
+  /** 采购入库分页查询参数 */
+  export interface PurchaseInPageParam extends PageParam {
+    no?: string;
+    inKey?: string;
+    orderNo?: string;
+    projectId?: number;
+    supplierId?: number;
+    warehouseId?: number;
+    accountId?: number;
+    invoiceType?: InvoiceType;
+    invoiceStatus?: InvoiceStatus;
+    paymentStatus?: number;
+    paymentEnable?: boolean;
+    settlementMode?: string;
+    status?: number;
+    creator?: string;
+    remark?: string;
+    inTime?: string[];
+  }
+
   /** 采购入库明细 */
   export interface PurchaseInItem {
     id?: number;
     seq?: number; // 前端行号
+    inKey?: string; // 入库唯一Key（入库单号-物料编码）
     orderItemId?: number; // 采购订单项编号
     warehouseId?: number; // 仓库编号（必须等于表头现场仓）
-    boqItemId?: number; // BOQ 材料项编号
+    catalogId?: number; // 物料清单编号
+    boqItemId?: number; // BOQ 材料项编号（兼容旧字段）
     itemCode?: string; // 材料编码快照
     itemName?: string; // 材料名称快照
+    spec?: string; // 规格型号
     unit?: string; // 单位快照
     purchasePrice?: number; // 采购单价
     count?: number; // 数量
@@ -76,7 +103,8 @@ export namespace ErpPurchaseInApi {
 
   /** 本次采购入库涉及的 B 料旧结存 */
   export interface PreviousBStock {
-    boqItemId: number;
+    catalogId?: number;
+    boqItemId?: number;
     itemCode?: string;
     itemName?: string;
     spec?: string;
@@ -96,7 +124,7 @@ export namespace ErpPurchaseInApi {
 }
 
 /** 查询采购入库分页 */
-export function getPurchaseInPage(params: PageParam) {
+export function getPurchaseInPage(params: ErpPurchaseInApi.PurchaseInPageParam) {
   return requestClient.get<PageResult<ErpPurchaseInApi.PurchaseIn>>(
     '/erp/purchase-in/page',
     {
@@ -106,7 +134,9 @@ export function getPurchaseInPage(params: PageParam) {
 }
 
 /** 查询采购入库票税汇总（按当前筛选条件） */
-export function getPurchaseInSummary(params: PageParam) {
+export function getPurchaseInSummary(
+  params: ErpPurchaseInApi.PurchaseInPageParam,
+) {
   return requestClient.get<ErpPurchaseInApi.InvoiceSummary>(
     '/erp/purchase-in/summary',
     { params },
@@ -134,15 +164,15 @@ export function updatePurchaseIn(data: ErpPurchaseInApi.PurchaseIn) {
 export function updatePurchaseInStatus(
   id: number,
   status: number,
-  clearPreviousBoqItemIds?: number[],
+  clearPreviousItemIds?: number[],
 ) {
   return requestClient.put('/erp/purchase-in/update-status', null, {
     params: {
       id,
       status,
-      clearPreviousBoqItemIds:
-        clearPreviousBoqItemIds && clearPreviousBoqItemIds.length > 0
-          ? clearPreviousBoqItemIds.join(',')
+      clearPreviousItemIds:
+        clearPreviousItemIds && clearPreviousItemIds.length > 0
+          ? clearPreviousItemIds.join(',')
           : undefined,
     },
   });

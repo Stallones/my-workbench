@@ -109,16 +109,20 @@ async function customRequest(options: UploadRequestOption) {
   const file = options.file as File;
   uploading.value = true;
   try {
-    const res = await uploadFile({ file });
-    if (!res?.url) {
+    const res: any = await uploadFile({ file });
+    const fileUrl = typeof res === 'string' ? res : res?.url || res?.data;
+    if (!fileUrl) {
       throw new Error('上传失败：未返回文件地址');
     }
+    const fileObj = res && typeof res === 'object' ? res : undefined;
     const data: ErpConstructionEngineeringApi.EngAttachmentSaveReq = {
       bizId: props.bizId,
-      fileId: res.id,
-      fileUrl: res.url,
-      fileName: res.name || file.name,
-      fileSize: res.size > 0 ? res.size : file.size,
+      fileId: fileObj?.id,
+      fileUrl,
+      fileName: fileObj?.name || file.name,
+      fileSize:
+        (Number(fileObj?.size) > 0 ? Number(fileObj.size) : undefined) ??
+        file.size,
     };
     await (props.bizType === 'CHANGE_ORDER'
       ? createEngChangeOrderAttachment(data)
@@ -128,6 +132,7 @@ async function customRequest(options: UploadRequestOption) {
     await loadAttachments();
     emit('success');
   } catch (error) {
+    message.error((error as Error).message || '上传失败');
     options.onError?.(error as Error);
   } finally {
     uploading.value = false;

@@ -8,7 +8,7 @@ import { erpNumberFormatter } from '@vben/utils';
 import { z } from '#/adapter/form';
 import { getSupplierSimpleList } from '#/api/erp/purchase/supplier';
 
-/** 采购清单相关字典 */
+/** 物料清单相关字典 */
 export const PURCHASE_CATALOG_DICT = {
   CATEGORY: 'erp_boq_category',
   INVOICE_TYPE: 'erp_invoice_type',
@@ -25,7 +25,7 @@ export function getInvoiceTypeOptions() {
   return getDictOptions(PURCHASE_CATALOG_DICT.INVOICE_TYPE, 'string');
 }
 
-/** 新增/修改采购清单表单 */
+/** 新增/修改物料清单表单 */
 export function useFormSchema(): VbenFormSchema[] {
   return [
     {
@@ -266,6 +266,7 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
       field: 'supplierName',
       title: '供应商',
       minWidth: 150,
+      slots: { default: 'supplierName' },
     },
     {
       field: 'refUnitPrice',
@@ -328,7 +329,7 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
     },
     {
       title: '操作',
-      width: 200,
+      width: 270,
       fixed: 'right',
       slots: { default: 'actions' },
     },

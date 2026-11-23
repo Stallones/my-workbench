@@ -8,11 +8,16 @@ export namespace ErpStockLedgerApi {
     id?: number;
     projectId?: number;
     projectName?: string;
+    itemSource?: string; // PRICING / CATALOG / BOQ_LEGACY
+    itemId?: number;
     boqItemId?: number;
     itemCode?: string;
     itemName?: string;
     spec?: string;
     unit?: string;
+    category?: string;
+    scopeType?: string; // CONTRACT_IN / CONTRACT_OUT
+    supplierName?: string;
     materialSource?: string; // CONTRACT / PURCHASE / OWNER_EXTRA
     contractQuantity?: number; // 合同清单量（仅 CONTRACT）
     totalInCount?: number;
@@ -37,6 +42,8 @@ export namespace ErpStockLedgerApi {
   export interface ProjectStockPageParam extends PageParam {
     projectId?: number;
     warehouseId?: number;
+    itemSource?: string;
+    itemId?: number;
     boqItemId?: number;
     ownerType?: string;
     materialSource?: string;
@@ -68,9 +75,12 @@ export namespace ErpStockLedgerApi {
   export interface StockBatchItem {
     id?: number;
     batchId?: number;
+    itemSource?: string;
+    itemId?: number;
     boqItemId?: number;
     itemCode?: string;
     itemName?: string;
+    spec?: string;
     unit?: string;
     sourceItemId?: number;
     inCount?: number;
@@ -86,10 +96,14 @@ export namespace ErpStockLedgerApi {
     projectId?: number;
     warehouseId?: number;
     ownerType?: string;
+    itemSource?: string;
+    itemId?: number;
     boqItemId?: number;
     sourceType?: string;
     status?: number;
     arrivalDate?: string[];
+    onlyPositive?: boolean;
+    fifoOrder?: boolean;
   }
 
   /** 工程量消耗台账 */
@@ -99,6 +113,8 @@ export namespace ErpStockLedgerApi {
     sourceId?: number;
     sourceItemId?: number;
     projectId?: number;
+    itemSource?: string;
+    itemId?: number;
     boqItemId?: number;
     itemCode?: string;
     itemName?: string;
@@ -117,6 +133,8 @@ export namespace ErpStockLedgerApi {
     projectId?: number;
     sourceType?: string;
     sourceId?: number;
+    itemSource?: string;
+    itemId?: number;
     boqItemId?: number;
     ownerType?: string;
     status?: number;
@@ -125,6 +143,8 @@ export namespace ErpStockLedgerApi {
   /** 库存流水 */
   export interface StockRecord {
     id?: number;
+    itemSource?: string;
+    itemId?: number;
     boqItemId?: number;
     itemCode?: string;
     itemName?: string;
@@ -152,6 +172,8 @@ export namespace ErpStockLedgerApi {
   /** 库存流水分页参数 */
   export interface StockRecordPageParam extends PageParam {
     projectId?: number;
+    itemSource?: string;
+    itemId?: number;
     boqItemId?: number;
     ownerType?: string;
     warehouseId?: number;
@@ -230,7 +252,9 @@ export function getStockRecordPage(
 
 /** 查询项目现场仓可用数量 */
 export function getStockAvailable(params: {
-  boqItemId: number;
+  boqItemId?: number;
+  itemId?: number;
+  itemSource?: string;
   ownerType: string;
   projectId: number;
   warehouseId: number;

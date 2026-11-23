@@ -29,6 +29,35 @@ export function useFormSchema(): VbenFormSchema[] {
       },
     },
     {
+      fieldName: 'accountType',
+      label: '账户类型',
+      component: 'RadioGroup',
+      componentProps: {
+        options: [
+          { label: '公户', value: 'PUBLIC' },
+          { label: '私户/借支户', value: 'PRIVATE' },
+        ],
+        buttonStyle: 'solid',
+        optionType: 'button',
+      },
+      defaultValue: 'PUBLIC',
+      rules: 'selectRequired',
+    },
+    {
+      fieldName: 'holderName',
+      label: '持有人',
+      component: 'Input',
+      dependencies: {
+        triggerFields: ['accountType'],
+        show: (values) => values.accountType === 'PRIVATE',
+        rules: (values) => (values.accountType === 'PRIVATE' ? 'required' : null),
+      },
+      componentProps: {
+        placeholder: '如：老板微信 / 财务备用金 / 张三借支户',
+        allowClear: true,
+      },
+    },
+    {
       fieldName: 'status',
       label: '状态',
       component: 'RadioGroup',
@@ -114,6 +143,19 @@ export function useGridFormSchema(): VbenFormSchema[] {
       },
     },
     {
+      fieldName: 'accountType',
+      label: '账户类型',
+      component: 'Select',
+      componentProps: {
+        options: [
+          { label: '公户', value: 'PUBLIC' },
+          { label: '私户/借支户', value: 'PRIVATE' },
+        ],
+        allowClear: true,
+        placeholder: '请选择账户类型',
+      },
+    },
+    {
       fieldName: 'remark',
       label: '备注',
       component: 'Input',
@@ -142,6 +184,18 @@ export function useGridColumns(
       field: 'no',
       title: '编码',
       minWidth: 120,
+    },
+    {
+      field: 'accountType',
+      title: '账户类型',
+      minWidth: 110,
+      formatter: ({ cellValue }) =>
+        cellValue === 'PRIVATE' ? '私户/借支户' : '公户',
+    },
+    {
+      field: 'holderName',
+      title: '持有人',
+      minWidth: 110,
     },
     {
       field: 'openingBalance',

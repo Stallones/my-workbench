@@ -7,20 +7,16 @@ import type {
 
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionOwnerFinanceApi } from '#/api/erp/construction/owner-finance';
-import type { ErpStockMaterialItemApi } from '#/api/erp/stock/material-item';
+import type { ErpConstructionPricingApi } from '#/api/erp/construction/pricing';
+import type { StockSelectableItem } from '../../../../stock/shared/stock-item-select.vue';
 
 import { computed, nextTick, ref, watch } from 'vue';
 
-import {
-  Button,
-  Checkbox,
-  Input,
-  InputNumber,
-  message,
-  Select,
-} from 'ant-design-vue';
+import { Button, Input, InputNumber, message, Select } from 'ant-design-vue';
 
 import { TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
+import { buildPricingSpecSummary } from '#/views/erp/construction/finance/pricing/data';
+import PricingItemPicker from '#/views/erp/construction/shared/pricing-item-picker.vue';
 
 import StockItemSelect from '../../../../stock/shared/stock-item-select.vue';
 import { formatMoney } from '../../owner-constants';
@@ -31,31 +27,22 @@ import {
 } from '../data';
 
 const props = defineProps<{
-  category: 'DEMOLITION' | 'NEW_INSTALL';
   boqOptions: ErpConstructionOwnerFinanceApi.BoqItemSimple[];
-  quotaOptions: EngineeringQuotaSimple[];
-  projectId?: number;
+  category: 'DEMOLITION' | 'NEW_INSTALL';
   contractId?: number;
+  pricingOptions: ErpConstructionPricingApi.PricingItemSimple[];
+  projectId?: number;
+  quotaOptions: EngineeringQuotaSimple[];
 }>();
 
 const rows = defineModel<MeasurementManualRow[]>('rows', { required: true });
 
 const isNewInstall = computed(() => props.category === 'NEW_INSTALL');
 
-/** 拆除默认锁定额价；仅折叠保留极端情况改选 BOQ */
-const addPricingSource =
-  ref<ErpConstructionOwnerFinanceApi.MeasurementPricingSource>(
-    props.category === 'DEMOLITION' ? 'QUOTA' : 'BOQ',
-  );
-/** 拆除页签折叠的「极端情况按合同清单(BOQ)计价」开关 */
-const demolitionAllowBoq = ref(false);
-
 /** 手工录入行只允许合同清单价与定额价（协商定价仅来自变更/返工导入） */
 const MANUAL_PRICING_SOURCE_OPTIONS = MEASUREMENT_PRICING_SOURCE_OPTIONS.filter(
   (option) => option.value === 'BOQ' || option.value === 'QUOTA',
 );
-/** 新增行待选清单/定额 */
-const addItemId = ref<number>();
 /** 当前维护消耗的计量行 */
 const activeRow = ref<MeasurementManualRow>();
 const activeConsumptions = ref<MeasurementConsumptionRow[]>([]);
@@ -73,21 +60,6 @@ const quotaSelectOptions = computed(() =>
     value: item.id,
   })),
 );
-
-const addItemOptions = computed(() =>
-  addPricingSource.value === 'BOQ'
-    ? boqSelectOptions.value
-    : quotaSelectOptions.value,
-);
-
-const addItemPlaceholder = computed(() => {
-  if (addPricingSource.value === 'BOQ') {
-    return props.boqOptions.length > 0
-      ? '请选择合同清单项'
-      : '请先选择项目与合同';
-  }
-  return props.quotaOptions.length > 0 ? '请选择定额项' : '暂无启用定额';
-});
 
 /** 计算 BOQ 剩余可计量合同量 */
 function getBoqRemaining(item: ErpConstructionOwnerFinanceApi.BoqItemSimple) {
@@ -309,84 +281,66 @@ async function handleDeleteConsumption(row: MeasurementConsumptionRow) {
 
 /** 消耗材料变更（A 含 WORK，B 默认仅 MATERIAL） */
 function handleConsumptionMaterialChange(
-  item: ErpStockMaterialItemApi.StockSelectableItem | undefined,
+  item: StockSelectableItem | undefined,
   row: MeasurementConsumptionRow,
 ) {
-  if (!item?.id) {
+  if (!item?.itemId) {
+    row.itemSource = undefined;
+    row.itemId = undefined;
     row.boqItemId = undefined;
     row.itemCode = undefined;
     row.itemName = undefined;
     row.unit = undefined;
     return;
   }
-  row.boqItemId = item.id;
+  row.itemSource = item.itemSource;
+  row.itemId = item.itemId;
+  row.boqItemId = item.itemSource === 'PRICING' ? undefined : item.itemId;
   row.itemCode = item.itemCode;
   row.itemName = item.itemName;
   row.unit = item.stockUnit || item.unit;
 }
 
-/** 切换新增行的计价来源 */
-function handleAddPricingSourceChange() {
-  addItemId.value = undefined;
+/** 计算计价清单（合同内）剩余可计量合同量 */
+function getPricingRemaining(
+  item: ErpConstructionPricingApi.PricingItemSimple,
+) {
+  if (item.remainingQuantity !== undefined && item.remainingQuantity !== null) {
+    return Number(item.remainingQuantity);
+  }
+  return Math.max(
+    Number(item.quantity ?? 0) - Number(item.measuredQuantity ?? 0),
+    0,
+  );
 }
 
-/** 拆除页签：展开极端情况 BOQ 计价 */
-function handleDemolitionAllowBoq(checked: boolean) {
-  demolitionAllowBoq.value = checked;
-  addPricingSource.value = checked ? 'BOQ' : 'QUOTA';
-  addItemId.value = undefined;
-}
-
-/** 添加手动明细行 */
-async function handleAddRow() {
-  if (!addItemId.value) {
-    message.warning(
-      addPricingSource.value === 'BOQ'
-        ? '请先选择合同清单项'
-        : '请先选择定额项',
-    );
+/** 从统一口径「计价清单」添加手动明细行 */
+async function handlePricingPick(
+  picked: ErpConstructionPricingApi.PricingItemSimple,
+) {
+  if (rows.value.some((row) => row.pricingItemId === picked.id)) {
+    message.warning('该计价项已在当前页签中');
     return;
   }
-  if (
-    rows.value.some(
-      (row) =>
-        row.pricingSource === addPricingSource.value &&
-        (addPricingSource.value === 'BOQ'
-          ? row.boqItemId === addItemId.value
-          : row.quotaId === addItemId.value),
-    )
-  ) {
-    message.warning(
-      addPricingSource.value === 'BOQ'
-        ? '该清单项已在当前页签中'
-        : '该定额项已在当前页签中',
-    );
-    return;
-  }
+  const contractIn = picked.scopeType === 'CONTRACT_IN';
   const row: MeasurementManualRow = {
     _rowKey: nextManualRowKey(),
     workCategory: props.category,
-    pricingSource: addPricingSource.value,
+    pricingSource: contractIn ? 'BOQ' : 'QUOTA',
+    pricingItemId: picked.id,
+    boqItemId: contractIn ? picked.boqItemId : undefined,
+    quotaId: contractIn ? undefined : picked.legacyQuotaId,
+    itemCode: picked.code,
+    itemName: picked.name,
+    spec: buildPricingSpecSummary(picked),
+    material: picked.material,
+    unit: picked.unit,
+    unitPrice: Number(picked.unitPrice ?? 0),
     declaredQuantity: 0,
+    remainingQuantity: contractIn ? getPricingRemaining(picked) : undefined,
     consumptions: [],
   };
-  if (addPricingSource.value === 'BOQ') {
-    const option = props.boqOptions.find((item) => item.id === addItemId.value);
-    if (!option) {
-      return;
-    }
-    applyBoqOption(row, option);
-  } else {
-    const option = props.quotaOptions.find(
-      (item) => item.id === addItemId.value,
-    );
-    if (!option) {
-      return;
-    }
-    applyQuotaOption(row, option);
-  }
   rows.value = [...rows.value, row];
-  addItemId.value = undefined;
   await syncGrid();
 }
 
@@ -521,11 +475,13 @@ async function handleDeleteRow(row: MeasurementManualRow) {
 function validate() {
   rows.value.forEach((row, index) => {
     const prefix = `第 ${index + 1} 行：`;
-    if (row.pricingSource === 'BOQ' && !row.boqItemId) {
-      throw new Error(`${prefix}请选择合同清单项`);
-    }
-    if (row.pricingSource === 'QUOTA' && !row.quotaId) {
-      throw new Error(`${prefix}请选择定额项`);
+    if (!row.pricingItemId) {
+      if (row.pricingSource === 'BOQ' && !row.boqItemId) {
+        throw new Error(`${prefix}请选择合同清单项`);
+      }
+      if (row.pricingSource === 'QUOTA' && !row.quotaId) {
+        throw new Error(`${prefix}请选择定额项`);
+      }
     }
     const declared = Number(row.declaredQuantity ?? 0);
     if (!Number.isFinite(declared) || declared < 0) {
@@ -534,7 +490,8 @@ function validate() {
     const keys = new Set<string>();
     (row.consumptions || []).forEach((consumption, cIndex) => {
       const cPrefix = `${prefix}消耗第 ${cIndex + 1} 行：`;
-      if (!consumption.boqItemId) {
+      const effectiveItemId = consumption.itemId ?? consumption.boqItemId;
+      if (!effectiveItemId) {
         throw new Error(`${cPrefix}材料不能为空`);
       }
       if (!consumption.ownerType) {
@@ -544,7 +501,10 @@ function validate() {
       if (!Number.isFinite(quantity) || quantity <= 0) {
         throw new Error(`${cPrefix}消耗数量必须大于 0`);
       }
-      const key = `${consumption.boqItemId}-${consumption.ownerType}`;
+      const source =
+        consumption.itemSource ||
+        (consumption.ownerType === 'A' ? 'PRICING' : 'CATALOG');
+      const key = `${source}-${effectiveItemId}-${consumption.ownerType}`;
       if (keys.has(key)) {
         throw new Error(`${cPrefix}同一材料同一货主重复`);
       }
@@ -558,13 +518,18 @@ function getSaveItems(): ErpConstructionOwnerFinanceApi.MeasurementItemSaveReq[]
   return rows.value.map((row) => ({
     workCategory: props.category,
     pricingSource: row.pricingSource,
+    pricingItemId: row.pricingItemId,
     boqItemId: row.pricingSource === 'BOQ' ? row.boqItemId : undefined,
     quotaId: row.pricingSource === 'QUOTA' ? row.quotaId : undefined,
     unitPrice:
       row.pricingSource === 'BOQ' ? undefined : Number(row.unitPrice ?? 0),
     declaredQuantity: Number(row.declaredQuantity ?? 0),
     consumptions: (row.consumptions || []).map((consumption) => ({
-      boqItemId: consumption.boqItemId as number,
+      itemSource:
+        consumption.itemSource ||
+        (consumption.ownerType === 'A' ? 'PRICING' : 'CATALOG'),
+      itemId: consumption.itemId ?? consumption.boqItemId,
+      boqItemId: consumption.boqItemId,
       ownerType: consumption.ownerType,
       warehouseId: consumption.warehouseId,
       quantity: Number(consumption.quantity ?? 0),
@@ -579,52 +544,21 @@ defineExpose({ getSaveItems, validate });
 
 <template>
   <div>
-    <div class="mb-3 flex flex-wrap items-center gap-2">
-      <Select
-        v-if="isNewInstall"
-        v-model:value="addPricingSource"
-        :options="MANUAL_PRICING_SOURCE_OPTIONS"
-        class="w-36"
-        @change="handleAddPricingSourceChange"
+    <div class="mb-3">
+      <PricingItemPicker
+        :options="pricingOptions"
+        :disabled="!projectId || !contractId"
+        action-text="添加到明细"
+        @select="handlePricingPick"
       />
-      <template v-else>
-        <Select
-          v-if="demolitionAllowBoq"
-          v-model:value="addPricingSource"
-          :options="[
-            { label: '定额价(QUOTA)', value: 'QUOTA' },
-            { label: '合同清单价(BOQ)', value: 'BOQ' },
-          ]"
-          class="w-40"
-          @change="handleAddPricingSourceChange"
-        />
-        <Checkbox
-          v-else
-          :checked="demolitionAllowBoq"
-          @change="
-            handleDemolitionAllowBoq(($event.target as any).checked as boolean)
-          "
-        >
-          极端情况：改按合同清单(BOQ)计价
-        </Checkbox>
-      </template>
-      <Select
-        v-model:value="addItemId"
-        :options="addItemOptions"
-        :disabled="!addItemOptions.length"
-        show-search
-        allow-clear
-        class="w-96"
-        :placeholder="addItemPlaceholder"
-      />
-      <Button type="primary" :disabled="!addItemId" @click="handleAddRow">
-        添加明细行
-      </Button>
     </div>
     <ItemGrid class="w-full">
       <template #pricingSource="{ row }">
+        <span v-if="row.pricingItemId">
+          {{ row.pricingSource === 'BOQ' ? '合同内' : '合同外' }}
+        </span>
         <Select
-          v-if="isNewInstall"
+          v-else-if="isNewInstall"
           v-model:value="row.pricingSource"
           :options="MANUAL_PRICING_SOURCE_OPTIONS"
           class="w-full"
@@ -640,13 +574,16 @@ defineExpose({ getSaveItems, validate });
           :precision="4"
           :step="0.01"
           class="w-full"
-          placeholder="定额价可微调"
+          placeholder="合同外价可微调"
         />
         <span v-else>{{ formatMoney(row.unitPrice) }}</span>
       </template>
       <template #item="{ row }">
+        <span v-if="row.pricingItemId">
+          {{ [row.itemCode, row.itemName].filter(Boolean).join(' ') }}
+        </span>
         <Select
-          v-if="row.pricingSource === 'BOQ'"
+          v-else-if="row.pricingSource === 'BOQ'"
           v-model:value="row.boqItemId"
           :options="boqSelectOptions"
           :disabled="!boqSelectOptions.length"
@@ -742,7 +679,8 @@ defineExpose({ getSaveItems, validate });
       <ConsumptionGrid class="w-full">
         <template #boqItemId="{ row }">
           <StockItemSelect
-            v-model:value="row.boqItemId"
+            :value="row.itemId ?? row.boqItemId"
+            :item-source="row.itemSource"
             :project-id="projectId"
             :contract-id="contractId"
             :owner-type="row.ownerType || 'B'"
@@ -759,6 +697,14 @@ defineExpose({ getSaveItems, validate });
               { label: '乙自购', value: 'B' },
             ]"
             class="w-full"
+            @change="
+              () => {
+                row.itemId = undefined;
+                row.boqItemId = undefined;
+                row.itemSource = row.ownerType === 'A' ? 'PRICING' : 'CATALOG';
+                row.unit = undefined;
+              }
+            "
           />
         </template>
         <template #quantity="{ row }">

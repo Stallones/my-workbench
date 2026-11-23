@@ -169,7 +169,13 @@ const [Grid, gridApi] = useVbenVxeGrid({
     <ConsumptionModal @success="handleRefresh" />
     <Grid table-title="月度计量">
       <template #expand_content="{ row }">
-        <div class="mx-4 my-2 grid grid-cols-4 gap-3">
+        <div
+          :class="
+            getMeasurementCategorySubtotals(row).length > 3
+              ? 'mx-4 my-2 grid grid-cols-4 gap-3'
+              : 'mx-4 my-2 grid grid-cols-3 gap-3'
+          "
+        >
           <div
             v-for="item in getMeasurementCategorySubtotals(row)"
             :key="item.key"

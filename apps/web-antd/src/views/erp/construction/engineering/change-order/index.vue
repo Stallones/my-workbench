@@ -4,7 +4,7 @@ import type { ErpConstructionEngineeringApi } from '#/api/erp/construction/engin
 
 import { Page, useVbenModal } from '@vben/common-ui';
 
-import { message, Tag } from 'ant-design-vue';
+import { Image, message, Tag } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -20,7 +20,6 @@ import {
   formatSignedMoney,
   getAmountClass,
   getChangeStatusTag,
-  getChangeTypeTag,
   getErrorMessage,
   getMeasurementTag,
   useGridColumns,
@@ -28,35 +27,27 @@ import {
 } from './data';
 import Form from './modules/form.vue';
 
-/** 签证变更 */
-defineOptions({ name: 'ErpConstructionEngChangeOrder' });
-
 const [FormModal, formModalApi] = useVbenModal({
   connectedComponent: Form,
   destroyOnClose: true,
 });
 
-/** 刷新表格 */
 function handleRefresh() {
-  gridApi.query();
+  void gridApi.query();
 }
 
-/** 新增签证变更 */
 function handleCreate() {
-  formModalApi.setData({}).open();
+  formModalApi.setData({ mode: 'create' }).open();
 }
 
-/** 编辑签证变更草稿 */
-function handleEdit(row: ErpConstructionEngineeringApi.ChangeOrder) {
-  formModalApi.setData({ id: row.id }).open();
-}
-
-/** 查看签证变更详情（只读） */
 function handleDetail(row: ErpConstructionEngineeringApi.ChangeOrder) {
-  formModalApi.setData({ id: row.id, readonly: true }).open();
+  formModalApi.setData({ mode: 'detail', record: row }).open();
 }
 
-/** 确认签证变更（进入待计量池） */
+function handleEdit(row: ErpConstructionEngineeringApi.ChangeOrder) {
+  formModalApi.setData({ mode: 'edit', record: row }).open();
+}
+
 async function handleConfirm(row: ErpConstructionEngineeringApi.ChangeOrder) {
   if (!row.id) {
     return;
@@ -67,16 +58,15 @@ async function handleConfirm(row: ErpConstructionEngineeringApi.ChangeOrder) {
   });
   try {
     await confirmEngChangeOrder(row.id);
-    message.success('签证变更已确认，进入待计量池');
+    message.success('每日签证已确认，进入月度待计量池');
     handleRefresh();
   } catch (error: unknown) {
-    message.error(getErrorMessage(error, '确认签证变更失败'));
+    message.error(getErrorMessage(error, '确认每日签证失败'));
   } finally {
     hideLoading();
   }
 }
 
-/** 反确认签证变更 */
 async function handleUnconfirm(row: ErpConstructionEngineeringApi.ChangeOrder) {
   if (!row.id) {
     return;
@@ -87,16 +77,15 @@ async function handleUnconfirm(row: ErpConstructionEngineeringApi.ChangeOrder) {
   });
   try {
     await unconfirmEngChangeOrder(row.id);
-    message.success('已反确认，单据回到草稿状态');
+    message.success('已反确认回草稿');
     handleRefresh();
   } catch (error: unknown) {
-    message.error(getErrorMessage(error, '反确认签证变更失败'));
+    message.error(getErrorMessage(error, '反确认每日签证失败'));
   } finally {
     hideLoading();
   }
 }
 
-/** 作废签证变更 */
 async function handleVoid(row: ErpConstructionEngineeringApi.ChangeOrder) {
   if (!row.id) {
     return;
@@ -107,16 +96,15 @@ async function handleVoid(row: ErpConstructionEngineeringApi.ChangeOrder) {
   });
   try {
     await voidEngChangeOrder(row.id);
-    message.success('签证变更已作废');
+    message.success('每日签证已作废');
     handleRefresh();
   } catch (error: unknown) {
-    message.error(getErrorMessage(error, '作废签证变更失败'));
+    message.error(getErrorMessage(error, '作废每日签证失败'));
   } finally {
     hideLoading();
   }
 }
 
-/** 删除签证变更草稿 */
 async function handleDelete(row: ErpConstructionEngineeringApi.ChangeOrder) {
   if (!row.id) {
     return;
@@ -130,13 +118,12 @@ async function handleDelete(row: ErpConstructionEngineeringApi.ChangeOrder) {
     message.success($t('ui.actionMessage.deleteSuccess', [row.no ?? '']));
     handleRefresh();
   } catch (error: unknown) {
-    message.error(getErrorMessage(error, '删除签证变更草稿失败'));
+    message.error(getErrorMessage(error, '删除每日签证草稿失败'));
   } finally {
     hideLoading();
   }
 }
 
-/** 已确认且尚未导入计量单时允许反确认 / 作废 */
 function isConfirmedUnmeasured(row: ErpConstructionEngineeringApi.ChangeOrder) {
   return row.status === 10 && !row.measurementId;
 }
@@ -175,12 +162,12 @@ const [Grid, gridApi] = useVbenVxeGrid({
 <template>
   <Page auto-content-height>
     <FormModal @success="handleRefresh" />
-    <Grid table-title="签证变更">
+    <Grid table-title="每日签证">
       <template #toolbar-tools>
         <TableAction
           :actions="[
             {
-              label: $t('ui.actionTitle.create', ['签证变更']),
+              label: $t('ui.actionTitle.create', ['每日签证']),
               type: 'primary',
               icon: ACTION_ICON.ADD,
               auth: ['erp:change-order:create'],
@@ -189,13 +176,43 @@ const [Grid, gridApi] = useVbenVxeGrid({
           ]"
         />
       </template>
-      <template #changeType="{ row }">
-        <Tag :color="getChangeTypeTag(row.changeType).color">
-          {{ getChangeTypeTag(row.changeType).label }}
-        </Tag>
+      <template #workContent="{ row }">
+        <span class="line-clamp-2" :title="row.workContent || row.title || '-'">
+          {{ row.workContent || row.title || '-' }}
+        </span>
+      </template>
+      <template #images="{ row }">
+        <div
+          v-if="row.imageUrls && row.imageUrls.length > 0"
+          class="flex items-center gap-1"
+        >
+          <Image.PreviewGroup>
+            <Image
+              v-for="(url, idx) in row.imageUrls.slice(0, 3)"
+              :key="idx"
+              :height="28"
+              :src="url"
+              :width="28"
+              class="rounded object-cover"
+            />
+          </Image.PreviewGroup>
+          <span
+            v-if="row.imageUrls.length > 3"
+            class="text-xs text-muted-foreground"
+          >
+            +{{ row.imageUrls.length - 3 }}
+          </span>
+        </div>
+        <span v-else class="text-xs text-muted-foreground">-</span>
       </template>
       <template #totalAmount="{ row }">
-        <span :class="getAmountClass(row.totalAmount)">
+        <span
+          v-if="Number(row.totalAmount ?? 0) === 0"
+          class="text-xs text-muted-foreground"
+        >
+          待月度审定定价
+        </span>
+        <span v-else :class="getAmountClass(row.totalAmount)">
           {{ formatSignedMoney(row.totalAmount) }}
         </span>
       </template>
@@ -234,7 +251,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
               auth: ['erp:change-order:confirm'],
               ifShow: () => row.status === 0,
               popConfirm: {
-                title: `确认 ${row.no ?? ''} 后进入待计量池，确认继续吗？`,
+                title: `确认 ${row.no ?? ''} 后进入待月度计量池，继续吗？`,
                 confirm: handleConfirm.bind(null, row),
               },
             },
@@ -256,7 +273,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
               auth: ['erp:change-order:void'],
               ifShow: () => isConfirmedUnmeasured(row),
               popConfirm: {
-                title: `确认作废 ${row.no ?? ''} 吗？作废后不可再导入计量单。`,
+                title: `确认作废 ${row.no ?? ''} 吗？作废后不可再导入月度计量单。`,
                 confirm: handleVoid.bind(null, row),
               },
             },

@@ -142,6 +142,14 @@ export function getContractListByProjectId(projectId: number) {
   );
 }
 
+/** 查询合同精简列表 */
+export function getContractSimpleList(projectId?: number) {
+  return requestClient.get<ErpConstructionProjectApi.Contract[]>(
+    '/erp/contract/simple-list',
+    { params: { projectId } },
+  );
+}
+
 /** 查询合同详情 */
 export function getContract(id: number) {
   return requestClient.get<ErpConstructionProjectApi.Contract>(

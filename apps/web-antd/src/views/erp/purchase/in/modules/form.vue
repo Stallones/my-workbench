@@ -56,7 +56,7 @@ const getTitle = computed(() => {
   if (formType.value === 'create') {
     return $t('ui.actionTitle.create', ['采购入库']);
   } else if (formType.value === 'edit') {
-    return $t('ui.actionTitle.edit', ['采购入库']);
+    return '核验编辑采购入库';
   } else {
     return '采购入库详情';
   }
@@ -263,6 +263,7 @@ const [Modal, modalApi] = useVbenModal({
       <template #orderNo>
         <PurchaseOrderSelect
           :order-no="formData?.orderNo"
+          :disabled="formType !== 'create'"
           @update:order="handleUpdateOrder"
         />
       </template>

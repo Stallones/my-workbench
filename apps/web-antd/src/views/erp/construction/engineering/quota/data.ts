@@ -259,7 +259,8 @@ export function useFormSchema(): VbenFormSchema[] {
           ...getOwnerContractSelectProps(
             values.projectId as number | undefined,
           ),
-          disabled: Number(values.measuredQuantity ?? 0) > 0,
+          disabled:
+            !values.projectId || Number(values.measuredQuantity ?? 0) > 0,
         }),
       },
       componentProps: {

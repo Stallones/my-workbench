@@ -4,6 +4,7 @@ import type { ReworkItemRow } from '../data';
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionEngineeringApi } from '#/api/erp/construction/engineering';
 import type { ErpConstructionOwnerFinanceApi } from '#/api/erp/construction/owner-finance';
+import type { ErpConstructionPricingApi } from '#/api/erp/construction/pricing';
 
 import { computed, nextTick, ref } from 'vue';
 
@@ -29,9 +30,12 @@ import {
   updateEngRework,
 } from '#/api/erp/construction/engineering';
 import { getBoqItemListByContract } from '#/api/erp/construction/owner-finance';
+import { getPricingItemSimpleList } from '#/api/erp/construction/pricing';
 import { $t } from '#/locales';
 import { formatMoney } from '#/views/erp/construction/finance/constants';
 import { toDateString } from '#/views/erp/construction/finance/owner-constants';
+import { buildPricingSpecSummary } from '#/views/erp/construction/finance/pricing/data';
+import PricingItemPicker from '#/views/erp/construction/shared/pricing-item-picker.vue';
 
 import Attachment from '../../modules/attachment.vue';
 import {
@@ -47,14 +51,13 @@ const rework = ref<ErpConstructionEngineeringApi.Rework>();
 const rows = ref<ReworkItemRow[]>([]);
 const boqOptions = ref<ErpConstructionOwnerFinanceApi.BoqItemSimple[]>([]);
 const quotaOptions = ref<ErpConstructionEngineeringApi.QuotaSimple[]>([]);
+const pricingOptions = ref<ErpConstructionPricingApi.PricingItemSimple[]>([]);
 const currentProjectId = ref<number>();
 const currentContractId = ref<number>();
 const currentLiabilityType = ref<string>();
 const initializing = ref(false);
 const savingAndConfirm = ref(false);
 const readonly = ref(false);
-const quickBoqId = ref<number>();
-const quickQuotaId = ref<number>();
 let rowKeySeed = 0;
 
 const getTitle = computed(() => {
@@ -191,6 +194,20 @@ async function loadQuotaOptions(projectId?: number, contractId?: number) {
   }
 }
 
+async function loadPricingOptions(projectId?: number, contractId?: number) {
+  if (!projectId) {
+    pricingOptions.value = [];
+    return;
+  }
+  try {
+    pricingOptions.value =
+      (await getPricingItemSimpleList({ projectId, contractId })) ?? [];
+  } catch (error: unknown) {
+    pricingOptions.value = [];
+    message.warning(getErrorMessage(error, '计价清单加载失败'));
+  }
+}
+
 function itemToRow(
   item: ErpConstructionEngineeringApi.ReworkItem,
 ): ReworkItemRow {
@@ -198,6 +215,7 @@ function itemToRow(
     _rowKey: ++rowKeySeed,
     id: item.id,
     pricingSource: item.pricingSource ?? 'NEGOTIATED',
+    pricingItemId: item.pricingItemId,
     boqItemId: item.boqItemId,
     quotaId: item.quotaId,
     itemCode: item.itemCode ?? '',
@@ -226,49 +244,25 @@ function handleAddRow() {
   void syncItemGrid();
 }
 
-/** 从合同清单快捷带入一行 */
-function handleQuickBoq(boqItemId: unknown) {
-  if (boqItemId === undefined || boqItemId === null) {
-    return;
-  }
-  const row: ReworkItemRow = {
+/** 从统一口径「计价清单」快捷带入一行 */
+function handleQuickPricing(
+  picked: ErpConstructionPricingApi.PricingItemSimple,
+) {
+  const contractIn = picked.scopeType === 'CONTRACT_IN';
+  rows.value.push({
     _rowKey: ++rowKeySeed,
-    pricingSource: 'BOQ',
-    boqItemId: Number(boqItemId),
-    itemCode: '',
-    itemName: '',
-    spec: '',
-    material: '',
-    unit: '',
+    pricingSource: contractIn ? 'BOQ' : 'QUOTA',
+    pricingItemId: picked.id,
+    boqItemId: contractIn ? picked.boqItemId : undefined,
+    quotaId: contractIn ? undefined : picked.legacyQuotaId,
+    itemCode: picked.code ?? '',
+    itemName: picked.name ?? '',
+    spec: buildPricingSpecSummary(picked),
+    material: picked.material ?? '',
+    unit: picked.unit ?? '',
     quantity: 1,
-    unitPrice: 0,
-  };
-  handleBoqSelect(row, boqItemId);
-  rows.value.push(row);
-  quickBoqId.value = undefined;
-  void syncItemGrid();
-}
-
-/** 从定额清单快捷带入一行 */
-function handleQuickQuota(quotaId: unknown) {
-  if (quotaId === undefined || quotaId === null) {
-    return;
-  }
-  const row: ReworkItemRow = {
-    _rowKey: ++rowKeySeed,
-    pricingSource: 'QUOTA',
-    quotaId: Number(quotaId),
-    itemCode: '',
-    itemName: '',
-    spec: '',
-    material: '',
-    unit: '',
-    quantity: 1,
-    unitPrice: 0,
-  };
-  handleQuotaSelect(row, quotaId);
-  rows.value.push(row);
-  quickQuotaId.value = undefined;
+    unitPrice: Number(picked.unitPrice ?? 0),
+  });
   void syncItemGrid();
 }
 
@@ -279,6 +273,7 @@ function handleDeleteRow(row: ReworkItemRow) {
 
 /** 切换计价来源后清空快照，避免清单/定额字段串用 */
 function handlePricingSourceChange(row: ReworkItemRow) {
+  row.pricingItemId = undefined;
   row.boqItemId = undefined;
   row.quotaId = undefined;
   row.itemCode = '';
@@ -339,11 +334,13 @@ function validateRows() {
   }
   rows.value.forEach((row, index) => {
     const prefix = `第 ${index + 1} 行：`;
-    if (row.pricingSource === 'BOQ' && !row.boqItemId) {
-      throw new Error(`${prefix}请选择 BOQ 清单项`);
-    }
-    if (row.pricingSource === 'QUOTA' && !row.quotaId) {
-      throw new Error(`${prefix}请选择定额`);
+    if (!row.pricingItemId) {
+      if (row.pricingSource === 'BOQ' && !row.boqItemId) {
+        throw new Error(`${prefix}请选择 BOQ 清单项`);
+      }
+      if (row.pricingSource === 'QUOTA' && !row.quotaId) {
+        throw new Error(`${prefix}请选择定额`);
+      }
     }
     if (!row.itemName.trim()) {
       throw new Error(`${prefix}名称不能为空`);
@@ -364,6 +361,7 @@ function buildItems(): ErpConstructionEngineeringApi.ReworkItemSaveReq[] {
   return rows.value.map((row) => ({
     id: row.id,
     pricingSource: row.pricingSource,
+    pricingItemId: row.pricingItemId,
     boqItemId: row.pricingSource === 'BOQ' ? row.boqItemId : undefined,
     quotaId: row.pricingSource === 'QUOTA' ? row.quotaId : undefined,
     itemCode: row.itemCode || undefined,
@@ -412,7 +410,15 @@ const [Form, formApi] = useVbenForm({
       rows.value = [];
       boqOptions.value = [];
       quotaOptions.value = [];
+      pricingOptions.value = [];
       void syncItemGrid();
+      if (values.projectId) {
+        const contractId = changedFields.includes('contractId')
+          ? (values.contractId as number | undefined)
+          : undefined;
+        void loadQuotaOptions(values.projectId as number, contractId);
+        void loadPricingOptions(values.projectId as number, contractId);
+      }
     }
     if (changedFields.includes('contractId')) {
       currentContractId.value = values.contractId as number | undefined;
@@ -423,6 +429,10 @@ const [Form, formApi] = useVbenForm({
           message.error(getErrorMessage(error, '加载合同清单失败'));
         });
       void loadQuotaOptions(
+        currentProjectId.value,
+        values.contractId as number | undefined,
+      );
+      void loadPricingOptions(
         currentProjectId.value,
         values.contractId as number | undefined,
       );
@@ -529,6 +539,7 @@ const [Modal, modalApi] = useVbenModal({
       rows.value = [];
       boqOptions.value = [];
       quotaOptions.value = [];
+      pricingOptions.value = [];
       currentProjectId.value = undefined;
       currentContractId.value = undefined;
       currentLiabilityType.value = undefined;
@@ -549,6 +560,7 @@ const [Modal, modalApi] = useVbenModal({
       rework.value = undefined;
       rows.value = [];
       boqOptions.value = [];
+      pricingOptions.value = [];
       currentProjectId.value = undefined;
       currentContractId.value = undefined;
       currentLiabilityType.value = undefined;
@@ -576,6 +588,10 @@ const [Modal, modalApi] = useVbenModal({
         currentLiabilityType.value = rework.value.liabilityType;
         await loadBoqOptions(rework.value.contractId);
         await loadQuotaOptions(rework.value.projectId, rework.value.contractId);
+        await loadPricingOptions(
+          rework.value.projectId,
+          rework.value.contractId,
+        );
         rows.value = (rework.value.items ?? []).map((item) => itemToRow(item));
       } else {
         await formApi.setValues({
@@ -610,37 +626,17 @@ const [Modal, modalApi] = useVbenModal({
             返工明细
             <span class="ml-2 text-xs font-normal text-gray-500">
               默认协商定价（工作内容 + 单位「项」+ 数量 1 +
-              协商单价），也可从合同清单/定额清单带入
+              协商单价），也可从「计价清单」快捷带入
             </span>
           </div>
           <div v-if="!readonly" class="flex flex-wrap items-center gap-2">
-            <Select
-              v-model:value="quickBoqId"
-              :options="boqSelectOptions"
-              :disabled="!currentContractId"
-              allow-clear
-              show-search
-              option-filter-prop="label"
-              class="w-52"
-              :placeholder="
-                currentContractId ? '从合同清单带入' : '先选项目与合同'
-              "
-              @change="handleQuickBoq"
+            <PricingItemPicker
+              :options="pricingOptions"
+              :disabled="!currentProjectId"
+              action-text="从计价清单带入"
+              @select="handleQuickPricing"
             />
-            <Select
-              v-model:value="quickQuotaId"
-              :options="quotaSelectOptions"
-              :disabled="!currentContractId"
-              allow-clear
-              show-search
-              option-filter-prop="label"
-              class="w-52"
-              :placeholder="
-                currentContractId ? '从定额清单带入' : '先选项目与合同'
-              "
-              @change="handleQuickQuota"
-            />
-            <Button @click="handleAddRow">新增明细</Button>
+            <Button @click="handleAddRow">新增协商明细</Button>
           </div>
         </div>
         <ItemGrid>
@@ -654,8 +650,11 @@ const [Modal, modalApi] = useVbenModal({
             />
           </template>
           <template #itemSelect="{ row }">
+            <span v-if="row.pricingItemId">
+              {{ [row.itemCode, row.itemName].filter(Boolean).join(' ') }}
+            </span>
             <Select
-              v-if="row.pricingSource === 'BOQ'"
+              v-else-if="row.pricingSource === 'BOQ'"
               v-model:value="row.boqItemId"
               :disabled="readonly || !currentContractId"
               :options="boqSelectOptions"

@@ -120,6 +120,7 @@ export function useGridFormSchema(): VbenFormSchema[] {
 /** 列表的字段 */
 export function useGridColumns(): VxeTableGridOptions<ErpConstructionOwnerFinanceApi.Receivable>['columns'] {
   return [
+    { type: 'checkbox', width: 44, fixed: 'left' },
     { field: 'no', title: '应收号', minWidth: 160 },
     { field: 'projectName', title: '项目', minWidth: 170 },
     { field: 'contractName', title: '合同', minWidth: 160 },
@@ -187,7 +188,7 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionOwnerFinanc
     },
     {
       title: '操作',
-      width: 220,
+      width: 300,
       fixed: 'right',
       slots: { default: 'actions' },
     },

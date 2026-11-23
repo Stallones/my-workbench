@@ -33,7 +33,6 @@ const DIRECTION_OPTIONS = [
 
 /** 来源筛选（账户转账匹配转入+转出） */
 const SOURCE_TYPE_OPTIONS = [
-  { label: '销售收款', value: 'SALES_RECEIPT' },
   { label: '采购付款', value: 'PURCHASE_PAYMENT' },
   { label: '机械付款', value: 'MACHINE_PAYMENT' },
   { label: '项目收款', value: 'PROJECT_RECEIPT' },
@@ -49,7 +48,6 @@ const SOURCE_TYPE_OPTIONS = [
 /** 来源类型 -> 展示标签 */
 const SOURCE_TYPE_LABEL_MAP: Record<string, string> = {
   OPENING: '期初',
-  SALES_RECEIPT: '销售收款',
   PURCHASE_PAYMENT: '采购付款',
   MACHINE_PAYMENT: '机械付款',
   PROJECT_RECEIPT: '项目收款',
@@ -93,11 +91,6 @@ function getAllocationLabel(row: ErpConstructionFinanceApi.FundLedgerLine) {
     labels.push('估算');
   }
   return labels.join('/');
-}
-
-/** 项目筛选时优先展示后端返回的本项目分摊金额 */
-function getDisplayAmount(row: ErpConstructionFinanceApi.FundLedgerLine) {
-  return row.projectAmount ?? row.amount;
 }
 
 const summary = ref<ErpConstructionFinanceApi.FundLedgerPage>();
@@ -431,12 +424,12 @@ async function handleVoidOtherEntry(
           </template>
           <template #income="{ row }">
             {{
-              row.direction === 'IN' ? formatMoney(getDisplayAmount(row)) : ''
+              row.direction === 'IN' ? formatMoney(row.amount) : ''
             }}
           </template>
           <template #expense="{ row }">
             {{
-              row.direction === 'OUT' ? formatMoney(getDisplayAmount(row)) : ''
+              row.direction === 'OUT' ? formatMoney(row.amount) : ''
             }}
           </template>
           <template #actions="{ row }">

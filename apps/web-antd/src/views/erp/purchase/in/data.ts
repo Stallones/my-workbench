@@ -74,7 +74,7 @@ export function useFormSchema(formType: FormType): VbenFormSchema[] {
       rules: 'required',
       componentProps: {
         placeholder: '请选择关联订单',
-        disabled,
+        disabled: formType !== 'create',
       },
     },
     {
@@ -112,7 +112,7 @@ export function useFormSchema(formType: FormType): VbenFormSchema[] {
       label: '到场日',
       component: 'DatePicker',
       componentProps: {
-        disabled: true,
+        disabled,
         placeholder: '到场日',
         format: 'YYYY-MM-DD',
         valueFormat: 'YYYY-MM-DD',
@@ -123,8 +123,9 @@ export function useFormSchema(formType: FormType): VbenFormSchema[] {
       label: '车号',
       component: 'Input',
       componentProps: {
-        disabled: true,
+        disabled,
         placeholder: '车号',
+        allowClear: true,
       },
     },
     {
@@ -141,6 +142,37 @@ export function useFormSchema(formType: FormType): VbenFormSchema[] {
         valueField: 'id',
       },
       rules: 'required',
+    },
+    {
+      fieldName: 'settlementMode',
+      label: '结算方式',
+      component: 'Select',
+      defaultValue: 'PAYABLE',
+      componentProps: {
+        disabled,
+        placeholder: '请选择结算方式',
+        options: [
+          { label: '对公应付', value: 'PAYABLE' },
+          { label: '私户垫付待报销', value: 'PRIVATE_ADVANCE' },
+        ],
+      },
+      rules: 'selectRequired',
+    },
+    {
+      fieldName: 'advancePayerName',
+      label: '垫付人',
+      component: 'Input',
+      dependencies: {
+        triggerFields: ['settlementMode'],
+        show: (values) => values.settlementMode === 'PRIVATE_ADVANCE',
+        rules: (values) =>
+          values.settlementMode === 'PRIVATE_ADVANCE' ? 'required' : null,
+      },
+      componentProps: {
+        disabled,
+        placeholder: '私户垫付人姓名',
+        allowClear: true,
+      },
     },
     {
       fieldName: 'invoiceType',
@@ -328,15 +360,27 @@ export function useFormItemColumns(
   return [
     { type: 'seq', title: '序号', minWidth: 50, fixed: 'left' },
     {
+      field: 'inKey',
+      title: '入库唯一Key',
+      minWidth: 210,
+      slots: { default: 'inKey' },
+    },
+    {
       field: 'boqItemId',
       title: '材料名称',
-      minWidth: 220,
+      minWidth: 200,
       slots: { default: 'boqItemId' },
     },
     {
       field: 'itemCode',
       title: '材料编码',
       minWidth: 120,
+    },
+    {
+      field: 'spec',
+      title: '规格型号',
+      minWidth: 130,
+      showOverflow: 'tooltip',
     },
     {
       field: 'unit',
@@ -430,6 +474,15 @@ export function useGridFormSchema(): VbenFormSchema[] {
       },
     },
     {
+      fieldName: 'inKey',
+      label: '入库唯一Key',
+      component: 'Input',
+      componentProps: {
+        placeholder: '输入 入库单号-物料编码',
+        allowClear: true,
+      },
+    },
+    {
       fieldName: 'projectId',
       label: '项目',
       component: 'ApiSelect',
@@ -497,6 +550,19 @@ export function useGridFormSchema(): VbenFormSchema[] {
       componentProps: {
         placeholder: '请输入关联订单号',
         allowClear: true,
+      },
+    },
+    {
+      fieldName: 'settlementMode',
+      label: '结算方式',
+      component: 'Select',
+      componentProps: {
+        options: [
+          { label: '对公应付', value: 'PAYABLE' },
+          { label: '私户垫付待报销', value: 'PRIVATE_ADVANCE' },
+        ],
+        allowClear: true,
+        placeholder: '全部',
       },
     },
     {
@@ -583,6 +649,11 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
       fixed: 'left',
     },
     {
+      field: 'orderNo',
+      title: '关联订单',
+      width: 185,
+    },
+    {
       field: 'itemNames',
       title: '材料信息',
       showOverflow: 'tooltip',
@@ -592,6 +663,21 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
       field: 'supplierName',
       title: '供应商',
       minWidth: 120,
+    },
+    {
+      field: 'settlementMode',
+      title: '结算方式',
+      minWidth: 150,
+      formatter: ({ row }) => {
+        if (row.settlementMode === 'PRIVATE_ADVANCE') {
+          const remaining =
+            Number(row.totalPrice ?? 0) - Number(row.paymentPrice ?? 0);
+          return remaining > 0
+            ? `私户垫付·待报销${row.advancePayerName ? `（${row.advancePayerName}）` : ''}`
+            : '私户垫付·已核销';
+        }
+        return '对公应付';
+      },
     },
     {
       field: 'invoiceType',

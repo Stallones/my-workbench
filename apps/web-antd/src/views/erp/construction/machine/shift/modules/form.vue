@@ -5,7 +5,7 @@ import { computed, ref } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 
-import { message } from 'ant-design-vue';
+import { Alert, message } from 'ant-design-vue';
 
 import { useVbenForm } from '#/adapter/form';
 import {
@@ -161,6 +161,12 @@ const [Modal, modalApi] = useVbenModal({
 
 <template>
   <Modal :title="getTitle" class="w-3/5">
+    <Alert
+      class="mx-4 mb-3"
+      type="info"
+      show-icon
+      message="台班确认后直接计入项目成本并进入应付台账（无需月结）"
+    />
     <Form class="mx-4" />
   </Modal>
 </template>
