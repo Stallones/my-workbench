@@ -15,7 +15,6 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinLoanMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkTypeMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkerMapper;
-import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.construction.enums.TaxTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.WorkerStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.util.ErpMaskUtils;
@@ -53,8 +52,6 @@ public class ErpWorkerServiceImpl implements ErpWorkerService {
     private SecurityFrameworkService securityFrameworkService;
     @Resource
     private ErpFinLoanMapper finLoanMapper;
-    @Resource
-    private ErpNoRedisDAO noRedisDAO;
 
     @Override
     public Long createWorker(WorkerSaveReqVO createReqVO) {
@@ -70,9 +67,9 @@ public class ErpWorkerServiceImpl implements ErpWorkerService {
         validateWorkerTaxType(createReqVO.getTaxType());
         validateWorkerReferences(createReqVO.getWorkTypeId());
         validateWorkerDailyWage(createReqVO.getDefaultDailyWage());
-        // 3. 插入：工号由后端生成，忽略请求传入值
+        // 3. 插入：工号由数据库序列从 50001 起自增生成，忽略请求传入值
         ErpWorkerDO worker = BeanUtils.toBean(createReqVO, ErpWorkerDO.class);
-        worker.setNo(noRedisDAO.generate(ErpNoRedisDAO.WORKER_NO_PREFIX));
+        worker.setNo(String.valueOf(workerMapper.nextWorkerNo()));
         worker.setIdCard(idCard);
         worker.setIdCardHash(idCardHash);
         if (isBlankOrMasked(worker.getBankAccount())) {

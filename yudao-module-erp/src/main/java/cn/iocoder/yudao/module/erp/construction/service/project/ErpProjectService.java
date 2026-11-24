@@ -31,6 +31,14 @@ public interface ErpProjectService {
     void updateProject(@Valid ProjectSaveReqVO updateReqVO);
 
     /**
+     * 更新项目是否默认
+     *
+     * @param id            编号
+     * @param defaultStatus 是否默认
+     */
+    void updateProjectDefaultStatus(Long id, Boolean defaultStatus);
+
+    /**
      * 删除项目
      *
      * 存在合同时不允许删除

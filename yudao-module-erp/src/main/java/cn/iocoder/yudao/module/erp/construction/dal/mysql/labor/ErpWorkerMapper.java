@@ -7,6 +7,7 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worker
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.enums.WorkerStatusEnum;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Select;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -32,6 +33,14 @@ public interface ErpWorkerMapper extends BaseMapperX<ErpWorkerDO> {
     default ErpWorkerDO selectByNo(String no) {
         return selectOne(ErpWorkerDO::getNo, no);
     }
+
+    /**
+     * 获取下一个工号（从 50001 起自增）
+     *
+     * @return 下一个工号序号
+     */
+    @Select("SELECT nextval('erp_worker_no_seq')")
+    Long nextWorkerNo();
 
     default ErpWorkerDO selectByIdCardHash(String idCardHash) {
         return selectOne(ErpWorkerDO::getIdCardHash, idCardHash);

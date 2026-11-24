@@ -242,6 +242,77 @@ class ErpStockAuxConsumeServiceImplTest {
     }
 
     @Test
+    void createAuxConsume_directUse_postsExactConsumeAndComputesRemain() {
+        when(projectWarehouseMapper.selectByProjectIdAndWarehouseId(PROJECT_ID, WAREHOUSE_ID))
+                .thenReturn(new ErpProjectWarehouseDO());
+        ErpPurchaseCatalogDO catalog = new ErpPurchaseCatalogDO().setId(BOQ_ITEM_ID).setCode("F-001")
+                .setName("焊条").setSpec("J422").setUnit("kg");
+        when(purchaseCatalogService.validatePurchaseCatalogUsable(BOQ_ITEM_ID))
+                .thenReturn(catalog);
+        when(stockLedgerService.getAvailable(PROJECT_ID, WAREHOUSE_ID, "B", "CATALOG", BOQ_ITEM_ID))
+                .thenReturn(new BigDecimal("10"));
+        when(noRedisDAO.generate(ErpNoRedisDAO.STOCK_AUX_CONSUME_NO_PREFIX)).thenReturn(CONSUME_NO);
+        doAnswer(invocation -> {
+            ErpStockAuxConsumeDO consume = invocation.getArgument(0);
+            consume.setId(102L);
+            return 1;
+        }).when(consumeMapper).insert(any(ErpStockAuxConsumeDO.class));
+        AtomicLong nextItemId = new AtomicLong(400L);
+        when(consumeItemMapper.insertBatch(anyList())).thenAnswer(invocation -> {
+            List<ErpStockAuxConsumeItemDO> items = invocation.getArgument(0);
+            items.forEach(item -> item.setId(nextItemId.getAndIncrement()));
+            return true;
+        });
+
+        ErpStockAuxConsumeSaveReqVO reqVO = new ErpStockAuxConsumeSaveReqVO();
+        reqVO.setProjectId(PROJECT_ID);
+        reqVO.setWarehouseId(WAREHOUSE_ID);
+        reqVO.setBizDate(LocalDate.of(2026, 11, 24));
+        reqVO.setOpType(ErpStockAuxConsumeOpTypeEnum.DIRECT_USE.getType());
+        ErpStockAuxConsumeSaveReqVO.Item item = new ErpStockAuxConsumeSaveReqVO.Item();
+        item.setCatalogId(BOQ_ITEM_ID);
+        item.setConsumeCount(new BigDecimal("3.5"));
+        reqVO.setItems(List.of(item));
+
+        Long id = auxConsumeService.createAuxConsume(reqVO);
+        assertThat(id).isEqualTo(102L);
+        ArgumentCaptor<ErpStockPostCmd> cmdCaptor = ArgumentCaptor.forClass(ErpStockPostCmd.class);
+        verify(stockLedgerService).post(cmdCaptor.capture());
+        assertThat(cmdCaptor.getValue().getItems().get(0).getQuantity()).isEqualByComparingTo("3.500000");
+
+        ArgumentCaptor<List<ErpStockAuxConsumeItemDO>> itemCaptor = ArgumentCaptor.forClass(List.class);
+        verify(consumeItemMapper).insertBatch(itemCaptor.capture());
+        assertThat(itemCaptor.getValue().get(0).getActualRemainCount()).isEqualByComparingTo("6.500000");
+        assertThat(itemCaptor.getValue().get(0).getConsumeCount()).isEqualByComparingTo("3.500000");
+    }
+
+    @Test
+    void createAuxConsume_directUseExceedsBook_throws() {
+        when(projectWarehouseMapper.selectByProjectIdAndWarehouseId(PROJECT_ID, WAREHOUSE_ID))
+                .thenReturn(new ErpProjectWarehouseDO());
+        ErpPurchaseCatalogDO catalog = new ErpPurchaseCatalogDO().setId(BOQ_ITEM_ID)
+                .setName("焊条").setUnit("kg");
+        when(purchaseCatalogService.validatePurchaseCatalogUsable(BOQ_ITEM_ID))
+                .thenReturn(catalog);
+        when(stockLedgerService.getAvailable(PROJECT_ID, WAREHOUSE_ID, "B", "CATALOG", BOQ_ITEM_ID))
+                .thenReturn(new BigDecimal("5"));
+
+        ErpStockAuxConsumeSaveReqVO reqVO = new ErpStockAuxConsumeSaveReqVO();
+        reqVO.setProjectId(PROJECT_ID);
+        reqVO.setWarehouseId(WAREHOUSE_ID);
+        reqVO.setOpType(ErpStockAuxConsumeOpTypeEnum.DIRECT_USE.getType());
+        ErpStockAuxConsumeSaveReqVO.Item item = new ErpStockAuxConsumeSaveReqVO.Item();
+        item.setCatalogId(BOQ_ITEM_ID);
+        item.setConsumeCount(new BigDecimal("6"));
+        reqVO.setItems(List.of(item));
+
+        assertThatThrownBy(() -> auxConsumeService.createAuxConsume(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", STOCK_AUX_CONSUME_QUANTITY_INVALID.getCode());
+        verify(stockLedgerService, never()).post(any());
+    }
+
+    @Test
     void voidAuxConsume_alreadyVoid_throws() {
         when(consumeMapper.selectByIdForUpdate(100L)).thenReturn(ErpStockAuxConsumeDO.builder()
                 .id(100L).no(CONSUME_NO).status(40).postingVersion(1).build());

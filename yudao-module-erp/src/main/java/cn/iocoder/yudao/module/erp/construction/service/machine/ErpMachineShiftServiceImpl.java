@@ -10,11 +10,15 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.shif
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.shift.MachineShiftSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.shift.MachineShiftUnsettleListReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineShiftDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineShiftMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
@@ -23,6 +27,7 @@ import cn.iocoder.yudao.module.erp.construction.enums.ContractTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineShiftStatusEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.PaymentStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
@@ -84,6 +89,10 @@ public class ErpMachineShiftServiceImpl implements ErpMachineShiftService {
     private ErpNoRedisDAO noRedisDAO;
     @Resource
     private ErpProjectCostService projectCostService;
+    @Resource
+    private ErpFinPaymentItemMapper paymentItemMapper;
+    @Resource
+    private ErpFinPaymentMapper paymentMapper;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -363,6 +372,9 @@ public class ErpMachineShiftServiceImpl implements ErpMachineShiftService {
         if (!MachineShiftStatusEnum.CONFIRMED.getStatus().equals(shift.getStatus())) {
             throw exception(MACHINE_SHIFT_UNCONFIRM_FAIL_STATUS, id);
         }
+        if (hasPendingPayment(id)) {
+            throw exception(MACHINE_SHIFT_PENDING_PAYMENT_EXISTS, id);
+        }
         if (scale(shift.getPaidAmount()).signum() > 0) {
             throw exception(MACHINE_SHIFT_PAID_CANNOT_VOID, id);
         }
@@ -391,6 +403,9 @@ public class ErpMachineShiftServiceImpl implements ErpMachineShiftService {
         }
         if (!MachineShiftStatusEnum.CONFIRMED.getStatus().equals(shift.getStatus())) {
             throw exception(MACHINE_SHIFT_VOID_FAIL_STATUS, id);
+        }
+        if (hasPendingPayment(id)) {
+            throw exception(MACHINE_SHIFT_PENDING_PAYMENT_EXISTS, id);
         }
         if (scale(shift.getPaidAmount()).signum() > 0) {
             throw exception(MACHINE_SHIFT_PAID_CANNOT_VOID, id);
@@ -459,6 +474,24 @@ public class ErpMachineShiftServiceImpl implements ErpMachineShiftService {
                 || shift.getSettlementId() != null) {
             throw exception(MACHINE_SHIFT_APPLY_PAYMENT_STATUS, shiftId);
         }
+    }
+
+    /**
+     * 台班确认后即形成应付款；只要仍存在草稿/历史已审批未过账付款，就不能反确认或作废。
+     */
+    private boolean hasPendingPayment(Long shiftId) {
+        List<ErpFinPaymentItemDO> items = paymentItemMapper.selectListByBiz(
+                DocumentBizTypeConstants.MACHINE_SHIFT, shiftId);
+        if (CollUtil.isEmpty(items)) {
+            return false;
+        }
+        Set<Long> paymentIds = new HashSet<>();
+        for (ErpFinPaymentItemDO item : items) {
+            paymentIds.add(item.getPaymentId());
+        }
+        return paymentMapper.selectBatchIds(paymentIds).stream()
+                .anyMatch(payment -> Objects.equals(payment.getStatus(), PaymentStatusEnum.DRAFT.getStatus())
+                        || Objects.equals(payment.getStatus(), PaymentStatusEnum.APPROVED.getStatus()));
     }
 
     @Override

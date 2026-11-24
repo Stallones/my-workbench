@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.catalog;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -14,7 +15,8 @@ public class ErpPurchaseCatalogSaveReqVO {
     @Schema(description = "编号", example = "1024")
     private Long id;
 
-    @Schema(description = "分类，默认 OTHER", example = "LOW_PRESSURE")
+    @Schema(description = "分类，对应字典 erp_material_category，默认 OTHER", example = "PIPE_FITTING")
+    @Size(max = 32, message = "分类长度不能超过 32 个字符")
     private String category;
 
     @Schema(description = "名称", requiredMode = Schema.RequiredMode.REQUIRED, example = "焊条")

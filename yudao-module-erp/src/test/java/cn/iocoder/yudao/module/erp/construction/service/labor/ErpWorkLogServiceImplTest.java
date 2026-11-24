@@ -874,6 +874,119 @@ class ErpWorkLogServiceImplTest {
         assertThat(itemVO.getWorkDate()).isEqualTo(WORK_DATE);
     }
 
+    // ========== 保存并锁定 / 待确认流转 / 退回 ==========
+
+    @Test
+    void saveAndLockWorkLog_createsSubmittedLog() {
+        when(workLogMapper.selectByUnique(PROJECT_ID, WORK_DATE)).thenReturn(null);
+        when(noRedisDAO.generate(ErpNoRedisDAO.WORK_LOG_NO_PREFIX)).thenReturn("WG20261124000001");
+        when(workerService.getWorkerList(anyCollection()))
+                .thenReturn(List.of(buildWorker(11L, "360", WORK_TYPE_ID)));
+        when(workTypeService.validateWorkTypeExists(WORK_TYPE_ID)).thenReturn(buildWorkType(300));
+        doAnswer(inv -> {
+            ErpWorkLogDO doc = inv.getArgument(0);
+            doc.setId(WORK_LOG_ID);
+            return 1;
+        }).when(workLogMapper).insert(any(ErpWorkLogDO.class));
+
+        WorkLogSaveReqVO reqVO = buildCreateReqVO(
+                buildItemReq(11L, "FULL", new BigDecimal("9"), BigDecimal.ZERO));
+        Long logId = workLogService.saveAndLockWorkLog(reqVO);
+
+        assertThat(logId).isEqualTo(WORK_LOG_ID);
+        ArgumentCaptor<ErpWorkLogDO> logCaptor = ArgumentCaptor.forClass(ErpWorkLogDO.class);
+        verify(workLogMapper).insert(logCaptor.capture());
+        assertThat(logCaptor.getValue().getStatus()).isEqualTo(WorkLogStatusEnum.SUBMITTED.getStatus());
+        assertThat(logCaptor.getValue().getTotalAmount()).isEqualByComparingTo("360.000000");
+        verify(workLogItemMapper).insert(any(ErpWorkLogItemDO.class));
+        verify(documentEventService).record(eq(DocumentBizTypeConstants.WORK_LOG), eq(WORK_LOG_ID),
+                eq("SUBMIT"), eq(WorkLogStatusEnum.DRAFT.getStatus()),
+                eq(WorkLogStatusEnum.SUBMITTED.getStatus()), isNull(), isNull(), isNull());
+    }
+
+    @Test
+    void saveAndLockWorkLog_updatesReturnedDraftToSubmitted() {
+        when(workLogMapper.selectByUnique(PROJECT_ID, WORK_DATE))
+                .thenReturn(buildWorkLog(WorkLogStatusEnum.DRAFT.getStatus()));
+        when(workLogMapper.selectByIdForUpdate(WORK_LOG_ID))
+                .thenReturn(buildWorkLog(WorkLogStatusEnum.DRAFT.getStatus()));
+        when(workerService.getWorkerList(anyCollection()))
+                .thenReturn(List.of(buildWorker(11L, "360", WORK_TYPE_ID)));
+        when(workTypeService.validateWorkTypeExists(WORK_TYPE_ID)).thenReturn(buildWorkType(300));
+        when(workLogMapper.update(isNull(), any())).thenReturn(1);
+
+        WorkLogSaveReqVO reqVO = buildCreateReqVO(
+                buildItemReq(11L, "FULL", new BigDecimal("9"), BigDecimal.ZERO));
+        Long logId = workLogService.saveAndLockWorkLog(reqVO);
+
+        assertThat(logId).isEqualTo(WORK_LOG_ID);
+        verify(workLogItemMapper).deleteByLogId(WORK_LOG_ID);
+        verify(workLogItemMapper).insert(any(ErpWorkLogItemDO.class));
+        verify(documentEventService).record(eq(DocumentBizTypeConstants.WORK_LOG), eq(WORK_LOG_ID),
+                eq("SUBMIT"), eq(WorkLogStatusEnum.DRAFT.getStatus()),
+                eq(WorkLogStatusEnum.SUBMITTED.getStatus()), isNull(), isNull(), isNull());
+    }
+
+    @Test
+    void saveAndLockWorkLog_alreadyLocked_throws() {
+        when(workLogMapper.selectByUnique(PROJECT_ID, WORK_DATE))
+                .thenReturn(buildWorkLog(WorkLogStatusEnum.SUBMITTED.getStatus()));
+        when(workLogMapper.selectByIdForUpdate(WORK_LOG_ID))
+                .thenReturn(buildWorkLog(WorkLogStatusEnum.SUBMITTED.getStatus()));
+        when(workerService.getWorkerList(anyCollection()))
+                .thenReturn(List.of(buildWorker(11L, "360", WORK_TYPE_ID)));
+        when(workTypeService.validateWorkTypeExists(WORK_TYPE_ID)).thenReturn(buildWorkType(300));
+
+        WorkLogSaveReqVO reqVO = buildCreateReqVO(
+                buildItemReq(11L, "FULL", new BigDecimal("9"), BigDecimal.ZERO));
+
+        assertThatThrownBy(() -> workLogService.saveAndLockWorkLog(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", WORK_LOG_UPDATE_FAIL_NOT_DRAFT.getCode());
+        verify(workLogMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void confirmWorkLog_fromSubmitted_confirmsAndMergesPayroll() {
+        ErpWorkLogDO submitted = buildWorkLog(WorkLogStatusEnum.SUBMITTED.getStatus());
+        when(workLogMapper.selectByIdForUpdate(WORK_LOG_ID)).thenReturn(submitted);
+        List<ErpWorkLogItemDO> items = List.of(
+                buildItem(1L, 11L, "300.000000"));
+        when(workLogItemMapper.selectListByLogId(WORK_LOG_ID)).thenReturn(items);
+        when(workLogMapper.update(isNull(), any())).thenReturn(1);
+
+        workLogService.confirmWorkLog(WORK_LOG_ID);
+
+        verify(payrollService).mergeConfirmedWorkLog(submitted, items);
+        verify(documentEventService).record(eq(DocumentBizTypeConstants.WORK_LOG), eq(WORK_LOG_ID),
+                eq("CONFIRM"), eq(WorkLogStatusEnum.SUBMITTED.getStatus()),
+                eq(WorkLogStatusEnum.CONFIRMED.getStatus()), isNull(), isNull(), isNull());
+    }
+
+    @Test
+    void returnWorkLog_fromSubmitted_returnsToDraftAndWritesEvent() {
+        when(workLogMapper.selectByIdForUpdate(WORK_LOG_ID))
+                .thenReturn(buildWorkLog(WorkLogStatusEnum.SUBMITTED.getStatus()));
+        when(workLogMapper.update(isNull(), any())).thenReturn(1);
+
+        workLogService.returnWorkLog(WORK_LOG_ID);
+
+        verify(documentEventService).record(eq(DocumentBizTypeConstants.WORK_LOG), eq(WORK_LOG_ID),
+                eq("RETURN"), eq(WorkLogStatusEnum.SUBMITTED.getStatus()),
+                eq(WorkLogStatusEnum.DRAFT.getStatus()), isNull(), isNull(), isNull());
+    }
+
+    @Test
+    void returnWorkLog_notSubmitted_throws() {
+        when(workLogMapper.selectByIdForUpdate(WORK_LOG_ID))
+                .thenReturn(buildWorkLog(WorkLogStatusEnum.CONFIRMED.getStatus()));
+
+        assertThatThrownBy(() -> workLogService.returnWorkLog(WORK_LOG_ID))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", WORK_LOG_RETURN_FAIL_STATUS.getCode());
+        verify(workLogMapper, never()).update(any(), any());
+    }
+
     // ========== 构造辅助 ==========
 
     private static WorkLogSaveReqVO buildCreateReqVO(WorkLogItemSaveReqVO... items) {

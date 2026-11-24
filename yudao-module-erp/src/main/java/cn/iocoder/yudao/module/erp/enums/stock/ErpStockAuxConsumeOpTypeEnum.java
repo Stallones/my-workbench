@@ -10,6 +10,7 @@ import lombok.RequiredArgsConstructor;
 @Getter
 public enum ErpStockAuxConsumeOpTypeEnum {
 
+    DIRECT_USE("DIRECT_USE", "直接领用消耗"),
     MARK_EMPTY("MARK_EMPTY", "批量标记用完"),
     PHYSICAL_ADJUST("PHYSICAL_ADJUST", "实盘余量核销"),
     RESTOCK_CLEAR("RESTOCK_CLEAR", "采购补货顺手核销");

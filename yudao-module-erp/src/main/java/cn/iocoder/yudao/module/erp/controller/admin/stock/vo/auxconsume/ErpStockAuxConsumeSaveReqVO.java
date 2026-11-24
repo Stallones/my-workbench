@@ -53,6 +53,9 @@ public class ErpStockAuxConsumeSaveReqVO {
         @Schema(description = "实盘余量；缺省 0", example = "0")
         private BigDecimal actualRemainCount;
 
+        @Schema(description = "本次消耗数量（DIRECT_USE 模式使用）", example = "3")
+        private BigDecimal consumeCount;
+
     }
 
 }

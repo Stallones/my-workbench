@@ -15,7 +15,7 @@ public class ErpPurchaseCatalogPageReqVO extends PageParam {
     @Schema(description = "编码", example = "CGQD20261121000001")
     private String code;
 
-    @Schema(description = "分类", example = "LOW_PRESSURE")
+    @Schema(description = "分类", example = "PIPE_FITTING")
     private String category;
 
     @Schema(description = "名称", example = "焊条")

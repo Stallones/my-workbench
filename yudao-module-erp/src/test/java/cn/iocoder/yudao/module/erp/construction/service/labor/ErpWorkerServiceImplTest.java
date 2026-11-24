@@ -11,7 +11,6 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinLoanMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkTypeMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkerMapper;
-import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.construction.enums.WorkerStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.util.ErpMaskUtils;
 import org.junit.jupiter.api.Test;
@@ -52,8 +51,6 @@ class ErpWorkerServiceImplTest {
     private SecurityFrameworkService securityFrameworkService;
     @Mock
     private ErpFinLoanMapper finLoanMapper;
-    @Mock
-    private ErpNoRedisDAO noRedisDAO;
 
     @InjectMocks
     private ErpWorkerServiceImpl workerService;
@@ -153,8 +150,7 @@ class ErpWorkerServiceImplTest {
 
     @Test
     void createWorker_generatesNoAndIgnoresRequestNo() {
-        when(noRedisDAO.generate(ErpNoRedisDAO.WORKER_NO_PREFIX))
-                .thenReturn("GR20261118000001");
+        when(workerMapper.nextWorkerNo()).thenReturn(50001L);
         when(workerMapper.selectByIdCardHash(anyString())).thenReturn(null);
         WorkerSaveReqVO createReqVO = new WorkerSaveReqVO();
         createReqVO.setNo("HANDMADE001");
@@ -165,7 +161,7 @@ class ErpWorkerServiceImplTest {
 
         ArgumentCaptor<ErpWorkerDO> captor = ArgumentCaptor.forClass(ErpWorkerDO.class);
         verify(workerMapper).insert(captor.capture());
-        assertThat(captor.getValue().getNo()).isEqualTo("GR20261118000001");
+        assertThat(captor.getValue().getNo()).isEqualTo("50001");
         // 默认班组列保留但不再写入
         assertThat(captor.getValue().getDefaultTeamId()).isNull();
     }

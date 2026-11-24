@@ -69,6 +69,33 @@ public class ErpWorkLogController {
         return success(workLogService.getWorkLog(id));
     }
 
+    @GetMapping("/get-by-date")
+    @Operation(summary = "按项目与日期获得当前有效记工单")
+    @Parameter(name = "projectId", description = "项目编号", required = true, example = "1024")
+    @Parameter(name = "workDate", description = "记工日期", required = true, example = "2026-11-18")
+    @PreAuthorize("@ss.hasPermission('erp:work-log:query')")
+    public CommonResult<WorkLogRespVO> getWorkLogByDate(
+            @RequestParam("projectId") Long projectId,
+            @RequestParam("workDate") @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY) LocalDate workDate) {
+        return success(workLogService.getWorkLogByDate(projectId, workDate));
+    }
+
+    @PostMapping("/save-and-lock")
+    @Operation(summary = "每日签到保存并锁定记工单")
+    @PreAuthorize("@ss.hasAnyPermissions('erp:work-log:create', 'erp:work-log:update')")
+    public CommonResult<Long> saveAndLockWorkLog(@Valid @RequestBody WorkLogSaveReqVO reqVO) {
+        return success(workLogService.saveAndLockWorkLog(reqVO));
+    }
+
+    @PostMapping("/return")
+    @Operation(summary = "退回记工单")
+    @Parameter(name = "id", description = "编号", required = true, example = "1024")
+    @PreAuthorize("@ss.hasPermission('erp:work-log:confirm')")
+    public CommonResult<Boolean> returnWorkLog(@RequestParam("id") Long id) {
+        workLogService.returnWorkLog(id);
+        return success(true);
+    }
+
     @GetMapping("/page")
     @Operation(summary = "获得记工单分页")
     @PreAuthorize("@ss.hasPermission('erp:work-log:query')")

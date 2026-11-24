@@ -18,6 +18,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.times;
 
 /**
  * {@link ErpProjectServiceImpl} 的单元测试：项目编号由后端生成且更新时不改号
@@ -79,6 +80,47 @@ class ErpProjectServiceImplTest {
                 ArgumentCaptor.forClass(ErpProjectDO.class);
         verify(projectMapper).updateById(captor.capture());
         assertThat(captor.getValue().getNo()).isNull();
+        assertThat(captor.getValue().getDefaultStatus()).isNull();
+    }
+
+    @Test
+    void updateProjectDefaultStatus_clearsPreviousDefaultAndSetsTarget() {
+        when(projectMapper.selectById(2L)).thenReturn(ErpProjectDO.builder()
+                .id(2L)
+                .no("XM20261118000002")
+                .name("新默认项目")
+                .defaultStatus(Boolean.FALSE)
+                .build());
+        when(projectMapper.selectByDefaultStatus()).thenReturn(ErpProjectDO.builder()
+                .id(PROJECT_ID)
+                .no("XM20261118000001")
+                .name("旧默认项目")
+                .defaultStatus(Boolean.TRUE)
+                .build());
+
+        projectService.updateProjectDefaultStatus(2L, true);
+
+        ArgumentCaptor<ErpProjectDO> captor = ArgumentCaptor.forClass(ErpProjectDO.class);
+        verify(projectMapper, times(2)).updateById(captor.capture());
+        assertThat(captor.getAllValues().get(0).getId()).isEqualTo(PROJECT_ID);
+        assertThat(captor.getAllValues().get(0).getDefaultStatus()).isFalse();
+        assertThat(captor.getAllValues().get(1).getId()).isEqualTo(2L);
+        assertThat(captor.getAllValues().get(1).getDefaultStatus()).isTrue();
+    }
+
+    @Test
+    void updateProjectDefaultStatus_unsetClearsOnlyTarget() {
+        when(projectMapper.selectById(PROJECT_ID)).thenReturn(ErpProjectDO.builder()
+                .id(PROJECT_ID)
+                .defaultStatus(Boolean.TRUE)
+                .build());
+
+        projectService.updateProjectDefaultStatus(PROJECT_ID, false);
+
+        ArgumentCaptor<ErpProjectDO> captor = ArgumentCaptor.forClass(ErpProjectDO.class);
+        verify(projectMapper).updateById(captor.capture());
+        assertThat(captor.getValue().getId()).isEqualTo(PROJECT_ID);
+        assertThat(captor.getValue().getDefaultStatus()).isFalse();
     }
 
 }

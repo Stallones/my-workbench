@@ -213,6 +213,70 @@ public class ErpWorkLogServiceImpl implements ErpWorkLogService {
     }
 
     @Override
+    public WorkLogRespVO getWorkLogByDate(Long projectId, LocalDate workDate) {
+        projectService.validateProjectExists(projectId);
+        ErpWorkLogDO workLog = workLogMapper.selectByUnique(projectId, workDate);
+        if (workLog == null) {
+            return null;
+        }
+        return getWorkLog(workLog.getId());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Long saveAndLockWorkLog(WorkLogSaveReqVO reqVO) {
+        // 1. 校验项目与明细（非空、工人不重复、工价与工时合法）
+        projectService.validateProjectExists(reqVO.getProjectId());
+        List<ErpWorkLogItemDO> items = buildWorkLogItems(reqVO.getItems(), reqVO.getWorkDate());
+        BigDecimal totalAmount = sumAmount(items);
+        // 2. 查询同项目 × 日期有效记工单；不存在则新建待确认单，存在草稿（如被退回）则更新并重新锁定
+        ErpWorkLogDO existing = workLogMapper.selectByUnique(reqVO.getProjectId(), reqVO.getWorkDate());
+        if (existing == null) {
+            ErpWorkLogDO workLog = BeanUtils.toBean(reqVO, ErpWorkLogDO.class);
+            workLog.setId(null);
+            workLog.setTeamId(null);
+            workLog.setNo(noRedisDAO.generate(ErpNoRedisDAO.WORK_LOG_NO_PREFIX));
+            workLog.setStatus(WorkLogStatusEnum.SUBMITTED.getStatus());
+            workLog.setTotalAmount(totalAmount);
+            if (workLog.getRecorderUserId() == null) {
+                workLog.setRecorderUserId(SecurityFrameworkUtils.getLoginUserId());
+            }
+            workLogMapper.insert(workLog);
+            saveWorkLogItems(workLog.getId(), items);
+            documentEventService.record(DocumentBizTypeConstants.WORK_LOG, workLog.getId(), "SUBMIT",
+                    WorkLogStatusEnum.DRAFT.getStatus(), WorkLogStatusEnum.SUBMITTED.getStatus(),
+                    null, null, null);
+            return workLog.getId();
+        }
+        // 3. 加锁校验必须处于草稿状态，已提交锁定或已确认不允许重复提交
+        ErpWorkLogDO locked = validateWorkLogExistsForUpdate(existing.getId());
+        if (!Objects.equals(locked.getStatus(), WorkLogStatusEnum.DRAFT.getStatus())) {
+            throw exception(WORK_LOG_UPDATE_FAIL_NOT_DRAFT, locked.getId());
+        }
+        LambdaUpdateWrapper<ErpWorkLogDO> updateWrapper = new LambdaUpdateWrapper<ErpWorkLogDO>()
+                .eq(ErpWorkLogDO::getId, locked.getId())
+                .eq(ErpWorkLogDO::getStatus, WorkLogStatusEnum.DRAFT.getStatus())
+                .set(ErpWorkLogDO::getTeamId, null)
+                .set(ErpWorkLogDO::getWeather, reqVO.getWeather())
+                .set(ErpWorkLogDO::getRemark, reqVO.getRemark())
+                .set(ErpWorkLogDO::getTotalAmount, totalAmount)
+                .set(ErpWorkLogDO::getStatus, WorkLogStatusEnum.SUBMITTED.getStatus());
+        if (reqVO.getRecorderUserId() != null) {
+            updateWrapper.set(ErpWorkLogDO::getRecorderUserId, reqVO.getRecorderUserId());
+        }
+        int updated = workLogMapper.update(null, updateWrapper);
+        if (updated == 0) {
+            throw exception(WORK_LOG_UPDATE_FAIL_NOT_DRAFT, locked.getId());
+        }
+        workLogItemMapper.deleteByLogId(locked.getId());
+        saveWorkLogItems(locked.getId(), items);
+        documentEventService.record(DocumentBizTypeConstants.WORK_LOG, locked.getId(), "SUBMIT",
+                WorkLogStatusEnum.DRAFT.getStatus(), WorkLogStatusEnum.SUBMITTED.getStatus(),
+                null, null, null);
+        return locked.getId();
+    }
+
+    @Override
     public PageResult<WorkLogRespVO> getWorkLogPage(WorkLogPageReqVO pageReqVO) {
         PageResult<ErpWorkLogDO> pageResult = workLogMapper.selectPage(pageReqVO);
         return new PageResult<>(buildWorkLogRespVOList(pageResult.getList()), pageResult.getTotal());
@@ -221,9 +285,11 @@ public class ErpWorkLogServiceImpl implements ErpWorkLogService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void confirmWorkLog(Long id) {
-        // 1. 加锁校验存在且为草稿，避免与编辑/作废并发
+        // 1. 加锁校验存在且为草稿或待确认，避免与编辑/作废/退回并发
         ErpWorkLogDO workLog = validateWorkLogExistsForUpdate(id);
-        if (!Objects.equals(workLog.getStatus(), WorkLogStatusEnum.DRAFT.getStatus())) {
+        Integer fromStatus = workLog.getStatus();
+        if (!Objects.equals(fromStatus, WorkLogStatusEnum.DRAFT.getStatus())
+                && !Objects.equals(fromStatus, WorkLogStatusEnum.SUBMITTED.getStatus())) {
             throw exception(WORK_LOG_CONFIRM_FAIL_STATUS, id);
         }
         if (workLog.getProjectId() == null) {
@@ -234,7 +300,7 @@ public class ErpWorkLogServiceImpl implements ErpWorkLogService {
         BigDecimal totalAmount = sumAmount(items);
         int updated = workLogMapper.update(null, new LambdaUpdateWrapper<ErpWorkLogDO>()
                 .eq(ErpWorkLogDO::getId, id)
-                .eq(ErpWorkLogDO::getStatus, WorkLogStatusEnum.DRAFT.getStatus())
+                .eq(ErpWorkLogDO::getStatus, fromStatus)
                 .set(ErpWorkLogDO::getStatus, WorkLogStatusEnum.CONFIRMED.getStatus())
                 .set(ErpWorkLogDO::getTotalAmount, totalAmount)
                 .set(ErpWorkLogDO::getConfirmUserId, SecurityFrameworkUtils.getLoginUserId())
@@ -246,7 +312,29 @@ public class ErpWorkLogServiceImpl implements ErpWorkLogService {
         payrollService.mergeConfirmedWorkLog(workLog, items);
         // 4. 记录单据事件
         documentEventService.record(DocumentBizTypeConstants.WORK_LOG, id, "CONFIRM",
-                WorkLogStatusEnum.DRAFT.getStatus(), WorkLogStatusEnum.CONFIRMED.getStatus(),
+                fromStatus, WorkLogStatusEnum.CONFIRMED.getStatus(),
+                null, null, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void returnWorkLog(Long id) {
+        // 1. 加锁校验存在且为待确认状态
+        ErpWorkLogDO workLog = validateWorkLogExistsForUpdate(id);
+        if (!Objects.equals(workLog.getStatus(), WorkLogStatusEnum.SUBMITTED.getStatus())) {
+            throw exception(WORK_LOG_RETURN_FAIL_STATUS, id);
+        }
+        // 2. 带状态条件回退为草稿，解锁每日签到修改
+        int updated = workLogMapper.update(null, new LambdaUpdateWrapper<ErpWorkLogDO>()
+                .eq(ErpWorkLogDO::getId, id)
+                .eq(ErpWorkLogDO::getStatus, WorkLogStatusEnum.SUBMITTED.getStatus())
+                .set(ErpWorkLogDO::getStatus, WorkLogStatusEnum.DRAFT.getStatus()));
+        if (updated == 0) {
+            throw exception(WORK_LOG_RETURN_FAIL_STATUS, id);
+        }
+        // 3. 记录退回事件
+        documentEventService.record(DocumentBizTypeConstants.WORK_LOG, id, "RETURN",
+                WorkLogStatusEnum.SUBMITTED.getStatus(), WorkLogStatusEnum.DRAFT.getStatus(),
                 null, null, null);
     }
 

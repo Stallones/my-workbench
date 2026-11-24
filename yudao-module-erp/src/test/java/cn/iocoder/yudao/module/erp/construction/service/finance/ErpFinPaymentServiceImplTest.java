@@ -1101,6 +1101,26 @@ class ErpFinPaymentServiceImplTest {
     }
 
     @Test
+    void createPayment_machineShiftApprovedReservedExceed_throws() {
+        when(machineShiftService.getShiftForUpdate(MACHINE_SHIFT_ID))
+                .thenReturn(machineShift("1000.000000", "0.000000"));
+        ErpFinPaymentItemDO reservedItem = paymentItem(1L, "MACHINE_SHIFT",
+                MACHINE_SHIFT_ID, "500.000000", 0);
+        reservedItem.setPaymentId(999L);
+        when(paymentItemMapper.selectListByBiz("MACHINE_SHIFT", MACHINE_SHIFT_ID))
+                .thenReturn(List.of(reservedItem));
+        ErpFinPaymentDO reservedPayment = payment(PaymentStatusEnum.APPROVED.getStatus());
+        reservedPayment.setId(999L);
+        when(paymentMapper.selectBatchIds(any())).thenReturn(List.of(reservedPayment));
+
+        assertThatThrownBy(() -> paymentService.createPayment(machinePaymentReq(
+                item("MACHINE_SHIFT", MACHINE_SHIFT_ID, "600.00"))))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PAYMENT_DRAFT_RESERVED_EXCEED.getCode());
+        verify(paymentMapper, never()).insert(any(ErpFinPaymentDO.class));
+    }
+
+    @Test
     void postPayment_draftWithoutAccount_throwsBeforeFundCheck() {
         ErpFinPaymentDO payment = payment(PaymentStatusEnum.APPROVED.getStatus());
         payment.setAccountId(null);
@@ -1203,9 +1223,27 @@ class ErpFinPaymentServiceImplTest {
     }
 
     @Test
-    void returnPayment_nonDraft_throws() {
+    void returnPayment_approved_voidsAndRecordsFromStatus() {
         when(paymentMapper.selectByIdForUpdate(PAYMENT_ID))
                 .thenReturn(payment(PaymentStatusEnum.APPROVED.getStatus()));
+        when(paymentMapper.update(isNull(), any())).thenReturn(1);
+        CashSettlementReturnReqVO reqVO = new CashSettlementReturnReqVO();
+        reqVO.setId(PAYMENT_ID);
+        reqVO.setReturnReason("历史审批单退回");
+
+        paymentService.returnPayment(reqVO);
+
+        verify(paymentMapper).update(isNull(), any());
+        verify(documentEventService).record(eq(DocumentBizTypeConstants.PAYMENT), eq(PAYMENT_ID),
+                eq("RETURN"), eq(PaymentStatusEnum.APPROVED.getStatus()),
+                eq(PaymentStatusEnum.VOIDED.getStatus()), isNull(),
+                eq("历史审批单退回"), isNull());
+    }
+
+    @Test
+    void returnPayment_posted_throws() {
+        when(paymentMapper.selectByIdForUpdate(PAYMENT_ID))
+                .thenReturn(payment(PaymentStatusEnum.POSTED.getStatus()));
         CashSettlementReturnReqVO reqVO = new CashSettlementReturnReqVO();
         reqVO.setId(PAYMENT_ID);
         reqVO.setReturnReason("账户信息不符");

@@ -14,6 +14,7 @@ import java.util.Arrays;
 public enum WorkLogStatusEnum implements ArrayValuable<Integer> {
 
     DRAFT(0, "草稿"),
+    SUBMITTED(5, "待确认"),
     CONFIRMED(10, "已确认"),
     VOIDED(20, "已作废");
 

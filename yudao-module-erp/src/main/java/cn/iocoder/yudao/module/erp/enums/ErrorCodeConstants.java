@@ -89,6 +89,7 @@ ErrorCode PURCHASE_ORDER_ITEM_RETURN_FAIL_IN_EXCEED = new ErrorCode(1_030_101_00
     ErrorCode PURCHASE_CATALOG_TAX_INVALID = new ErrorCode(1_030_104_008, "采购清单税率({})必须在 0 到 100 之间");
     ErrorCode PURCHASE_CATALOG_INVOICE_TYPE_INVALID = new ErrorCode(1_030_104_009, "采购清单发票类型({})不合法");
     ErrorCode PURCHASE_CATALOG_DISABLED = new ErrorCode(1_030_104_010, "物料清单项({})已停用");
+    ErrorCode PURCHASE_CATALOG_CATEGORY_INVALID = new ErrorCode(1_030_104_011, "物料清单分类({})长度不能超过 32 个字符");
 
     // ========== ERP 客户（1-030-200-000）==========
     ErrorCode CUSTOMER_NOT_EXISTS = new ErrorCode(1_020_200_000, "客户不存在");

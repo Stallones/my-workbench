@@ -96,6 +96,7 @@ public class ErpStockAuxConsumeServiceImpl implements ErpStockAuxConsumeService 
             sortedReqItems.add(reqItem);
         }
         sortedReqItems.sort(Comparator.comparing(ErpStockAuxConsumeSaveReqVO.Item::getCatalogId));
+        boolean directUse = ErpStockAuxConsumeOpTypeEnum.DIRECT_USE.getType().equals(createReqVO.getOpType());
         boolean markEmpty = ErpStockAuxConsumeOpTypeEnum.MARK_EMPTY.getType().equals(createReqVO.getOpType());
         List<ErpStockAuxConsumeItemDO> items = new ArrayList<>(sortedReqItems.size());
         for (ErpStockAuxConsumeSaveReqVO.Item reqItem : sortedReqItems) {
@@ -111,15 +112,27 @@ public class ErpStockAuxConsumeServiceImpl implements ErpStockAuxConsumeService 
             if (bookCount.signum() <= 0) {
                 throw exception(STOCK_AUX_CONSUME_BOOK_EMPTY, catalogId);
             }
-            BigDecimal actualRemain = normalizeQuantity(reqItem.getActualRemainCount() != null
-                    ? reqItem.getActualRemainCount() : BigDecimal.ZERO);
-            if (markEmpty && actualRemain.signum() != 0) {
-                throw exception(STOCK_AUX_CONSUME_QUANTITY_INVALID, catalogId,
-                        actualRemain.toPlainString(), bookCount.toPlainString());
-            }
-            if (actualRemain.signum() < 0 || actualRemain.compareTo(bookCount) >= 0) {
-                throw exception(STOCK_AUX_CONSUME_QUANTITY_INVALID, catalogId,
-                        actualRemain.toPlainString(), bookCount.toPlainString());
+            BigDecimal actualRemain;
+            BigDecimal consumeCount;
+            if (directUse) {
+                consumeCount = normalizeQuantity(reqItem.getConsumeCount());
+                if (consumeCount.signum() <= 0 || consumeCount.compareTo(bookCount) > 0) {
+                    throw exception(STOCK_AUX_CONSUME_QUANTITY_INVALID, catalogId,
+                            consumeCount.toPlainString(), bookCount.toPlainString());
+                }
+                actualRemain = normalizeQuantity(bookCount.subtract(consumeCount));
+            } else {
+                actualRemain = normalizeQuantity(reqItem.getActualRemainCount() != null
+                        ? reqItem.getActualRemainCount() : BigDecimal.ZERO);
+                if (markEmpty && actualRemain.signum() != 0) {
+                    throw exception(STOCK_AUX_CONSUME_QUANTITY_INVALID, catalogId,
+                            actualRemain.toPlainString(), bookCount.toPlainString());
+                }
+                if (actualRemain.signum() < 0 || actualRemain.compareTo(bookCount) >= 0) {
+                    throw exception(STOCK_AUX_CONSUME_QUANTITY_INVALID, catalogId,
+                            actualRemain.toPlainString(), bookCount.toPlainString());
+                }
+                consumeCount = normalizeQuantity(bookCount.subtract(actualRemain));
             }
             items.add(ErpStockAuxConsumeItemDO.builder()
                     .itemSource(ErpStockItemSourceEnum.CATALOG.getSource())
@@ -132,7 +145,7 @@ public class ErpStockAuxConsumeServiceImpl implements ErpStockAuxConsumeService 
                     .unit(StrUtil.nullToEmpty(catalog.getUnit()))
                     .bookCount(bookCount)
                     .actualRemainCount(actualRemain)
-                    .consumeCount(normalizeQuantity(bookCount.subtract(actualRemain)))
+                    .consumeCount(consumeCount)
                     .build());
         }
         // 3. 主表 + 明细

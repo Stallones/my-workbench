@@ -20,8 +20,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 
-import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.BOQ_ITEM_CATEGORY_INVALID;
+import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.PURCHASE_CATALOG_CATEGORY_INVALID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -131,7 +132,7 @@ class ErpPurchaseCatalogServiceImplTest {
                 .thenReturn(existing);
         when(purchaseCatalogMapper.selectById(10L)).thenReturn(existing);
 
-        ErpPurchaseCatalogDO result = catalogService.upsertForPurchaseOrder(1L, "LOW_PRESSURE",
+        ErpPurchaseCatalogDO result = catalogService.upsertForPurchaseOrder(1L, "PIPE_FITTING",
                 "焊条", null, "kg", new BigDecimal("6.00"),
                 ErpInvoiceTypeEnum.SPECIAL.getType(), new BigDecimal("13"));
 
@@ -143,7 +144,7 @@ class ErpPurchaseCatalogServiceImplTest {
         assertThat(update.getRefUnitPrice()).isEqualByComparingTo("6.00");
         assertThat(update.getDefaultInvoiceType()).isEqualTo(ErpInvoiceTypeEnum.SPECIAL.getType());
         assertThat(update.getDefaultTaxPercent()).isEqualByComparingTo("13");
-        assertThat(update.getCategory()).isEqualTo("LOW_PRESSURE");
+        assertThat(update.getCategory()).isEqualTo("PIPE_FITTING");
         verify(purchaseCatalogMapper, never()).insert((ErpPurchaseCatalogDO) any());
     }
 
@@ -187,14 +188,34 @@ class ErpPurchaseCatalogServiceImplTest {
     }
 
     @Test
-    void create_invalidCategory_throws() {
+    void create_customMaterialCategory_succeeds() {
+        when(noRedisDAO.generate(ErpNoRedisDAO.PURCHASE_CATALOG_NO_PREFIX)).thenReturn("CGQD0002");
+        when(purchaseCatalogMapper.insert(any(ErpPurchaseCatalogDO.class))).thenAnswer(invocation -> {
+            ErpPurchaseCatalogDO catalog = invocation.getArgument(0);
+            catalog.setId(101L);
+            return 1;
+        });
+        ErpPurchaseCatalogSaveReqVO reqVO = new ErpPurchaseCatalogSaveReqVO()
+                .setName("防锈漆").setUnit("桶").setSupplierId(1L)
+                .setCategory("CUSTOM_DICT_CAT");
+
+        Long id = catalogService.createPurchaseCatalog(reqVO);
+
+        ArgumentCaptor<ErpPurchaseCatalogDO> captor = ArgumentCaptor.forClass(ErpPurchaseCatalogDO.class);
+        verify(purchaseCatalogMapper).insert(captor.capture());
+        assertThat(id).isEqualTo(101L);
+        assertThat(captor.getValue().getCategory()).isEqualTo("CUSTOM_DICT_CAT");
+    }
+
+    @Test
+    void create_categoryTooLong_throws() {
         ErpPurchaseCatalogSaveReqVO reqVO = new ErpPurchaseCatalogSaveReqVO()
                 .setName("焊条").setUnit("kg").setSupplierId(1L)
-                .setCategory("INVALID_CAT");
+                .setCategory("CATEGORY_NAME_EXCEEDS_THIRTY_TWO_CHARS");
 
         assertThatThrownBy(() -> catalogService.createPurchaseCatalog(reqVO))
                 .isInstanceOf(ServiceException.class)
-                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_CATEGORY_INVALID.getCode());
+                .hasFieldOrPropertyWithValue("code", PURCHASE_CATALOG_CATEGORY_INVALID.getCode());
         verify(purchaseCatalogMapper, never()).insert((ErpPurchaseCatalogDO) any());
     }
 
@@ -207,7 +228,7 @@ class ErpPurchaseCatalogServiceImplTest {
 
         ErpPurchaseCatalogSaveReqVO reqVO = new ErpPurchaseCatalogSaveReqVO()
                 .setId(10L).setSupplierId(1L).setName("焊条").setUnit("kg")
-                .setCategory("LOW_PRESSURE")
+                .setCategory("WELDING_CONSUMABLE")
                 .setDefaultInvoiceType("  ");
 
         catalogService.updatePurchaseCatalog(reqVO);
@@ -216,20 +237,31 @@ class ErpPurchaseCatalogServiceImplTest {
         verify(purchaseCatalogMapper).updateById(captor.capture());
         assertThat(captor.getValue().getDefaultInvoiceType())
                 .isEqualTo(ErpInvoiceTypeEnum.SPECIAL.getType());
-        assertThat(captor.getValue().getCategory()).isEqualTo("LOW_PRESSURE");
+        assertThat(captor.getValue().getCategory()).isEqualTo("WELDING_CONSUMABLE");
     }
 
     @Test
-    void update_invalidCategory_throws() {
+    void update_categoryTooLong_throws() {
         when(purchaseCatalogMapper.selectById(10L)).thenReturn(new ErpPurchaseCatalogDO().setId(10L));
         ErpPurchaseCatalogSaveReqVO reqVO = new ErpPurchaseCatalogSaveReqVO()
                 .setId(10L).setSupplierId(1L).setName("焊条").setUnit("kg")
-                .setCategory("BAD_CAT");
+                .setCategory("CATEGORY_NAME_EXCEEDS_THIRTY_TWO_CHARS");
 
         assertThatThrownBy(() -> catalogService.updatePurchaseCatalog(reqVO))
                 .isInstanceOf(ServiceException.class)
-                .hasFieldOrPropertyWithValue("code", BOQ_ITEM_CATEGORY_INVALID.getCode());
+                .hasFieldOrPropertyWithValue("code", PURCHASE_CATALOG_CATEGORY_INVALID.getCode());
         verify(purchaseCatalogMapper, never()).updateById((ErpPurchaseCatalogDO) any());
+    }
+
+    @Test
+    void listBySupplierId_delegatesToMapper() {
+        ErpPurchaseCatalogDO item = new ErpPurchaseCatalogDO().setId(11L).setSupplierId(5L);
+        when(purchaseCatalogMapper.selectListBySupplierId(5L, null)).thenReturn(List.of(item));
+
+        List<ErpPurchaseCatalogDO> result = catalogService.getPurchaseCatalogListBySupplierId(5L, null);
+
+        assertThat(result).containsExactly(item);
+        assertThat(catalogService.getPurchaseCatalogListBySupplierId(null, null)).isEmpty();
     }
 
 }

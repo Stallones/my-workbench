@@ -23,6 +23,7 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reim
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimbursePageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseTreeRespVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinAttachmentDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
@@ -304,6 +305,145 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
     public PageResult<ReimburseRespVO> getReimbursePage(ReimbursePageReqVO pageReqVO) {
         PageResult<ErpFinReimburseDO> pageResult = reimburseMapper.selectPage(pageReqVO);
         return new PageResult<>(buildReimburseRespVOList(pageResult.getList()), pageResult.getTotal());
+    }
+
+    @Override
+    public List<ReimburseTreeRespVO> getReimburseTree() {
+        List<ErpProjectDO> simpleProjects = projectService.getProjectSimpleList();
+        List<ErpFinReimburseDO> rows = reimburseMapper.selectListForTree();
+
+        // 1. 收集缺失 claimantName 的历史单据，批量解析报销人姓名
+        List<ErpFinReimburseDO> needNameRows = rows.stream()
+                .filter(row -> StrUtil.isBlank(row.getClaimantName()))
+                .toList();
+        Map<Long, ErpWorkerDO> workerMap = Collections.emptyMap();
+        Map<Long, ErpTeamDO> teamMap = Collections.emptyMap();
+        Map<Long, AdminUserDO> employeeMap = Collections.emptyMap();
+        if (CollUtil.isNotEmpty(needNameRows)) {
+            Set<Long> workerIds = convertSet(needNameRows, row ->
+                    ReimburseApplicantTypeEnum.WORKER.getType().equals(row.getApplicantType())
+                            ? row.getApplicantId() : null);
+            if (CollUtil.isNotEmpty(workerIds)) {
+                workerMap = convertMap(workerService.getWorkerList(workerIds), ErpWorkerDO::getId);
+            }
+            Set<Long> teamIds = convertSet(needNameRows, row ->
+                    ReimburseApplicantTypeEnum.TEAM.getType().equals(row.getApplicantType())
+                            ? row.getApplicantId() : null);
+            if (CollUtil.isNotEmpty(teamIds)) {
+                teamMap = convertMap(teamService.getTeamList(teamIds), ErpTeamDO::getId);
+            }
+            Set<Long> employeeIds = convertSet(needNameRows, row ->
+                    ReimburseApplicantTypeEnum.EMPLOYEE.getType().equals(row.getApplicantType())
+                            ? row.getApplicantId() : null);
+            if (CollUtil.isNotEmpty(employeeIds)) {
+                employeeMap = convertMap(adminUserService.getUserList(employeeIds), AdminUserDO::getId);
+            }
+        }
+
+        // 2. 预置项目一级节点，保证新建/筛选时所有启用项目均可见
+        Map<Long, String> projectNameMap = new LinkedHashMap<>();
+        if (CollUtil.isNotEmpty(simpleProjects)) {
+            for (ErpProjectDO project : simpleProjects) {
+                if (project.getId() != null) {
+                    projectNameMap.put(project.getId(), project.getName());
+                }
+            }
+        }
+        Set<Long> missingProjectIds = convertSet(rows, row ->
+                row.getProjectId() != null && !projectNameMap.containsKey(row.getProjectId())
+                        ? row.getProjectId() : null);
+        if (CollUtil.isNotEmpty(missingProjectIds)) {
+            for (ErpProjectDO project : projectService.getProjectList(missingProjectIds)) {
+                if (project.getId() != null) {
+                    projectNameMap.put(project.getId(), project.getName());
+                }
+            }
+        }
+
+        Map<Long, Map<String, ClaimantAgg>> projectClaimants = new LinkedHashMap<>();
+        for (Long projectId : projectNameMap.keySet()) {
+            projectClaimants.put(projectId, new LinkedHashMap<>());
+        }
+        Map<String, ClaimantAgg> unassignedClaimants = new LinkedHashMap<>();
+
+        for (ErpFinReimburseDO row : rows) {
+            String claimantName = resolveTreeClaimantName(row, workerMap, teamMap, employeeMap);
+            BigDecimal rowAmount = row.getAmount() != null ? scale(row.getAmount()) : scale(row.getTotalAmount());
+            Map<String, ClaimantAgg> targetMap = row.getProjectId() == null
+                    ? unassignedClaimants
+                    : projectClaimants.computeIfAbsent(row.getProjectId(), key -> new LinkedHashMap<>());
+            ClaimantAgg agg = targetMap.computeIfAbsent(claimantName, key -> new ClaimantAgg());
+            agg.count += 1;
+            agg.totalAmount = agg.totalAmount.add(rowAmount);
+        }
+
+        List<ReimburseTreeRespVO> result = new ArrayList<>();
+        for (Map.Entry<Long, Map<String, ClaimantAgg>> entry : projectClaimants.entrySet()) {
+            Long projectId = entry.getKey();
+            String projectName = projectNameMap.getOrDefault(projectId, "#" + projectId);
+            result.add(buildTreeProjectNode(projectId, projectName, false, entry.getValue()));
+        }
+        if (!unassignedClaimants.isEmpty()) {
+            result.add(buildTreeProjectNode(null, "公司公共费用", true, unassignedClaimants));
+        }
+        return result;
+    }
+
+    private static String resolveTreeClaimantName(ErpFinReimburseDO row,
+                                                  Map<Long, ErpWorkerDO> workerMap,
+                                                  Map<Long, ErpTeamDO> teamMap,
+                                                  Map<Long, AdminUserDO> employeeMap) {
+        if (StrUtil.isNotBlank(row.getClaimantName())) {
+            return row.getClaimantName().trim();
+        }
+        if (ReimburseApplicantTypeEnum.WORKER.getType().equals(row.getApplicantType())) {
+            ErpWorkerDO worker = workerMap.get(row.getApplicantId());
+            if (worker != null && StrUtil.isNotBlank(worker.getName())) {
+                return worker.getName().trim();
+            }
+        } else if (ReimburseApplicantTypeEnum.TEAM.getType().equals(row.getApplicantType())) {
+            ErpTeamDO team = teamMap.get(row.getApplicantId());
+            if (team != null && StrUtil.isNotBlank(team.getName())) {
+                return team.getName().trim();
+            }
+        } else if (ReimburseApplicantTypeEnum.EMPLOYEE.getType().equals(row.getApplicantType())) {
+            AdminUserDO user = employeeMap.get(row.getApplicantId());
+            if (user != null && StrUtil.isNotBlank(user.getNickname())) {
+                return user.getNickname().trim();
+            }
+        }
+        return "未命名";
+    }
+
+    private static ReimburseTreeRespVO buildTreeProjectNode(Long projectId, String projectName,
+                                                              boolean unassignedProject,
+                                                              Map<String, ClaimantAgg> claimants) {
+        long count = 0;
+        BigDecimal totalAmount = BigDecimal.ZERO;
+        List<ReimburseTreeRespVO.ClaimantNode> children = new ArrayList<>(claimants.size());
+        for (Map.Entry<String, ClaimantAgg> childEntry : claimants.entrySet()) {
+            ClaimantAgg agg = childEntry.getValue();
+            count += agg.count;
+            totalAmount = totalAmount.add(agg.totalAmount);
+            children.add(ReimburseTreeRespVO.ClaimantNode.builder()
+                    .claimantName(childEntry.getKey())
+                    .count(agg.count)
+                    .totalAmount(agg.totalAmount.setScale(2, RoundingMode.HALF_UP))
+                    .build());
+        }
+        return ReimburseTreeRespVO.builder()
+                .projectId(projectId)
+                .projectName(projectName)
+                .unassignedProject(unassignedProject)
+                .count(count)
+                .totalAmount(totalAmount.setScale(2, RoundingMode.HALF_UP))
+                .children(children)
+                .build();
+    }
+
+    private static final class ClaimantAgg {
+        private long count = 0;
+        private BigDecimal totalAmount = BigDecimal.ZERO;
     }
 
     @Override

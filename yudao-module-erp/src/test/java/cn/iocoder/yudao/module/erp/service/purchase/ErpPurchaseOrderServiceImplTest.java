@@ -134,7 +134,7 @@ class ErpPurchaseOrderServiceImplTest {
         AtomicReference<ErpPurchaseOrderItemDO> inserted = new AtomicReference<>();
         when(purchaseOrderItemMapper.selectListByOrderId(ORDER_ID)).thenAnswer(invocation ->
                 inserted.get() == null ? List.of() : List.of(inserted.get()));
-        when(purchaseCatalogService.upsertForPurchaseOrder(eq(SUPPLIER_ID), eq("LOW_PRESSURE"),
+        when(purchaseCatalogService.upsertForPurchaseOrder(eq(SUPPLIER_ID), eq("PIPE_FITTING"),
                 eq("焊条"), eq("J422"), eq("kg"), eq(new BigDecimal("5.50")),
                 eq(ErpInvoiceTypeEnum.SPECIAL.getType()), eq(new BigDecimal("13"))))
                 .thenReturn(new ErpPurchaseCatalogDO().setId(55L).setCode("CGQD0001")
@@ -149,7 +149,7 @@ class ErpPurchaseOrderServiceImplTest {
 
         ErpPurchaseOrderItemSaveReqVO reqVO = new ErpPurchaseOrderItemSaveReqVO()
                 .setOrderId(ORDER_ID)
-                .setCategory("LOW_PRESSURE")
+                .setCategory("PIPE_FITTING")
                 .setItemName(" 焊条 ")
                 .setSpec("J422")
                 .setUnit(" kg ")
@@ -163,7 +163,7 @@ class ErpPurchaseOrderServiceImplTest {
         assertThat(item).isNotNull();
         assertThat(item.getBoqItemId()).isNull();
         assertThat(item.getCatalogId()).isEqualTo(55L);
-        assertThat(item.getCategory()).isEqualTo("LOW_PRESSURE");
+        assertThat(item.getCategory()).isEqualTo("PIPE_FITTING");
         assertThat(item.getItemName()).isEqualTo("焊条");
         assertThat(item.getSpec()).isEqualTo("J422");
         assertThat(item.getUnit()).isEqualTo("kg");

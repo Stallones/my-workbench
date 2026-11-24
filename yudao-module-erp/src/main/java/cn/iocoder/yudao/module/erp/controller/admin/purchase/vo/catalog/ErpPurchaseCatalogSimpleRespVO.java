@@ -21,7 +21,7 @@ public class ErpPurchaseCatalogSimpleRespVO {
     @Schema(description = "单位", example = "kg")
     private String unit;
 
-    @Schema(description = "分类", example = "LOW_PRESSURE")
+    @Schema(description = "分类", example = "PIPE_FITTING")
     private String category;
 
     @Schema(description = "供应商编号", example = "1")

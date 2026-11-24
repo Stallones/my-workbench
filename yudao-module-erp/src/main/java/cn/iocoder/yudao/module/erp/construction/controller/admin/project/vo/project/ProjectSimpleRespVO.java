@@ -16,4 +16,7 @@ public class ProjectSimpleRespVO {
     @Schema(description = "项目名称", requiredMode = Schema.RequiredMode.REQUIRED, example = "某某工程")
     private String name;
 
+    @Schema(description = "是否默认项目", example = "false")
+    private Boolean defaultStatus;
+
 }

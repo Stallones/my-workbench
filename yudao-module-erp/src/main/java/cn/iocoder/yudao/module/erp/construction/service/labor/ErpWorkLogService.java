@@ -60,6 +60,30 @@ public interface ErpWorkLogService {
     WorkLogRespVO getWorkLog(Long id);
 
     /**
+     * 按项目 + 日期查询当前有效记工单（含明细，不存在时返回 null）
+     *
+     * @param projectId 项目编号
+     * @param workDate  记工日期
+     * @return 记工单详情或 null
+     */
+    WorkLogRespVO getWorkLogByDate(Long projectId, LocalDate workDate);
+
+    /**
+     * 每日签到保存并锁定：新建或更新草稿记工单，状态直接置为待确认
+     *
+     * @param reqVO 记工单与明细
+     * @return 记工单编号
+     */
+    Long saveAndLockWorkLog(@Valid WorkLogSaveReqVO reqVO);
+
+    /**
+     * 退回记工单：待确认 -> 草稿，退回后可在每日签到解锁修改
+     *
+     * @param id 记工单编号
+     */
+    void returnWorkLog(Long id);
+
+    /**
      * 获得记工单分页
      *
      * @param pageReqVO 分页查询

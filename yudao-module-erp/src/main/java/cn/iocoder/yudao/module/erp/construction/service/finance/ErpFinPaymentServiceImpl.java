@@ -510,19 +510,22 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
     @Transactional(rollbackFor = Exception.class)
     public void returnPayment(CashSettlementReturnReqVO returnReqVO) {
         ErpFinPaymentDO payment = validatePaymentExistsForUpdate(returnReqVO.getId());
-        if (!Objects.equals(payment.getStatus(), PaymentStatusEnum.DRAFT.getStatus())) {
+        Integer fromStatus = payment.getStatus();
+        if (!Objects.equals(fromStatus, PaymentStatusEnum.DRAFT.getStatus())
+                && !Objects.equals(fromStatus, PaymentStatusEnum.APPROVED.getStatus())) {
             throw exception(PAYMENT_RETURN_FAIL_STATUS, returnReqVO.getId());
         }
         int updated = paymentMapper.update(null, new LambdaUpdateWrapper<ErpFinPaymentDO>()
                 .eq(ErpFinPaymentDO::getId, payment.getId())
-                .eq(ErpFinPaymentDO::getStatus, PaymentStatusEnum.DRAFT.getStatus())
+                .in(ErpFinPaymentDO::getStatus, PaymentStatusEnum.DRAFT.getStatus(),
+                        PaymentStatusEnum.APPROVED.getStatus())
                 .set(ErpFinPaymentDO::getStatus, PaymentStatusEnum.VOIDED.getStatus())
                 .set(ErpFinPaymentDO::getReturnReason, returnReqVO.getReturnReason()));
         if (updated == 0) {
             throw exception(PAYMENT_RETURN_FAIL_STATUS, payment.getId());
         }
         documentEventService.record(DocumentBizTypeConstants.PAYMENT, payment.getId(), "RETURN",
-                PaymentStatusEnum.DRAFT.getStatus(), PaymentStatusEnum.VOIDED.getStatus(),
+                fromStatus, PaymentStatusEnum.VOIDED.getStatus(),
                 null, returnReqVO.getReturnReason(), null);
     }
 
@@ -1183,7 +1186,7 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
     }
 
     /**
-     * 草稿占用校验：其他待确认付款、同源单明细的绝对值 + 本次不得超过未付余额。
+     * 待确认占用校验：草稿/历史已审批付款、同源单明细的绝对值 + 本次不得超过未付余额。
      */
     private void validateDraftReservation(String bizType, Long bizId, BigDecimal amount,
                                           BigDecimal remaining, boolean negativeAmount,
@@ -1199,8 +1202,12 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
         for (ErpFinPaymentItemDO existing : existingItems) {
             ErpFinPaymentDO existingPayment = paymentMap.get(existing.getPaymentId());
             if (existingPayment == null
-                    || !Objects.equals(existingPayment.getStatus(), PaymentStatusEnum.DRAFT.getStatus())
                     || Objects.equals(existingPayment.getId(), currentPaymentId)) {
+                continue;
+            }
+            Integer existingStatus = existingPayment.getStatus();
+            if (!Objects.equals(existingStatus, PaymentStatusEnum.DRAFT.getStatus())
+                    && !Objects.equals(existingStatus, PaymentStatusEnum.APPROVED.getStatus())) {
                 continue;
             }
             reserved = reserved.add(scale(existing.getAmount()).abs());

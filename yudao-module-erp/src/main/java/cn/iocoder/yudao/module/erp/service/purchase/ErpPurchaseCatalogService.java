@@ -41,6 +41,11 @@ public interface ErpPurchaseCatalogService {
     List<ErpPurchaseCatalogDO> getPurchaseCatalogSimpleList(Long supplierId, String keyword, Integer status);
 
     /**
+     * 获得指定供应商的物料清单完整列表（按最近采购日期与编号倒序）。
+     */
+    List<ErpPurchaseCatalogDO> getPurchaseCatalogListBySupplierId(Long supplierId, Integer status);
+
+    /**
      * 采购订单行沉淀/复用采购清单：同供应商 + 名称 + 规格 + 单位 已存在则更新参考价与票税，否则新增。
      *
      * @return 采购清单项

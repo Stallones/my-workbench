@@ -29,8 +29,13 @@ public interface ErpProjectMapper extends BaseMapperX<ErpProjectDO> {
         return selectOne(ErpProjectDO::getNo, no);
     }
 
+    default ErpProjectDO selectByDefaultStatus() {
+        return selectOne(ErpProjectDO::getDefaultStatus, true);
+    }
+
     default List<ErpProjectDO> selectSimpleList() {
         return selectList(new LambdaQueryWrapperX<ErpProjectDO>()
+                .orderByDesc(ErpProjectDO::getDefaultStatus)
                 .orderByDesc(ErpProjectDO::getId));
     }
 

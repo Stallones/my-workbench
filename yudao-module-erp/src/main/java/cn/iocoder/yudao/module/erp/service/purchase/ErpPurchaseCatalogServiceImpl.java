@@ -4,7 +4,6 @@ import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpEngineeringConsumptionMapper;
-import cn.iocoder.yudao.module.erp.construction.enums.BoqCategoryEnum;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.catalog.ErpPurchaseCatalogPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.catalog.ErpPurchaseCatalogSaveReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseCatalogDO;
@@ -31,7 +30,6 @@ import java.util.Map;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertMap;
-import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.BOQ_ITEM_CATEGORY_INVALID;
 import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.*;
 
 /**
@@ -201,6 +199,14 @@ public class ErpPurchaseCatalogServiceImpl implements ErpPurchaseCatalogService 
     }
 
     @Override
+    public List<ErpPurchaseCatalogDO> getPurchaseCatalogListBySupplierId(Long supplierId, Integer status) {
+        if (supplierId == null) {
+            return Collections.emptyList();
+        }
+        return purchaseCatalogMapper.selectListBySupplierId(supplierId, status);
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public ErpPurchaseCatalogDO upsertForPurchaseOrder(Long supplierId, String category, String name,
                                                        String spec, String unit, BigDecimal refUnitPrice,
@@ -358,8 +364,8 @@ public class ErpPurchaseCatalogServiceImpl implements ErpPurchaseCatalogService 
 
     private static String normalizeAndValidateCategory(String category) {
         String value = normalizeCategory(category);
-        if (!BoqCategoryEnum.isValid(value)) {
-            throw exception(BOQ_ITEM_CATEGORY_INVALID, category);
+        if (value.length() > 32) {
+            throw exception(PURCHASE_CATALOG_CATEGORY_INVALID, category);
         }
         return value;
     }

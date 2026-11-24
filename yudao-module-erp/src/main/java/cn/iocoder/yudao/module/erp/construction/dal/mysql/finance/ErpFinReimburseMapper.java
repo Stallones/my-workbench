@@ -31,7 +31,6 @@ public interface ErpFinReimburseMapper extends BaseMapperX<ErpFinReimburseDO> {
                                 + "AND i.expense_category = {0} AND i.deleted = 0",
                         reqVO.getExpenseCategory())
                 .likeIfPresent(ErpFinReimburseDO::getNo, reqVO.getNo())
-                .eqIfPresent(ErpFinReimburseDO::getProjectId, reqVO.getProjectId())
                 .eqIfPresent(ErpFinReimburseDO::getApplicantType, reqVO.getApplicantType())
                 .eqIfPresent(ErpFinReimburseDO::getApplicantId, reqVO.getApplicantId())
                 .exists(reqVO.getPurchaseInId() != null,
@@ -39,6 +38,11 @@ public interface ErpFinReimburseMapper extends BaseMapperX<ErpFinReimburseDO> {
                                 + "WHERE rp.reimburse_id = erp_fin_reimburse.id "
                                 + "AND rp.purchase_in_id = {0} AND rp.deleted = 0",
                         reqVO.getPurchaseInId());
+        if (Boolean.TRUE.equals(reqVO.getUnassignedProject())) {
+            query.isNull(ErpFinReimburseDO::getProjectId);
+        } else {
+            query.eqIfPresent(ErpFinReimburseDO::getProjectId, reqVO.getProjectId());
+        }
         // 业务口径「待报销」同时包含草稿 0 与已审批待付款 10；10 不单独暴露给用户。
         if (Objects.equals(reqVO.getStatus(), ReimburseStatusEnum.DRAFT.getStatus())) {
             query.in(ErpFinReimburseDO::getStatus,
@@ -48,11 +52,26 @@ public interface ErpFinReimburseMapper extends BaseMapperX<ErpFinReimburseDO> {
         }
         return selectPage(reqVO, query
                 .eqIfPresent(ErpFinReimburseDO::getPayWithSalary, reqVO.getPayWithSalary())
+                .eqIfPresent(ErpFinReimburseDO::getClaimantName, reqVO.getClaimantNameExact())
                 .likeIfPresent(ErpFinReimburseDO::getClaimantName, reqVO.getClaimantName())
                 .betweenIfPresent(ErpFinReimburseDO::getReimburseDate, reqVO.getReimburseDate())
                 .betweenIfPresent(ErpFinReimburseDO::getExpenseDate, reqVO.getExpenseDate())
                 .orderByDesc(ErpFinReimburseDO::getReimburseDate)
                 .orderByDesc(ErpFinReimburseDO::getId));
+    }
+
+    default List<ErpFinReimburseDO> selectListForTree() {
+        return selectList(new LambdaQueryWrapperX<ErpFinReimburseDO>()
+                .select(ErpFinReimburseDO::getId,
+                        ErpFinReimburseDO::getProjectId,
+                        ErpFinReimburseDO::getApplicantType,
+                        ErpFinReimburseDO::getApplicantId,
+                        ErpFinReimburseDO::getClaimantType,
+                        ErpFinReimburseDO::getClaimantId,
+                        ErpFinReimburseDO::getClaimantName,
+                        ErpFinReimburseDO::getAmount,
+                        ErpFinReimburseDO::getTotalAmount)
+                .orderByAsc(ErpFinReimburseDO::getId));
     }
 
     default ErpFinReimburseDO selectByIdForUpdate(Long id) {

@@ -3,14 +3,19 @@ package cn.iocoder.yudao.module.erp.construction.service.machine;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.shift.MachineShiftSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineShiftDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineShiftMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineOwnershipTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineShiftStatusEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.PaymentStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
@@ -36,6 +41,7 @@ import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SHIFT_OVER_PAID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SHIFT_OWNED_NOT_ALLOWED;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SHIFT_PAID_CANNOT_VOID;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SHIFT_PENDING_PAYMENT_EXISTS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SHIFT_REVERSE_AMOUNT_INVALID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -83,6 +89,10 @@ class ErpMachineShiftServiceImplTest {
     private ErpNoRedisDAO noRedisDAO;
     @Mock
     private ErpProjectCostService projectCostService;
+    @Mock
+    private ErpFinPaymentItemMapper paymentItemMapper;
+    @Mock
+    private ErpFinPaymentMapper paymentMapper;
 
     @InjectMocks
     private ErpMachineShiftServiceImpl shiftService;
@@ -197,6 +207,68 @@ class ErpMachineShiftServiceImplTest {
     }
 
     @Test
+    void unconfirmShift_pendingApprovedPayment_throwsWithoutReversingCost() {
+        when(shiftMapper.selectByIdForUpdate(SHIFT_ID)).thenReturn(existingShift("1.0"));
+        when(paymentItemMapper.selectListByBiz(
+                DocumentBizTypeConstants.MACHINE_SHIFT, SHIFT_ID))
+                .thenReturn(List.of(pendingPaymentItem()));
+        when(paymentMapper.selectBatchIds(any()))
+                .thenReturn(List.of(payment(PaymentStatusEnum.APPROVED.getStatus())));
+
+        assertThatThrownBy(() -> shiftService.unconfirmShift(SHIFT_ID))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        MACHINE_SHIFT_PENDING_PAYMENT_EXISTS.getCode());
+        verifyNoInteractions(projectCostService);
+        verify(shiftMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void voidShift_pendingDraftPayment_throwsWithoutReversingCost() {
+        when(shiftMapper.selectByIdForUpdate(SHIFT_ID)).thenReturn(existingShift("1.0"));
+        when(paymentItemMapper.selectListByBiz(
+                DocumentBizTypeConstants.MACHINE_SHIFT, SHIFT_ID))
+                .thenReturn(List.of(pendingPaymentItem()));
+        when(paymentMapper.selectBatchIds(any()))
+                .thenReturn(List.of(payment(PaymentStatusEnum.DRAFT.getStatus())));
+
+        assertThatThrownBy(() -> shiftService.voidShift(SHIFT_ID))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        MACHINE_SHIFT_PENDING_PAYMENT_EXISTS.getCode());
+        verifyNoInteractions(projectCostService);
+        verify(shiftMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void unconfirmShift_noPendingPayment_reversesCost() {
+        when(shiftMapper.selectByIdForUpdate(SHIFT_ID)).thenReturn(existingShift("1.0"));
+        when(paymentItemMapper.selectListByBiz(
+                DocumentBizTypeConstants.MACHINE_SHIFT, SHIFT_ID))
+                .thenReturn(List.of());
+        when(shiftMapper.update(isNull(), any())).thenReturn(1);
+
+        shiftService.unconfirmShift(SHIFT_ID);
+
+        verify(projectCostService).reverseCost(DocumentBizTypeConstants.MACHINE_SHIFT, SHIFT_ID);
+    }
+
+    @Test
+    void voidShift_failedPayment_allowsVoid() {
+        when(shiftMapper.selectByIdForUpdate(SHIFT_ID)).thenReturn(existingShift("1.0"));
+        when(paymentItemMapper.selectListByBiz(
+                DocumentBizTypeConstants.MACHINE_SHIFT, SHIFT_ID))
+                .thenReturn(List.of(pendingPaymentItem()));
+        when(paymentMapper.selectBatchIds(any()))
+                .thenReturn(List.of(payment(PaymentStatusEnum.FAILED.getStatus())));
+        when(shiftMapper.update(isNull(), any())).thenReturn(1);
+
+        shiftService.voidShift(SHIFT_ID);
+
+        verify(projectCostService).reverseCost(DocumentBizTypeConstants.MACHINE_SHIFT, SHIFT_ID);
+    }
+
+    @Test
     void applyPayment_overPayable_throws() {
         ErpMachineShiftDO shift = existingShift("1.0");
         shift.setPaidAmount(new BigDecimal("1100.000000"));
@@ -262,6 +334,23 @@ class ErpMachineShiftServiceImplTest {
                 .dailyRate(new BigDecimal("1200.00"))
                 .amount(new BigDecimal(days).multiply(new BigDecimal("1200.00")))
                 .status(MachineShiftStatusEnum.CONFIRMED.getStatus())
+                .build();
+    }
+
+    private static ErpFinPaymentItemDO pendingPaymentItem() {
+        return ErpFinPaymentItemDO.builder()
+                .id(2200L)
+                .paymentId(2300L)
+                .bizType(DocumentBizTypeConstants.MACHINE_SHIFT)
+                .bizId(SHIFT_ID)
+                .status(ErpFinPaymentItemMapper.STATUS_PENDING)
+                .build();
+    }
+
+    private static ErpFinPaymentDO payment(Integer status) {
+        return ErpFinPaymentDO.builder()
+                .id(2300L)
+                .status(status)
                 .build();
     }
 

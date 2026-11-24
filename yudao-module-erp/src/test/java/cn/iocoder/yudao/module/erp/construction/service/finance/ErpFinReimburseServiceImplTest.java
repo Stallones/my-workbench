@@ -9,6 +9,8 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reim
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseBatchApproveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseTreeRespVO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinAttachmentDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseItemDO;
@@ -1107,6 +1109,53 @@ class ErpFinReimburseServiceImplTest {
                         && amount.compareTo(BigDecimal.ZERO) == 0);
         verify(finLoanService).reverseOffset(DocumentBizTypeConstants.REIMBURSE, REIMBURSE_ID);
         verify(projectCostService, never()).reverseCost(anyString(), any());
+    }
+
+    @Test
+    void getReimburseTree_groupsByProjectAndClaimantWithUnassignedPublicCosts() {
+        ErpProjectDO p1 = new ErpProjectDO();
+        p1.setId(1L);
+        p1.setName("一号项目");
+        ErpProjectDO p2 = new ErpProjectDO();
+        p2.setId(2L);
+        p2.setName("二号项目");
+        when(projectService.getProjectSimpleList()).thenReturn(List.of(p1, p2));
+
+        ErpFinReimburseDO r1 = ErpFinReimburseDO.builder()
+                .id(1L).projectId(1L).claimantName("张三").amount(new BigDecimal("100.00")).build();
+        ErpFinReimburseDO r2 = ErpFinReimburseDO.builder()
+                .id(2L).projectId(1L).claimantName("张三").amount(new BigDecimal("50.50")).build();
+        ErpFinReimburseDO r3 = ErpFinReimburseDO.builder()
+                .id(3L).projectId(1L).applicantType("WORKER").applicantId(WORKER_ID)
+                .totalAmount(new BigDecimal("200.00")).build();
+        ErpFinReimburseDO r4 = ErpFinReimburseDO.builder()
+                .id(4L).projectId(null).claimantName("王五").amount(new BigDecimal("80.00")).build();
+        when(reimburseMapper.selectListForTree()).thenReturn(List.of(r1, r2, r3, r4));
+        ErpWorkerDO worker = new ErpWorkerDO();
+        worker.setId(WORKER_ID);
+        worker.setName("李四");
+        when(workerService.getWorkerList(any())).thenReturn(List.of(worker));
+
+        List<ReimburseTreeRespVO> tree = reimburseService.getReimburseTree();
+        assertThat(tree).hasSize(3);
+        ReimburseTreeRespVO node1 = tree.get(0);
+        assertThat(node1.getProjectId()).isEqualTo(1L);
+        assertThat(node1.getCount()).isEqualTo(3L);
+        assertThat(node1.getTotalAmount()).isEqualByComparingTo("350.50");
+        assertThat(node1.getChildren()).hasSize(2);
+        assertThat(node1.getChildren().get(0).getClaimantName()).isEqualTo("张三");
+        assertThat(node1.getChildren().get(0).getCount()).isEqualTo(2L);
+        assertThat(node1.getChildren().get(1).getClaimantName()).isEqualTo("李四");
+
+        ReimburseTreeRespVO node2 = tree.get(1);
+        assertThat(node2.getProjectId()).isEqualTo(2L);
+        assertThat(node2.getCount()).isEqualTo(0L);
+
+        ReimburseTreeRespVO pubNode = tree.get(2);
+        assertThat(pubNode.getUnassignedProject()).isTrue();
+        assertThat(pubNode.getProjectName()).isEqualTo("公司公共费用");
+        assertThat(pubNode.getCount()).isEqualTo(1L);
+        assertThat(pubNode.getTotalAmount()).isEqualByComparingTo("80.00");
     }
 
     private static ErpPurchaseInDO privateAdvancePurchaseIn(String totalPrice, String paymentPrice) {

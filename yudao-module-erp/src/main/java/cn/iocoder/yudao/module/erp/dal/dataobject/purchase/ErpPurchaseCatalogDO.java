@@ -32,7 +32,7 @@ public class ErpPurchaseCatalogDO extends BaseDO {
      */
     private String code;
     /**
-     * 材料分类，沿用 erp_boq_category
+     * 物料分类，对应字典 erp_material_category
      */
     private String category;
     private String name;

@@ -51,6 +51,15 @@ public class ErpProjectController {
         return success(true);
     }
 
+    @PutMapping("/update-default-status")
+    @Operation(summary = "更新项目是否默认")
+    @PreAuthorize("@ss.hasPermission('erp:project:update')")
+    public CommonResult<Boolean> updateProjectDefaultStatus(@RequestParam("id") Long id,
+                                                            @RequestParam("defaultStatus") Boolean defaultStatus) {
+        projectService.updateProjectDefaultStatus(id, defaultStatus);
+        return success(true);
+    }
+
     @DeleteMapping("/delete")
     @Operation(summary = "删除项目")
     @Parameter(name = "id", description = "编号", required = true)

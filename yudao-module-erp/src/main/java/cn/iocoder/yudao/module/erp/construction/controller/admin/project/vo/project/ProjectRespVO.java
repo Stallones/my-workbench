@@ -52,6 +52,9 @@ public class ProjectRespVO {
     @ExcelProperty("合同金额")
     private BigDecimal contractAmount;
 
+    @Schema(description = "是否默认项目", example = "false")
+    private Boolean defaultStatus;
+
     @Schema(description = "备注", example = "备注")
     @ExcelProperty("备注")
     private String remark;

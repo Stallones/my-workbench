@@ -100,6 +100,7 @@ public interface ErrorCodeConstants {
     ErrorCode WORK_LOG_CHECK_IN_FAIL_STATUS = new ErrorCode(1_031_014_014, "记工单({})当前状态不允许签到");
     ErrorCode WORK_LOG_ITEM_UPDATE_FAIL_PAYROLL = new ErrorCode(1_031_014_015, "记工明细({})已进入工资单，无法修改");
     ErrorCode WORK_LOG_ITEM_NOT_EXISTS = new ErrorCode(1_031_014_016, "记工明细不存在");
+    ErrorCode WORK_LOG_RETURN_FAIL_STATUS = new ErrorCode(1_031_014_017, "记工单({})当前状态不允许退回，仅待确认单据可退回");
 
     // ========== 工资（1-031-015-000） ==========
     ErrorCode PAYROLL_NOT_EXISTS = new ErrorCode(1_031_015_000, "工资单不存在");
@@ -227,7 +228,7 @@ public interface ErrorCodeConstants {
     ErrorCode PAYMENT_NET_AMOUNT_NOT_POSITIVE = new ErrorCode(1_031_060_039, "付款单({})剩余成功/待过账明细净额({})必须大于 0，不能只保留采购退货负数明细");
     ErrorCode PAYMENT_ACCOUNT_REQUIRED = new ErrorCode(1_031_060_040, "付款单({})确认过账前必须选择付款账户");
     ErrorCode PAYMENT_DRAFT_RESERVED_EXCEED = new ErrorCode(1_031_060_041, "源单({}/{})已被其他待确认付款单占用：本次({}) + 待确认({}) 超过可付余额({})");
-    ErrorCode PAYMENT_RETURN_FAIL_STATUS = new ErrorCode(1_031_060_042, "付款单({})仅待确认草稿可以退回");
+    ErrorCode PAYMENT_RETURN_FAIL_STATUS = new ErrorCode(1_031_060_042, "付款单({})仅待确认（草稿/已审批）可以退回");
     ErrorCode PAYMENT_CONFIRM_POST_FAIL_STATUS = new ErrorCode(1_031_060_043, "付款单({})当前状态不允许出纳确认过账");
 
     // ========== 资金台账（1-031-080-000） ==========
@@ -497,6 +498,7 @@ public interface ErrorCodeConstants {
     ErrorCode MACHINE_SHIFT_APPLY_PAYMENT_STATUS = new ErrorCode(1_031_101_020, "台班({})当前状态不允许付款");
     ErrorCode MACHINE_SHIFT_OVER_PAID = new ErrorCode(1_031_101_021, "台班({})付款金额超过未付余额({})");
     ErrorCode MACHINE_SHIFT_REVERSE_AMOUNT_INVALID = new ErrorCode(1_031_101_022, "台班({})回滚付款金额({})超过已付金额({})");
+    ErrorCode MACHINE_SHIFT_PENDING_PAYMENT_EXISTS = new ErrorCode(1_031_101_023, "台班({})存在待确认付款，请先到「收付款管理」退回后再操作");
 
     // ========== 机械月结（1-031-102-000） ==========
     ErrorCode MACHINE_SETTLEMENT_NOT_EXISTS = new ErrorCode(1_031_102_000, "机械月结单不存在");

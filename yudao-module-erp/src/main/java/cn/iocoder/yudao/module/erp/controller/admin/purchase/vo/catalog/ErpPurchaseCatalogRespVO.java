@@ -22,7 +22,7 @@ public class ErpPurchaseCatalogRespVO {
     @ExcelProperty("编码")
     private String code;
 
-    @Schema(description = "分类", example = "LOW_PRESSURE")
+    @Schema(description = "分类", example = "PIPE_FITTING")
     private String category;
 
     @Schema(description = "名称", example = "焊条")

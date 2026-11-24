@@ -76,6 +76,10 @@ public class ErpProjectDO extends BaseDO {
      */
     private String consumptionSource;
     /**
+     * 是否默认项目
+     */
+    private Boolean defaultStatus;
+    /**
      * 备注
      */
     private String remark;

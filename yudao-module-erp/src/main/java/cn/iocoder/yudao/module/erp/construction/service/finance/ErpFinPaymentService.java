@@ -109,7 +109,7 @@ public interface ErpFinPaymentService {
     void confirmPostPayment(@Valid PaymentConfirmReqVO confirmReqVO);
 
     /**
-     * 出纳退回待确认付款草稿：记录退回原因并作废
+     * 出纳退回待确认付款（草稿或历史已审批未过账）：记录退回原因并作废
      *
      * @param returnReqVO 退回信息
      */

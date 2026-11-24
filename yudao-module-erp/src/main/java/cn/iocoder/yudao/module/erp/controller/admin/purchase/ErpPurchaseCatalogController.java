@@ -106,6 +106,17 @@ public class ErpPurchaseCatalogController {
         return success(BeanUtils.toBean(list, ErpPurchaseCatalogSimpleRespVO.class));
     }
 
+    @GetMapping("/list-by-supplier")
+    @Operation(summary = "获得指定供应商的物料清单完整列表", description = "供同供应商清单抽屉展开查看，避免受分页上限限制")
+    @PreAuthorize("@ss.hasPermission('erp:purchase-catalog:query')")
+    public CommonResult<List<ErpPurchaseCatalogRespVO>> getPurchaseCatalogListBySupplier(
+            @RequestParam("supplierId") Long supplierId,
+            @RequestParam(value = "status", required = false) Integer status) {
+        List<ErpPurchaseCatalogDO> list = purchaseCatalogService.getPurchaseCatalogListBySupplierId(
+                supplierId, status);
+        return success(buildRespVOList(list));
+    }
+
     private List<ErpPurchaseCatalogRespVO> buildRespVOList(List<ErpPurchaseCatalogDO> list) {
         if (CollUtil.isEmpty(list)) {
             return List.of();

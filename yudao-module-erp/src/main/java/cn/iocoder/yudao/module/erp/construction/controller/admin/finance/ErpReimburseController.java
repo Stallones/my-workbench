@@ -11,6 +11,7 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reim
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimbursePurchaseInRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseTreeRespVO;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinReimburseService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -72,6 +73,13 @@ public class ErpReimburseController {
     public CommonResult<PageResult<ReimburseRespVO>> getReimbursePage(
             @Valid ReimbursePageReqVO pageReqVO) {
         return success(reimburseService.getReimbursePage(pageReqVO));
+    }
+
+    @GetMapping("/tree")
+    @Operation(summary = "获得报销左侧树结构（一级项目、二级报销人）")
+    @PreAuthorize("@ss.hasPermission('erp:reimburse:query')")
+    public CommonResult<List<ReimburseTreeRespVO>> getReimburseTree() {
+        return success(reimburseService.getReimburseTree());
     }
 
     @PostMapping("/approve")

@@ -58,6 +58,9 @@ public class ErpProjectServiceImpl implements ErpProjectService {
         // 2. 插入：编号由后端生成，忽略请求传入值
         ErpProjectDO project = BeanUtils.toBean(createReqVO, ErpProjectDO.class);
         project.setNo(noRedisDAO.generate(ErpNoRedisDAO.PROJECT_NO_PREFIX));
+        if (project.getDefaultStatus() == null) {
+            project.setDefaultStatus(Boolean.FALSE);
+        }
         projectMapper.insert(project);
         return project.getId();
     }
@@ -68,9 +71,10 @@ public class ErpProjectServiceImpl implements ErpProjectService {
         // 1. 校验存在、状态
         ErpProjectDO oldProject = validateProjectExists(updateReqVO.getId());
         validateProjectStatus(updateReqVO.getStatus());
-        // 2. 更新：编号不允许修改，置空后 updateById 会保留数据库原值
+        // 2. 更新：编号和默认标记不允许通过普通编辑覆盖
         ErpProjectDO updateObj = BeanUtils.toBean(updateReqVO, ErpProjectDO.class);
         updateObj.setNo(null);
+        updateObj.setDefaultStatus(null);
         projectMapper.updateById(updateObj);
         // 3. 状态变更时记录单据事件
         if (updateReqVO.getStatus() != null && !Objects.equals(oldProject.getStatus(), updateReqVO.getStatus())) {
@@ -78,6 +82,27 @@ public class ErpProjectServiceImpl implements ErpProjectService {
                     "STATUS_CHANGE", oldProject.getStatus(), updateReqVO.getStatus(),
                     null, null, null);
         }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updateProjectDefaultStatus(Long id, Boolean defaultStatus) {
+        // 1. 校验存在
+        validateProjectExists(id);
+        boolean nextDefault = Boolean.TRUE.equals(defaultStatus);
+        // 2. 若设为默认，先清除原有的默认项目
+        if (nextDefault) {
+            ErpProjectDO existing = projectMapper.selectByDefaultStatus();
+            if (existing != null && !Objects.equals(existing.getId(), id)) {
+                projectMapper.updateById(new ErpProjectDO()
+                        .setId(existing.getId())
+                        .setDefaultStatus(Boolean.FALSE));
+            }
+        }
+        // 3. 更新当前项目默认标记
+        projectMapper.updateById(new ErpProjectDO()
+                .setId(id)
+                .setDefaultStatus(nextDefault));
     }
 
     @Override
