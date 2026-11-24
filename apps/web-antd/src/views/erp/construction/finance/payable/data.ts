@@ -12,7 +12,7 @@ import {
   getPayableStatusLabel,
   PAYABLE_SOURCE_TYPE_OPTIONS,
   PAYABLE_STATUS_OPTIONS,
-} from '../payment/data';
+} from '../payment-helpers';
 
 /** 应付台账搜索表单 */
 export function useGridFormSchema(): VbenFormSchema[] {

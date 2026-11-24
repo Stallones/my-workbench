@@ -10,6 +10,7 @@ import { message } from 'ant-design-vue';
 import { useVbenForm } from '#/adapter/form';
 import { createTeam, getTeam, updateTeam } from '#/api/erp/construction/labor';
 import { $t } from '#/locales';
+import { applyDefaultProjectToForm } from '#/views/erp/construction/shared/use-default-project';
 
 import { useFormSchema } from '../data';
 
@@ -60,6 +61,7 @@ const [Modal, modalApi] = useVbenModal({
     const data = modalApi.getData() as ErpConstructionLaborApi.Team;
     if (!data || !data.id) {
       await formApi.reset();
+      await applyDefaultProjectToForm(formApi);
       return;
     }
     modalApi.lock();

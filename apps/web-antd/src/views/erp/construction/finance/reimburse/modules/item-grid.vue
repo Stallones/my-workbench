@@ -14,6 +14,7 @@ import {
 } from '#/api/erp/construction/labor';
 import { getMachineSimpleList } from '#/api/erp/construction/machine';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
+import { resolveDefaultProjectId } from '#/views/erp/construction/shared/use-default-project';
 
 import { getExpenseCategoryOptions, useReimburseItemColumns } from '../data';
 
@@ -51,6 +52,7 @@ const teamOptions = ref<ErpConstructionFinanceApi.ReimburseItem[]>([]);
 const projectOptions = ref<ErpConstructionFinanceApi.ReimburseItem[]>([]);
 const costCodeOptions = ref<ErpConstructionFinanceApi.ReimburseItem[]>([]);
 const machineOptions = ref<MachineOption[]>([]);
+const defaultProjectId = ref<number>();
 const expenseCategoryOptions = ref(getExpenseCategoryOptions());
 let rowKeySeed = 0;
 
@@ -165,6 +167,7 @@ watch(
 async function handleAdd() {
   rows.value.push({
     _rowKey: ++rowKeySeed,
+    projectId: defaultProjectId.value,
     expenseCategory: props.fixedExpenseCategory ?? 'MISC',
     amount: 0,
     taxAmount: 0,
@@ -263,6 +266,7 @@ onMounted(async () => {
       teams.value as unknown as ErpConstructionFinanceApi.ReimburseItem[];
   }
   if (projects.status === 'fulfilled') {
+    defaultProjectId.value = resolveDefaultProjectId(projects.value);
     projectOptions.value =
       projects.value as unknown as ErpConstructionFinanceApi.ReimburseItem[];
   }

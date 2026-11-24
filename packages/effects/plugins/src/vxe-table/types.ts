@@ -11,6 +11,7 @@ import type { ClassType, DeepPartial } from '@vben/types';
 
 import type {
   BaseFormComponentType,
+  ExtendedFormApi,
   FormValues,
   VbenFormProps,
 } from '@vben-core/form-ui';
@@ -81,7 +82,10 @@ export interface VxeGridProps<
   /**
    * 表单配置
    */
-  formOptions?: VbenFormProps<D, P, TFormValues, TSubmitValues>;
+  formOptions?: VbenFormProps<D, P, TFormValues, TSubmitValues> & {
+    /** 自动加载首屏数据前填充查询表单（不影响重置行为） */
+    beforeAutoLoad?: (formApi: ExtendedFormApi) => Promise<void> | void;
+  };
   /**
    * 显示搜索表单
    */

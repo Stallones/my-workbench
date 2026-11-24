@@ -69,7 +69,7 @@ const onlyInStock = ref(true);
 
 let requestSeq = 0;
 
-function formatQty(val?: number | null): string {
+function formatQty(val?: null | number): string {
   if (val === undefined || val === null) {
     return '-';
   }
@@ -77,7 +77,7 @@ function formatQty(val?: number | null): string {
   if (!Number.isFinite(num)) {
     return '-';
   }
-  return num.toFixed(4).replace(/\.?0+$/, '');
+  return num.toFixed(1).replace(/\.?0+$/, '');
 }
 
 function buildSpecText(item: OwnerPickerItem): string {
@@ -250,10 +250,7 @@ const filteredItems = computed(() => {
     ) {
       return false;
     }
-    if (
-      sourceFilter.value !== 'ALL' &&
-      item.scopeType !== sourceFilter.value
-    ) {
+    if (sourceFilter.value !== 'ALL' && item.scopeType !== sourceFilter.value) {
       return false;
     }
     if (
@@ -546,7 +543,9 @@ const emptyDescription = computed(() => {
                     "
                     class="mr-0! px-1! text-[11px]!"
                   >
-                    {{ record.scopeType === 'CONTRACT_OUT' ? '合同外' : '合同内' }}
+                    {{
+                      record.scopeType === 'CONTRACT_OUT' ? '合同外' : '合同内'
+                    }}
                   </Tag>
                   <Tooltip :title="record.name">
                     <span class="font-medium text-foreground">

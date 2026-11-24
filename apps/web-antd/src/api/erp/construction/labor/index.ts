@@ -486,6 +486,27 @@ export function getWorkLog(id: number) {
   );
 }
 
+/** 按项目与日期查询当前有效记工单（无记录时返回 null） */
+export function getWorkLogByDate(params: {
+  projectId: number | string;
+  workDate: string;
+}) {
+  return requestClient.get<ErpConstructionLaborApi.WorkLog | null>(
+    '/erp/work-log/get-by-date',
+    { params },
+  );
+}
+
+/** 每日签到保存并锁定记工单（置为待确认） */
+export function saveAndLockWorkLog(data: ErpConstructionLaborApi.WorkLog) {
+  return requestClient.post<number>('/erp/work-log/save-and-lock', data);
+}
+
+/** 退回记工单（待确认 -> 草稿，解锁每日签到修改） */
+export function returnWorkLog(id: number) {
+  return requestClient.post(`/erp/work-log/return?id=${id}`);
+}
+
 /** 新增记工单 */
 export function createWorkLog(data: ErpConstructionLaborApi.WorkLog) {
   return requestClient.post('/erp/work-log/create', data);

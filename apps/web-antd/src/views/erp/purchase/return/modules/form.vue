@@ -19,6 +19,7 @@ import {
   getPurchaseReturn,
   updatePurchaseReturn,
 } from '#/api/erp/purchase/return';
+import { applyDefaultProjectToForm } from '#/views/erp/construction/shared/use-default-project';
 
 import { useFormSchema } from '../data';
 import ItemForm from './item-form.vue';
@@ -197,12 +198,13 @@ const [Modal, modalApi] = useVbenModal({
     formApi.setDisabled(formType.value === 'detail');
     formApi.updateSchema(useFormSchema(formType.value));
     if (!data || !data.id) {
-      // 新增时，默认选中账户
+      // 新增时，默认选中账户与默认项目
       const accountList = await getAccountSimpleList();
       const defaultAccount = accountList.find((item) => item.defaultStatus);
       if (defaultAccount) {
         await formApi.setValues({ accountId: defaultAccount.id });
       }
+      await applyDefaultProjectToForm(formApi);
       return;
     }
     modalApi.lock();

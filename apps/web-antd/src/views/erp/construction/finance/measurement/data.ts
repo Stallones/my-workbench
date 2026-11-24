@@ -386,7 +386,7 @@ export function useGridFormSchema(): VbenFormSchema[] {
 export function useGridColumns(): VxeTableGridOptions<ErpConstructionOwnerFinanceApi.Measurement>['columns'] {
   return [
     { type: 'expand', width: 50, slots: { content: 'expand_content' } },
-    { field: 'no', title: '单号', minWidth: 160 },
+    { field: 'no', title: '单号', minWidth: 160, slots: { default: 'no' } },
     { field: 'projectName', title: '项目', minWidth: 170 },
     { field: 'contractName', title: '合同', minWidth: 170 },
     { field: 'periodYm', title: '期间', minWidth: 90 },

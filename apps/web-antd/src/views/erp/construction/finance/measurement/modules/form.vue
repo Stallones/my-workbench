@@ -11,9 +11,9 @@ import {
   Button,
   Image,
   message,
+  Table,
   TabPane,
   Tabs,
-  Table,
   Tag,
 } from 'ant-design-vue';
 import dayjs from 'dayjs';
@@ -31,6 +31,7 @@ import {
   updateMeasurement,
 } from '#/api/erp/construction/owner-finance';
 import { $t } from '#/locales';
+import { fetchDefaultProjectId } from '#/views/erp/construction/shared/use-default-project';
 
 import { formatMoney, toDateString } from '../../owner-constants';
 import { useMeasurementFormSchema } from '../data';
@@ -186,10 +187,12 @@ const [Modal, modalApi] = useVbenModal({
       formData.value = undefined;
       const today = dayjs().format('YYYY-MM-DD');
       const ym = dayjs().format('YYYY-MM');
-      currentProjectId.value = undefined;
+      const defaultProjectId = await fetchDefaultProjectId();
+      currentProjectId.value = defaultProjectId;
       currentContractId.value = undefined;
       currentPeriodYm.value = ym;
       await formApi.setValues({
+        projectId: defaultProjectId,
         measureDate: today,
         periodYm: ym,
       });
@@ -203,8 +206,7 @@ const [Modal, modalApi] = useVbenModal({
       formData.value = detail;
       currentProjectId.value = detail.projectId;
       currentContractId.value = detail.contractId;
-      currentPeriodYm.value =
-        detail.periodYm || dayjs().format('YYYY-MM');
+      currentPeriodYm.value = detail.periodYm || dayjs().format('YYYY-MM');
       await formApi.setValues({
         id: detail.id,
         projectId: detail.projectId,
@@ -261,7 +263,11 @@ const [Form, formApi] = useVbenForm({
         selectedDailyMeasureIds.value = [];
         selectedChangeOrderIds.value = [];
         if (nextCid) {
-          void loadPools(values.projectId as number | undefined, nextCid, false);
+          void loadPools(
+            values.projectId as number | undefined,
+            nextCid,
+            false,
+          );
         } else {
           dailyMeasurePool.value = [];
           changeOrderPool.value = [];
@@ -424,8 +430,7 @@ async function loadPools(
     ]);
 
     const sameDraftContract =
-      Boolean(formData.value?.id) &&
-      formData.value?.contractId === contractId;
+      Boolean(formData.value?.id) && formData.value?.contractId === contractId;
 
     dailyMeasurePool.value = sameDraftContract
       ? mergeById(claimedDailyMeasures.value, unmeasuredDaily ?? [])
@@ -499,7 +504,12 @@ const dailyColumns = [
   { key: 'no', title: '单号', width: 165 },
   { key: 'measureDate', title: '计量日期', width: 110 },
   { dataIndex: 'periodYm', key: 'periodYm', title: '月份', width: 85 },
-  { dataIndex: 'warehouseName', key: 'warehouseName', title: '现场仓', width: 130 },
+  {
+    dataIndex: 'warehouseName',
+    key: 'warehouseName',
+    title: '现场仓',
+    width: 130,
+  },
   {
     dataIndex: 'itemCount',
     key: 'itemCount',
@@ -593,9 +603,7 @@ const changeColumns = [
           />
 
           <Alert
-            v-if="
-              legacyReworkIds.length > 0 || legacyManualItems.length > 0
-            "
+            v-if="legacyReworkIds.length > 0 || legacyManualItems.length > 0"
             :message="`当前历史草稿包含 ${legacyReworkIds.length} 份旧返工单与 ${legacyManualItems.length} 条旧手工行，本次编辑将原样保留。`"
             show-icon
             type="warning"
@@ -606,12 +614,16 @@ const changeColumns = [
           >
             <div class="flex flex-wrap items-center gap-4">
               <span>
-                已选每日计量：<strong>{{ selectedDailyMeasureIds.length }}</strong>
+                已选每日计量：<strong>{{
+                  selectedDailyMeasureIds.length
+                }}</strong>
                 份（装新 {{ formatMoney(dailyNewInstallTotal) }} / 拆旧
                 {{ formatMoney(dailyDemolitionTotal) }}）
               </span>
               <span>
-                已选每日签证：<strong>{{ selectedChangeOrderIds.length }}</strong>
+                已选每日签证：<strong>{{
+                  selectedChangeOrderIds.length
+                }}</strong>
                 份（{{ formatMoney(changeOrderTotal) }}
                 <span
                   v-if="zeroAmountVisaCount > 0"
@@ -634,10 +646,14 @@ const changeColumns = [
               key="DAILY_MEASURE"
               :tab="`每日计量勾选池（已选 ${selectedDailyMeasureIds.length}/${dailyMeasurePool.length}）`"
             >
-              <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div
+                class="mb-2 flex flex-wrap items-center justify-between gap-2"
+              >
                 <div class="flex flex-wrap items-center gap-2">
                   <Button
-                    :disabled="!currentContractId || dailyMeasurePool.length === 0"
+                    :disabled="
+                      !currentContractId || dailyMeasurePool.length === 0
+                    "
                     size="small"
                     type="primary"
                     @click="selectDailyByMonth"
@@ -645,7 +661,9 @@ const changeColumns = [
                     全选本月 ({{ currentPeriodYm || '-' }})
                   </Button>
                   <Button
-                    :disabled="!currentContractId || dailyMeasurePool.length === 0"
+                    :disabled="
+                      !currentContractId || dailyMeasurePool.length === 0
+                    "
                     size="small"
                     @click="selectAllDaily"
                   >
@@ -662,13 +680,16 @@ const changeColumns = [
                     :disabled="!currentContractId"
                     :loading="poolLoading"
                     size="small"
-                    @click="loadPools(currentProjectId, currentContractId, true)"
+                    @click="
+                      loadPools(currentProjectId, currentContractId, true)
+                    "
                   >
                     刷新待计量列表
                   </Button>
                 </div>
                 <span class="text-xs text-muted-foreground">
-                  仅列示「已确认且未计量」的每日计量单；点击行首 + 号可展开查看当日装新/拆旧明细
+                  仅列示「已确认且未计量」的每日计量单；点击行首 +
+                  号可展开查看当日装新/拆旧明细
                 </span>
               </div>
 
@@ -755,10 +776,14 @@ const changeColumns = [
               key="CHANGE_ORDER"
               :tab="`每日签证勾选池（已选 ${selectedChangeOrderIds.length}/${changeOrderPool.length}）`"
             >
-              <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div
+                class="mb-2 flex flex-wrap items-center justify-between gap-2"
+              >
                 <div class="flex flex-wrap items-center gap-2">
                   <Button
-                    :disabled="!currentContractId || changeOrderPool.length === 0"
+                    :disabled="
+                      !currentContractId || changeOrderPool.length === 0
+                    "
                     size="small"
                     type="primary"
                     @click="selectChangeByMonth"
@@ -766,7 +791,9 @@ const changeColumns = [
                     全选本月 ({{ currentPeriodYm || '-' }})
                   </Button>
                   <Button
-                    :disabled="!currentContractId || changeOrderPool.length === 0"
+                    :disabled="
+                      !currentContractId || changeOrderPool.length === 0
+                    "
                     size="small"
                     @click="selectAllChange"
                   >
@@ -783,13 +810,16 @@ const changeColumns = [
                     :disabled="!currentContractId"
                     :loading="poolLoading"
                     size="small"
-                    @click="loadPools(currentProjectId, currentContractId, true)"
+                    @click="
+                      loadPools(currentProjectId, currentContractId, true)
+                    "
                   >
                     刷新待计量列表
                   </Button>
                 </div>
                 <span class="text-xs text-muted-foreground">
-                  仅记录工期与照片的 0 元每日签证同样支持导入，可在月底「审定计量单」时统一核定单价
+                  仅记录工期与照片的 0
+                  元每日签证同样支持导入，可在月底「审定计量单」时统一核定单价
                 </span>
               </div>
 

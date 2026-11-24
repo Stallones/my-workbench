@@ -140,12 +140,18 @@ export function useGridFormSchema(): VbenFormSchema[] {
 }
 
 /** 列表的字段 */
-export function useGridColumns(): VxeTableGridOptions['columns'] {
+export function useGridColumns(
+  onDefaultStatusChange?: (
+    newStatus: boolean,
+    row: any,
+  ) => Promise<boolean | undefined>,
+): VxeTableGridOptions['columns'] {
   return [
     {
       field: 'no',
       title: '项目编号',
       minWidth: 140,
+      slots: { default: 'no' },
     },
     {
       field: 'name',
@@ -159,6 +165,19 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
       cellRender: {
         name: 'CellDict',
         props: { type: ERP_PROJECT_DICT.PROJECT_STATUS },
+      },
+    },
+    {
+      field: 'defaultStatus',
+      title: '是否默认',
+      minWidth: 90,
+      cellRender: {
+        attrs: { beforeChange: onDefaultStatusChange },
+        name: 'CellSwitch',
+        props: {
+          checkedValue: true,
+          unCheckedValue: false,
+        },
       },
     },
     {

@@ -1,12 +1,15 @@
 <script lang="ts" setup>
+import type { ReimburseTreeSelection } from './modules/reimburse-tree.vue';
+
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionFinanceApi } from '#/api/erp/construction/finance';
 
 import { ref } from 'vue';
 
+import { useAccess } from '@vben/access';
 import { confirm, Page, useVbenModal } from '@vben/common-ui';
 
-import { message, Tag } from 'ant-design-vue';
+import { Button, Card, message, Tag } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -29,6 +32,7 @@ import ApproveForm from './modules/approve-form.vue';
 import BatchSettleForm from './modules/batch-settle-form.vue';
 import Detail from './modules/detail.vue';
 import Form from './modules/form.vue';
+import ReimburseTree from './modules/reimburse-tree.vue';
 
 const props = withDefaults(
   defineProps<{
@@ -43,7 +47,10 @@ const props = withDefaults(
   },
 );
 
+const { hasAccessByCodes } = useAccess();
 const selectedRows = ref<ErpConstructionFinanceApi.Reimburse[]>([]);
+const treeRef = ref<InstanceType<typeof ReimburseTree>>();
+const treeSelection = ref<ReimburseTreeSelection>({ mode: 'all' });
 
 const [FormModal, formModalApi] = useVbenModal({
   connectedComponent: Form,
@@ -65,8 +72,16 @@ const [DetailModal, detailModalApi] = useVbenModal({
   destroyOnClose: true,
 });
 
-/** 刷新表格 */
+/** 刷新表格与左侧树统计 */
 function handleRefresh() {
+  selectedRows.value = [];
+  gridApi.query();
+  void treeRef.value?.reload(true);
+}
+
+/** 左侧树选择变更 */
+function handleTreeSelect(selection: ReimburseTreeSelection) {
+  treeSelection.value = selection;
   selectedRows.value = [];
   gridApi.query();
 }
@@ -146,6 +161,9 @@ function handleCreate() {
     .setData({
       fixedExpenseCategory: props.expenseCategory,
       defaultPayWithSalary: props.defaultPayWithSalary,
+      defaultProjectId: treeSelection.value.projectId,
+      defaultClaimantName: treeSelection.value.claimantName,
+      unassignedProject: treeSelection.value.unassignedProject,
     })
     .open();
 }
@@ -239,10 +257,22 @@ const [Grid, gridApi] = useVbenVxeGrid({
       ajax: {
         query: async ({ page }, formValues) => {
           selectedRows.value = [];
+          const treeParams: Partial<ErpConstructionFinanceApi.ReimbursePageParam> =
+            treeSelection.value.mode === 'all'
+              ? {}
+              : {
+                  projectId: treeSelection.value.unassignedProject
+                    ? undefined
+                    : treeSelection.value.projectId,
+                  unassignedProject:
+                    treeSelection.value.unassignedProject || undefined,
+                  claimantNameExact: treeSelection.value.claimantName,
+                };
           return await getReimbursePage({
             pageNo: page.currentPage,
             pageSize: page.pageSize,
             ...formValues,
+            ...treeParams,
             ...(props.expenseCategory
               ? { expenseCategory: props.expenseCategory }
               : {}),
@@ -287,111 +317,123 @@ const [Grid, gridApi] = useVbenVxeGrid({
     <ApproveModal @success="handleRefresh" />
     <BatchSettleModal @success="handleRefresh" />
     <DetailModal />
-    <Grid :table-title="title">
-      <template #toolbar-tools>
-        <TableAction
-          :actions="[
-            {
-              label: $t('ui.actionTitle.create', [title]),
-              type: 'primary',
-              icon: ACTION_ICON.ADD,
-              auth: ['erp:reimburse:create'],
-              onClick: handleCreate,
-            },
-            {
-              label: `批量审批${selectedRows.length > 0 ? `（${selectedRows.length}）` : ''}`,
-              type: 'primary',
-              icon: ACTION_ICON.AUDIT,
-              auth: ['erp:reimburse:approve'],
-              disabled: selectedRows.length === 0,
-              tooltip:
-                selectedRows.length === 0
-                  ? '请先勾选待审批的报销记录'
-                  : '按申请金额全额审批并进入应付台账',
-              onClick: handleBatchApprove,
-            },
-            {
-              label: `批量核销${selectedRows.length > 0 ? `（${selectedRows.length}）` : ''}`,
-              type: 'primary',
-              icon: ACTION_ICON.EDIT,
-              auth: ['erp:reimburse:settle'],
-              disabled: selectedRows.length === 0,
-              tooltip:
-                selectedRows.length === 0
-                  ? '请先勾选同一报销人的核销记录'
-                  : '批量核销（私户/冲借支）',
-              onClick: handleBatchSettle,
-            },
-          ]"
-        />
-      </template>
-      <template #status="{ row }">
-        <Tag :color="getReimburseStatusColor(row.status)">
-          {{ getReimburseStatusLabel(row.status) }}
-        </Tag>
-      </template>
-      <template #actions="{ row }">
-        <TableAction
-          :actions="[
-            {
-              label: $t('common.detail'),
-              type: 'link',
-              icon: ACTION_ICON.VIEW,
-              auth: ['erp:reimburse:query'],
-              onClick: handleDetail.bind(null, row),
-            },
-            {
-              label: $t('common.edit'),
-              type: 'link',
-              icon: ACTION_ICON.EDIT,
-              auth: ['erp:reimburse:update'],
-              ifShow: () => row.status === REIMBURSE_STATUS.DRAFT,
-              onClick: handleEdit.bind(null, row),
-            },
-            {
-              label: '审批',
-              type: 'link',
-              auth: ['erp:reimburse:approve'],
-              ifShow: () => row.status === REIMBURSE_STATUS.DRAFT,
-              onClick: handleApprove.bind(null, row),
-            },
-            {
-              label: '取消核销',
-              type: 'link',
-              auth: ['erp:reimburse:unsettle'],
-              ifShow: () => canUnsettle(row),
-              popConfirm: {
-                title: `确认取消报销单 ${row.no} 的核销吗？`,
-                confirm: handleUnsettle.bind(null, row),
-              },
-            },
-            {
-              label: '作废',
-              type: 'link',
-              danger: true,
-              icon: ACTION_ICON.CLOSE,
-              auth: ['erp:reimburse:approve'],
-              ifShow: () => canVoid(row),
-              popConfirm: {
-                title: `确认要作废报销单 ${row.no} 吗？`,
-                confirm: handleVoid.bind(null, row),
-              },
-            },
-            {
-              label: $t('common.delete'),
-              type: 'link',
-              danger: true,
-              icon: ACTION_ICON.DELETE,
-              auth: ['erp:reimburse:delete'],
-              ifShow: () => row.status === REIMBURSE_STATUS.DRAFT,
-              popConfirm: {
-                title: $t('ui.actionMessage.deleteConfirm', [row.no]),
-                confirm: handleDelete.bind(null, row),
-              },
-            },
-          ]"
-        />
-      </template>
-    </Grid>
+    <div class="flex h-full gap-4">
+      <Card class="h-full w-72 shrink-0 overflow-auto" size="small">
+        <ReimburseTree ref="treeRef" @select="handleTreeSelect" />
+      </Card>
+      <div class="min-w-0 flex-1">
+        <Grid :table-title="title">
+          <template #no="{ row }">
+            <Button
+              v-if="hasAccessByCodes(['erp:reimburse:query'])"
+              class="!px-0"
+              size="small"
+              type="link"
+              @click.stop="handleDetail(row)"
+            >
+              {{ row.no }}
+            </Button>
+            <span v-else>{{ row.no }}</span>
+          </template>
+          <template #toolbar-tools>
+            <TableAction
+              :actions="[
+                {
+                  label: $t('ui.actionTitle.create', [title]),
+                  type: 'primary',
+                  icon: ACTION_ICON.ADD,
+                  auth: ['erp:reimburse:create'],
+                  onClick: handleCreate,
+                },
+                {
+                  label: `批量审批${selectedRows.length > 0 ? `（${selectedRows.length}）` : ''}`,
+                  type: 'primary',
+                  icon: ACTION_ICON.AUDIT,
+                  auth: ['erp:reimburse:approve'],
+                  disabled: selectedRows.length === 0,
+                  tooltip:
+                    selectedRows.length === 0
+                      ? '请先勾选待审批的报销记录'
+                      : '按申请金额全额审批并进入应付台账',
+                  onClick: handleBatchApprove,
+                },
+                {
+                  label: `批量核销${selectedRows.length > 0 ? `（${selectedRows.length}）` : ''}`,
+                  type: 'primary',
+                  icon: ACTION_ICON.EDIT,
+                  auth: ['erp:reimburse:settle'],
+                  disabled: selectedRows.length === 0,
+                  tooltip:
+                    selectedRows.length === 0
+                      ? '请先勾选同一报销人的核销记录'
+                      : '批量核销（私户/冲借支）',
+                  onClick: handleBatchSettle,
+                },
+              ]"
+            />
+          </template>
+          <template #status="{ row }">
+            <Tag :color="getReimburseStatusColor(row.status)">
+              {{ getReimburseStatusLabel(row.status) }}
+            </Tag>
+          </template>
+          <template #actions="{ row }">
+            <TableAction
+              :actions="[
+                {
+                  label: $t('common.edit'),
+                  type: 'link',
+                  icon: ACTION_ICON.EDIT,
+                  auth: ['erp:reimburse:update'],
+                  ifShow: () => row.status === REIMBURSE_STATUS.DRAFT,
+                  onClick: handleEdit.bind(null, row),
+                },
+                {
+                  label: '审批',
+                  type: 'link',
+                  auth: ['erp:reimburse:approve'],
+                  ifShow: () => row.status === REIMBURSE_STATUS.DRAFT,
+                  onClick: handleApprove.bind(null, row),
+                },
+                {
+                  label: '取消核销',
+                  type: 'link',
+                  auth: ['erp:reimburse:unsettle'],
+                  ifShow: () => canUnsettle(row),
+                  popConfirm: {
+                    title: `确认取消报销单 ${row.no} 的核销吗？`,
+                    confirm: handleUnsettle.bind(null, row),
+                  },
+                },
+                {
+                  label: '作废',
+                  type: 'link',
+                  danger: true,
+                  icon: ACTION_ICON.CLOSE,
+                  auth: ['erp:reimburse:approve'],
+                  ifShow: () => canVoid(row),
+                  popConfirm: {
+                    title: `确认要作废报销单 ${row.no} 吗？`,
+                    confirm: handleVoid.bind(null, row),
+                  },
+                },
+                {
+                  label: $t('common.delete'),
+                  type: 'link',
+                  danger: true,
+                  icon: ACTION_ICON.DELETE,
+                  auth: ['erp:reimburse:delete'],
+                  ifShow: () => row.status === REIMBURSE_STATUS.DRAFT,
+                  popConfirm: {
+                    title: $t('ui.actionMessage.deleteConfirm', [row.no]),
+                    confirm: handleDelete.bind(null, row),
+                  },
+                },
+              ]"
+            />
+          </template>
+        </Grid>
+      </div>
+    </div>
   </Page>
 </template>

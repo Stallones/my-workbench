@@ -8,6 +8,7 @@ import { message } from 'ant-design-vue';
 import { useVbenForm } from '#/adapter/form';
 import { createPayroll } from '#/api/erp/construction/labor';
 import { $t } from '#/locales';
+import { applyDefaultProjectToForm } from '#/views/erp/construction/shared/use-default-project';
 
 import { useGenerateFormSchema } from '../data';
 
@@ -24,9 +25,14 @@ const [Form, formApi] = useVbenForm({
   layout: 'horizontal',
   schema: useGenerateFormSchema(),
   showDefaultActions: false,
-  handleValuesChange: (_values, changedFields) => {
+  handleValuesChange: (values, changedFields) => {
     if (changedFields.includes('scopeType')) {
-      formApi.setValues({ scopeId: undefined });
+      void formApi.setValues({ scopeId: undefined }).then(() => {
+        if (values.scopeType === 'PROJECT') {
+          return applyDefaultProjectToForm(formApi, 'scopeId');
+        }
+        return undefined;
+      });
     }
   },
 });
@@ -60,13 +66,19 @@ const [Modal, modalApi] = useVbenModal({
       return;
     }
     await formApi.reset();
+    const values = await formApi.getValues();
+    if (values.scopeType === 'PROJECT') {
+      await applyDefaultProjectToForm(formApi, 'scopeId');
+    }
   },
 });
 </script>
 
 <template>
   <Modal title="补录同步工资" class="w-1/2">
-    <div class="mx-4 mb-2 rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+    <div
+      class="mx-4 mb-2 rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+    >
       记工确认时已自动归集到当月项目草稿工资单。仅当需要从历史记工补录或手工重算时使用本入口。
     </div>
     <Form class="mx-4" />

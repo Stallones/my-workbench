@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import type { StockSelectableItem } from '../../../../stock/shared/stock-item-select.vue';
 import type {
   EngineeringQuotaSimple,
   MeasurementConsumptionRow,
@@ -8,7 +9,6 @@ import type {
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionOwnerFinanceApi } from '#/api/erp/construction/owner-finance';
 import type { ErpConstructionPricingApi } from '#/api/erp/construction/pricing';
-import type { StockSelectableItem } from '../../../../stock/shared/stock-item-select.vue';
 
 import { computed, nextTick, ref, watch } from 'vue';
 
@@ -571,7 +571,7 @@ defineExpose({ getSaveItems, validate });
           v-if="row.pricingSource !== 'BOQ'"
           v-model:value="row.unitPrice"
           :min="0"
-          :precision="4"
+          :precision="2"
           :step="0.01"
           class="w-full"
           placeholder="合同外价可微调"
@@ -627,8 +627,8 @@ defineExpose({ getSaveItems, validate });
           <InputNumber
             v-model:value="row.declaredQuantity"
             :min="0"
-            :precision="4"
-            :step="0.0001"
+            :precision="1"
+            :step="0.1"
             class="w-full"
             placeholder="申报数量"
           />
@@ -711,8 +711,8 @@ defineExpose({ getSaveItems, validate });
           <InputNumber
             v-model:value="row.quantity"
             :min="0"
-            :precision="4"
-            :step="0.0001"
+            :precision="1"
+            :step="0.1"
             class="w-full"
             placeholder="消耗数量"
           />

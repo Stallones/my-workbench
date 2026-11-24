@@ -2,6 +2,8 @@ import type { VbenFormSchema } from '#/adapter/form';
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionPricingApi } from '#/api/erp/construction/pricing';
 
+import { erpCountInputFormatter } from '@vben/utils';
+
 import { getOwnerContractsByProjectId } from '#/api/erp/construction/owner-finance';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 
@@ -13,7 +15,11 @@ export const PRICING_CATEGORY_OPTIONS: Array<{
   label: string;
   value: ErpConstructionPricingApi.PricingCategory;
 }> = [
-  { value: 'LOW_PRESSURE_PIPE', label: '低压管道', defaultSpecMode: 'STANDARD' },
+  {
+    value: 'LOW_PRESSURE_PIPE',
+    label: '低压管道',
+    defaultSpecMode: 'STANDARD',
+  },
   {
     value: 'LOW_PRESSURE_FLANGE',
     label: '低压法兰',
@@ -29,7 +35,11 @@ export const PRICING_CATEGORY_OPTIONS: Array<{
     label: '低压管件',
     defaultSpecMode: 'STANDARD',
   },
-  { value: 'MID_PRESSURE_PIPE', label: '中压管道', defaultSpecMode: 'STANDARD' },
+  {
+    value: 'MID_PRESSURE_PIPE',
+    label: '中压管道',
+    defaultSpecMode: 'STANDARD',
+  },
   {
     value: 'MID_PRESSURE_FLANGE',
     label: '中压法兰',
@@ -211,7 +221,10 @@ function compareFieldValue(
   return a.localeCompare(b, 'zh-Hans-CN');
 }
 
-function normalizeFacetField(key: PricingFacetFieldKey, value?: string): string {
+function normalizeFacetField(
+  key: PricingFacetFieldKey,
+  value?: string,
+): string {
   if (key === 'materialGrade') {
     return normalizePricingGrade(value);
   }
@@ -391,7 +404,10 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionPricingApi.
       title: '数量',
       minWidth: 95,
       align: 'right',
-      formatter: ({ cellValue }) => formatMoney(cellValue),
+      formatter: ({ cellValue }) =>
+        cellValue === null || cellValue === undefined
+          ? '-'
+          : erpCountInputFormatter(cellValue),
     },
     {
       field: 'unitPrice',
@@ -425,7 +441,10 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionPricingApi.
       title: '已计量',
       minWidth: 95,
       align: 'right',
-      formatter: ({ cellValue }) => formatMoney(cellValue),
+      formatter: ({ cellValue }) =>
+        cellValue === null || cellValue === undefined
+          ? '-'
+          : erpCountInputFormatter(cellValue),
     },
     {
       field: 'status',
@@ -434,12 +453,6 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionPricingApi.
       slots: { default: 'status' },
     },
     { field: 'remark', title: '备注', minWidth: 140 },
-    {
-      title: '操作',
-      width: 130,
-      fixed: 'right',
-      slots: { default: 'actions' },
-    },
   ];
 }
 
@@ -562,7 +575,13 @@ export function useFormSchema(
       label: '名称',
       component: 'AutoComplete',
       dependencies: {
-        triggerFields: ['category', 'material', 'materialGrade', 'connMethod', 'dn'],
+        triggerFields: [
+          'category',
+          'material',
+          'materialGrade',
+          'connMethod',
+          'dn',
+        ],
         componentProps: (values) => ({
           allowClear: true,
           filterOption: filterAutoCompleteOption,
@@ -582,7 +601,15 @@ export function useFormSchema(
       label: '材质',
       component: 'AutoComplete',
       dependencies: {
-        triggerFields: ['scopeType', 'specMode', 'category', 'name', 'materialGrade', 'connMethod', 'dn'],
+        triggerFields: [
+          'scopeType',
+          'specMode',
+          'category',
+          'name',
+          'materialGrade',
+          'connMethod',
+          'dn',
+        ],
         required: isStandardContractOut,
         componentProps: (values) => ({
           allowClear: true,
@@ -602,12 +629,22 @@ export function useFormSchema(
       label: '牌号',
       component: 'AutoComplete',
       dependencies: {
-        triggerFields: ['scopeType', 'specMode', 'category', 'name', 'material', 'connMethod', 'dn'],
+        triggerFields: [
+          'scopeType',
+          'specMode',
+          'category',
+          'name',
+          'material',
+          'connMethod',
+          'dn',
+        ],
         required: isStandardContractOut,
         componentProps: (values) => ({
           allowClear: true,
           filterOption: filterAutoCompleteOption,
-          options: getFacetOptions ? getFacetOptions('materialGrade', values) : [],
+          options: getFacetOptions
+            ? getFacetOptions('materialGrade', values)
+            : [],
           placeholder: '如：20# / 304 / 316L / Q235B',
         }),
       },
@@ -622,7 +659,15 @@ export function useFormSchema(
       label: '连接方式',
       component: 'AutoComplete',
       dependencies: {
-        triggerFields: ['scopeType', 'specMode', 'category', 'name', 'material', 'materialGrade', 'dn'],
+        triggerFields: [
+          'scopeType',
+          'specMode',
+          'category',
+          'name',
+          'material',
+          'materialGrade',
+          'dn',
+        ],
         required: isStandardContractOut,
         componentProps: (values) => ({
           allowClear: true,
@@ -642,7 +687,15 @@ export function useFormSchema(
       label: 'DN',
       component: 'AutoComplete',
       dependencies: {
-        triggerFields: ['scopeType', 'specMode', 'category', 'name', 'material', 'materialGrade', 'connMethod'],
+        triggerFields: [
+          'scopeType',
+          'specMode',
+          'category',
+          'name',
+          'material',
+          'materialGrade',
+          'connMethod',
+        ],
         required: isStandardContractOut,
         componentProps: (values) => ({
           allowClear: true,
@@ -684,7 +737,7 @@ export function useFormSchema(
       componentProps: {
         class: 'w-full!',
         min: 0,
-        precision: 6,
+        precision: 1,
         step: 1,
         placeholder: '工程量',
       },
@@ -701,7 +754,7 @@ export function useFormSchema(
       componentProps: {
         class: 'w-full!',
         min: 0,
-        precision: 6,
+        precision: 2,
         step: 1,
         placeholder: '单价（元）',
       },
@@ -728,7 +781,8 @@ export function useFormSchema(
           values.scopeType !== 'CONTRACT_IN' && values.specMode !== 'STANDARD',
       },
       componentProps: {
-        placeholder: '原规格说明或非标工作描述（如：夹套管-低压不锈钢氩电联焊直径65/100mm内）',
+        placeholder:
+          '原规格说明或非标工作描述（如：夹套管-低压不锈钢氩电联焊直径65/100mm内）',
       },
       formItemClass: 'col-span-2',
     },

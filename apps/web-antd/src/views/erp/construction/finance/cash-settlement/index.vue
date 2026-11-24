@@ -1,14 +1,15 @@
 <script lang="ts" setup>
+import type { CashSettlementRow } from './data';
+
 import type { ActionItem, VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionFinanceApi } from '#/api/erp/construction/finance';
 
-import type { CashSettlementRow } from './data';
-
 import { computed, ref } from 'vue';
 
+import { useAccess } from '@vben/access';
 import { Page, useVbenDrawer, useVbenModal } from '@vben/common-ui';
 
-import { message, Segmented, Tag } from 'ant-design-vue';
+import { Button, message, Segmented, Tag } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -16,6 +17,7 @@ import {
   getCashSettlementSummary,
 } from '#/api/erp/construction/finance';
 import { voidOwnerReceipt } from '#/api/erp/construction/owner-finance';
+import { createDetailCellClickHandler } from '#/views/erp/construction/shared/detail-link';
 
 import { formatMoney } from '../constants';
 import {
@@ -149,6 +151,16 @@ async function handleVoid(row: CashSettlementRow) {
   }
 }
 
+const { hasAccessByCodes } = useAccess();
+
+function canViewDetail(row: CashSettlementRow) {
+  return hasAccessByCodes(
+    row.direction === 'RECEIPT'
+      ? ['erp:owner-receipt:query']
+      : ['erp:payment:query'],
+  );
+}
+
 /** 行操作按方向与确认状态动态展示 */
 function getRowActions(row: CashSettlementRow): ActionItem[] {
   const isReceipt = row.direction === 'RECEIPT';
@@ -156,13 +168,6 @@ function getRowActions(row: CashSettlementRow): ActionItem[] {
   const pending = confirmStatus === CASH_CONFIRM_STATUS.PENDING;
   const confirmed = confirmStatus === CASH_CONFIRM_STATUS.CONFIRMED;
   return [
-    {
-      label: '详情',
-      type: 'link',
-      icon: ACTION_ICON.VIEW,
-      auth: isReceipt ? ['erp:owner-receipt:query'] : ['erp:payment:query'],
-      onClick: handleDetail.bind(null, row),
-    },
     {
       label: '确认过账',
       type: 'link',
@@ -177,7 +182,7 @@ function getRowActions(row: CashSettlementRow): ActionItem[] {
       danger: true,
       icon: ACTION_ICON.CLOSE,
       auth: isReceipt ? ['erp:owner-receipt:void'] : ['erp:payment:void'],
-      ifShow: () => pending && row.status === 0,
+      ifShow: () => pending && (row.status === 0 || row.status === 10),
       onClick: handleReturn.bind(null, row),
     },
     {
@@ -238,6 +243,9 @@ const [Grid, gridApi] = useVbenVxeGrid({
       search: true,
     },
   } as VxeTableGridOptions<CashSettlementRow>,
+  gridEvents: {
+    cellClick: createDetailCellClickHandler(handleDetail, canViewDetail),
+  },
 });
 
 /** 切换方向后立即重新查询 */
@@ -307,6 +315,18 @@ function handleStatusChange(value: number | string) {
 
       <div class="min-h-0 flex-1">
         <Grid table-title="收付款待确认/已确认明细">
+          <template #no="{ row }">
+            <Button
+              v-if="canViewDetail(row)"
+              class="!px-0"
+              size="small"
+              type="link"
+              @click.stop="handleDetail(row)"
+            >
+              {{ row.no || row.businessNo || '-' }}
+            </Button>
+            <span v-else>{{ row.no || row.businessNo || '-' }}</span>
+          </template>
           <template #direction="{ row }">
             <Tag :color="getCashDirectionTagColor(row.direction)">
               {{ getCashDirectionLabel(row.direction) }}

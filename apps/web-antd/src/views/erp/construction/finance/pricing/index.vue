@@ -8,11 +8,20 @@ import type { ErpConstructionPricingApi } from '#/api/erp/construction/pricing';
 
 import { computed, nextTick, reactive, ref } from 'vue';
 
+import { useAccess } from '@vben/access';
 import { Page } from '@vben/common-ui';
 
-import { Button, Card, Input, message, Select, Tabs, Tag } from 'ant-design-vue';
+import {
+  Button,
+  Card,
+  Input,
+  message,
+  Select,
+  Tabs,
+  Tag,
+} from 'ant-design-vue';
 
-import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
+import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
   deletePricingItem,
   getPricingFacets,
@@ -39,7 +48,12 @@ defineOptions({ name: 'ErpConstructionFinancePricing' });
 
 type PricingItem = ErpConstructionPricingApi.PricingItem;
 type PricingFacet = ErpConstructionPricingApi.PricingFacet;
-type FacetFieldKey = 'connMethod' | 'dn' | 'material' | 'materialGrade' | 'name';
+type FacetFieldKey =
+  | 'connMethod'
+  | 'dn'
+  | 'material'
+  | 'materialGrade'
+  | 'name';
 
 const FACET_FIELDS: FacetFieldKey[] = [
   'name',
@@ -49,9 +63,13 @@ const FACET_FIELDS: FacetFieldKey[] = [
   'dn',
 ];
 
+const { hasAccessByCodes } = useAccess();
+
 const treeRef = ref<InstanceType<typeof PricingTree>>();
 const inlineAddRef = ref<InstanceType<typeof InlineAddBar>>();
 const inlineAddVisible = ref(false);
+const editUnlocked = ref(false);
+const creatingNew = ref(false);
 const editingId = ref<number | undefined>();
 const treeSelection = ref<PricingTreeSelection>({});
 const activeTab = ref<PricingTabKey>('ALL');
@@ -222,7 +240,10 @@ function clearIncompatibleFilters(payload: PricingSavedPayload) {
   if (filters.material && filters.material !== payload.material) {
     filters.material = undefined;
   }
-  if (filters.materialGrade && filters.materialGrade !== payload.materialGrade) {
+  if (
+    filters.materialGrade &&
+    filters.materialGrade !== payload.materialGrade
+  ) {
     filters.materialGrade = undefined;
   }
   if (filters.connMethod && filters.connMethod !== payload.connMethod) {
@@ -357,16 +378,35 @@ function handleCreate() {
     return;
   }
   editingId.value = undefined;
+  creatingNew.value = true;
   inlineAddVisible.value = true;
   void nextTick(() => {
-    inlineAddRef.value?.prefillFromFilters(treeSelection.value.category, filters);
+    inlineAddRef.value?.prefillFromFilters(
+      treeSelection.value.category,
+      filters,
+    );
   });
+}
+
+function handleToggleEditLock() {
+  if (!editUnlocked.value) {
+    editUnlocked.value = true;
+    inlineAddVisible.value = true;
+    return;
+  }
+  editUnlocked.value = false;
+  if (!creatingNew.value) {
+    inlineAddVisible.value = false;
+    editingId.value = undefined;
+    inlineAddRef.value?.clearEditingSelection();
+  }
 }
 
 function handleEdit(row: PricingItem) {
   if (!row.id) {
     return;
   }
+  creatingNew.value = false;
   editingId.value = row.id;
   inlineAddVisible.value = true;
   void nextTick(() => {
@@ -376,16 +416,29 @@ function handleEdit(row: PricingItem) {
 
 function handleCloseInlineBar() {
   inlineAddVisible.value = false;
+  creatingNew.value = false;
+  editUnlocked.value = false;
   editingId.value = undefined;
 }
 
-async function handleDelete(row: PricingItem) {
-  if (!row.id) {
-    return;
+const inlineBarMode = computed<'awaiting' | 'create' | 'edit'>(() => {
+  if (editingId.value) {
+    return 'edit';
   }
-  await deletePricingItem(row.id);
-  if (row.id === editingId.value) {
-    handleCloseInlineBar();
+  if (creatingNew.value) {
+    return 'create';
+  }
+  return 'awaiting';
+});
+
+async function handleDeleteById(id: number) {
+  await deletePricingItem(id);
+  if (id === editingId.value) {
+    editingId.value = undefined;
+    inlineAddRef.value?.clearEditingSelection();
+    if (!editUnlocked.value && !creatingNew.value) {
+      inlineAddVisible.value = false;
+    }
   }
   message.success('删除成功');
   await handleAfterMutation();
@@ -428,11 +481,20 @@ const [Grid, gridApi] = useVbenVxeGrid({
     rowConfig: {
       keyField: 'id',
       isHover: true,
+      isCurrent: true,
     },
     toolbarConfig: {
       refresh: true,
     },
   } as VxeTableGridOptions<PricingItem>,
+  gridEvents: {
+    cellClick: ({ row }: { row: PricingItem }) => {
+      if (!editUnlocked.value || !row.id) {
+        return;
+      }
+      handleEdit(row);
+    },
+  },
 });
 </script>
 
@@ -554,6 +616,14 @@ const [Grid, gridApi] = useVbenVxeGrid({
                 >
                   新增合同外项
                 </Button>
+                <Button
+                  v-access:code="['erp:pricing:update']"
+                  :type="editUnlocked ? 'primary' : 'default'"
+                  :ghost="editUnlocked"
+                  @click="handleToggleEditLock"
+                >
+                  {{ editUnlocked ? '锁定编辑' : '解锁编辑' }}
+                </Button>
               </div>
             </template>
             <template #scopeType="{ row }">
@@ -570,31 +640,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
               <Tag :color="getPricingStatusTag(row.status).color">
                 {{ getPricingStatusTag(row.status).label }}
               </Tag>
-            </template>
-            <template #actions="{ row }">
-              <TableAction
-                :actions="[
-                  {
-                    label: row.scopeType === 'CONTRACT_IN' ? '校准口径' : '编辑',
-                    type: 'link',
-                    icon: ACTION_ICON.EDIT,
-                    auth: ['erp:pricing:update'],
-                    onClick: handleEdit.bind(null, row),
-                  },
-                  {
-                    label: '删除',
-                    type: 'link',
-                    danger: true,
-                    icon: ACTION_ICON.DELETE,
-                    ifShow: row.scopeType === 'CONTRACT_OUT',
-                    auth: ['erp:pricing:delete'],
-                    popConfirm: {
-                      title: `确认删除合同外计价项 ${row.code ?? ''} 吗？`,
-                      confirm: handleDelete.bind(null, row),
-                    },
-                  },
-                ]"
-              />
             </template>
             <template #empty>
               <div
@@ -624,7 +669,9 @@ const [Grid, gridApi] = useVbenVxeGrid({
         <InlineAddBar
           v-if="
             inlineAddVisible &&
-            (Boolean(editingId) || Boolean(treeSelection.contractId))
+            (editUnlocked ||
+              Boolean(editingId) ||
+              Boolean(treeSelection.contractId))
           "
           ref="inlineAddRef"
           class="shrink-0"
@@ -635,8 +682,14 @@ const [Grid, gridApi] = useVbenVxeGrid({
           :facets="facets"
           :default-category="treeSelection.category"
           :current-filters="filters"
+          :mode="inlineBarMode"
+          :edit-unlocked="editUnlocked"
+          :can-update="hasAccessByCodes(['erp:pricing:update'])"
+          :can-delete="hasAccessByCodes(['erp:pricing:delete'])"
           @saved="handleAfterMutation"
           @editing-change="(id) => (editingId = id)"
+          @switch-create="creatingNew = true"
+          @delete="handleDeleteById"
           @close="handleCloseInlineBar"
         />
       </div>

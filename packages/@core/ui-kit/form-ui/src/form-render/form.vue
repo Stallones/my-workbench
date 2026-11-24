@@ -107,6 +107,12 @@ const formCollapsed = computed(() => {
   return props.collapsed && isCalculated.value;
 });
 
+const canCollapse = computed(() => {
+  return (
+    isCalculated.value && (props.schema?.length ?? 0) > keepFormItemIndex.value
+  );
+});
+
 function normalizeFieldSchema(schema: FormFieldSchema, hidden = false) {
   return createFormFieldSchema(schema as never, {
     commonConfig: props.commonConfig,
@@ -200,7 +206,7 @@ function getGroupWrapperClass(schema: NormalizedFormGroupSchema) {
           </template>
         </FormField>
       </template>
-      <slot :shapes="shapes"></slot>
+      <slot :can-collapse="canCollapse" :shapes="shapes"></slot>
     </div>
   </component>
 </template>

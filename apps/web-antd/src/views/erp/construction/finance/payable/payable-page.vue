@@ -14,12 +14,13 @@ import {
   getPayablePage,
   getPayableSummary,
 } from '#/api/erp/construction/finance';
+import { createDetailCellClickHandler } from '#/views/erp/construction/shared/detail-link';
 
 import { formatMoney } from '../constants';
 import {
   formatMoneyOrDash,
   PAYABLE_SOURCE_TO_PAYMENT_TYPE,
-} from '../payment/data';
+} from '../payment-helpers';
 import { getPayableStatusTag, useGridColumns, useGridFormSchema } from './data';
 import PaymentPushModal from './modules/payment-push-modal.vue';
 import SourceDetailDrawer from './modules/source-detail-drawer.vue';
@@ -174,6 +175,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
     },
   } as VxeTableGridOptions<PayableRow>,
   gridEvents: {
+    cellClick: createDetailCellClickHandler(handleDetail),
     checkboxAll: ({ records }: { records: PayableRow[] }) => {
       selectedRows.value = records;
     },
@@ -231,7 +233,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
             type="link"
             size="small"
             class="!h-auto !px-0"
-            @click="handleDetail(row)"
+            @click.stop="handleDetail(row)"
           >
             {{ row.sourceNo }}
           </Button>
@@ -262,13 +264,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
         <template #actions="{ row }">
           <TableAction
             :actions="[
-              {
-                label: '详情',
-                type: 'link',
-                icon: ACTION_ICON.VIEW,
-                auth: ['erp:payable:query'],
-                onClick: handleDetail.bind(null, row),
-              },
               {
                 label: '发起付款',
                 type: 'link',

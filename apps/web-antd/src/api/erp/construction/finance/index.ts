@@ -86,6 +86,8 @@ export namespace ErpConstructionFinanceApi {
   export interface ReimbursePageParam extends PageParam {
     no?: string;
     projectId?: number;
+    unassignedProject?: boolean;
+    claimantNameExact?: string;
     applicantType?: string;
     applicantId?: number;
     status?: number;
@@ -95,6 +97,23 @@ export namespace ErpConstructionFinanceApi {
     claimantName?: string;
     expenseDate?: string[];
     purchaseInId?: number;
+  }
+
+  /** 报销左侧树 - 报销人二级节点 */
+  export interface ReimburseTreeClaimant {
+    claimantName: string;
+    count: number;
+    totalAmount: number;
+  }
+
+  /** 报销左侧树 - 项目一级节点 */
+  export interface ReimburseTreeProject {
+    projectId?: number;
+    projectName: string;
+    unassignedProject?: boolean;
+    count: number;
+    totalAmount: number;
+    children?: ReimburseTreeClaimant[];
   }
 
   /** 报销单新增/修改请求 */
@@ -647,6 +666,13 @@ export function getReimbursePage(
   return requestClient.get<PageResult<ErpConstructionFinanceApi.Reimburse>>(
     '/erp/reimburse/page',
     { params },
+  );
+}
+
+/** 查询报销左侧树（一级项目、二级报销人） */
+export function getReimburseTree() {
+  return requestClient.get<ErpConstructionFinanceApi.ReimburseTreeProject[]>(
+    '/erp/reimburse/tree',
   );
 }
 

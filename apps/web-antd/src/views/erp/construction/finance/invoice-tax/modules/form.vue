@@ -16,6 +16,7 @@ import {
   updateInvoiceReceiverType,
 } from '#/api/erp/construction/finance/invoice';
 import { $t } from '#/locales';
+import { applyDefaultProjectToForm } from '#/views/erp/construction/shared/use-default-project';
 
 import { INVOICE_DIRECTION_DEFAULT_RECEIVER } from '../../constants';
 import { toDateString } from '../../owner-constants';
@@ -192,6 +193,7 @@ const [Modal, modalApi] = useVbenModal({
           includeInCost: false,
           purchaseInSynced: false,
         });
+        await applyDefaultProjectToForm(formApi);
       } finally {
         initializing.value = false;
       }

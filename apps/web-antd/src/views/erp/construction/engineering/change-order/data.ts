@@ -133,15 +133,6 @@ export const CHANGE_ORDER_MEASURED_OPTIONS = [
 export function useGridFormSchema(): VbenFormSchema[] {
   return [
     {
-      fieldName: 'no',
-      label: '签证单号',
-      component: 'Input',
-      componentProps: {
-        allowClear: true,
-        placeholder: '输入每日签证单号',
-      },
-    },
-    {
       fieldName: 'projectId',
       label: '所属项目',
       component: 'ApiSelect',
@@ -151,20 +142,6 @@ export function useGridFormSchema(): VbenFormSchema[] {
         optionFilterProp: 'label',
         placeholder: '全部项目',
         api: getProjectSimpleList,
-        labelField: 'name',
-        valueField: 'id',
-      },
-    },
-    {
-      fieldName: 'contractId',
-      label: '业主合同',
-      component: 'ApiSelect',
-      componentProps: {
-        allowClear: true,
-        showSearch: true,
-        optionFilterProp: 'label',
-        placeholder: '全部合同',
-        api: () => getContractSimpleList(),
         labelField: 'name',
         valueField: 'id',
       },
@@ -201,6 +178,20 @@ export function useGridFormSchema(): VbenFormSchema[] {
       },
     },
     {
+      fieldName: 'contractId',
+      label: '业主合同',
+      component: 'ApiSelect',
+      componentProps: {
+        allowClear: true,
+        showSearch: true,
+        optionFilterProp: 'label',
+        placeholder: '全部合同',
+        api: () => getContractSimpleList(),
+        labelField: 'name',
+        valueField: 'id',
+      },
+    },
+    {
       fieldName: 'occurDate',
       label: '签证日期',
       component: 'RangePicker',
@@ -209,13 +200,22 @@ export function useGridFormSchema(): VbenFormSchema[] {
         allowClear: true,
       },
     },
+    {
+      fieldName: 'no',
+      label: '签证单号',
+      component: 'Input',
+      componentProps: {
+        allowClear: true,
+        placeholder: '输入每日签证单号',
+      },
+    },
   ];
 }
 
 export function useGridColumns(): VxeTableGridOptions<ErpConstructionEngineeringApi.ChangeOrder>['columns'] {
   return [
     { type: 'seq', width: 55, title: '序号' },
-    { field: 'no', title: '单号', minWidth: 155 },
+    { field: 'no', title: '单号', minWidth: 155, slots: { default: 'no' } },
     {
       field: 'occurDate',
       title: '签证日期',

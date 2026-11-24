@@ -4,10 +4,11 @@ import type { ErpPurchaseReturnApi } from '#/api/erp/purchase/return';
 
 import { ref } from 'vue';
 
+import { useAccess } from '@vben/access';
 import { DocAlert, Page, useVbenModal } from '@vben/common-ui';
 import { downloadFileFromBlobPart, isEmpty } from '@vben/utils';
 
-import { message } from 'ant-design-vue';
+import { Button, message } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -23,6 +24,8 @@ import Form from './modules/form.vue';
 
 /** ERP 采购退货列表 */
 defineOptions({ name: 'ErpPurchaseReturn' });
+
+const { hasAccessByCodes } = useAccess();
 
 const [FormModal, formModalApi] = useVbenModal({
   connectedComponent: Form,
@@ -143,6 +146,18 @@ const [Grid, gridApi] = useVbenVxeGrid({
     <FormModal @success="handleRefresh" />
 
     <Grid table-title="采购退货列表">
+      <template #no="{ row }">
+        <Button
+          v-if="hasAccessByCodes(['erp:purchase-return:query'])"
+          class="!px-0"
+          size="small"
+          type="link"
+          @click.stop="handleDetail(row)"
+        >
+          {{ row.no }}
+        </Button>
+        <span v-else>{{ row.no }}</span>
+      </template>
       <template #toolbar-tools>
         <TableAction
           :actions="[
@@ -178,13 +193,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
       <template #actions="{ row }">
         <TableAction
           :actions="[
-            {
-              label: $t('common.detail'),
-              type: 'link',
-              icon: ACTION_ICON.VIEW,
-              auth: ['erp:purchase-return:query'],
-              onClick: handleDetail.bind(null, row),
-            },
             {
               label: $t('common.edit'),
               type: 'link',

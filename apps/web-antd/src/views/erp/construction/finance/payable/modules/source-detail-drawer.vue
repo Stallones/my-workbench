@@ -10,7 +10,7 @@ import { computed, nextTick, ref } from 'vue';
 
 import { useVbenDrawer } from '@vben/common-ui';
 
-import { Descriptions, Image, Spin, Tag, message } from 'ant-design-vue';
+import { Descriptions, Image, message, Spin, Tag } from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -28,13 +28,12 @@ import { getPurchaseReturn } from '#/api/erp/purchase/return';
 
 import { formatMoney } from '../../constants';
 import { toDateString } from '../../owner-constants';
+import { getPayableSourceTypeLabel } from '../../payment-helpers';
 import {
-  getPayChannelLabel,
   getReimburseStatusColor,
   getReimburseStatusLabel,
   getSettlementModeLabel,
 } from '../../reimburse/data';
-import { getPayableSourceTypeLabel } from '../../payment/data';
 
 interface PayableRow extends ErpConstructionFinanceApi.Payable {
   _rowKey?: string;
@@ -702,11 +701,8 @@ function getSettlementMachine(row: SettlementDetailRow) {
           <Descriptions.Item label="项目">
             {{ reimburse.projectName || '公司公共费用' }}
           </Descriptions.Item>
-          <Descriptions.Item label="金额">
+          <Descriptions.Item label="金额" :span="2">
             {{ formatMoney(reimburse.amount ?? reimburse.totalAmount) }}
-          </Descriptions.Item>
-          <Descriptions.Item label="原支付方式">
-            {{ getPayChannelLabel(reimburse.originalPayChannel) }}
           </Descriptions.Item>
           <Descriptions.Item label="核销方式">
             {{ getSettlementModeLabel(reimburse.settlementMode) }}

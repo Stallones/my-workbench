@@ -24,7 +24,7 @@ import {
   formatMoneyOrDash,
   getPaymentItemBizTypeLabel,
   getPaymentTypeLabel,
-} from '../../payment/data';
+} from '../../payment-helpers';
 
 interface CashSettlementRow extends ErpConstructionFinanceApi.CashSettlement {
   _rowKey?: string;

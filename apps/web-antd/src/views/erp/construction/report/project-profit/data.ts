@@ -101,6 +101,7 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionReportApi.P
       title: '项目编号',
       minWidth: 120,
       fixed: 'left',
+      slots: { default: 'projectNo' },
     },
     {
       field: 'projectName',
@@ -267,12 +268,6 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionReportApi.P
       title: '分摊口径',
       minWidth: 120,
       slots: { default: 'crossProjectEstimated' },
-    },
-    {
-      title: '操作',
-      width: 90,
-      fixed: 'right',
-      slots: { default: 'actions' },
     },
   ];
 }

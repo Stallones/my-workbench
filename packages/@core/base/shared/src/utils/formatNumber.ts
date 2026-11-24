@@ -100,7 +100,7 @@ export function calculateRelativeRate(
 
 // ========== ERP 专属方法 ==========
 
-const ERP_COUNT_DIGIT = 3;
+const ERP_COUNT_DIGIT = 1;
 const ERP_PRICE_DIGIT = 2;
 
 /**
@@ -130,7 +130,7 @@ export function erpNumberFormatter(
 }
 
 /**
- * 【ERP】格式化数量，保留三位小数
+ * 【ERP】格式化数量，保留一位小数
  *
  * 例如说：库存数量
  *
@@ -142,7 +142,7 @@ export function erpCountInputFormatter(num: number | string | undefined) {
 }
 
 /**
- * 【ERP】格式化数量，保留三位小数
+ * 【ERP】格式化数量，保留一位小数
  *
  * @param cellValue 数量
  * @return 格式化后的数量

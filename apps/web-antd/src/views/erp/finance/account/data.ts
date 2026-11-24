@@ -50,7 +50,8 @@ export function useFormSchema(): VbenFormSchema[] {
       dependencies: {
         triggerFields: ['accountType'],
         show: (values) => values.accountType === 'PRIVATE',
-        rules: (values) => (values.accountType === 'PRIVATE' ? 'required' : null),
+        rules: (values) =>
+          values.accountType === 'PRIVATE' ? 'required' : null,
       },
       componentProps: {
         placeholder: '如：老板微信 / 财务备用金 / 张三借支户',
@@ -153,15 +154,6 @@ export function useGridFormSchema(): VbenFormSchema[] {
         ],
         allowClear: true,
         placeholder: '请选择账户类型',
-      },
-    },
-    {
-      fieldName: 'remark',
-      label: '备注',
-      component: 'Input',
-      componentProps: {
-        placeholder: '请输入备注',
-        allowClear: true,
       },
     },
   ];

@@ -4,18 +4,21 @@ import type { ErpConstructionProjectApi } from '#/api/erp/construction/project';
 
 import { ref } from 'vue';
 
-import { Page, useVbenModal } from '@vben/common-ui';
+import { useAccess } from '@vben/access';
+import { confirm, Page, useVbenModal } from '@vben/common-ui';
 import { downloadFileFromBlobPart } from '@vben/utils';
 
-import { message } from 'ant-design-vue';
+import { Button, message } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
   deleteProject,
   exportProject,
   getProjectPage,
+  updateProjectDefaultStatus,
 } from '#/api/erp/construction/project';
 import { $t } from '#/locales';
+import { invalidateDefaultProjectCache } from '#/views/erp/construction/shared/use-default-project';
 import { useResizablePane } from '#/views/erp/construction/shared/use-resizable-pane';
 
 import { useGridColumns, useGridFormSchema } from './data';
@@ -52,7 +55,27 @@ const [ProjectDetailModal, projectDetailModalApi] = useVbenModal({
 
 /** 刷新表格 */
 function handleRefresh() {
+  invalidateDefaultProjectCache();
   gridApi.query();
+}
+
+const { hasAccessByCodes } = useAccess();
+
+/** 修改默认状态 */
+async function handleDefaultStatusChange(
+  newStatus: boolean,
+  row: ErpConstructionProjectApi.Project,
+): Promise<boolean | undefined> {
+  const text = newStatus ? '设置' : '取消';
+  try {
+    await confirm(`确认要${text}"${row.name}"为默认项目吗?`);
+  } catch {
+    return false;
+  }
+  await updateProjectDefaultStatus(row.id!, newStatus);
+  message.success(`${text}默认成功`);
+  handleRefresh();
+  return true;
 }
 
 /** 导出表格 */
@@ -99,7 +122,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
     schema: useGridFormSchema(),
   },
   gridOptions: {
-    columns: useGridColumns(),
+    columns: useGridColumns(handleDefaultStatusChange),
     height: 'auto',
     keepSource: true,
     proxyConfig: {
@@ -189,15 +212,21 @@ const [Grid, gridApi] = useVbenVxeGrid({
               ]"
             />
           </template>
+          <template #no="{ row }">
+            <Button
+              v-if="hasAccessByCodes(['erp:project:query'])"
+              class="!px-0"
+              size="small"
+              type="link"
+              @click.stop="handleProjectDetail(row)"
+            >
+              {{ row.no }}
+            </Button>
+            <span v-else>{{ row.no }}</span>
+          </template>
           <template #actions="{ row }">
             <TableAction
               :actions="[
-                {
-                  label: '详情',
-                  type: 'link',
-                  auth: ['erp:project:query'],
-                  onClick: handleProjectDetail.bind(null, row),
-                },
                 {
                   label: $t('common.edit'),
                   type: 'link',

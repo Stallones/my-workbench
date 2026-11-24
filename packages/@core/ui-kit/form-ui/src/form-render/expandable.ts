@@ -49,7 +49,7 @@ export function useExpandable(props: FormRenderProps) {
   );
 
   async function calculateRowMapping() {
-    if (!props.showCollapseButton) {
+    if (!props.showCollapseButton || !isVisible.value) {
       return;
     }
 
@@ -67,12 +67,14 @@ export function useExpandable(props: FormRenderProps) {
     const formItems = [...wrapperRef.value.children];
 
     const container = wrapperRef.value;
+    const containerRect = container?.getBoundingClientRect();
+    if (!containerRect || containerRect.width === 0) {
+      return;
+    }
     const containerStyles = window.getComputedStyle(container);
     const rowHeights = containerStyles
       .getPropertyValue('grid-template-rows')
       .split(' ');
-
-    const containerRect = container?.getBoundingClientRect();
 
     formItems.forEach((el) => {
       const itemRect = el.getBoundingClientRect();

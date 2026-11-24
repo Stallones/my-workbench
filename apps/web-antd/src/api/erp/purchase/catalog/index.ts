@@ -68,6 +68,17 @@ export function getPurchaseCatalogSimpleList(params?: {
   );
 }
 
+/** 查询指定供应商的物料清单完整列表 */
+export function getPurchaseCatalogListBySupplier(
+  supplierId: number,
+  status?: number,
+) {
+  return requestClient.get<ErpPurchaseCatalogApi.Catalog[]>(
+    '/erp/purchase-catalog/list-by-supplier',
+    { params: { supplierId, status } },
+  );
+}
+
 /** 查询采购清单详情 */
 export function getPurchaseCatalog(id: number) {
   return requestClient.get<ErpPurchaseCatalogApi.Catalog>(

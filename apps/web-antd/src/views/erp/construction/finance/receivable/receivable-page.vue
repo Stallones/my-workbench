@@ -5,9 +5,10 @@ import type { ErpConstructionOwnerFinanceApi } from '#/api/erp/construction/owne
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
 
+import { useAccess } from '@vben/access';
 import { useVbenModal } from '@vben/common-ui';
 
-import { InputNumber, message, Modal } from 'ant-design-vue';
+import { Button, InputNumber, message, Modal } from 'ant-design-vue';
 import dayjs from 'dayjs';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
@@ -32,6 +33,7 @@ import Form from './modules/form.vue';
 defineOptions({ name: 'ErpConstructionFinanceReceivableContent' });
 
 const router = useRouter();
+const { hasAccessByCodes } = useAccess();
 const selectedRows = ref<ErpConstructionOwnerFinanceApi.Receivable[]>([]);
 const receiptRow = ref<ErpConstructionOwnerFinanceApi.Receivable>();
 const receiptAmount = ref<number | string>(0);
@@ -401,6 +403,18 @@ const [Grid, gridApi] = useVbenVxeGrid({
     </div>
   </ReceiptModal>
   <Grid table-title="应收台账">
+    <template #no="{ row }">
+      <Button
+        v-if="hasAccessByCodes(['erp:receivable:query'])"
+        class="!px-0"
+        size="small"
+        type="link"
+        @click.stop="handleDetail(row)"
+      >
+        {{ row.no }}
+      </Button>
+      <span v-else>{{ row.no }}</span>
+    </template>
     <template #toolbar-tools>
       <TableAction
         :actions="[
@@ -427,13 +441,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
     <template #actions="{ row }">
       <TableAction
         :actions="[
-          {
-            label: $t('common.detail'),
-            type: 'link',
-            icon: ACTION_ICON.VIEW,
-            auth: ['erp:receivable:query'],
-            onClick: handleDetail.bind(null, row),
-          },
           {
             label: '发起收款',
             type: 'link',

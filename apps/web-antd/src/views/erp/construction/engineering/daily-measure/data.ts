@@ -15,8 +15,12 @@ import {
   PRICING_CATEGORY_OPTIONS,
 } from '../../finance/pricing/data';
 
-export { buildPricingSpecSummary, getErrorMessage, getPricingCategoryLabel } from '../../finance/pricing/data';
 export { formatMoney, toDateString } from '../../finance/owner-constants';
+export {
+  buildPricingSpecSummary,
+  getErrorMessage,
+  getPricingCategoryLabel,
+} from '../../finance/pricing/data';
 
 export const DAILY_MEASURE_STATUS_OPTIONS = [
   { label: '草稿', value: 0 },
@@ -211,15 +215,6 @@ export function computeCatalogFilterOptions(
 export function useGridFormSchema(): VbenFormSchema[] {
   return [
     {
-      fieldName: 'no',
-      label: '单号',
-      component: 'Input',
-      componentProps: {
-        allowClear: true,
-        placeholder: '输入每日计量单号',
-      },
-    },
-    {
       fieldName: 'projectId',
       label: '所属项目',
       component: 'ApiSelect',
@@ -229,20 +224,6 @@ export function useGridFormSchema(): VbenFormSchema[] {
         optionFilterProp: 'label',
         placeholder: '全部项目',
         api: getProjectSimpleList,
-        labelField: 'name',
-        valueField: 'id',
-      },
-    },
-    {
-      fieldName: 'contractId',
-      label: '业主合同',
-      component: 'ApiSelect',
-      componentProps: {
-        allowClear: true,
-        showSearch: true,
-        optionFilterProp: 'label',
-        placeholder: '全部合同',
-        api: () => getContractSimpleList(),
         labelField: 'name',
         valueField: 'id',
       },
@@ -279,12 +260,35 @@ export function useGridFormSchema(): VbenFormSchema[] {
       },
     },
     {
+      fieldName: 'contractId',
+      label: '业主合同',
+      component: 'ApiSelect',
+      componentProps: {
+        allowClear: true,
+        showSearch: true,
+        optionFilterProp: 'label',
+        placeholder: '全部合同',
+        api: () => getContractSimpleList(),
+        labelField: 'name',
+        valueField: 'id',
+      },
+    },
+    {
       fieldName: 'measureDate',
       label: '计量日期',
       component: 'RangePicker',
       componentProps: {
         ...getRangePickerDefaultProps(),
         allowClear: true,
+      },
+    },
+    {
+      fieldName: 'no',
+      label: '单号',
+      component: 'Input',
+      componentProps: {
+        allowClear: true,
+        placeholder: '输入每日计量单号',
       },
     },
   ];
@@ -294,7 +298,7 @@ export function useGridFormSchema(): VbenFormSchema[] {
 export function useGridColumns(): VxeTableGridOptions<ErpConstructionEngineeringApi.DailyMeasure>['columns'] {
   return [
     { type: 'seq', width: 55, title: '序号' },
-    { field: 'no', title: '单号', minWidth: 155 },
+    { field: 'no', title: '单号', minWidth: 155, slots: { default: 'no' } },
     {
       field: 'measureDate',
       title: '计量日期',

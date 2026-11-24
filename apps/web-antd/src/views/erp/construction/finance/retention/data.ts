@@ -85,7 +85,12 @@ function formatRetentionRate(value?: null | number | string) {
 /** 质保金台账列 */
 export function useRetentionGridColumns(): VxeTableGridOptions<ErpConstructionOwnerFinanceApi.Retention>['columns'] {
   return [
-    { field: 'projectName', title: '项目', minWidth: 170 },
+    {
+      field: 'projectName',
+      title: '项目',
+      minWidth: 170,
+      slots: { default: 'projectName' },
+    },
     { field: 'contractName', title: '业主合同', minWidth: 190 },
     {
       field: 'finalSettlementAmount',

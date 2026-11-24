@@ -33,8 +33,8 @@ import { $t } from '#/locales';
 import TransferList from '#/views/erp/finance/account/modules/transfer-list.vue';
 
 import { formatMoney } from '../constants';
-import { toDateString } from '../owner-constants';
 import OtherEntryForm from '../fund-ledger/modules/other-entry-form.vue';
+import { toDateString } from '../owner-constants';
 
 /** 账户与收支 */
 defineOptions({ name: 'ErpConstructionFinanceAccountLedger' });
@@ -461,12 +461,11 @@ async function handleExport() {
   const formValues = (await gridApi.formApi.getValues()) as Record<string, any>;
   const rows: ErpConstructionFinanceApi.FundLedgerLine[] = [];
   let pageNo = 1;
-  let total = 0;
   while (true) {
     const result = await getFundLedgerPage(
       buildLedgerParams(formValues, pageNo, 200),
     );
-    total = result.total ?? 0;
+    const total = result.total ?? 0;
     rows.push(...(result.list ?? []));
     if (rows.length >= total || (result.list ?? []).length === 0) {
       break;
@@ -513,9 +512,9 @@ async function handleExport() {
   <Page auto-content-height>
     <TransferListModal @success="handleRefresh" />
     <OtherEntryModal @success="handleRefresh" />
-    <div class="flex h-full min-h-0 gap-3">
+    <div class="flex h-full min-h-0 gap-4">
       <!-- 左侧账户主表 -->
-      <aside class="flex w-80 shrink-0 flex-col gap-3">
+      <aside class="flex w-72 shrink-0 flex-col gap-3">
         <div class="rounded-lg border border-border bg-card p-3">
           <div class="flex items-baseline justify-between">
             <span class="text-sm text-muted-foreground">账户余额合计</span>
@@ -642,7 +641,7 @@ async function handleExport() {
               @click="handleSelectAccount(account)"
             >
               <div class="flex items-center gap-2">
-                <span class="size-2 shrink-0 rounded-full bg-blue-500" />
+                <span class="size-2 shrink-0 rounded-full bg-blue-500"></span>
                 <span class="truncate font-medium">{{ account.name }}</span>
                 <Tag v-if="account.defaultStatus" color="blue">默认</Tag>
                 <span class="ml-auto shrink-0 text-sm text-foreground">
@@ -691,7 +690,7 @@ async function handleExport() {
               @click="handleSelectAccount(account)"
             >
               <div class="flex items-center gap-2">
-                <span class="size-2 shrink-0 rounded-full bg-orange-500" />
+                <span class="size-2 shrink-0 rounded-full bg-orange-500"></span>
                 <span class="truncate font-medium">{{ account.name }}</span>
                 <Tag v-if="account.defaultStatus" color="blue">默认</Tag>
                 <span

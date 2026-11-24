@@ -5,11 +5,14 @@ import type { ErpStockLedgerApi } from '#/api/erp/stock/ledger';
 
 import { onMounted, ref } from 'vue';
 
+import { useAccess } from '@vben/access';
 import { Page, useVbenModal } from '@vben/common-ui';
 import { DICT_TYPE } from '@vben/constants';
 import { getDictOptions } from '@vben/hooks';
 
-import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
+import { Button } from 'ant-design-vue';
+
+import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 import { getStockBatchPage } from '#/api/erp/stock/ledger';
 import { getWarehouseSimpleList } from '#/api/erp/stock/warehouse';
@@ -18,6 +21,8 @@ import Detail from './modules/detail.vue';
 
 /** ERP 库存批次 */
 defineOptions({ name: 'ErpStockBatch' });
+
+const { hasAccessByCodes } = useAccess();
 
 const projectNames = ref<Record<number, string>>({});
 const warehouseNames = ref<Record<number, string>>({});
@@ -48,15 +53,6 @@ function handleDetail(row: ErpStockLedgerApi.StockBatch) {
 /** 搜索表单 */
 function useGridFormSchema(): VbenFormSchema[] {
   return [
-    {
-      fieldName: 'batchNo',
-      label: '批次号',
-      component: 'Input',
-      componentProps: {
-        placeholder: '请输入批次号',
-        allowClear: true,
-      },
-    },
     {
       fieldName: 'projectId',
       label: '项目',
@@ -94,6 +90,16 @@ function useGridFormSchema(): VbenFormSchema[] {
       },
     },
     {
+      fieldName: 'status',
+      label: '批次状态',
+      component: 'Select',
+      componentProps: {
+        options: getDictOptions(DICT_TYPE.ERP_STOCK_BATCH_STATUS, 'number'),
+        placeholder: '请选择批次状态',
+        allowClear: true,
+      },
+    },
+    {
       fieldName: 'arrivalDate',
       label: '到场日',
       component: 'RangePicker',
@@ -103,12 +109,11 @@ function useGridFormSchema(): VbenFormSchema[] {
       },
     },
     {
-      fieldName: 'status',
-      label: '批次状态',
-      component: 'Select',
+      fieldName: 'batchNo',
+      label: '批次号',
+      component: 'Input',
       componentProps: {
-        options: getDictOptions(DICT_TYPE.ERP_STOCK_BATCH_STATUS, 'number'),
-        placeholder: '请选择批次状态',
+        placeholder: '请输入批次号',
         allowClear: true,
       },
     },
@@ -123,6 +128,7 @@ function useGridColumns(): VxeTableGridOptions['columns'] {
       title: '批次号',
       width: 160,
       fixed: 'left',
+      slots: { default: 'batchNo' },
     },
     {
       field: 'ownerType',
@@ -186,12 +192,6 @@ function useGridColumns(): VxeTableGridOptions['columns'] {
       minWidth: 160,
       formatter: 'formatDate',
     },
-    {
-      title: '操作',
-      width: 100,
-      fixed: 'right',
-      slots: { default: 'actions' },
-    },
   ];
 }
 
@@ -230,18 +230,17 @@ const [Grid] = useVbenVxeGrid({
   <Page auto-content-height>
     <DetailModal />
     <Grid table-title="库存批次">
-      <template #actions="{ row }">
-        <TableAction
-          :actions="[
-            {
-              label: '详情',
-              type: 'link',
-              icon: ACTION_ICON.VIEW,
-              auth: ['erp:stock:query'],
-              onClick: handleDetail.bind(null, row),
-            },
-          ]"
-        />
+      <template #batchNo="{ row }">
+        <Button
+          v-if="hasAccessByCodes(['erp:stock:query'])"
+          class="!px-0"
+          size="small"
+          type="link"
+          @click.stop="handleDetail(row)"
+        >
+          {{ row.batchNo }}
+        </Button>
+        <span v-else>{{ row.batchNo }}</span>
       </template>
     </Grid>
   </Page>

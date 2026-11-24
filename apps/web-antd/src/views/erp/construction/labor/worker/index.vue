@@ -4,10 +4,11 @@ import type { ErpConstructionLaborApi } from '#/api/erp/construction/labor';
 
 import { ref } from 'vue';
 
+import { useAccess } from '@vben/access';
 import { Page, useVbenDrawer, useVbenModal } from '@vben/common-ui';
 import { downloadFileFromBlobPart } from '@vben/utils';
 
-import { message } from 'ant-design-vue';
+import { Button, message } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -30,6 +31,8 @@ import Form from './modules/form.vue';
 
 /** 工人档案 */
 defineOptions({ name: 'ErpConstructionLaborWorker' });
+
+const { hasAccessByCodes } = useAccess();
 
 /** 当前选中的工人（下方关联工单详情） */
 const selectedWorker = ref<ErpConstructionLaborApi.Worker>();
@@ -306,16 +309,21 @@ const [Grid, gridApi] = useVbenVxeGrid({
               ]"
             />
           </template>
+          <template #no="{ row }">
+            <Button
+              v-if="hasAccessByCodes(['erp:worker:query'])"
+              class="!px-0"
+              size="small"
+              type="link"
+              @click.stop="handleDetail(row)"
+            >
+              {{ row.no }}
+            </Button>
+            <span v-else>{{ row.no }}</span>
+          </template>
           <template #actions="{ row }">
             <TableAction
               :actions="[
-                {
-                  label: '查看',
-                  type: 'link',
-                  icon: ACTION_ICON.VIEW,
-                  auth: ['erp:worker:query'],
-                  onClick: handleDetail.bind(null, row),
-                },
                 {
                   label: $t('common.edit'),
                   type: 'link',

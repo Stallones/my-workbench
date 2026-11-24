@@ -2,22 +2,42 @@
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionLaborApi } from '#/api/erp/construction/labor';
 
-import { nextTick, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 
+import { useAccess } from '@vben/access';
 import { Page } from '@vben/common-ui';
 import { formatDateTime } from '@vben/utils';
 
-import { Descriptions } from 'ant-design-vue';
+import { Button, Descriptions, message, Popconfirm } from 'ant-design-vue';
 
-import { useVbenVxeGrid } from '#/adapter/vxe-table';
-import { getWorkLog, getWorkLogPage } from '#/api/erp/construction/labor';
+import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
+import {
+  confirmWorkLog,
+  deleteWorkLog,
+  getWorkLog,
+  getWorkLogPage,
+  returnWorkLog,
+  voidWorkLog,
+} from '#/api/erp/construction/labor';
 import { DictTag } from '#/components/dict-tag';
+import { $t } from '#/locales';
 
 import { useResizablePane } from '../../shared/use-resizable-pane';
-import { ERP_LABOR_DICT, formatMoney, toDateString } from '../constants';
+import {
+  ERP_LABOR_DICT,
+  formatMoney,
+  toDateString,
+  WORK_LOG_STATUS_CONFIRMED,
+  WORK_LOG_STATUS_DRAFT,
+  WORK_LOG_STATUS_SUBMITTED,
+} from '../constants';
 import { useGridColumns, useGridFormSchema, useItemColumns } from './data';
 
 defineOptions({ name: 'ErpConstructionLaborWorkLogDetail' });
+
+const { hasAccessByCodes } = useAccess();
+const canConfirm = computed(() => hasAccessByCodes(['erp:work-log:confirm']));
+const canVoid = computed(() => hasAccessByCodes(['erp:work-log:void']));
 
 /** 当前选中的记工单（详情） */
 const selectedLog = ref<ErpConstructionLaborApi.WorkLog>();
@@ -91,6 +111,83 @@ async function selectLog(row: ErpConstructionLaborApi.WorkLog) {
   }
 }
 
+async function refreshAfterMutation(
+  row: ErpConstructionLaborApi.WorkLog,
+  deleted = false,
+) {
+  if (deleted && selectedLog.value?.id === row.id) {
+    selectedLog.value = undefined;
+    await itemGridApi.grid?.reloadData([]);
+  }
+  await gridApi.query();
+  if (!deleted && selectedLog.value?.id === row.id) {
+    await selectLog(row);
+  }
+}
+
+/** 确认记工单（并入当月项目工资单） */
+async function handleConfirm(row: ErpConstructionLaborApi.WorkLog) {
+  if (!row.id) {
+    return;
+  }
+  const hideLoading = message.loading({ content: '确认中...', duration: 0 });
+  try {
+    await confirmWorkLog(row.id);
+    message.success('确认成功，已自动并入当月项目工资单');
+    await refreshAfterMutation(row);
+  } finally {
+    hideLoading();
+  }
+}
+
+/** 退回记工单（待确认 -> 草稿，解锁每日签到修改） */
+async function handleReturn(row: ErpConstructionLaborApi.WorkLog) {
+  if (!row.id) {
+    return;
+  }
+  const hideLoading = message.loading({ content: '退回中...', duration: 0 });
+  try {
+    await returnWorkLog(row.id);
+    message.success('已退回至「每日签到」，可重新修改后保存锁定');
+    await refreshAfterMutation(row);
+  } finally {
+    hideLoading();
+  }
+}
+
+/** 作废记工单 */
+async function handleVoid(row: ErpConstructionLaborApi.WorkLog) {
+  if (!row.id) {
+    return;
+  }
+  const hideLoading = message.loading({ content: '作废中...', duration: 0 });
+  try {
+    await voidWorkLog(row.id);
+    message.success('作废成功');
+    await refreshAfterMutation(row);
+  } finally {
+    hideLoading();
+  }
+}
+
+/** 删除草稿记工单 */
+async function handleDelete(row: ErpConstructionLaborApi.WorkLog) {
+  if (!row.id) {
+    return;
+  }
+  const hideLoading = message.loading({
+    content: $t('ui.actionMessage.deleting', [row.no]),
+    duration: 0,
+  });
+  try {
+    await deleteWorkLog(row.id);
+    message.success($t('ui.actionMessage.deleteSuccess', [row.no]));
+    await refreshAfterMutation(row, true);
+  } finally {
+    hideLoading();
+  }
+}
+
 const [Grid, gridApi] = useVbenVxeGrid({
   formOptions: {
     schema: useGridFormSchema(),
@@ -130,8 +227,17 @@ const [Grid, gridApi] = useVbenVxeGrid({
     },
   } as VxeTableGridOptions<ErpConstructionLaborApi.WorkLog>,
   gridEvents: {
-    cellClick: ({ row }: { row: ErpConstructionLaborApi.WorkLog }) => {
-      selectLog(row);
+    cellClick: ({
+      row,
+      column,
+    }: {
+      column?: { slots?: { default?: string } };
+      row: ErpConstructionLaborApi.WorkLog;
+    }) => {
+      if (column?.slots?.default === 'actions') {
+        return;
+      }
+      void selectLog(row);
     },
     // 数据落表后同步详情：保留仍在列表中的选中行，否则选中第一行
     dataChange: ({
@@ -150,11 +256,11 @@ const [Grid, gridApi] = useVbenVxeGrid({
         detailRequestSeq++;
         selectedLog.value = undefined;
         detailLoading.value = false;
-        itemGridApi.grid?.reloadData([]);
+        void itemGridApi.grid?.reloadData([]);
         return;
       }
       gridApi.grid?.setCurrentRow?.(firstRow);
-      selectLog(firstRow);
+      void selectLog(firstRow);
     },
   },
 });
@@ -163,7 +269,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
 <template>
   <Page auto-content-height>
     <div :ref="setSplitContainer" class="flex h-full min-h-0 flex-col">
-      <!-- 主表：全部状态的记工单，默认不筛状态；高度可拖拽调整 -->
+      <!-- 主表：全部状态的记工单，支持确认/退回/作废；高度可拖拽调整 -->
       <div
         class="work-log-master-pane shrink-0"
         :style="{
@@ -172,7 +278,61 @@ const [Grid, gridApi] = useVbenVxeGrid({
           minHeight: '220px',
         }"
       >
-        <Grid table-title="记工单列表" />
+        <Grid table-title="记工单列表">
+          <template #actions="{ row }">
+            <TableAction
+              :actions="[
+                {
+                  label: '确认',
+                  type: 'link',
+                  icon: ACTION_ICON.AUDIT,
+                  auth: ['erp:work-log:confirm'],
+                  ifShow: () =>
+                    row.status === WORK_LOG_STATUS_SUBMITTED ||
+                    row.status === WORK_LOG_STATUS_DRAFT,
+                  popConfirm: {
+                    title: `确认要确认记工单 ${row.no} 吗？确认后将自动并入当月项目工资单。`,
+                    confirm: handleConfirm.bind(null, row),
+                  },
+                },
+                {
+                  label: '退回',
+                  type: 'link',
+                  auth: ['erp:work-log:confirm'],
+                  ifShow: () => row.status === WORK_LOG_STATUS_SUBMITTED,
+                  popConfirm: {
+                    title: `确认要退回记工单 ${row.no} 吗？退回后可在「每日签到」重新修改。`,
+                    confirm: handleReturn.bind(null, row),
+                  },
+                },
+                {
+                  label: '作废',
+                  type: 'link',
+                  danger: true,
+                  icon: ACTION_ICON.CLOSE,
+                  auth: ['erp:work-log:void'],
+                  ifShow: () => row.status === WORK_LOG_STATUS_CONFIRMED,
+                  popConfirm: {
+                    title: `确认要作废记工单 ${row.no} 吗？将从工资单回退。`,
+                    confirm: handleVoid.bind(null, row),
+                  },
+                },
+                {
+                  label: $t('common.delete'),
+                  type: 'link',
+                  danger: true,
+                  icon: ACTION_ICON.DELETE,
+                  auth: ['erp:work-log:delete'],
+                  ifShow: () => row.status === WORK_LOG_STATUS_DRAFT,
+                  popConfirm: {
+                    title: $t('ui.actionMessage.deleteConfirm', [row.no]),
+                    confirm: handleDelete.bind(null, row),
+                  },
+                },
+              ]"
+            />
+          </template>
+        </Grid>
       </div>
 
       <!-- 拖拽分隔条 -->
@@ -184,12 +344,50 @@ const [Grid, gridApi] = useVbenVxeGrid({
         @pointerdown="handleDividerPointerDown"
       >
         <span
-          class="h-1 w-16 rounded-full bg-gray-300 transition-colors group-hover:bg-blue-500"
+          class="h-1 w-16 rounded-full bg-muted transition-colors group-hover:bg-primary"
         ></span>
       </div>
 
-      <!-- 明细区：单头信息 + 记工明细，只读 -->
+      <!-- 明细区：单头信息 + 确认/退回快捷操作 + 记工明细 -->
       <div class="flex min-h-0 flex-1 flex-col rounded-md bg-card p-4">
+        <div
+          v-if="selectedLog"
+          class="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2"
+        >
+          <span class="text-sm font-medium text-foreground">
+            记工明细（{{ selectedLog.no || '-' }}）
+          </span>
+          <div class="flex flex-wrap items-center gap-2">
+            <Popconfirm
+              v-if="
+                canConfirm &&
+                (selectedLog.status === WORK_LOG_STATUS_SUBMITTED ||
+                  selectedLog.status === WORK_LOG_STATUS_DRAFT)
+              "
+              :title="`确认要确认记工单 ${selectedLog.no} 吗？确认后将自动并入当月项目工资单。`"
+              @confirm="handleConfirm(selectedLog)"
+            >
+              <Button size="small" type="primary">确认</Button>
+            </Popconfirm>
+            <Popconfirm
+              v-if="
+                canConfirm && selectedLog.status === WORK_LOG_STATUS_SUBMITTED
+              "
+              :title="`确认要退回记工单 ${selectedLog.no} 吗？退回后可在「每日签到」重新修改。`"
+              @confirm="handleReturn(selectedLog)"
+            >
+              <Button size="small">退回修改</Button>
+            </Popconfirm>
+            <Popconfirm
+              v-if="canVoid && selectedLog.status === WORK_LOG_STATUS_CONFIRMED"
+              :title="`确认要作废记工单 ${selectedLog.no} 吗？将从工资单回退。`"
+              @confirm="handleVoid(selectedLog)"
+            >
+              <Button danger size="small">作废</Button>
+            </Popconfirm>
+          </div>
+        </div>
+
         <Descriptions
           v-if="selectedLog"
           bordered
@@ -233,13 +431,13 @@ const [Grid, gridApi] = useVbenVxeGrid({
           <ItemGrid class="h-full" />
           <div
             v-if="!selectedLog && !detailLoading"
-            class="absolute inset-0 z-10 flex items-center justify-center rounded-md bg-card text-sm text-gray-500"
+            class="absolute inset-0 z-10 flex items-center justify-center rounded-md bg-card text-sm text-muted-foreground"
           >
             请选择记工单
           </div>
           <div
             v-if="detailLoading"
-            class="absolute inset-0 z-10 flex items-center justify-center rounded-md bg-card text-sm text-gray-500"
+            class="absolute inset-0 z-10 flex items-center justify-center rounded-md bg-card text-sm text-muted-foreground"
           >
             加载中...
           </div>

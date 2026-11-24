@@ -50,6 +50,7 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionLaborApi.Pa
       field: 'no',
       title: '工资单号',
       minWidth: 150,
+      slots: { default: 'no' },
     },
     {
       field: 'periodYm',

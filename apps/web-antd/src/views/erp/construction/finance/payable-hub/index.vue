@@ -6,7 +6,7 @@ import { Page } from '@vben/common-ui';
 
 import { Empty, Tabs } from 'ant-design-vue';
 
-import PayrollPage from '../../labor/payroll/index.vue';
+import PayrollPage from '../../labor/payroll/payroll-page.vue';
 import PayablePage from '../payable/payable-page.vue';
 
 /** 应付管理（聚合页：应付台账 / 工资单） */

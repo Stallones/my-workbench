@@ -207,13 +207,13 @@ const [Grid, gridApi] = useVbenVxeGrid({
     <AssignRoleModal @success="handleRefresh" />
     <ImportModal @success="handleRefresh" />
 
-    <div class="flex h-full w-full">
+    <div class="flex h-full gap-4">
       <!-- 左侧部门树 -->
-      <Card class="mr-4 h-full w-1/6">
+      <Card class="h-full w-72 shrink-0 overflow-auto" size="small">
         <DeptTreeSelect @select="handleDeptSelect" />
       </Card>
       <!-- 右侧用户列表 -->
-      <div class="w-5/6">
+      <div class="min-w-0 flex-1">
         <Grid table-title="用户列表">
           <template #toolbar-tools>
             <TableAction

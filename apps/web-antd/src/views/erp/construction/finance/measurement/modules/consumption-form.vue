@@ -1,6 +1,7 @@
 <script lang="ts" setup>
-import type { ErpConstructionOwnerFinanceApi } from '#/api/erp/construction/owner-finance';
 import type { StockSelectableItem } from '../../../../stock/shared/stock-item-select.vue';
+
+import type { ErpConstructionOwnerFinanceApi } from '#/api/erp/construction/owner-finance';
 
 import { computed, ref } from 'vue';
 
@@ -322,8 +323,8 @@ const [Modal, modalApi] = useVbenModal({
           <InputNumber
             v-model:value="record.quantity"
             :min="0"
-            :precision="4"
-            :step="0.0001"
+            :precision="1"
+            :step="0.1"
             class="w-full"
             placeholder="消耗数量"
           />

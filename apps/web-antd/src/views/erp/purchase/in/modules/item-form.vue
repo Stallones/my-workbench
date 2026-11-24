@@ -194,7 +194,7 @@ defineExpose({
         v-if="!disabled"
         v-model:value="row.count"
         :min="0"
-        :precision="3"
+        :precision="1"
         @change="handleRowChange(row)"
       />
       <span v-else>{{ erpCountInputFormatter(row.count) || '-' }}</span>
@@ -204,7 +204,7 @@ defineExpose({
         v-if="!disabled"
         v-model:value="row.purchasePrice"
         :min="0"
-        :precision="6"
+        :precision="2"
         @change="handleRowChange(row)"
       />
       <span v-else>{{ erpPriceInputFormatter(row.purchasePrice) || '-' }}</span>

@@ -12,6 +12,7 @@ import { createOtherEntry } from '#/api/erp/construction/finance';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 import { getAccountSimpleList } from '#/api/erp/finance/account';
 import { getPurchaseReturnPage } from '#/api/erp/purchase/return';
+import { applyDefaultProjectToForm } from '#/views/erp/construction/shared/use-default-project';
 
 import { formatMoney } from '../../constants';
 import { toDateString } from '../../owner-constants';
@@ -426,6 +427,7 @@ const [Modal, modalApi] = useVbenModal({
         entryDate: dayjs().format('YYYY-MM-DD'),
         includeInCost: false,
       });
+      await applyDefaultProjectToForm(formApi);
     } finally {
       initializing.value = false;
     }

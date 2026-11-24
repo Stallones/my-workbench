@@ -4,6 +4,7 @@ import type { ErpPurchaseInApi } from '#/api/erp/purchase/in';
 
 import { nextTick, ref } from 'vue';
 
+import { useAccess } from '@vben/access';
 import { DocAlert, Page, useVbenModal } from '@vben/common-ui';
 import {
   downloadFileFromBlobPart,
@@ -11,7 +12,7 @@ import {
   isEmpty,
 } from '@vben/utils';
 
-import { message } from 'ant-design-vue';
+import { Button, message } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -33,6 +34,7 @@ import RegisterInvoiceForm from './modules/register-invoice-modal.vue';
 /** ERP 采购入库列表（1:1 关联采购订单，主表 + 可拖拽入库明细子表） */
 defineOptions({ name: 'ErpPurchaseIn' });
 
+const { hasAccessByCodes } = useAccess();
 const selectedDoc = ref<ErpPurchaseInApi.PurchaseIn>();
 const itemSubTableRef = ref<InstanceType<typeof ItemSubTable>>();
 
@@ -108,6 +110,11 @@ async function handleExport() {
 /** 核验编辑草稿入库单 */
 function handleEdit(row: ErpPurchaseInApi.PurchaseIn) {
   formModalApi.setData({ formType: 'edit', id: row.id }).open();
+}
+
+/** 查看采购入库详情 */
+function handleDetail(row: ErpPurchaseInApi.PurchaseIn) {
+  formModalApi.setData({ formType: 'detail', id: row.id }).open();
 }
 
 /** 删除采购入库 */
@@ -268,6 +275,18 @@ const [Grid, gridApi] = useVbenVxeGrid({
           }"
         >
           <Grid table-title="采购入库列表">
+            <template #no="{ row }">
+              <Button
+                v-if="hasAccessByCodes(['erp:purchase-in:query'])"
+                class="!px-0"
+                size="small"
+                type="link"
+                @click.stop="handleDetail(row)"
+              >
+                {{ row.no }}
+              </Button>
+              <span v-else>{{ row.no }}</span>
+            </template>
             <template #toolbar-tools>
               <TableAction
                 :actions="[

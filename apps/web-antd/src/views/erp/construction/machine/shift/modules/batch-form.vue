@@ -21,6 +21,7 @@ import dayjs from 'dayjs';
 import { TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import { batchCreateMachineShifts } from '#/api/erp/construction/machine';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
+import { resolveDefaultProjectId } from '#/views/erp/construction/shared/use-default-project';
 
 import {
   getErrorMessage,
@@ -43,6 +44,7 @@ interface BatchShiftRow {
 
 const emit = defineEmits(['success']);
 const rows = ref<BatchShiftRow[]>([]);
+const defaultProjectId = ref<number>();
 const projectOptions = ref<Array<{ label: string; value: number }>>([]);
 const machineOptions = ref<
   Array<{ defaultDailyRate: number; label: string; value: number }>
@@ -85,12 +87,16 @@ async function loadOptions() {
     getProjectSimpleList(),
     getLeasedMachineOptions(),
   ]);
+  defaultProjectId.value = resolveDefaultProjectId(projects);
   projectOptions.value = projects
     .filter(
       (project): project is typeof project & { id: number } =>
         project.id !== undefined,
     )
     .map((project) => ({ label: project.name, value: project.id }));
+  if (defaultProjectId.value) {
+    void ensureContractOptions(defaultProjectId.value);
+  }
   machineOptions.value = machines.map((machine) => ({
     label: `${machine.no ?? ''} ${machine.name}`.trim(),
     value: machine.id,
@@ -129,6 +135,7 @@ function getContractOptions(projectId?: number) {
 function createRow(): BatchShiftRow {
   return {
     _rowKey: ++rowKeySeed,
+    projectId: defaultProjectId.value,
     workDate: dayjs().format('YYYY-MM-DD'),
     shiftDays: 1,
     dailyRate: 0,

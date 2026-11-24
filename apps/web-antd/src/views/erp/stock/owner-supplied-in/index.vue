@@ -2,12 +2,14 @@
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpOwnerSuppliedInApi } from '#/api/erp/stock/owner-supplied-in';
 
-import { nextTick, onMounted, ref } from 'vue';
+import { nextTick, onActivated, onMounted, ref } from 'vue';
+import { useRouter } from 'vue-router';
 
+import { useAccess } from '@vben/access';
 import { Page, useVbenDrawer } from '@vben/common-ui';
 import { isEmpty } from '@vben/utils';
 
-import { message } from 'ant-design-vue';
+import { Button, message } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
@@ -21,16 +23,20 @@ import { $t } from '#/locales';
 import { useResizablePane } from '#/views/erp/construction/shared/use-resizable-pane';
 
 import { useGridColumns, useGridFormSchema } from './data';
-import Form from './modules/form.vue';
+import DetailDrawer from './modules/detail-drawer.vue';
 import ItemSubTable from './modules/item-sub-table.vue';
 
 /** ERP 甲供入库（主表 + 下方明细子表） */
 defineOptions({ name: 'ErpStockOwnerSuppliedIn' });
 
+const router = useRouter();
+const { hasAccessByCodes } = useAccess();
+
 const projectNames = ref<Record<number, string>>({});
 const warehouseNames = ref<Record<number, string>>({});
 const selectedDoc = ref<ErpOwnerSuppliedInApi.OwnerSuppliedIn>();
 const itemSubTableRef = ref<InstanceType<typeof ItemSubTable>>();
+const hasMounted = ref(false);
 
 /** 主表高度（可拖拽调整），默认约占可视区 45% */
 const {
@@ -45,6 +51,7 @@ const {
 });
 
 onMounted(async () => {
+  hasMounted.value = true;
   const [projects, warehouses] = await Promise.all([
     getProjectSimpleList(),
     getWarehouseSimpleList(),
@@ -57,8 +64,14 @@ onMounted(async () => {
   );
 });
 
-const [FormDrawer, formDrawerApi] = useVbenDrawer({
-  connectedComponent: Form,
+onActivated(() => {
+  if (hasMounted.value) {
+    handleRefresh();
+  }
+});
+
+const [DetailDrawerComp, detailDrawerApi] = useVbenDrawer({
+  connectedComponent: DetailDrawer,
   destroyOnClose: true,
 });
 
@@ -68,14 +81,26 @@ function handleRefresh() {
   void itemSubTableRef.value?.refresh();
 }
 
-/** 新增 */
+/** 新增（独立隐藏菜单页面） */
 function handleCreate() {
-  formDrawerApi.setData({ formType: 'create' }).open();
+  void router.push('/erp/engineering/owner-supplied-in-form');
 }
 
-/** 编辑 */
+/** 查看详情（半宽右侧抽屉） */
+function handleDetail(row: ErpOwnerSuppliedInApi.OwnerSuppliedIn) {
+  detailDrawerApi.setData({ id: row.id }).open();
+}
+
+/** 编辑（独立隐藏菜单页面；已审核记录打开只读详情） */
 function handleEdit(row: ErpOwnerSuppliedInApi.OwnerSuppliedIn) {
-  formDrawerApi.setData({ formType: 'edit', id: row.id }).open();
+  if (row.status === 20) {
+    handleDetail(row);
+    return;
+  }
+  void router.push({
+    path: '/erp/engineering/owner-supplied-in-form',
+    query: { id: String(row.id) },
+  });
 }
 
 /** 删除 */
@@ -202,7 +227,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
 
 <template>
   <Page auto-content-height>
-    <FormDrawer @success="handleRefresh" />
+    <DetailDrawerComp />
     <div :ref="setSplitContainer" class="flex h-full min-h-0 flex-col">
       <!-- 主表：甲供入库单，高度可拖拽调整 -->
       <div
@@ -238,6 +263,18 @@ const [Grid, gridApi] = useVbenVxeGrid({
                 },
               ]"
             />
+          </template>
+          <template #no="{ row }">
+            <Button
+              v-if="hasAccessByCodes(['erp:owner-supplied:query'])"
+              class="!px-0"
+              size="small"
+              type="link"
+              @click.stop="handleDetail(row)"
+            >
+              {{ row.no }}
+            </Button>
+            <span v-else>{{ row.no }}</span>
           </template>
           <template #actions="{ row }">
             <TableAction

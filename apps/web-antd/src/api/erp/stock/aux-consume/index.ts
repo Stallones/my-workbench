@@ -56,9 +56,10 @@ export namespace ErpStockAuxConsumeApi {
     sourcePurchaseInId?: number;
     remark?: string;
     items: Array<{
-      actualRemainCount: number;
+      actualRemainCount?: number;
       boqItemId?: number;
       catalogId?: number;
+      consumeCount?: number;
     }>;
   }
 }

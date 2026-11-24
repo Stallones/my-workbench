@@ -188,7 +188,7 @@ defineExpose({ refresh: loadItems });
       <div class="flex justify-between text-sm text-muted-foreground">
         <span class="font-medium text-foreground">明细合计：</span>
         <div class="flex flex-wrap gap-x-4">
-          <span>数量：{{ erpNumberFormatter(summaries.count, 3) }}</span>
+          <span>数量：{{ erpNumberFormatter(summaries.count, 1) }}</span>
           <span>未税：¥{{ erpNumberFormatter(summaries.net, 2) }}</span>
           <span>税额：¥{{ erpNumberFormatter(summaries.tax, 2) }}</span>
           <span class="font-medium text-foreground">

@@ -36,15 +36,6 @@ function getContractSelectProps(projectId?: number) {
 export function useGridFormSchema(): VbenFormSchema[] {
   return [
     {
-      fieldName: 'no',
-      label: '应收号',
-      component: 'Input',
-      componentProps: {
-        allowClear: true,
-        placeholder: '请输入应收号',
-      },
-    },
-    {
       fieldName: 'projectId',
       label: '项目',
       component: 'ApiSelect',
@@ -68,16 +59,13 @@ export function useGridFormSchema(): VbenFormSchema[] {
       componentProps: getContractSelectProps(),
     },
     {
-      fieldName: 'customerId',
-      label: '客户',
-      component: 'ApiSelect',
+      fieldName: 'status',
+      label: '状态',
+      component: 'Select',
       componentProps: {
-        api: getCustomerSimpleList,
-        labelField: 'name',
-        valueField: 'id',
+        options: getDictOptions(ERP_OWNER_DICT.RECEIVABLE_STATUS, 'number'),
         allowClear: true,
-        showSearch: true,
-        placeholder: '请选择客户',
+        placeholder: '请选择状态',
       },
     },
     {
@@ -94,16 +82,6 @@ export function useGridFormSchema(): VbenFormSchema[] {
       },
     },
     {
-      fieldName: 'status',
-      label: '状态',
-      component: 'Select',
-      componentProps: {
-        options: getDictOptions(ERP_OWNER_DICT.RECEIVABLE_STATUS, 'number'),
-        allowClear: true,
-        placeholder: '请选择状态',
-      },
-    },
-    {
       fieldName: 'dueDate',
       label: '到期日',
       component: 'RangePicker',
@@ -114,6 +92,15 @@ export function useGridFormSchema(): VbenFormSchema[] {
         placeholder: ['开始日期', '结束日期'],
       },
     },
+    {
+      fieldName: 'no',
+      label: '应收号',
+      component: 'Input',
+      componentProps: {
+        allowClear: true,
+        placeholder: '请输入应收号',
+      },
+    },
   ];
 }
 
@@ -121,7 +108,12 @@ export function useGridFormSchema(): VbenFormSchema[] {
 export function useGridColumns(): VxeTableGridOptions<ErpConstructionOwnerFinanceApi.Receivable>['columns'] {
   return [
     { type: 'checkbox', width: 44, fixed: 'left' },
-    { field: 'no', title: '应收号', minWidth: 160 },
+    {
+      field: 'no',
+      title: '应收号',
+      minWidth: 160,
+      slots: { default: 'no' },
+    },
     { field: 'projectName', title: '项目', minWidth: 170 },
     { field: 'contractName', title: '合同', minWidth: 160 },
     { field: 'customerName', title: '客户', minWidth: 130 },

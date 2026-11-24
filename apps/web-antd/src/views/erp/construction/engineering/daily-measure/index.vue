@@ -4,7 +4,7 @@ import type { ErpConstructionEngineeringApi } from '#/api/erp/construction/engin
 
 import { Page, useVbenDrawer } from '@vben/common-ui';
 
-import { message, Tag } from 'ant-design-vue';
+import { Button, message, Tag } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -15,6 +15,7 @@ import {
   voidEngDailyMeasure,
 } from '#/api/erp/construction/engineering';
 import { $t } from '#/locales';
+import { createDetailCellClickHandler } from '#/views/erp/construction/shared/detail-link';
 
 import {
   getDailyMeasureMeasurementTag,
@@ -158,6 +159,9 @@ const [Grid, gridApi] = useVbenVxeGrid({
       search: true,
     },
   } as VxeTableGridOptions<ErpConstructionEngineeringApi.DailyMeasure>,
+  gridEvents: {
+    cellClick: createDetailCellClickHandler(handleDetail),
+  },
 });
 </script>
 
@@ -178,6 +182,16 @@ const [Grid, gridApi] = useVbenVxeGrid({
           ]"
         />
       </template>
+      <template #no="{ row }">
+        <Button
+          class="!px-0"
+          size="small"
+          type="link"
+          @click.stop="handleDetail(row)"
+        >
+          {{ row.no }}
+        </Button>
+      </template>
       <template #status="{ row }">
         <Tag :color="getDailyMeasureStatusTag(row.status).color">
           {{ getDailyMeasureStatusTag(row.status).label }}
@@ -191,13 +205,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
       <template #actions="{ row }">
         <TableAction
           :actions="[
-            {
-              label: '详情',
-              type: 'link',
-              icon: ACTION_ICON.VIEW,
-              auth: ['erp:daily-measure:query'],
-              onClick: handleDetail.bind(null, row),
-            },
             {
               label: $t('common.edit'),
               type: 'link',

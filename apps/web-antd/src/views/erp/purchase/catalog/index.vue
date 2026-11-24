@@ -164,12 +164,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
         <TableAction
           :actions="[
             {
-              label: '同供应商清单',
-              type: 'link',
-              ifShow: () => Boolean(row.supplierId),
-              onClick: handleViewSupplierCatalog.bind(null, row),
-            },
-            {
               label: $t('common.edit'),
               type: 'link',
               icon: ACTION_ICON.EDIT,

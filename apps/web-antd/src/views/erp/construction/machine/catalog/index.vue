@@ -101,6 +101,20 @@ const [CostModal, costModalApi] = useVbenModal({
               project.id !== undefined,
           )
           .map((project) => ({ label: project.name, value: project.id }));
+        const defaultProject = projects.find(
+          (project) => project.defaultStatus,
+        );
+        if (defaultProject?.id) {
+          costProjectId.value = defaultProject.id;
+        }
+      } else {
+        const projects = await getProjectSimpleList();
+        const defaultProject = projects.find(
+          (project) => project.defaultStatus,
+        );
+        if (defaultProject?.id) {
+          costProjectId.value = defaultProject.id;
+        }
       }
       await loadCostSummary();
     } catch (error: unknown) {

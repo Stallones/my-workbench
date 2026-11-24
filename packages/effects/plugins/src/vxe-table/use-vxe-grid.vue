@@ -143,6 +143,8 @@ const separatorBg = computed(() => {
 const slots: SetupContext['slots'] = useSlots();
 
 const [Form, formApi] = useTableForm({
+  collapsed: true,
+  collapsedRows: 1,
   compact: true,
   handleSubmit: async () => {
     const formValues = await formApi.getValues();
@@ -163,12 +165,15 @@ const [Form, formApi] = useTableForm({
     componentProps: {
       class: 'w-full',
     },
+    controlClass: 'max-w-[260px]',
+    labelWidth: 80,
   },
   showCollapseButton: true,
   submitButtonOptions: {
     content: computed(() => $t('common.search')),
   },
-  wrapperClass: 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3',
+  wrapperClass:
+    'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5',
 });
 
 const showTableTitle = computed(() => {
@@ -380,10 +385,14 @@ async function init() {
   if (enableProxyConfig && autoLoad) {
     // Wait for VXE to receive the latest options before applying default sort.
     await nextTick();
-    props.api.grid.commitProxy?.(
-      'initial',
-      formOptions.value ? ((await formApi.getValues()) ?? {}) : {},
-    );
+    if (formOptions.value?.beforeAutoLoad) {
+      await formOptions.value.beforeAutoLoad(formApi);
+    }
+    const initValues = formOptions.value
+      ? ((await formApi.getValues()) ?? {})
+      : {};
+    formApi.setLatestSubmissionValues(toRaw(initValues));
+    props.api.grid.commitProxy?.('initial', initValues);
   }
 
   // form 由 vben-form代替，所以不适配formConfig，这里给出警告
@@ -402,9 +411,11 @@ watch(
   formOptions,
   () => {
     formApi.setState((prev: Record<string, any>) => {
+      const { beforeAutoLoad: _beforeAutoLoad, ...restFormOptions } =
+        formOptions.value ?? {};
       const finalFormOptions: VbenFormProps = mergeWithArrayOverride(
         {},
-        formOptions.value,
+        restFormOptions,
         prev,
       );
       return {

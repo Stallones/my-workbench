@@ -10,7 +10,6 @@ import { getProjectSimpleList } from '#/api/erp/construction/project';
 import { getAccountSimpleList } from '#/api/erp/finance/account';
 import { getSupplierSimpleList } from '#/api/erp/purchase/supplier';
 import { getWarehouseSimpleList } from '#/api/erp/stock/warehouse';
-import { getSimpleUserList } from '#/api/system/user';
 import { getRangePickerDefaultProps } from '#/utils';
 
 /** 表单类型 */
@@ -365,15 +364,6 @@ export function useFormItemColumns(
 export function useGridFormSchema(): VbenFormSchema[] {
   return [
     {
-      fieldName: 'no',
-      label: '退货单号',
-      component: 'Input',
-      componentProps: {
-        placeholder: '请输入退货单号',
-        allowClear: true,
-      },
-    },
-    {
       fieldName: 'projectId',
       label: '项目',
       component: 'ApiSelect',
@@ -384,15 +374,6 @@ export function useGridFormSchema(): VbenFormSchema[] {
         api: getProjectSimpleList,
         labelField: 'name',
         valueField: 'id',
-      },
-    },
-    {
-      fieldName: 'returnTime',
-      label: '退货时间',
-      component: 'RangePicker',
-      componentProps: {
-        ...getRangePickerDefaultProps(),
-        allowClear: true,
       },
     },
     {
@@ -409,51 +390,31 @@ export function useGridFormSchema(): VbenFormSchema[] {
       },
     },
     {
-      fieldName: 'warehouseId',
-      label: '现场仓',
-      component: 'ApiSelect',
+      fieldName: 'status',
+      label: '审批状态',
+      component: 'Select',
       componentProps: {
-        placeholder: '请选择现场仓',
+        options: getDictOptions(DICT_TYPE.ERP_AUDIT_STATUS, 'number'),
+        placeholder: '请选择审批状态',
         allowClear: true,
-        showSearch: true,
-        api: getWarehouseSimpleList,
-        labelField: 'name',
-        valueField: 'id',
       },
     },
     {
-      fieldName: 'creator',
-      label: '创建人',
-      component: 'ApiSelect',
+      fieldName: 'returnTime',
+      label: '退货时间',
+      component: 'RangePicker',
       componentProps: {
-        placeholder: '请选择创建人',
+        ...getRangePickerDefaultProps(),
         allowClear: true,
-        showSearch: true,
-        api: getSimpleUserList,
-        labelField: 'nickname',
-        valueField: 'id',
       },
     },
     {
-      fieldName: 'orderNo',
-      label: '原入库单号',
+      fieldName: 'no',
+      label: '退货单号',
       component: 'Input',
       componentProps: {
-        placeholder: '请输入原入库单号',
+        placeholder: '请输入退货单号',
         allowClear: true,
-      },
-    },
-    {
-      fieldName: 'accountId',
-      label: '结算账户',
-      component: 'ApiSelect',
-      componentProps: {
-        placeholder: '请选择结算账户',
-        allowClear: true,
-        showSearch: true,
-        api: getAccountSimpleList,
-        labelField: 'name',
-        valueField: 'id',
       },
     },
     {
@@ -467,25 +428,6 @@ export function useGridFormSchema(): VbenFormSchema[] {
           { label: '全部退款', value: 2 },
         ],
         placeholder: '请选择退款状态',
-        allowClear: true,
-      },
-    },
-    {
-      fieldName: 'status',
-      label: '审批状态',
-      component: 'Select',
-      componentProps: {
-        options: getDictOptions(DICT_TYPE.ERP_AUDIT_STATUS, 'number'),
-        placeholder: '请选择审批状态',
-        allowClear: true,
-      },
-    },
-    {
-      fieldName: 'remark',
-      label: '备注',
-      component: 'Input',
-      componentProps: {
-        placeholder: '请输入备注',
         allowClear: true,
       },
     },
@@ -505,6 +447,7 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
       title: '退货单号',
       width: 200,
       fixed: 'left',
+      slots: { default: 'no' },
     },
     {
       field: 'itemNames',

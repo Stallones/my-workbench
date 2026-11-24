@@ -7,7 +7,7 @@ import { getDictOptions } from '@vben/hooks';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 
 import { ERP_OWNER_DICT, toDateString } from '../owner-constants';
-import { formatMoneyOrDash, getPaymentTypeLabel } from '../payment/data';
+import { formatMoneyOrDash, getPaymentTypeLabel } from '../payment-helpers';
 
 export interface CashSettlementRow
   extends ErpConstructionFinanceApi.CashSettlement {
@@ -104,7 +104,10 @@ export function getCashConfirmStatus(
     return CASH_CONFIRM_STATUS.PENDING;
   }
   if (row.direction === 'PAYMENT') {
-    if (row.status === 10 || row.status === 20) {
+    if (row.status === 10) {
+      return CASH_CONFIRM_STATUS.PENDING;
+    }
+    if (row.status === 20) {
       return CASH_CONFIRM_STATUS.CONFIRMED;
     }
     if (row.status === 30 || row.status === 40) {
@@ -253,7 +256,7 @@ export function useGridColumns(): VxeTableGridOptions<CashSettlementRow>['column
       field: 'no',
       title: '单号',
       minWidth: 170,
-      formatter: ({ row }) => row.no || row.businessNo || '-',
+      slots: { default: 'no' },
     },
     {
       field: 'direction',

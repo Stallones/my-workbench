@@ -8,7 +8,7 @@ import { useAccess } from '@vben/access';
 import { useVbenModal } from '@vben/common-ui';
 import { downloadFileFromBlobPart } from '@vben/utils';
 
-import { Alert, message, Tag } from 'ant-design-vue';
+import { Alert, Button, message, Tag } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -169,6 +169,18 @@ const [Grid, gridApi] = useVbenVxeGrid({
             ]"
           />
         </template>
+        <template #projectNo="{ row }">
+          <Button
+            v-if="hasAccessByCodes(['erp:report:profit:query'])"
+            class="!px-0"
+            size="small"
+            type="link"
+            @click.stop="handleDetail(row)"
+          >
+            {{ row.projectNo || '-' }}
+          </Button>
+          <span v-else>{{ row.projectNo || '-' }}</span>
+        </template>
         <template #projectName="{ row }">
           <span>{{ row.projectName || '-' }}</span>
           <Tag v-if="hasResidualStock(row)" class="ml-1" color="warning">
@@ -226,19 +238,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
         <template #crossProjectEstimated="{ row }">
           <Tag v-if="row.crossProjectEstimated" color="orange">估算</Tag>
           <span v-else>-</span>
-        </template>
-        <template #actions="{ row }">
-          <TableAction
-            :actions="[
-              {
-                label: '详情',
-                type: 'link',
-                icon: ACTION_ICON.VIEW,
-                auth: ['erp:report:profit:query'],
-                onClick: handleDetail.bind(null, row),
-              },
-            ]"
-          />
         </template>
       </Grid>
     </div>

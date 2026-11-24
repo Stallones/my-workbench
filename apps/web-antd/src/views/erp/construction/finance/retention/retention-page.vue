@@ -2,11 +2,13 @@
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionOwnerFinanceApi } from '#/api/erp/construction/owner-finance';
 
+import { useAccess } from '@vben/access';
 import { useVbenModal } from '@vben/common-ui';
+
+import { Button } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import { getRetentionPage } from '#/api/erp/construction/owner-finance';
-import { $t } from '#/locales';
 
 import { RETENTION_STATUS } from '../owner-constants';
 import { useRetentionGridColumns, useRetentionGridFormSchema } from './data';
@@ -16,6 +18,8 @@ import SettleForm from './modules/settle-form.vue';
 
 /** 质保金台账（核定总结算 / 释放转应收） */
 defineOptions({ name: 'ErpConstructionFinanceRetentionContent' });
+
+const { hasAccessByCodes } = useAccess();
 
 const [DetailModal, detailModalApi] = useVbenModal({
   connectedComponent: Detail,
@@ -88,22 +92,30 @@ const [Grid, gridApi] = useVbenVxeGrid({
   <SettleFormModal @success="handleRefresh" />
   <QuickReleaseFormModal @success="handleRefresh" />
   <Grid table-title="质保金台账">
+    <template #projectName="{ row }">
+      <Button
+        v-if="hasAccessByCodes(['erp:retention:query'])"
+        class="!px-0"
+        size="small"
+        type="link"
+        @click.stop="handleDetail(row)"
+      >
+        {{ row.projectName || '-' }}
+      </Button>
+      <span v-else>{{ row.projectName || '-' }}</span>
+    </template>
     <template #actions="{ row }">
       <TableAction
         :actions="[
-          {
-            label: $t('common.detail'),
-            type: 'link',
-            icon: ACTION_ICON.VIEW,
-            auth: ['erp:retention:query'],
-            onClick: handleDetail.bind(null, row),
-          },
           {
             label: '核定总结算',
             type: 'link',
             icon: ACTION_ICON.AUDIT,
             auth: ['erp:retention:approve'],
-            ifShow: () => row.status === RETENTION_STATUS.ACCRUING,
+            ifShow: () =>
+              (row.status === RETENTION_STATUS.ACCRUING ||
+                row.status === RETENTION_STATUS.SETTLED) &&
+              Number(row.releasedAmount ?? 0) === 0,
             onClick: handleSettle.bind(null, row),
           },
           {

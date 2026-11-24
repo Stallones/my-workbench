@@ -15,6 +15,7 @@ import {
   updateReceivable,
 } from '#/api/erp/construction/owner-finance';
 import { $t } from '#/locales';
+import { applyDefaultProjectToForm } from '#/views/erp/construction/shared/use-default-project';
 
 import { toDateString } from '../../owner-constants';
 import { useReceivableFormSchema } from '../data';
@@ -109,6 +110,7 @@ const [Modal, modalApi] = useVbenModal({
           dueDate: dayjs().add(30, 'day').format('YYYY-MM-DD'),
           amount: 0,
         });
+        await applyDefaultProjectToForm(formApi);
       } finally {
         initializing.value = false;
       }

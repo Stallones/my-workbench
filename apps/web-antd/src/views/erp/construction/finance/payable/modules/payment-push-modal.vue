@@ -7,7 +7,7 @@ import { useRouter } from 'vue-router';
 
 import { useVbenModal } from '@vben/common-ui';
 
-import { Alert, InputNumber, message, Modal as AntModal } from 'ant-design-vue';
+import { Alert, Modal as AntModal, InputNumber, message } from 'ant-design-vue';
 import dayjs from 'dayjs';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
@@ -20,7 +20,7 @@ import {
   getPayableSourceTypeLabel,
   getPaymentTypeLabel,
   PAYABLE_SOURCE_TO_PAYMENT_TYPE,
-} from '../../payment/data';
+} from '../../payment-helpers';
 
 interface PayableRow extends ErpConstructionFinanceApi.Payable {
   _rowKey?: string;
@@ -225,7 +225,7 @@ function getBackendErrorMessage(error: unknown, fallback: string) {
   if (error && typeof error === 'object') {
     const responseData =
       'response' in error
-        ? (error.response as { data?: Record<string, unknown> } | undefined)
+        ? (error.response as undefined | { data?: Record<string, unknown> })
             ?.data
         : undefined;
     const backendMessage =

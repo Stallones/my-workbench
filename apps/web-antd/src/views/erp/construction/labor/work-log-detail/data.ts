@@ -106,6 +106,12 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionLaborApi.Wo
       minWidth: 170,
       formatter: ({ cellValue }) => formatDateTime(cellValue) || '-',
     },
+    {
+      title: '操作',
+      width: 210,
+      fixed: 'right',
+      slots: { default: 'actions' },
+    },
   ];
 }
 

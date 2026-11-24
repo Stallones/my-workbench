@@ -26,7 +26,7 @@ const QUICK_ENTRIES = [
   {
     title: '报销管理',
     description: '登记垫付、上传凭证并完成批量核销',
-    path: '/erp/finance/reimburse',
+    path: '/erp/reimburse',
     permission: 'erp:reimburse:query',
   },
   {

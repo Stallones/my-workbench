@@ -19,6 +19,7 @@ import {
   updatePurchaseIn,
 } from '#/api/erp/purchase/in';
 import { getPurchaseOrder } from '#/api/erp/purchase/order';
+import { applyDefaultProjectToForm } from '#/views/erp/construction/shared/use-default-project';
 
 import { useFormSchema } from '../data';
 import ItemForm from './item-form.vue';
@@ -224,6 +225,8 @@ const [Modal, modalApi] = useVbenModal({
         } finally {
           modalApi.unlock();
         }
+      } else {
+        await applyDefaultProjectToForm(formApi);
       }
       return;
     }

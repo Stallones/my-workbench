@@ -2,9 +2,10 @@
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionOwnerFinanceApi } from '#/api/erp/construction/owner-finance';
 
+import { useAccess } from '@vben/access';
 import { Page, useVbenModal } from '@vben/common-ui';
 
-import { message } from 'ant-design-vue';
+import { Button, message } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -28,6 +29,8 @@ import Form from './modules/form.vue';
 
 /** 月度计量 */
 defineOptions({ name: 'ErpConstructionFinanceMeasurement' });
+
+const { hasAccessByCodes } = useAccess();
 
 const [FormModal, formModalApi] = useVbenModal({
   connectedComponent: Form,
@@ -168,6 +171,18 @@ const [Grid, gridApi] = useVbenVxeGrid({
     <DetailModal />
     <ConsumptionModal @success="handleRefresh" />
     <Grid table-title="月度计量">
+      <template #no="{ row }">
+        <Button
+          v-if="hasAccessByCodes(['erp:measurement:query'])"
+          class="!px-0"
+          size="small"
+          type="link"
+          @click.stop="handleDetail(row)"
+        >
+          {{ row.no }}
+        </Button>
+        <span v-else>{{ row.no }}</span>
+      </template>
       <template #expand_content="{ row }">
         <div
           :class="
@@ -213,13 +228,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
       <template #actions="{ row }">
         <TableAction
           :actions="[
-            {
-              label: $t('common.detail'),
-              type: 'link',
-              icon: ACTION_ICON.VIEW,
-              auth: ['erp:measurement:query'],
-              onClick: handleDetail.bind(null, row),
-            },
             {
               label: $t('common.edit'),
               type: 'link',

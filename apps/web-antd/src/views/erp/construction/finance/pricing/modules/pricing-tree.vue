@@ -10,6 +10,7 @@ import { Input, Spin, Tree } from 'ant-design-vue';
 import { getOwnerContractsByProjectId } from '#/api/erp/construction/owner-finance';
 import { getPricingCategoryCounts } from '#/api/erp/construction/pricing';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
+import { resolveDefaultProjectId } from '#/views/erp/construction/shared/use-default-project';
 
 import { PRICING_CATEGORY_OPTIONS } from '../data';
 
@@ -58,11 +59,7 @@ function createTitle(displayText: string, tooltip: string, count?: number) {
       [
         h('span', { class: 'truncate' }, displayText),
         count !== undefined && count > 0
-          ? h(
-              'span',
-              { class: 'shrink-0 text-xs text-gray-400' },
-              `${count}`,
-            )
+          ? h('span', { class: 'shrink-0 text-xs text-gray-400' }, `${count}`)
           : null,
       ],
     );
@@ -260,11 +257,7 @@ async function loadTree(
             contractId: contract.id,
             contractName: contractDisplayName,
             searchText: fullTitle,
-            title: createTitle(
-              contractDisplayName,
-              fullTitle,
-              contractTotal,
-            ),
+            title: createTitle(contractDisplayName, fullTitle, contractTotal),
             children: categoryNodes,
           },
         ];
@@ -298,8 +291,12 @@ async function loadTree(
       }
     }
 
-    // 首次默认选中第一个项目下的第一个合同（如无合同则选中第一个项目）
-    const firstProject = nodes[0];
+    // 首次默认选中默认项目（若无默认项目则第一个项目）下的第一个合同（如无合同则选中该项目）
+    const defaultProjectId = resolveDefaultProjectId(projects);
+    const firstProject =
+      (defaultProjectId
+        ? nodes.find((node) => node.projectId === defaultProjectId)
+        : undefined) ?? nodes[0];
     const firstContract = firstProject?.children?.[0];
     const defaultNode = firstContract ?? firstProject;
     if (defaultNode) {
@@ -344,10 +341,7 @@ onMounted(() => {
         class="mt-3"
         @select="handleSelect"
       />
-      <div
-        v-else-if="!loading"
-        class="py-6 text-center text-xs text-gray-400"
-      >
+      <div v-else-if="!loading" class="py-6 text-center text-xs text-gray-400">
         暂无项目或合同
       </div>
     </Spin>

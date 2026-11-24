@@ -4,9 +4,10 @@ import type { ErpConstructionProjectApi } from '#/api/erp/construction/project';
 
 import { nextTick, watch } from 'vue';
 
+import { useAccess } from '@vben/access';
 import { useVbenModal } from '@vben/common-ui';
 
-import { message } from 'ant-design-vue';
+import { Button, message } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -26,6 +27,8 @@ import ContractForm from './contract-form.vue';
 import ContractPreview from './contract-preview.vue';
 
 const props = defineProps<{ projectId?: number }>();
+
+const { hasAccessByCodes } = useAccess();
 
 const [ContractFormModal, contractFormModalApi] = useVbenModal({
   connectedComponent: ContractForm,
@@ -83,6 +86,7 @@ const gridColumns: VxeTableGridOptions<ErpConstructionProjectApi.Contract>['colu
       field: 'no',
       title: '合同编号',
       width: 140,
+      slots: { default: 'no' },
     },
     {
       field: 'name',
@@ -247,60 +251,66 @@ watch(
     <ContractPreviewModal />
     <div class="min-h-0 flex-1">
       <Grid table-title="合同">
-      <template #toolbar-tools>
-        <TableAction
-          :actions="[
-            {
-              label: '新增合同',
-              type: 'primary',
-              icon: ACTION_ICON.ADD,
-              auth: ['erp:contract:create'],
-              onClick: handleCreate,
-            },
-          ]"
-        />
-      </template>
-      <template #empty>
-        <div class="py-10 text-center text-gray-500">
-          {{ projectId ? '暂无合同' : '请先选择项目' }}
-        </div>
-      </template>
-      <template #actions="{ row }">
-        <TableAction
-          :actions="[
-            {
-              label: '详情',
-              type: 'link',
-              auth: ['erp:contract:query'],
-              onClick: handleDetail.bind(null, row),
-            },
-            {
-              label: '合同预览',
-              type: 'link',
-              auth: ['erp:contract:query'],
-              onClick: handlePreview.bind(null, row),
-            },
-            {
-              label: '修改',
-              type: 'link',
-              icon: ACTION_ICON.EDIT,
-              auth: ['erp:contract:update'],
-              onClick: handleEdit.bind(null, row),
-            },
-            {
-              label: $t('common.delete'),
-              type: 'link',
-              danger: true,
-              icon: ACTION_ICON.DELETE,
-              auth: ['erp:contract:delete'],
-              popConfirm: {
-                title: $t('ui.actionMessage.deleteConfirm', [row.name]),
-                confirm: handleDelete.bind(null, row),
+        <template #no="{ row }">
+          <Button
+            v-if="hasAccessByCodes(['erp:contract:query'])"
+            class="!px-0"
+            size="small"
+            type="link"
+            @click.stop="handleDetail(row)"
+          >
+            {{ row.no }}
+          </Button>
+          <span v-else>{{ row.no }}</span>
+        </template>
+        <template #toolbar-tools>
+          <TableAction
+            :actions="[
+              {
+                label: '新增合同',
+                type: 'primary',
+                icon: ACTION_ICON.ADD,
+                auth: ['erp:contract:create'],
+                onClick: handleCreate,
               },
-            },
-          ]"
-        />
-      </template>
+            ]"
+          />
+        </template>
+        <template #empty>
+          <div class="py-10 text-center text-gray-500">
+            {{ projectId ? '暂无合同' : '请先选择项目' }}
+          </div>
+        </template>
+        <template #actions="{ row }">
+          <TableAction
+            :actions="[
+              {
+                label: '合同预览',
+                type: 'link',
+                auth: ['erp:contract:query'],
+                onClick: handlePreview.bind(null, row),
+              },
+              {
+                label: '修改',
+                type: 'link',
+                icon: ACTION_ICON.EDIT,
+                auth: ['erp:contract:update'],
+                onClick: handleEdit.bind(null, row),
+              },
+              {
+                label: $t('common.delete'),
+                type: 'link',
+                danger: true,
+                icon: ACTION_ICON.DELETE,
+                auth: ['erp:contract:delete'],
+                popConfirm: {
+                  title: $t('ui.actionMessage.deleteConfirm', [row.name]),
+                  confirm: handleDelete.bind(null, row),
+                },
+              },
+            ]"
+          />
+        </template>
       </Grid>
     </div>
   </div>

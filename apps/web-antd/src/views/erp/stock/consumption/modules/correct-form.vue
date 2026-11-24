@@ -47,7 +47,7 @@ const [Form, formApi] = useVbenForm({
       componentProps: {
         class: '!w-full',
         min: 0,
-        precision: 6,
+        precision: 1,
         placeholder: '请输入更正后的绝对消耗数量，0 表示取消该行',
       },
       rules: z.number({ message: '请输入更正后数量' }).min(0, '数量不能为负'),

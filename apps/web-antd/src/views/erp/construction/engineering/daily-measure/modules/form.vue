@@ -1,4 +1,6 @@
 <script lang="ts" setup>
+import type { DailyCatalogFilterState } from '../data';
+
 import type { ErpConstructionEngineeringApi } from '#/api/erp/construction/engineering';
 import type { ErpConstructionPricingApi } from '#/api/erp/construction/pricing';
 
@@ -15,9 +17,9 @@ import {
   InputNumber,
   message,
   Select,
+  Table,
   TabPane,
   Tabs,
-  Table,
   Tag,
 } from 'ant-design-vue';
 import dayjs from 'dayjs';
@@ -32,6 +34,7 @@ import {
 } from '#/api/erp/construction/engineering';
 import { getPricingItemSimpleList } from '#/api/erp/construction/pricing';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
+import { resolveDefaultProjectId } from '#/views/erp/construction/shared/use-default-project';
 import {
   ensureWarehouseOption,
   loadProjectContractOptions,
@@ -48,7 +51,6 @@ import {
   getPricingCategoryLabel,
   toDateString,
 } from '../data';
-import type { DailyCatalogFilterState } from '../data';
 
 interface SelectOption {
   label: string;
@@ -165,7 +167,8 @@ const newInstallSubtotal = computed(() =>
   selectedRows.value
     .filter((row) => row.workCategory === 'NEW_INSTALL')
     .reduce(
-      (sum, row) => sum + Number(row.quantity ?? 0) * Number(row.unitPrice ?? 0),
+      (sum, row) =>
+        sum + Number(row.quantity ?? 0) * Number(row.unitPrice ?? 0),
       0,
     ),
 );
@@ -174,7 +177,8 @@ const demolitionSubtotal = computed(() =>
   selectedRows.value
     .filter((row) => row.workCategory === 'DEMOLITION')
     .reduce(
-      (sum, row) => sum + Number(row.quantity ?? 0) * Number(row.unitPrice ?? 0),
+      (sum, row) =>
+        sum + Number(row.quantity ?? 0) * Number(row.unitPrice ?? 0),
       0,
     ),
 );
@@ -282,21 +286,30 @@ async function initDrawer() {
   }
 
   measureDate.value = dayjs().format('YYYY-MM-DD');
-  if (projectOptions.value.length === 1 && projectOptions.value[0]) {
-    projectId.value = projectOptions.value[0].value;
+  const autoProjectId =
+    defaultProjectId.value ??
+    (projectOptions.value.length === 1
+      ? projectOptions.value[0]?.value
+      : undefined);
+  if (autoProjectId) {
+    projectId.value = autoProjectId;
     await onProjectChange(projectId.value);
   }
 }
 
+const defaultProjectId = ref<number>();
+
 async function loadProjects() {
   try {
     const list = await getProjectSimpleList();
+    defaultProjectId.value = resolveDefaultProjectId(list);
     projectOptions.value = (list ?? []).flatMap((item) =>
       item.id === undefined
         ? []
         : [{ label: item.name || `项目#${item.id}`, value: item.id }],
     );
   } catch (error: unknown) {
+    defaultProjectId.value = undefined;
     projectOptions.value = [];
     message.warning(getErrorMessage(error, '项目列表加载失败'));
   }
@@ -324,8 +337,7 @@ async function handleProjectDepsLoad(
   if (options?.preserveContractId) {
     contractId.value = options.preserveContractId;
   } else {
-    contractId.value =
-      contracts.length === 1 ? contracts[0]?.value : undefined;
+    contractId.value = contracts.length === 1 ? contracts[0]?.value : undefined;
   }
 
   const ensuredWarehouses = options?.preserveWarehouseId
@@ -590,7 +602,8 @@ function validateAndBuildPayload(): ErpConstructionEngineeringApi.DailyMeasureSa
         if (!row.pricingItemId) {
           throw new Error(`${prefix}装新项必须来自计价清单甲供库存`);
         }
-        const totalForItem = (newInstallQtyByItem.get(row.pricingItemId) ?? 0) + qty;
+        const totalForItem =
+          (newInstallQtyByItem.get(row.pricingItemId) ?? 0) + qty;
         newInstallQtyByItem.set(row.pricingItemId, totalForItem);
         const avail = getEffectiveAvailStock(row);
         if (totalForItem > avail + 1e-6) {
@@ -847,10 +860,7 @@ const selectedColumns = [
         </div>
       </div>
 
-      <div
-        v-if="!readonly"
-        class="rounded-lg border border-border bg-card p-3"
-      >
+      <div v-if="!readonly" class="rounded-lg border border-border bg-card p-3">
         <Tabs v-model:active-key="activeTab" size="small">
           <TabPane
             key="NEW_INSTALL"
@@ -981,7 +991,8 @@ const selectedColumns = [
                   size="small"
                 />
                 <span class="text-muted-foreground">
-                  （从计价清单选品默认按 0.5 倍率折算单价，加入后仍可在明细中微调系数或单价）
+                  （从计价清单选品默认按 0.5
+                  倍率折算单价，加入后仍可在明细中微调系数或单价）
                 </span>
               </div>
               <Button
@@ -1062,9 +1073,7 @@ const selectedColumns = [
                 </template>
                 <template v-else-if="column.key === 'specSummary'">
                   {{
-                    buildPricingSpecSummary(record) ||
-                    record.description ||
-                    '-'
+                    buildPricingSpecSummary(record) || record.description || '-'
                   }}
                 </template>
                 <template v-else-if="column.key === 'unitPrice'">
@@ -1124,9 +1133,13 @@ const selectedColumns = [
             </template>
             <template v-else-if="column.key === 'workCategory'">
               <Tag
-                :color="record.workCategory === 'NEW_INSTALL' ? 'blue' : 'orange'"
+                :color="
+                  record.workCategory === 'NEW_INSTALL' ? 'blue' : 'orange'
+                "
               >
-                {{ record.workCategory === 'NEW_INSTALL' ? '装新' : '旧件拆除' }}
+                {{
+                  record.workCategory === 'NEW_INSTALL' ? '装新' : '旧件拆除'
+                }}
               </Tag>
             </template>
             <template v-else-if="column.key === 'sourceMode'">
@@ -1213,11 +1226,14 @@ const selectedColumns = [
                 v-model:value="record.quantity"
                 :max="
                   record.workCategory === 'NEW_INSTALL'
-                    ? Math.max(0.0001, getEffectiveAvailStock(asDraftRow(record)))
+                    ? Math.max(
+                        0.0001,
+                        getEffectiveAvailStock(asDraftRow(record)),
+                      )
                     : undefined
                 "
-                :min="0.0001"
-                :precision="4"
+                :min="0.1"
+                :precision="1"
                 :step="1"
                 class="w-full"
                 size="small"
@@ -1239,16 +1255,14 @@ const selectedColumns = [
               />
             </template>
             <template v-else-if="column.key === 'unitPrice'">
-              <span
-                v-if="readonly || record.workCategory === 'NEW_INSTALL'"
-              >
+              <span v-if="readonly || record.workCategory === 'NEW_INSTALL'">
                 {{ formatMoney(record.unitPrice) }}
               </span>
               <InputNumber
                 v-else
                 v-model:value="record.unitPrice"
                 :min="0"
-                :precision="6"
+                :precision="2"
                 :step="1"
                 class="w-full"
                 size="small"

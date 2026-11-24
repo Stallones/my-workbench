@@ -232,9 +232,9 @@ const columns: TableColumnsType<ErpPurchaseInApi.PurchaseInItem> = [
             {{ isApproved ? '已审核' : '待审核' }}
           </Tag>
           <span class="text-muted-foreground">
-            关联采购订单：<strong class="font-mono font-normal text-foreground">{{
-              displayDoc?.orderNo || '-'
-            }}</strong>
+            关联采购订单：<strong
+              class="font-mono font-normal text-foreground"
+              >{{ displayDoc?.orderNo || '-' }}</strong>
           </span>
           <span class="inline-flex items-center gap-1 text-muted-foreground">
             发票：
@@ -356,7 +356,7 @@ const columns: TableColumnsType<ErpPurchaseInApi.PurchaseInItem> = [
               {{ erpCountInputFormatter(record.count) }}
             </template>
             <template v-else-if="column.key === 'purchasePrice'">
-              ¥{{ erpNumberFormatter(record.purchasePrice ?? 0, 4) }}
+              ¥{{ erpNumberFormatter(record.purchasePrice ?? 0, 2) }}
             </template>
             <template v-else-if="column.key === 'taxPercent'">
               {{ Number(record.taxPercent ?? 0) }}%

@@ -11,7 +11,6 @@ import { getProjectSimpleList } from '#/api/erp/construction/project';
 import { getAccountSimpleList } from '#/api/erp/finance/account';
 import { getSupplierSimpleList } from '#/api/erp/purchase/supplier';
 import { getWarehouseSimpleList } from '#/api/erp/stock/warehouse';
-import { getSimpleUserList } from '#/api/system/user';
 import { getRangePickerDefaultProps } from '#/utils';
 
 /** 表单类型 */
@@ -235,7 +234,7 @@ export function useFormSchema(
       componentProps: {
         class: '!w-full',
         placeholder: '明细自动汇总',
-        precision: 3,
+        precision: 1,
         disabled: true,
       },
     },
@@ -322,7 +321,7 @@ export function useItemGridColumns(): VxeTableGridOptions['columns'] {
       width: 100,
       cellRender: {
         name: 'CellDict',
-        props: { type: 'erp_boq_category' },
+        props: { type: 'erp_material_category' },
       },
     },
     {
@@ -358,14 +357,14 @@ export function useItemGridColumns(): VxeTableGridOptions['columns'] {
       title: '未税单价',
       width: 110,
       align: 'right',
-      formatter: ({ cellValue }) => erpNumberFormatter(cellValue, 4),
+      formatter: ({ cellValue }) => erpNumberFormatter(cellValue, 2),
     },
     {
       field: 'grossUnitPrice',
       title: '含税单价',
       width: 110,
       align: 'right',
-      formatter: ({ cellValue }) => erpNumberFormatter(cellValue, 4),
+      formatter: ({ cellValue }) => erpNumberFormatter(cellValue, 2),
     },
     {
       field: 'totalProductPrice',
@@ -414,15 +413,6 @@ export function useItemGridColumns(): VxeTableGridOptions['columns'] {
 export function useGridFormSchema(): VbenFormSchema[] {
   return [
     {
-      fieldName: 'no',
-      label: '订单单号',
-      component: 'Input',
-      componentProps: {
-        placeholder: '请输入订单单号',
-        allowClear: true,
-      },
-    },
-    {
       fieldName: 'projectId',
       label: '项目',
       component: 'ApiSelect',
@@ -449,38 +439,6 @@ export function useGridFormSchema(): VbenFormSchema[] {
       },
     },
     {
-      fieldName: 'orderTime',
-      label: '订单时间',
-      component: 'RangePicker',
-      componentProps: {
-        ...getRangePickerDefaultProps(),
-        allowClear: true,
-      },
-    },
-    {
-      fieldName: 'invoiceType',
-      label: '发票类型',
-      component: 'Select',
-      componentProps: {
-        options: getInvoiceTypeOptions(),
-        placeholder: '请选择发票类型',
-        allowClear: true,
-      },
-    },
-    {
-      fieldName: 'creator',
-      label: '创建人',
-      component: 'ApiSelect',
-      componentProps: {
-        placeholder: '请选择创建人',
-        allowClear: true,
-        showSearch: true,
-        api: getSimpleUserList,
-        labelField: 'nickname',
-        valueField: 'id',
-      },
-    },
-    {
       fieldName: 'status',
       label: '状态',
       component: 'Select',
@@ -491,11 +449,20 @@ export function useGridFormSchema(): VbenFormSchema[] {
       },
     },
     {
-      fieldName: 'remark',
-      label: '备注',
+      fieldName: 'orderTime',
+      label: '订单时间',
+      component: 'RangePicker',
+      componentProps: {
+        ...getRangePickerDefaultProps(),
+        allowClear: true,
+      },
+    },
+    {
+      fieldName: 'no',
+      label: '订单单号',
       component: 'Input',
       componentProps: {
-        placeholder: '请输入备注',
+        placeholder: '请输入订单单号',
         allowClear: true,
       },
     },
@@ -510,20 +477,6 @@ export function useGridFormSchema(): VbenFormSchema[] {
           { label: '全部入库', value: 2 },
         ],
         placeholder: '请选择入库状态',
-        allowClear: true,
-      },
-    },
-    {
-      fieldName: 'returnStatus',
-      label: '退货状态',
-      component: 'Select',
-      componentProps: {
-        options: [
-          { label: '未退货', value: 0 },
-          { label: '部分退货', value: 1 },
-          { label: '全部退货', value: 2 },
-        ],
-        placeholder: '请选择退货状态',
         allowClear: true,
       },
     },
@@ -543,6 +496,7 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
       title: '订单单号',
       width: 200,
       fixed: 'left',
+      slots: { default: 'no' },
     },
     {
       field: 'itemNames',

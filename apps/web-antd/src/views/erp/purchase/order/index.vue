@@ -2,12 +2,14 @@
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpPurchaseOrderApi } from '#/api/erp/purchase/order';
 
-import { nextTick, ref } from 'vue';
+import { nextTick, onActivated, onMounted, ref } from 'vue';
+import { useRouter } from 'vue-router';
 
+import { useAccess } from '@vben/access';
 import { DocAlert, Page, useVbenDrawer } from '@vben/common-ui';
 import { downloadFileFromBlobPart, isEmpty } from '@vben/utils';
 
-import { message } from 'ant-design-vue';
+import { Button, message } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -20,12 +22,16 @@ import { $t } from '#/locales';
 import { useResizablePane } from '#/views/erp/construction/shared/use-resizable-pane';
 
 import { useGridColumns, useGridFormSchema } from './data';
-import Form from './modules/form.vue';
+import DetailDrawer from './modules/detail-drawer.vue';
 import OrderItemSubTable from './modules/order-item-sub-table.vue';
 
 /** ERP 采购订单：表头列表 + 可拖拽明细子表 */
 defineOptions({ name: 'ErpPurchaseOrder' });
 
+const router = useRouter();
+const { hasAccessByCodes } = useAccess();
+
+const hasMounted = ref(false);
 const selectedOrder = ref<ErpPurchaseOrderApi.PurchaseOrder>();
 const itemSubTableRef = ref<InstanceType<typeof OrderItemSubTable>>();
 
@@ -40,8 +46,8 @@ const {
   bottomMinHeight: 220,
 });
 
-const [FormDrawer, formDrawerApi] = useVbenDrawer({
-  connectedComponent: Form,
+const [DetailDrawerComp, detailDrawerApi] = useVbenDrawer({
+  connectedComponent: DetailDrawer,
   destroyOnClose: true,
 });
 
@@ -51,22 +57,42 @@ function handleRefresh() {
   void itemSubTableRef.value?.refresh();
 }
 
+onMounted(() => {
+  hasMounted.value = true;
+});
+
+onActivated(() => {
+  if (hasMounted.value) {
+    handleRefresh();
+  }
+});
+
 /** 导出表格 */
 async function handleExport() {
   const data = await exportPurchaseOrder(await gridApi.formApi.getValues());
   downloadFileFromBlobPart({ fileName: '采购订单.xls', source: data });
 }
 
-/** 新增采购订单（全屏分栏工作台） */
+/** 新增采购订单（独立隐藏菜单页面） */
 function handleCreate() {
-  formDrawerApi.setData({ formType: 'create' }).open();
+  void router.push('/erp/purchase/order-form');
+}
+
+/** 查看采购订单详情（半宽右侧抽屉） */
+function handleDetail(row: ErpPurchaseOrderApi.PurchaseOrder) {
+  detailDrawerApi.setData({ id: row.id }).open();
 }
 
 /** 编辑或查看采购订单 */
 function handleEdit(row: ErpPurchaseOrderApi.PurchaseOrder) {
-  formDrawerApi
-    .setData({ formType: row.status === 20 ? 'detail' : 'edit', id: row.id })
-    .open();
+  if (row.status === 20) {
+    handleDetail(row);
+    return;
+  }
+  void router.push({
+    path: '/erp/purchase/order-form',
+    query: { id: String(row.id) },
+  });
 }
 
 /** 删除采购订单 */
@@ -202,7 +228,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
       />
     </template>
 
-    <FormDrawer @success="handleRefresh" />
+    <DetailDrawerComp />
     <div :ref="setSplitContainer" class="flex h-full min-h-0 flex-col">
       <!-- 主表：高度可拖拽调整 -->
       <div
@@ -214,6 +240,18 @@ const [Grid, gridApi] = useVbenVxeGrid({
         }"
       >
         <Grid table-title="采购订单列表">
+          <template #no="{ row }">
+            <Button
+              v-if="hasAccessByCodes(['erp:purchase-order:query'])"
+              class="!px-0"
+              size="small"
+              type="link"
+              @click.stop="handleDetail(row)"
+            >
+              {{ row.no }}
+            </Button>
+            <span v-else>{{ row.no }}</span>
+          </template>
           <template #toolbar-tools>
             <TableAction
               :actions="[
@@ -249,14 +287,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
           <template #actions="{ row }">
             <TableAction
               :actions="[
-                {
-                  label: '查看',
-                  type: 'link',
-                  icon: ACTION_ICON.VIEW,
-                  auth: ['erp:purchase-order:query'],
-                  ifShow: () => row.status === 20,
-                  onClick: handleEdit.bind(null, row),
-                },
                 {
                   label: '编辑',
                   type: 'link',

@@ -1,7 +1,7 @@
 <script lang="ts" setup>
-import type { ErpConstructionPricingApi } from '#/api/erp/construction/pricing';
-
 import type { PricingFacetFieldKey } from '../data';
+
+import type { ErpConstructionPricingApi } from '#/api/erp/construction/pricing';
 
 import { computed, ref } from 'vue';
 
@@ -16,6 +16,7 @@ import {
   updatePricingItem,
 } from '#/api/erp/construction/pricing';
 import { $t } from '#/locales';
+import { fetchDefaultProjectId } from '#/views/erp/construction/shared/use-default-project';
 
 import {
   buildAutoCompleteOptions,
@@ -70,8 +71,7 @@ function refreshDuplicateWarning(values: Record<string, unknown>) {
     (current.material ?? '').trim() === (candidate.material ?? '').trim() &&
     normalizePricingGrade(current.materialGrade) ===
       normalizePricingGrade(candidate.materialGrade) &&
-    (current.connMethod ?? '').trim() ===
-      (candidate.connMethod ?? '').trim() &&
+    (current.connMethod ?? '').trim() === (candidate.connMethod ?? '').trim() &&
     normalizePricingDn(current.dn) === normalizePricingDn(candidate.dn);
   if (sameAsOriginal && Number(dup.count ?? 0) <= 1) {
     duplicateWarning.value = '';
@@ -201,10 +201,11 @@ const [Modal, modalApi] = useVbenModal({
       initializing.value = true;
       try {
         await formApi.reset();
+        const projectId = data.projectId ?? (await fetchDefaultProjectId());
         await formApi.setValues({
           scopeType: 'CONTRACT_OUT',
-          projectId: data.projectId,
-          contractId: data.contractId,
+          projectId,
+          contractId: data.projectId ? data.contractId : undefined,
           category: 'LOW_PRESSURE_PIPE',
           specMode: 'STANDARD',
           status: 0,

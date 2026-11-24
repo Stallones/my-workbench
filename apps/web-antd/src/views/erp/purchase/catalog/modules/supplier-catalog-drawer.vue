@@ -7,10 +7,10 @@ import { computed, nextTick, ref } from 'vue';
 import { useVbenDrawer } from '@vben/common-ui';
 import { erpNumberFormatter } from '@vben/utils';
 
-import { Button } from 'ant-design-vue';
+import { Button, message } from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
-import { getPurchaseCatalogPage } from '#/api/erp/purchase/catalog';
+import { getPurchaseCatalogListBySupplier } from '#/api/erp/purchase/catalog';
 
 import { useSupplierCatalogColumns } from '../data';
 
@@ -72,18 +72,30 @@ async function loadData(targetSupplierId?: number) {
   }
   drawerApi.lock();
   try {
-    const result = await getPurchaseCatalogPage({
-      pageNo: 1,
-      pageSize: 1000,
-      supplierId: targetSupplierId,
-    });
+    const list = await getPurchaseCatalogListBySupplier(targetSupplierId);
     if (seq !== requestSeq) {
       return;
     }
-    rows.value = result.list ?? [];
-    total.value = result.total ?? rows.value.length;
+    rows.value = list ?? [];
+    total.value = rows.value.length;
     await nextTick();
     await gridApi.grid?.loadData(rows.value);
+  } catch (error: unknown) {
+    if (seq !== requestSeq) {
+      return;
+    }
+    rows.value = [];
+    total.value = 0;
+    await nextTick();
+    await gridApi.grid?.loadData([]);
+    const text =
+      error !== null &&
+      typeof error === 'object' &&
+      'message' in error &&
+      typeof error.message === 'string'
+        ? error.message
+        : '加载同供应商清单失败';
+    message.error(text);
   } finally {
     if (seq === requestSeq) {
       drawerApi.unlock();

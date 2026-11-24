@@ -193,15 +193,6 @@ export function useGridFormSchema(): VbenFormSchema[] {
         allowClear: true,
       },
     },
-    {
-      fieldName: 'telephone',
-      label: '联系电话',
-      component: 'Input',
-      componentProps: {
-        placeholder: '请输入联系电话',
-        allowClear: true,
-      },
-    },
   ];
 }
 

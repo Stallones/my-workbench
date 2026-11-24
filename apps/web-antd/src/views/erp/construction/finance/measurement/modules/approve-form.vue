@@ -483,8 +483,8 @@ const [Modal, modalApi] = useVbenModal({
               v-model:value="row.approvedQuantity"
               :min="getApprovedQuantityMin(row)"
               :max="getApprovedQuantityMax(row)"
-              :precision="4"
-              :step="0.0001"
+              :precision="1"
+              :step="0.1"
               class="w-full"
               placeholder="审定数量"
             />
@@ -493,7 +493,7 @@ const [Modal, modalApi] = useVbenModal({
             <InputNumber
               v-if="isBoqPriceLocked(row)"
               :value="Number(row.unitPrice ?? 0)"
-              :precision="6"
+              :precision="2"
               class="w-full"
               disabled
             />
@@ -501,7 +501,7 @@ const [Modal, modalApi] = useVbenModal({
               v-else
               v-model:value="row.approvedUnitPrice"
               :min="0"
-              :precision="6"
+              :precision="2"
               :step="0.01"
               class="w-full"
               placeholder="留空沿用申报价，0=零价核定"

@@ -9,6 +9,7 @@ import { Input, Spin, Tree } from 'ant-design-vue';
 
 import { getOwnerContractsByProjectId } from '#/api/erp/construction/owner-finance';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
+import { resolveDefaultProjectId } from '#/views/erp/construction/shared/use-default-project';
 
 defineOptions({ name: 'ProjectContractTree' });
 
@@ -130,8 +131,12 @@ async function loadProjects() {
     });
     projectNodes.value = nodes;
     expandedKeys.value = nodes.map((node) => node.key);
-    // 首次加载完成后默认选中第一个项目，右侧直接有数据
-    const firstProject = nodes[0];
+    // 首次加载完成后默认选中默认项目（若无默认项目则选中第一个项目）
+    const defaultProjectId = resolveDefaultProjectId(projects);
+    const firstProject =
+      (defaultProjectId
+        ? nodes.find((node) => node.projectId === defaultProjectId)
+        : undefined) ?? nodes[0];
     if (firstProject) {
       selectedKeys.value = [firstProject.key];
       emit('select', { projectId: firstProject.projectId });
@@ -162,7 +167,7 @@ onMounted(loadProjects);
         v-model:expanded-keys="expandedKeys"
         v-model:selected-keys="selectedKeys"
         :block-node="true"
-        class="pt-2 [&_.ant-tree-node-content-wrapper]:min-w-0 [&_.ant-tree-title]:block [&_.ant-tree-title]:overflow-hidden [&_.ant-tree-title]:text-ellipsis [&_.ant-tree-title]:whitespace-nowrap"
+        class="mt-3 [&_.ant-tree-node-content-wrapper]:min-w-0 [&_.ant-tree-title]:block [&_.ant-tree-title]:overflow-hidden [&_.ant-tree-title]:text-ellipsis [&_.ant-tree-title]:whitespace-nowrap"
         :default-expand-all="true"
         :tree-data="treeData"
         @select="handleSelect"

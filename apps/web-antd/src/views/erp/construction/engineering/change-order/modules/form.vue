@@ -33,6 +33,7 @@ import {
 import { getWorkerSimpleList } from '#/api/erp/construction/labor';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 import { ImageUpload } from '#/components/upload';
+import { resolveDefaultProjectId } from '#/views/erp/construction/shared/use-default-project';
 import { loadProjectContractOptions } from '#/views/erp/stock/shared/owner-workbench';
 
 import { formatMoney, toDateString } from '../../../finance/owner-constants';
@@ -194,8 +195,7 @@ async function initModal() {
         workerId: w.workerId,
         workerName: w.workerName ?? '',
         workTypeName: w.workTypeName ?? '',
-        workHours:
-          w.workHours === undefined ? undefined : Number(w.workHours),
+        workHours: w.workHours === undefined ? undefined : Number(w.workHours),
         hourlyRate:
           w.hourlyRate === undefined ? undefined : Number(w.hourlyRate),
         remark: w.remark ?? '',
@@ -211,21 +211,30 @@ async function initModal() {
 
   occurDate.value = dayjs().format('YYYY-MM-DD');
   periodYm.value = occurDate.value.slice(0, 7);
-  if (projectOptions.value.length === 1 && projectOptions.value[0]) {
-    projectId.value = projectOptions.value[0].value;
+  const autoProjectId =
+    defaultProjectId.value ??
+    (projectOptions.value.length === 1
+      ? projectOptions.value[0]?.value
+      : undefined);
+  if (autoProjectId) {
+    projectId.value = autoProjectId;
     await onProjectChange(projectId.value);
   }
 }
 
+const defaultProjectId = ref<number>();
+
 async function loadProjects() {
   try {
     const list = await getProjectSimpleList();
+    defaultProjectId.value = resolveDefaultProjectId(list);
     projectOptions.value = (list ?? []).flatMap((item) =>
       item.id === undefined
         ? []
         : [{ label: item.name || `项目#${item.id}`, value: item.id }],
     );
   } catch (error: unknown) {
+    defaultProjectId.value = undefined;
     projectOptions.value = [];
     message.warning(getErrorMessage(error, '项目列表加载失败'));
   }
@@ -569,11 +578,10 @@ const legacyItemColumns = [
             />
           </div>
           <div>
-            <div class="mb-1 text-xs text-muted-foreground">签证摘要标题（选填）</div>
-            <Input
-              v-model:value="title"
-              placeholder="留空自动截取工作内容"
-            />
+            <div class="mb-1 text-xs text-muted-foreground">
+              签证摘要标题（选填）
+            </div>
+            <Input v-model:value="title" placeholder="留空自动截取工作内容" />
           </div>
         </div>
 
@@ -623,7 +631,9 @@ const legacyItemColumns = [
               />
             </div>
             <div>
-              <div class="mb-1 text-xs text-muted-foreground">总工时（小时）</div>
+              <div class="mb-1 text-xs text-muted-foreground">
+                总工时（小时）
+              </div>
               <InputNumber
                 v-model:value="workHours"
                 :min="0"
@@ -658,7 +668,9 @@ const legacyItemColumns = [
           </div>
           <div class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
             <div>
-              <div class="mb-1 text-xs text-muted-foreground">签证依据 / 原因</div>
+              <div class="mb-1 text-xs text-muted-foreground">
+                签证依据 / 原因
+              </div>
               <Input
                 v-model:value="reason"
                 placeholder="例如：甲方现场口头/书面指令"

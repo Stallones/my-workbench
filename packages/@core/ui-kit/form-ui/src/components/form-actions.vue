@@ -8,6 +8,15 @@ import { cn, isFunction, triggerWindowResize } from '@vben-core/shared/utils';
 import { COMPONENT_MAP } from '../config';
 import { injectFormProps } from '../use-form-context';
 
+const actionProps = withDefaults(
+  defineProps<{
+    canCollapse?: boolean;
+  }>(),
+  {
+    canCollapse: true,
+  },
+);
+
 const { $t } = useSimpleLocale();
 
 const [rootProps, form] = injectFormProps();
@@ -166,7 +175,7 @@ defineExpose({
 
     <VbenExpandableArrow
       class="ml-[-0.3em]"
-      v-if="rootProps.showCollapseButton"
+      v-if="rootProps.showCollapseButton && actionProps.canCollapse"
       v-model:model-value="collapsed"
     >
       <span>{{ collapsed ? $t('expand') : $t('collapse') }}</span>

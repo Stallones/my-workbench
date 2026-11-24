@@ -216,6 +216,7 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionLaborApi.Wo
       field: 'no',
       title: '工号',
       minWidth: 120,
+      slots: { default: 'no' },
     },
     {
       field: 'name',

@@ -22,9 +22,11 @@ import {
 
 import { getPurchaseCatalogSimpleList } from '#/api/erp/purchase/catalog';
 import { getSupplierSimpleList } from '#/api/erp/purchase/supplier';
-import { BOQ_CATEGORY_FALLBACK } from '#/views/erp/stock/shared/owner-workbench';
 
-import { getCategoryOptions } from '../../catalog/data';
+import {
+  getCategoryOptions,
+  MATERIAL_CATEGORY_FALLBACK,
+} from '../../catalog/data';
 
 type ScopeFilter = 'ALL' | 'SUPPLIER';
 
@@ -70,7 +72,7 @@ const categoryOptions = computed(() => {
       value: item.value,
     }));
   }
-  return [...BOQ_CATEGORY_FALLBACK];
+  return [...MATERIAL_CATEGORY_FALLBACK];
 });
 
 const categoryLabelMap = computed(() => {
@@ -275,8 +277,7 @@ const rowSelection = computed(() => ({
     checkedRowKeys.value = keys.map(Number);
   },
   getCheckboxProps: (record: EnrichedCatalogSimple) => ({
-    disabled:
-      props.disabled || !record.id || selectedSet.value.has(record.id),
+    disabled: props.disabled || !record.id || selectedSet.value.has(record.id),
   }),
 }));
 
@@ -415,7 +416,9 @@ defineExpose({ refresh: loadCatalogItems });
     </Alert>
 
     <!-- 高密度筛选工具栏 -->
-    <div class="flex flex-col gap-1.5 rounded border border-border bg-muted/30 p-2">
+    <div
+      class="flex flex-col gap-1.5 rounded border border-border bg-muted/30 p-2"
+    >
       <!-- 范围切换 + 刷新 -->
       <div class="flex flex-wrap items-center justify-between gap-2">
         <Radio.Group
@@ -535,7 +538,7 @@ defineExpose({ refresh: loadCatalogItems });
             </div>
           </template>
           <template v-else-if="column.key === 'refUnitPrice'">
-            <span>¥{{ erpNumberFormatter(record.refUnitPrice ?? 0, 4) }}</span>
+            <span>¥{{ erpNumberFormatter(record.refUnitPrice ?? 0, 2) }}</span>
           </template>
           <template v-else-if="column.key === 'defaultTaxPercent'">
             <span>{{ Number(record.defaultTaxPercent ?? 0) }}%</span>
@@ -562,7 +565,11 @@ defineExpose({ refresh: loadCatalogItems });
         </template>
         <template #emptyText>
           <Empty
-            v-if="scopeFilter === 'SUPPLIER' && supplierId && supplierItemCount === 0"
+            v-if="
+              scopeFilter === 'SUPPLIER' &&
+              supplierId &&
+              supplierItemCount === 0
+            "
             :image="Empty.PRESENTED_IMAGE_SIMPLE"
             description="该供应商暂无历史物料清单"
           >
@@ -584,9 +591,11 @@ defineExpose({ refresh: loadCatalogItems });
       class="flex shrink-0 items-center justify-between rounded border border-border bg-muted/30 px-2.5 py-1.5 text-xs"
     >
       <div class="text-muted-foreground">
-        当前筛选 <strong class="text-foreground">{{ filteredItems.length }}</strong> 项
+        当前筛选
+        <strong class="text-foreground">{{ filteredItems.length }}</strong> 项
         ｜ 已勾选
-        <strong class="text-primary">{{ effectiveCheckedItems.length }}</strong> 项
+        <strong class="text-primary">{{ effectiveCheckedItems.length }}</strong>
+        项
         <span class="ml-2 hidden sm:inline">（支持双击未选行快速加入）</span>
       </div>
       <div class="flex items-center gap-2">

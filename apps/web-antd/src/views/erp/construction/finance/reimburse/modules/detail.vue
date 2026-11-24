@@ -14,15 +14,10 @@ import {
   getReimburseAttachmentList,
 } from '#/api/erp/construction/finance';
 
-import {
-  formatMoney,
-  getOptionLabel,
-  REIMBURSE_APPLICANT_TYPE_OPTIONS,
-} from '../../constants';
+import { formatMoney } from '../../constants';
 import { toDateString } from '../../owner-constants';
 import {
   getExpenseCategoryLabel,
-  getPayChannelLabel,
   getReimburseStatusColor,
   getReimburseStatusLabel,
   getSettlementModeLabel,
@@ -132,14 +127,6 @@ const [Modal, modalApi] = useVbenModal({
             '-'
           }}
         </Descriptions.Item>
-        <Descriptions.Item label="报销人类型">
-          {{
-            getOptionLabel(
-              REIMBURSE_APPLICANT_TYPE_OPTIONS,
-              reimburse.claimantType ?? reimburse.applicantType,
-            )
-          }}
-        </Descriptions.Item>
         <Descriptions.Item label="报销人">
           {{ reimburse.claimantName || reimburse.applicantName || '-' }}
         </Descriptions.Item>
@@ -152,10 +139,7 @@ const [Modal, modalApi] = useVbenModal({
         <Descriptions.Item label="金额">
           {{ formatMoney(reimburse.amount ?? reimburse.totalAmount) }}
         </Descriptions.Item>
-        <Descriptions.Item label="原支付方式">
-          {{ getPayChannelLabel(reimburse.originalPayChannel) }}
-        </Descriptions.Item>
-        <Descriptions.Item label="摘要/事由" :span="3">
+        <Descriptions.Item label="摘要/事由" :span="2">
           {{ reimburse.summary || '-' }}
         </Descriptions.Item>
         <Descriptions.Item label="随工资发放">
@@ -196,8 +180,8 @@ const [Modal, modalApi] = useVbenModal({
               :key="item.purchaseInId"
               class="text-sm"
             >
-              {{ item.purchaseInNo }} · {{ item.supplierName || '-' }} · 本次核销
-              {{ formatMoney(item.amount) }} / 可核销
+              {{ item.purchaseInNo }} · {{ item.supplierName || '-' }} ·
+              本次核销 {{ formatMoney(item.amount) }} / 可核销
               {{ formatMoney(item.remainingAmount) }}
             </div>
           </div>

@@ -12,6 +12,7 @@ import {
 } from '#/api/erp/construction/project';
 import { getWarehouseSimpleList } from '#/api/erp/stock/warehouse';
 import { PRICING_CATEGORY_OPTIONS } from '#/views/erp/construction/finance/pricing/data';
+import { MATERIAL_CATEGORY_FALLBACK } from '#/views/erp/purchase/catalog/data';
 
 export interface SelectOptionItem<T = number> {
   label: string;
@@ -56,7 +57,7 @@ export function getBoqCategoryOptions(): Array<{
   return [...BOQ_CATEGORY_FALLBACK];
 }
 
-/** 获取专业分类展示名称（兼容计价清单 11 大分类与传统 BOQ 分类） */
+/** 获取专业分类展示名称（兼容计价清单 11 大分类、物料清单分类与传统 BOQ 分类） */
 export function getBoqCategoryLabel(category?: string): string {
   if (!category) {
     return '-';
@@ -66,6 +67,15 @@ export function getBoqCategoryLabel(category?: string): string {
   );
   if (pricingFound) {
     return pricingFound.label;
+  }
+  const materialDict = getDictOptions('erp_material_category', 'string');
+  const materialFound = (
+    materialDict && materialDict.length > 0
+      ? materialDict
+      : MATERIAL_CATEGORY_FALLBACK
+  ).find((item) => item.value === category);
+  if (materialFound) {
+    return materialFound.label;
   }
   const found = getBoqCategoryOptions().find((item) => item.value === category);
   return found?.label || category;
@@ -95,9 +105,7 @@ export function toDayjs(value: unknown): Dayjs | undefined {
     ) {
       return undefined;
     }
-    const parsed = dayjs(
-      new Date(year, month - 1, day, hour, minute, second),
-    );
+    const parsed = dayjs(new Date(year, month - 1, day, hour, minute, second));
     return parsed.isValid() ? parsed : undefined;
   }
   const parsed = dayjs(value as number | string);

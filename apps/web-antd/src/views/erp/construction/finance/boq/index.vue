@@ -5,6 +5,7 @@ import type { ErpConstructionOwnerFinanceApi } from '#/api/erp/construction/owne
 import { ref } from 'vue';
 
 import { Page } from '@vben/common-ui';
+import { erpCountInputFormatter } from '@vben/utils';
 
 import { Card } from 'ant-design-vue';
 
@@ -12,10 +13,10 @@ import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import { getBoqItemPage } from '#/api/erp/construction/owner-finance';
 
 import { formatMoney } from '../owner-constants';
-import { BOQ_CATEGORIES, useGridFormSchema } from './data';
+import { BOQ_CATEGORIES } from './data';
 import ProjectContractTree from './modules/project-contract-tree.vue';
 
-/** 合同清单（左侧项目/合同树 + 右侧服务端分页列表） */
+/** 合同清单（左侧项目/合同树 + 右侧六分类导航与服务端分页列表） */
 defineOptions({ name: 'ErpConstructionFinanceBoq' });
 
 type BoqItem = ErpConstructionOwnerFinanceApi.BoqItem;
@@ -26,6 +27,7 @@ interface TreeSelection {
 }
 
 const treeSelection = ref<TreeSelection>({});
+const selectedCategory = ref<string | undefined>(undefined);
 
 function categoryLabel(value?: string) {
   return (
@@ -45,7 +47,7 @@ function formatQuantityCell({ cellValue, row }: any) {
     return '/';
   }
   const value = Number(cellValue);
-  return Number.isFinite(value) ? value : '-';
+  return Number.isFinite(value) ? erpCountInputFormatter(value) : '-';
 }
 
 function formatMoneyCell({ cellValue, row }: any) {
@@ -112,9 +114,6 @@ function buildBoqColumns(): VxeTableGridOptions<BoqItem>['columns'] {
 }
 
 const [Grid, gridApi] = useVbenVxeGrid({
-  formOptions: {
-    schema: useGridFormSchema(),
-  },
   gridOptions: {
     columns: buildBoqColumns(),
     emptyText: '暂无数据',
@@ -126,11 +125,11 @@ const [Grid, gridApi] = useVbenVxeGrid({
     },
     proxyConfig: {
       ajax: {
-        query: async ({ page }, formValues) => {
+        query: async ({ page }) => {
           return await getBoqItemPage({
             pageNo: page.currentPage,
             pageSize: page.pageSize,
-            ...formValues,
+            category: selectedCategory.value,
             itemType: 'WORK',
             materialSource: 'CONTRACT',
             projectId: treeSelection.value.projectId,
@@ -160,30 +159,73 @@ const [Grid, gridApi] = useVbenVxeGrid({
     },
     toolbarConfig: {
       refresh: true,
-      search: true,
       custom: true,
       zoom: true,
     },
   } as VxeTableGridOptions<BoqItem>,
 });
 
-/** 切换左侧树节点：项目/合同筛选后回到列表查询 */
+/** 切换左侧树节点：项目/合同筛选后回到第一页查询 */
 function handleTreeSelect(selection: TreeSelection) {
   treeSelection.value = selection;
-  gridApi.query();
+  void gridApi.reload();
+}
+
+/** 切换 6 分类导航面包屑 */
+function handleCategorySelect(category?: string) {
+  if (selectedCategory.value === category) {
+    return;
+  }
+  selectedCategory.value = category;
+  void gridApi.reload();
 }
 </script>
 
 <template>
   <Page auto-content-height>
-    <div class="flex h-full w-full">
+    <div class="flex h-full gap-4">
       <!-- 左侧项目/合同树 -->
-      <Card class="mr-4 h-full w-1/5">
+      <Card class="h-full w-72 shrink-0 overflow-auto" size="small">
         <ProjectContractTree @select="handleTreeSelect" />
       </Card>
-      <!-- 右侧合同清单 -->
-      <div class="w-4/5">
-        <Grid table-title="合同清单" />
+      <!-- 右侧分类导航 + 合同清单 -->
+      <div class="flex min-w-0 flex-1 flex-col gap-3">
+        <Card class="shrink-0" size="small">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-xs font-medium text-muted-foreground">
+              分类导航：
+            </span>
+            <button
+              type="button"
+              class="cursor-pointer rounded-md px-3 py-1 text-xs font-medium transition-colors"
+              :class="
+                selectedCategory === undefined
+                  ? 'bg-primary text-primary-foreground'
+                  : 'bg-muted/60 text-foreground hover:bg-muted'
+              "
+              @click="handleCategorySelect(undefined)"
+            >
+              全部
+            </button>
+            <button
+              v-for="item in BOQ_CATEGORIES"
+              :key="item.value"
+              type="button"
+              class="cursor-pointer rounded-md px-3 py-1 text-xs font-medium transition-colors"
+              :class="
+                selectedCategory === item.value
+                  ? 'bg-primary text-primary-foreground'
+                  : 'bg-muted/60 text-foreground hover:bg-muted'
+              "
+              @click="handleCategorySelect(item.value)"
+            >
+              {{ item.label }}
+            </button>
+          </div>
+        </Card>
+        <div class="min-h-0 flex-1">
+          <Grid table-title="合同清单" />
+        </div>
       </div>
     </div>
   </Page>

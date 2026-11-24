@@ -36,6 +36,7 @@ import {
 
 import { DictTag } from '#/components/dict-tag';
 import { $t } from '#/locales';
+import { applyDefaultProjectToForm } from '#/views/erp/construction/shared/use-default-project';
 
 import { useVbenForm } from './form';
 
@@ -110,8 +111,26 @@ setupVbenVxeTable({
 
     // 表格配置项可以用 cellRender: { name: 'CellLink' },
     vxeUI.renderer.add('CellLink', {
-      renderTableDefault(renderOpts) {
+      renderTableDefault(renderOpts, params) {
         const { props } = renderOpts;
+        const { column, row } = params;
+        const label =
+          props?.text ?? (column?.field ? row?.[column.field] : undefined);
+        if (isFunction(props?.onClick)) {
+          return h(
+            Button,
+            {
+              class: '!px-0',
+              size: 'small',
+              type: 'link',
+              onClick: (event: MouseEvent) => {
+                event.stopPropagation();
+                props.onClick(row);
+              },
+            },
+            { default: () => label ?? '-' },
+          );
+        }
         return h(
           Button,
           { size: 'small', type: 'link' },
@@ -389,9 +408,44 @@ export const useVbenVxeGrid = <
       TSubmitValues
     >
   >
-) =>
-  useGrid<T, ComponentType, ComponentPropsMap, TFormValues, TSubmitValues>(
-    ...rest,
-  );
+) => {
+  const [options, ...otherArgs] = rest;
+  const formOptions = options?.formOptions;
+  const hasProjectFilter =
+    Array.isArray(formOptions?.schema) &&
+    formOptions.schema.some(
+      (item: any) =>
+        item?.fieldName === 'projectId' && item?.defaultValue === undefined,
+    );
+  if (hasProjectFilter && formOptions) {
+    const prevBeforeAutoLoad = formOptions.beforeAutoLoad;
+    const enhancedOptions = {
+      ...options,
+      formOptions: {
+        ...formOptions,
+        beforeAutoLoad: async (formApi: any) => {
+          await applyDefaultProjectToForm(formApi, 'projectId');
+          if (prevBeforeAutoLoad) {
+            await prevBeforeAutoLoad(formApi);
+          }
+        },
+      },
+    };
+    return useGrid<
+      T,
+      ComponentType,
+      ComponentPropsMap,
+      TFormValues,
+      TSubmitValues
+    >(enhancedOptions, ...otherArgs);
+  }
+  return useGrid<
+    T,
+    ComponentType,
+    ComponentPropsMap,
+    TFormValues,
+    TSubmitValues
+  >(...rest);
+};
 
 export type * from '@vben/plugins/vxe-table';

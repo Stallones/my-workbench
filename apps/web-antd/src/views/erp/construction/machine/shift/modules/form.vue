@@ -15,6 +15,7 @@ import {
 } from '#/api/erp/construction/machine';
 import { $t } from '#/locales';
 import { toDateString } from '#/views/erp/construction/finance/owner-constants';
+import { applyDefaultProjectToForm } from '#/views/erp/construction/shared/use-default-project';
 
 import {
   getErrorMessage,
@@ -130,6 +131,7 @@ const [Modal, modalApi] = useVbenModal({
       await formApi.reset();
       if (!data?.id) {
         shift.value = undefined;
+        await applyDefaultProjectToForm(formApi);
         return;
       }
       modalApi.lock();

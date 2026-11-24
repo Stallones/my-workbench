@@ -18,19 +18,25 @@ import {
   getReimbursePurchaseInOptions,
   updateReimburse,
 } from '#/api/erp/construction/finance';
+import {
+  getTeamSimpleList,
+  getWorkerSimpleList,
+} from '#/api/erp/construction/labor';
 import { uploadFile } from '#/api/infra/file';
+import { getSimpleUserList } from '#/api/system/user';
 import { $t } from '#/locales';
+import { applyDefaultProjectToForm } from '#/views/erp/construction/shared/use-default-project';
 
 import { toDateString } from '../../owner-constants';
-import {
-  mapReimbursePurchaseInOptions,
-  useReimburseFormSchema,
-} from '../data';
+import { mapReimbursePurchaseInOptions, useReimburseFormSchema } from '../data';
 
 interface ReimburseFormData {
+  defaultClaimantName?: string;
   defaultPayWithSalary?: boolean;
+  defaultProjectId?: number;
   fixedExpenseCategory?: string;
   id?: number;
+  unassignedProject?: boolean;
 }
 
 const emit = defineEmits(['success']);
@@ -44,8 +50,63 @@ const legacyAttachments = ref<ErpConstructionFinanceApi.ReimburseAttachment[]>(
   [],
 );
 const uploading = ref(false);
+const workerNameToId = ref<Map<string, number>>(new Map());
 let purchaseInOptionsRequestId = 0;
 let lastAutoSummary: string | undefined;
+
+/** 加载工人/班组/员工候选姓名供 AutoComplete 快速选择 */
+async function loadClaimantCandidates() {
+  const [workers, teams, users] = await Promise.all([
+    getWorkerSimpleList().catch(() => []),
+    getTeamSimpleList().catch(() => []),
+    getSimpleUserList().catch(() => []),
+  ]);
+  const workerMap = new Map<string, number>();
+  const seen = new Set<string>();
+  const options: Array<{ label: string; value: string }> = [];
+
+  for (const w of workers) {
+    const name = w.name?.trim();
+    if (!name) {
+      continue;
+    }
+    if (w.id && !workerMap.has(name)) {
+      workerMap.set(name, w.id);
+    }
+    if (!seen.has(name)) {
+      seen.add(name);
+      options.push({ label: `${name}（工人）`, value: name });
+    }
+  }
+  for (const u of users) {
+    const name = u.nickname?.trim();
+    if (name && !seen.has(name)) {
+      seen.add(name);
+      options.push({ label: `${name}（员工）`, value: name });
+    }
+  }
+  for (const t of teams) {
+    const name = t.name?.trim();
+    if (name && !seen.has(name)) {
+      seen.add(name);
+      options.push({ label: `${name}（班组）`, value: name });
+    }
+  }
+  workerNameToId.value = workerMap;
+  formApi.updateSchema([
+    {
+      fieldName: 'claimantName',
+      componentProps: {
+        options,
+      },
+    },
+  ]);
+}
+
+function isWorkerClaimant(name?: string) {
+  const trimmed = name?.trim();
+  return Boolean(trimmed && workerNameToId.value.has(trimmed));
+}
 
 /** 根据文件名/URL 判断是否图片附件 */
 function isImageAttachment(fileName?: string, fileUrl?: string) {
@@ -98,8 +159,7 @@ function normalizePurchaseInIds(ids?: null | number[]) {
 /** 判断两次采购入库选择是否一致 */
 function isSamePurchaseInSelection(first: number[], second: number[]) {
   return (
-    first.length === second.length &&
-    first.every((id) => second.includes(id))
+    first.length === second.length && first.every((id) => second.includes(id))
   );
 }
 
@@ -117,7 +177,7 @@ const [Form, formApi] = useVbenForm({
   },
   wrapperClass: 'grid-cols-2',
   layout: 'horizontal',
-  schema: useReimburseFormSchema(),
+  schema: useReimburseFormSchema({ isWorkerClaimant }),
   showDefaultActions: false,
   handleValuesChange: (values, changedFields) => {
     if (initializing.value) {
@@ -126,11 +186,12 @@ const [Form, formApi] = useVbenForm({
     if (changedFields.includes('summary')) {
       lastAutoSummary = undefined;
     }
-    if (changedFields.includes('claimantType')) {
-      void setValuesSilently({
-        claimantId: undefined,
-        claimantName: undefined,
-      });
+    if (
+      changedFields.includes('claimantName') &&
+      !isWorkerClaimant(values.claimantName) &&
+      values.payWithSalary
+    ) {
+      void setValuesSilently({ payWithSalary: false });
     }
     if (
       changedFields.includes('expenseCategory') &&
@@ -250,24 +311,21 @@ const [Modal, modalApi] = useVbenModal({
       return;
     }
     const values = await formApi.getValues();
-    const claimantType = values.claimantType ?? 'WORKER';
-    if (claimantType !== 'OTHER' && !values.claimantId) {
-      message.error('请选择报销人');
+    const claimantName = String(values.claimantName ?? '').trim();
+    if (!claimantName) {
+      message.error('请输入报销人姓名');
       return;
     }
-    if (claimantType === 'OTHER' && !String(values.claimantName ?? '').trim()) {
-      message.error('请填写报销人姓名');
+    const matchedWorkerId = workerNameToId.value.get(claimantName);
+    const claimantType = matchedWorkerId ? 'WORKER' : 'OTHER';
+    const claimantId = matchedWorkerId;
+    const payWithSalary = matchedWorkerId
+      ? Boolean(values.payWithSalary)
+      : false;
+
+    if (payWithSalary && !values.projectId) {
+      message.error('随工资发放时，项目必填');
       return;
-    }
-    if (values.payWithSalary) {
-      if (claimantType !== 'WORKER') {
-        message.error('随工资发放时，报销人类型必须为工人');
-        return;
-      }
-      if (!values.projectId) {
-        message.error('随工资发放时，项目必填');
-        return;
-      }
     }
     if (!values.amount || Number(values.amount) <= 0) {
       message.error('金额必须大于 0');
@@ -283,20 +341,18 @@ const [Modal, modalApi] = useVbenModal({
       const data: ErpConstructionFinanceApi.ReimburseSaveReq = {
         expenseDate: values.expenseDate,
         claimantType,
-        claimantId: claimantType === 'OTHER' ? undefined : values.claimantId,
-        claimantName:
-          claimantType === 'OTHER' ? values.claimantName.trim() : undefined,
+        claimantId,
+        claimantName,
         projectId: values.projectId,
         expenseCategory,
         summary: values.summary,
         amount: values.amount,
-        originalPayChannel: values.originalPayChannel,
         proofImages: [...proofImages.value],
         purchaseInIds:
           expenseCategory === 'PURCHASE_ADVANCE'
             ? (values.purchaseInIds ?? [])
             : [],
-        payWithSalary: Boolean(values.payWithSalary),
+        payWithSalary,
         loanOffsetAmount: 0,
         remark: values.remark,
         // 快捷报销图片走 proofImages；非图片历史附件原样保留
@@ -308,7 +364,7 @@ const [Modal, modalApi] = useVbenModal({
         })),
         // 兼容历史字段
         applicantType: claimantType,
-        applicantId: claimantType === 'OTHER' ? 0 : values.claimantId,
+        applicantId: claimantId ?? 0,
         reimburseDate: values.expenseDate,
       };
       if (formData.value?.id) {
@@ -336,18 +392,24 @@ const [Modal, modalApi] = useVbenModal({
     }
     const data = modalApi.getData() as ReimburseFormData;
     config.value = data ?? {};
+    await loadClaimantCandidates();
     if (!data?.id) {
       formData.value = undefined;
       initializing.value = true;
       try {
         await formApi.reset();
         await formApi.setValues({
-          claimantType: 'WORKER',
+          claimantName: data?.defaultClaimantName ?? '',
           expenseDate: dayjs().format('YYYY-MM-DD'),
           expenseCategory: data?.fixedExpenseCategory ?? 'OTHER',
-          originalPayChannel: 'WECHAT',
           payWithSalary: Boolean(data?.defaultPayWithSalary),
+          projectId: data?.unassignedProject
+            ? undefined
+            : data?.defaultProjectId,
         });
+        if (!data?.unassignedProject && !data?.defaultProjectId) {
+          await applyDefaultProjectToForm(formApi);
+        }
       } finally {
         initializing.value = false;
       }
@@ -359,15 +421,9 @@ const [Modal, modalApi] = useVbenModal({
       const detail = await getReimburse(data.id);
       formData.value = detail;
       initializing.value = true;
-      const claimantType = detail.claimantType ?? detail.applicantType ?? 'WORKER';
       await formApi.setValues({
         ...detail,
-        claimantType,
-        claimantId:
-          claimantType === 'OTHER'
-            ? undefined
-            : (detail.claimantId ?? detail.applicantId),
-        claimantName: detail.claimantName,
+        claimantName: detail.claimantName || detail.applicantName || '',
         expenseDate:
           toDateString(detail.expenseDate) ??
           toDateString(detail.reimburseDate) ??
@@ -375,7 +431,6 @@ const [Modal, modalApi] = useVbenModal({
         expenseCategory: detail.expenseCategory ?? 'OTHER',
         summary: detail.summary,
         amount: detail.amount,
-        originalPayChannel: detail.originalPayChannel ?? 'WECHAT',
         purchaseInIds:
           detail.purchaseInIds ??
           detail.purchaseIns?.map((item) => item.purchaseInId ?? 0) ??
@@ -405,8 +460,10 @@ const [Modal, modalApi] = useVbenModal({
 
 <template>
   <Modal :title="getTitle" class="w-3/4">
-    <div class="mx-3 mb-2 rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-      流水账式录入：选日期、填报销人、写摘要和金额即可。私户垫付的采购入库可在费用类别选「采购垫付」后关联，核销后不再重复记项目成本。
+    <div
+      class="mx-3 mb-2 rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+    >
+      流水账式录入：选日期、填报销人、选分类、写摘要和金额即可。私户垫付的采购入库可在费用类别选「采购」后关联，核销后不再重复记项目成本。
     </div>
     <Form class="mx-3" />
     <div class="mx-3 mt-2">
@@ -449,7 +506,9 @@ const [Modal, modalApi] = useVbenModal({
             class="flex h-20 w-20 cursor-pointer flex-col items-center justify-center rounded-md border border-dashed border-border text-muted-foreground hover:border-primary hover:text-primary"
           >
             <span class="text-2xl leading-none">+</span>
-            <span class="mt-1 text-xs">{{ uploading ? '上传中' : '上传' }}</span>
+            <span class="mt-1 text-xs">{{
+              uploading ? '上传中' : '上传'
+            }}</span>
           </div>
         </Upload>
       </div>

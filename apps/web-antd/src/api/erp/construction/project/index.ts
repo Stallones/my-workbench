@@ -15,6 +15,7 @@ export namespace ErpConstructionProjectApi {
     startDate?: string; // 开工日期
     endDate?: string; // 完工日期
     contractAmount: number; // 合同金额
+    defaultStatus?: boolean; // 是否默认项目
     remark?: string; // 备注
     createTime?: string; // 创建时间
   }
@@ -114,6 +115,13 @@ export function createProject(data: ErpConstructionProjectApi.Project) {
 /** 修改项目 */
 export function updateProject(data: ErpConstructionProjectApi.Project) {
   return requestClient.put('/erp/project/update', data);
+}
+
+/** 更新项目是否默认 */
+export function updateProjectDefaultStatus(id: number, defaultStatus: boolean) {
+  return requestClient.put('/erp/project/update-default-status', undefined, {
+    params: { id, defaultStatus },
+  });
 }
 
 /** 删除项目 */

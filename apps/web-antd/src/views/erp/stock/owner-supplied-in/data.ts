@@ -7,7 +7,6 @@ import { getDictOptions } from '@vben/hooks';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 import { getCustomerSimpleList } from '#/api/erp/customer';
 import { getWarehouseSimpleList } from '#/api/erp/stock/warehouse';
-import { getSimpleUserList } from '#/api/system/user';
 import { getRangePickerDefaultProps } from '#/utils';
 
 /** 表单类型 */
@@ -16,15 +15,6 @@ export type FormType = 'create' | 'detail' | 'edit';
 /** 列表的搜索表单 */
 export function useGridFormSchema(): VbenFormSchema[] {
   return [
-    {
-      fieldName: 'no',
-      label: '入库单号',
-      component: 'Input',
-      componentProps: {
-        placeholder: '请输入入库单号',
-        allowClear: true,
-      },
-    },
     {
       fieldName: 'projectId',
       label: '项目',
@@ -52,16 +42,13 @@ export function useGridFormSchema(): VbenFormSchema[] {
       },
     },
     {
-      fieldName: 'customerId',
-      label: '甲方',
-      component: 'ApiSelect',
+      fieldName: 'status',
+      label: '状态',
+      component: 'Select',
       componentProps: {
-        placeholder: '请选择甲方',
+        options: getDictOptions(DICT_TYPE.ERP_AUDIT_STATUS, 'number'),
+        placeholder: '请选择状态',
         allowClear: true,
-        showSearch: true,
-        api: getCustomerSimpleList,
-        labelField: 'name',
-        valueField: 'id',
       },
     },
     {
@@ -74,25 +61,24 @@ export function useGridFormSchema(): VbenFormSchema[] {
       },
     },
     {
-      fieldName: 'status',
-      label: '状态',
-      component: 'Select',
+      fieldName: 'no',
+      label: '入库单号',
+      component: 'Input',
       componentProps: {
-        options: getDictOptions(DICT_TYPE.ERP_AUDIT_STATUS, 'number'),
-        placeholder: '请选择状态',
+        placeholder: '请输入入库单号',
         allowClear: true,
       },
     },
     {
-      fieldName: 'creator',
-      label: '创建人',
+      fieldName: 'customerId',
+      label: '甲方',
       component: 'ApiSelect',
       componentProps: {
-        placeholder: '请选择创建人',
+        placeholder: '请选择甲方',
         allowClear: true,
         showSearch: true,
-        api: getSimpleUserList,
-        labelField: 'nickname',
+        api: getCustomerSimpleList,
+        labelField: 'name',
         valueField: 'id',
       },
     },
@@ -112,6 +98,7 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
       title: '入库单号',
       width: 200,
       fixed: 'left',
+      slots: { default: 'no' },
     },
     {
       field: 'customerName',

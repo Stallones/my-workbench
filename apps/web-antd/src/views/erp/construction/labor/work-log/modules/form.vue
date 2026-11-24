@@ -14,6 +14,7 @@ import {
   updateWorkLog,
 } from '#/api/erp/construction/labor';
 import { $t } from '#/locales';
+import { applyDefaultProjectToForm } from '#/views/erp/construction/shared/use-default-project';
 
 import { toDateString } from '../../constants';
 import { useFormSchema } from '../data';
@@ -86,6 +87,7 @@ const [Modal, modalApi] = useVbenModal({
     if (!data || !data.id) {
       formData.value = undefined;
       await formApi.reset();
+      await applyDefaultProjectToForm(formApi);
       return;
     }
     modalApi.lock();

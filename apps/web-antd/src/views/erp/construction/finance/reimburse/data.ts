@@ -2,49 +2,32 @@ import type { VbenFormSchema } from '#/adapter/form';
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionFinanceApi } from '#/api/erp/construction/finance';
 
-import { getDictOptions } from '@vben/hooks';
-
-import {
-  getTeamSimpleList,
-  getWorkerSimpleList,
-} from '#/api/erp/construction/labor';
 import { getReimbursePurchaseInOptions } from '#/api/erp/construction/finance';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
-import { getSimpleUserList } from '#/api/system/user';
 
-import {
-  ERP_FINANCE_DICT,
-  formatMoney,
-  PAY_WITH_SALARY_OPTIONS,
-  REIMBURSE_APPLICANT_TYPE_OPTIONS,
-  REIMBURSE_STATUS,
-} from '../constants';
+import { formatMoney, REIMBURSE_STATUS } from '../constants';
 import { toDateString } from '../owner-constants';
 
-/** 报销费用分类兜底（V33 字典 erp_expense_category 新增机械油料/维修） */
-export const EXPENSE_CATEGORY_FALLBACK_OPTIONS = [
-  { label: '工人往返/调遣车船费', value: 'WORKER_TRAVEL' },
-  { label: '差旅', value: 'TRAVEL' },
-  { label: '餐费', value: 'MEAL' },
+/** 报销预设 7 大费用分类 */
+export const PRESET_EXPENSE_CATEGORY_OPTIONS = [
+  { label: '吃饭', value: 'MEAL' },
   { label: '住宿', value: 'HOTEL' },
-  { label: '材料杂费', value: 'MATERIAL_MISC' },
-  { label: '机械油料', value: 'MACHINE_FUEL' },
-  { label: '机械维修', value: 'MACHINE_REPAIR' },
-  { label: '其他', value: 'MISC' },
-  { label: '加油/车辆', value: 'FUEL' },
-  { label: '采购垫付', value: 'PURCHASE_ADVANCE' },
-  { label: '机械维修/耗材', value: 'REPAIR' },
-  { label: '办公/通讯', value: 'OFFICE' },
-  { label: '其他杂费', value: 'OTHER' },
+  { label: '采购', value: 'PURCHASE_ADVANCE' },
+  { label: '机械', value: 'REPAIR' },
+  { label: '加油', value: 'FUEL' },
+  { label: '路费', value: 'TRAVEL' },
+  { label: '其他', value: 'OTHER' },
 ];
 
-/** 原私下支付方式（V52） */
-export const REIMBURSE_PAY_CHANNEL_OPTIONS = [
-  { label: '微信', value: 'WECHAT' },
-  { label: '支付宝', value: 'ALIPAY' },
-  { label: '个人卡', value: 'PERSONAL_CARD' },
-  { label: '现金', value: 'CASH' },
-];
+/** 历史费用分类标签兜底（兼容已有历史单据展示） */
+const LEGACY_EXPENSE_CATEGORY_LABELS: Record<string, string> = {
+  WORKER_TRAVEL: '工人往返/调遣车船费',
+  MATERIAL_MISC: '材料杂费',
+  MACHINE_FUEL: '加油',
+  MACHINE_REPAIR: '机械',
+  MISC: '其他',
+  OFFICE: '办公/通讯',
+};
 
 /** 核销方式标签 */
 export const REIMBURSE_SETTLEMENT_MODE_OPTIONS = [
@@ -101,16 +84,6 @@ export function getReimburseStatusColor(status?: null | number) {
   return 'red';
 }
 
-/** 原私下支付方式展示 */
-export function getPayChannelLabel(value?: null | string) {
-  return (
-    REIMBURSE_PAY_CHANNEL_OPTIONS.find((option) => option.value === value)
-      ?.label ??
-    value ??
-    '-'
-  );
-}
-
 /** 核销方式展示 */
 export function getSettlementModeLabel(value?: null | string) {
   return (
@@ -121,124 +94,29 @@ export function getSettlementModeLabel(value?: null | string) {
   );
 }
 
-/** 费用分类下拉：字典驱动，缺少 V33 新分类时本地兜底补齐 */
+/** 费用分类下拉：固定预设 7 类 */
 export function getExpenseCategoryOptions() {
-  const dictOptions = getDictOptions(
-    ERP_FINANCE_DICT.EXPENSE_CATEGORY,
-    'string',
-  ).map((option) => ({
-    label: option.label,
-    value: option.value,
-  }));
-  const exists = new Set(dictOptions.map((option) => option.value));
-  return [
-    ...dictOptions,
-    ...EXPENSE_CATEGORY_FALLBACK_OPTIONS.filter(
-      (option) => !exists.has(option.value),
-    ),
-  ];
+  return [...PRESET_EXPENSE_CATEGORY_OPTIONS];
 }
 
-/** 费用分类展示 */
+/** 费用分类展示（优先预设 7 类，兼容历史旧编码） */
 export function getExpenseCategoryLabel(value?: null | string) {
   if (!value) {
     return '';
   }
   return (
-    getDictOptions(ERP_FINANCE_DICT.EXPENSE_CATEGORY, 'string').find(
-      (option) => option.value === value,
-    )?.label ??
-    EXPENSE_CATEGORY_FALLBACK_OPTIONS.find((option) => option.value === value)
+    PRESET_EXPENSE_CATEGORY_OPTIONS.find((option) => option.value === value)
       ?.label ??
+    LEGACY_EXPENSE_CATEGORY_LABELS[value] ??
     value
   );
 }
 
-/** 按申请人类型返回下拉数据源 */
-export function getApplicantOptions(applicantType?: string) {
-  switch (applicantType) {
-    case 'TEAM': {
-      return {
-        api: getTeamSimpleList,
-        labelField: 'name',
-        valueField: 'id',
-        placeholder: '请选择班组',
-      };
-    }
-    case 'EMPLOYEE': {
-      return {
-        api: getSimpleUserList,
-        labelField: 'nickname',
-        valueField: 'id',
-        placeholder: '请选择员工',
-      };
-    }
-    case 'WORKER': {
-      return {
-        api: getWorkerSimpleList,
-        labelField: 'name',
-        valueField: 'id',
-        placeholder: '请选择工人',
-      };
-    }
-    default: {
-      return {
-        api: async () => [],
-        labelField: 'name',
-        valueField: 'id',
-        placeholder: '请先选择申请人类型',
-      };
-    }
-  }
-}
-
-/** 列表的搜索表单 */
-export function useGridFormSchema(options?: {
+/** 列表的搜索表单：仅保留状态与消费日期 */
+export function useGridFormSchema(_options?: {
   fixedExpenseCategory?: string;
 }): VbenFormSchema[] {
-  const schema: VbenFormSchema[] = [
-    {
-      fieldName: 'no',
-      label: '报销单号',
-      component: 'Input',
-      componentProps: {
-        placeholder: '请输入报销单号',
-        allowClear: true,
-      },
-    },
-    {
-      fieldName: 'claimantName',
-      label: '报销人',
-      component: 'Input',
-      componentProps: {
-        placeholder: '报销人姓名',
-        allowClear: true,
-      },
-    },
-    {
-      fieldName: 'projectId',
-      label: '项目',
-      component: 'ApiSelect',
-      componentProps: {
-        api: getProjectSimpleList,
-        labelField: 'name',
-        valueField: 'id',
-        allowClear: true,
-        showSearch: true,
-        placeholder: '请选择项目',
-      },
-    },
-    {
-      fieldName: 'expenseDate',
-      label: '消费日期',
-      component: 'RangePicker',
-      componentProps: {
-        format: 'YYYY-MM-DD',
-        valueFormat: 'YYYY-MM-DD',
-        allowClear: true,
-        placeholder: ['开始日期', '结束日期'],
-      },
-    },
+  return [
     {
       fieldName: 'status',
       label: '状态',
@@ -254,32 +132,20 @@ export function useGridFormSchema(options?: {
       },
     },
     {
-      fieldName: 'payWithSalary',
-      label: '随工资发放',
-      component: 'Select',
+      fieldName: 'expenseDate',
+      label: '消费日期',
+      component: 'RangePicker',
       componentProps: {
-        options: PAY_WITH_SALARY_OPTIONS,
+        format: 'YYYY-MM-DD',
+        valueFormat: 'YYYY-MM-DD',
         allowClear: true,
-        placeholder: '请选择',
+        placeholder: ['开始日期', '结束日期'],
       },
     },
   ];
-  if (!options?.fixedExpenseCategory) {
-    schema.push({
-      fieldName: 'expenseCategory',
-      label: '费用类别',
-      component: 'Select',
-      componentProps: {
-        options: getExpenseCategoryOptions(),
-        allowClear: true,
-        placeholder: '请选择费用类别',
-      },
-    });
-  }
-  return schema;
 }
 
-/** 列表的字段 */
+/** 列表的字段（已移除原支付方式） */
 export function useGridColumns(): VxeTableGridOptions<ErpConstructionFinanceApi.Reimburse>['columns'] {
   return [
     {
@@ -292,6 +158,7 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionFinanceApi.
       title: '报销单号',
       width: 160,
       fixed: 'left',
+      slots: { default: 'no' },
     },
     {
       field: 'expenseDate',
@@ -312,7 +179,7 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionFinanceApi.
     {
       field: 'expenseCategory',
       title: '费用类别',
-      width: 130,
+      width: 110,
       formatter: ({ cellValue }) => getExpenseCategoryLabel(cellValue),
     },
     {
@@ -327,12 +194,6 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionFinanceApi.
       width: 110,
       align: 'right',
       formatter: ({ cellValue }) => formatMoney(cellValue),
-    },
-    {
-      field: 'originalPayChannel',
-      title: '原支付',
-      width: 100,
-      formatter: ({ cellValue }) => getPayChannelLabel(cellValue),
     },
     {
       field: 'payWithSalary',
@@ -361,8 +222,10 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionFinanceApi.
   ];
 }
 
-/** 新增/修改报销单的表单（V52 流水账式快捷录入） */
-export function useReimburseFormSchema(): VbenFormSchema[] {
+/** 新增/修改报销单的表单（去掉报销人类型与支付方式，单字段报销人支持选人或手输） */
+export function useReimburseFormSchema(options?: {
+  isWorkerClaimant?: (name?: string) => boolean;
+}): VbenFormSchema[] {
   return [
     {
       component: 'Input',
@@ -384,47 +247,19 @@ export function useReimburseFormSchema(): VbenFormSchema[] {
       rules: 'required',
     },
     {
-      fieldName: 'claimantType',
-      label: '报销人类型',
-      component: 'Select',
-      componentProps: {
-        options: REIMBURSE_APPLICANT_TYPE_OPTIONS,
-        placeholder: '请选择报销人类型',
-      },
-      defaultValue: 'WORKER',
-      rules: 'selectRequired',
-    },
-    {
-      fieldName: 'claimantId',
-      label: '报销人',
-      component: 'ApiSelect',
-      dependencies: {
-        triggerFields: ['claimantType'],
-        show: (values) => values.claimantType !== 'OTHER',
-        rules: (values) =>
-          values.claimantType === 'OTHER' ? null : 'selectRequired',
-        componentProps: (values) => getApplicantOptions(values.claimantType),
-      },
-      componentProps: {
-        ...getApplicantOptions('WORKER'),
-        allowClear: true,
-        showSearch: true,
-      },
-    },
-    {
       fieldName: 'claimantName',
-      label: '报销人姓名',
-      component: 'Input',
-      dependencies: {
-        triggerFields: ['claimantType'],
-        show: (values) => values.claimantType === 'OTHER',
-        rules: (values) =>
-          values.claimantType === 'OTHER' ? 'required' : null,
-      },
+      label: '报销人',
+      component: 'AutoComplete',
       componentProps: {
-        placeholder: '自由输入报销人姓名',
         allowClear: true,
+        options: [],
+        placeholder: '选择或输入报销人姓名',
+        filterOption: (input: string, option: { value?: string }) =>
+          (option?.value ?? '')
+            .toLowerCase()
+            .includes(input.trim().toLowerCase()),
       },
+      rules: 'required',
     },
     {
       fieldName: 'projectId',
@@ -450,17 +285,6 @@ export function useReimburseFormSchema(): VbenFormSchema[] {
       rules: 'selectRequired',
     },
     {
-      fieldName: 'summary',
-      label: '摘要/事由',
-      component: 'Input',
-      componentProps: {
-        placeholder: '如：工程车加油 / 买水泥 / 班组车费',
-        maxlength: 255,
-        allowClear: true,
-      },
-      rules: 'required',
-    },
-    {
       fieldName: 'amount',
       label: '金额',
       component: 'InputNumber',
@@ -473,15 +297,16 @@ export function useReimburseFormSchema(): VbenFormSchema[] {
       rules: 'required',
     },
     {
-      fieldName: 'originalPayChannel',
-      label: '原支付方式',
-      component: 'Select',
+      fieldName: 'summary',
+      label: '摘要/事由',
+      component: 'Input',
       componentProps: {
-        options: REIMBURSE_PAY_CHANNEL_OPTIONS,
-        placeholder: '申请前你用什么垫付的',
+        placeholder: '如：工程车加油 / 买水泥 / 班组车费',
+        maxlength: 255,
+        allowClear: true,
       },
-      defaultValue: 'WECHAT',
-      rules: 'selectRequired',
+      formItemClass: 'col-span-2',
+      rules: 'required',
     },
     {
       fieldName: 'purchaseInIds',
@@ -510,8 +335,9 @@ export function useReimburseFormSchema(): VbenFormSchema[] {
       label: '随工资发放',
       component: 'Switch',
       dependencies: {
-        triggerFields: ['claimantType'],
-        show: (values) => values.claimantType === 'WORKER',
+        triggerFields: ['claimantName'],
+        show: (values) =>
+          Boolean(options?.isWorkerClaimant?.(values.claimantName)),
       },
       defaultValue: false,
       componentProps: {

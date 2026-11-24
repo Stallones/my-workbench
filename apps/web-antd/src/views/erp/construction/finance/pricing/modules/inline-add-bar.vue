@@ -1,9 +1,11 @@
 <script lang="ts" setup>
-import type { ErpConstructionPricingApi } from '#/api/erp/construction/pricing';
-
 import type { PricingFacetFieldKey } from '../data';
 
+import type { ErpConstructionPricingApi } from '#/api/erp/construction/pricing';
+
 import { computed, reactive, ref, watch } from 'vue';
+
+import { erpCountInputFormatter } from '@vben/utils';
 
 import {
   AutoComplete,
@@ -12,7 +14,7 @@ import {
   Input,
   InputNumber,
   message,
-  Radio,
+  Popconfirm,
   Select,
   Spin,
   Tag,
@@ -43,6 +45,8 @@ import {
 defineOptions({ name: 'PricingInlineAddBar' });
 
 const props = defineProps<{
+  canDelete?: boolean;
+  canUpdate?: boolean;
   contractId?: number;
   contractName?: string;
   currentFilters?: {
@@ -53,15 +57,19 @@ const props = defineProps<{
     name?: string;
   };
   defaultCategory?: string;
+  editUnlocked?: boolean;
   facets: ErpConstructionPricingApi.PricingFacet[];
+  mode?: 'awaiting' | 'create' | 'edit';
   projectId?: number;
   projectName?: string;
 }>();
 
 const emit = defineEmits<{
   close: [];
+  delete: [id: number];
   editingChange: [id?: number];
   saved: [payload: PricingSavedPayload];
+  switchCreate: [];
 }>();
 
 export interface PricingSavedPayload {
@@ -99,14 +107,23 @@ const draft = reactive({
 });
 
 const isEditMode = computed(() => Boolean(editingItem.value?.id));
+const isAwaitingSelection = computed(
+  () => props.mode === 'awaiting' && !isEditMode.value,
+);
 const isContractIn = computed(
   () => editingItem.value?.scopeType === 'CONTRACT_IN',
+);
+const isFieldsLocked = computed(
+  () => isAwaitingSelection.value || (isEditMode.value && !props.editUnlocked),
 );
 const isStandard = computed(() => draft.specMode === 'STANDARD');
 
 const headerTitle = computed(() => {
+  if (isAwaitingSelection.value) {
+    return '已解锁编辑（请点击上方清单行载入编辑，或点击「新增合同外项」）';
+  }
   if (!editingItem.value?.id) {
-    return '新增合同外计价项（对照上方清单单条录入）';
+    return '新增合同外计价项（对照上方清单逐列录入）';
   }
   return isContractIn.value
     ? `校准合同内口径 - ${editingItem.value.code ?? ''}`
@@ -133,6 +150,14 @@ const computedAmountText = computed(() =>
   formatMoney((draft.quantity ?? 0) * (draft.unitPrice ?? 0)),
 );
 
+const measuredQuantityText = computed(() => {
+  const raw = editingItem.value?.measuredQuantity;
+  if (raw === null || raw === undefined) {
+    return '0.0';
+  }
+  return erpCountInputFormatter(raw) || '0.0';
+});
+
 function facetOptions(key: PricingFacetFieldKey) {
   return buildAutoCompleteOptions(props.facets, draft.category, draft, key);
 }
@@ -144,6 +169,9 @@ const connMethodOptions = computed(() => facetOptions('connMethod'));
 const dnOptions = computed(() => facetOptions('dn'));
 
 const duplicateFacet = computed(() => {
+  if (isAwaitingSelection.value) {
+    return undefined;
+  }
   const dup = findDuplicateStandardFacet(props.facets, {
     category: draft.category,
     specMode: draft.specMode,
@@ -176,23 +204,27 @@ const duplicateFacet = computed(() => {
 
 const allStandardSpecFilled = computed(
   () =>
+    !isAwaitingSelection.value &&
     isStandard.value &&
     Boolean(
       draft.category &&
-        draft.name.trim() &&
-        draft.material.trim() &&
-        normalizePricingGrade(draft.materialGrade) &&
-        draft.connMethod.trim() &&
-        normalizePricingDn(draft.dn),
+      draft.name.trim() &&
+      draft.material.trim() &&
+      normalizePricingGrade(draft.materialGrade) &&
+      draft.connMethod.trim() &&
+      normalizePricingDn(draft.dn),
     ),
 );
 
 const descriptionPreview = computed(() => {
+  if (isAwaitingSelection.value) {
+    return '选择列表行后可编辑';
+  }
   if (!isStandard.value) {
-    return '非标必填：请填写工作内容及主要参数描述';
+    return '非标必填：请填写工作内容及描述';
   }
   const preview = buildStandardDescription(draft);
-  return preview ? `留空自动生成：${preview}` : '留空将按规格自动拼接描述';
+  return preview ? `留空自动生成：${preview}` : '留空将按规格自动拼接';
 });
 
 function handleCategoryChange(val: unknown) {
@@ -292,9 +324,16 @@ async function openEdit(id: number) {
 function resetToCreate() {
   editingItem.value = undefined;
   emit('editingChange', undefined);
+  emit('switchCreate');
   const nextCategory = props.defaultCategory || 'LOW_PRESSURE_PIPE';
   draft.category = nextCategory;
   draft.specMode = getDefaultSpecMode(nextCategory);
+  handleClearAll();
+}
+
+function clearEditingSelection() {
+  editingItem.value = undefined;
+  emit('editingChange', undefined);
   handleClearAll();
 }
 
@@ -323,6 +362,10 @@ function resetVolatileAfterCreate() {
 }
 
 function validateBeforeSave(): boolean {
+  if (isAwaitingSelection.value) {
+    message.warning('请先在上方清单点击需要编辑的行');
+    return false;
+  }
   if (!isEditMode.value && (!props.projectId || !props.contractId)) {
     message.warning('请先在左侧选择具体业主合同');
     return false;
@@ -508,12 +551,13 @@ watch(
       nextContractId &&
       editingItem.value.contractId !== nextContractId
     ) {
-      resetToCreate();
+      clearEditingSelection();
     }
   },
 );
 
 defineExpose({
+  clearEditingSelection,
   openEdit,
   prefillFromFilters,
   resetToCreate,
@@ -534,20 +578,6 @@ defineExpose({
             {{ isContractIn ? '合同内' : '合同外' }}
           </Tag>
           <Tag color="blue" class="mr-0">{{ contractLabel }}</Tag>
-          <Radio.Group
-            v-model:value="draft.specMode"
-            button-style="solid"
-            option-type="button"
-            size="small"
-            :options="PRICING_SPEC_MODE_OPTIONS"
-          />
-          <Select
-            v-if="isEditMode"
-            v-model:value="draft.status"
-            :options="PRICING_STATUS_OPTIONS"
-            size="small"
-            class="w-20"
-          />
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
@@ -562,7 +592,10 @@ defineExpose({
           <Tag v-else-if="allStandardSpecFilled" color="success" class="mr-0">
             6 维规格唯一，可保存
           </Tag>
-          <span v-else class="text-xs text-gray-500">
+          <span
+            v-else-if="!isAwaitingSelection"
+            class="text-xs text-muted-foreground"
+          >
             {{
               isStandard
                 ? '统一口径必填：分类 / 名称 / 材质 / 牌号 / 连接方式 / DN / 单位 / 价格'
@@ -570,12 +603,10 @@ defineExpose({
             }}
           </span>
 
-          <template v-if="isEditMode">
-            <Button v-if="contractId" size="small" @click="resetToCreate">
-              切回新增
-            </Button>
+          <template v-if="isEditMode && contractId">
+            <Button size="small" @click="resetToCreate">切回新增</Button>
           </template>
-          <template v-else>
+          <template v-else-if="!isAwaitingSelection">
             <Button size="small" @click="handlePrefillCurrent">
               带入当前筛选
             </Button>
@@ -585,14 +616,26 @@ defineExpose({
         </div>
       </div>
 
-      <div class="grid grid-cols-12 gap-2">
-        <div class="col-span-2">
-          <div class="mb-0.5 text-xs text-gray-500">
+      <!-- 与上方主表列顺序严格对齐：编号 -> 分类 -> 名称 -> 材质 -> 牌号 -> 连接方式 -> DN -> 单位 -> 数量 -> 价格 -> 合价 -> 标签 -> 口径 -> 描述 -> 已计量 -> 状态 -> 备注 -->
+      <div class="flex flex-wrap items-end gap-x-1.5 gap-y-2">
+        <div class="w-[115px] max-w-[130px] shrink-0">
+          <div class="mb-0.5 text-xs text-muted-foreground">编号</div>
+          <Input
+            v-model:value="draft.code"
+            :disabled="isFieldsLocked || isContractIn"
+            allow-clear
+            placeholder="自动 JJ"
+          />
+        </div>
+
+        <div class="w-[125px] max-w-[140px] shrink-0">
+          <div class="mb-0.5 text-xs text-muted-foreground">
             分类 <span class="text-red-500">*</span>
           </div>
           <Select
             :value="draft.category"
             :options="PRICING_CATEGORY_OPTIONS"
+            :disabled="isFieldsLocked"
             class="w-full"
             show-search
             option-filter-prop="label"
@@ -601,12 +644,13 @@ defineExpose({
           />
         </div>
 
-        <div class="col-span-2">
-          <div class="mb-0.5 text-xs text-gray-500">
+        <div class="w-[145px] max-w-[180px] shrink-0">
+          <div class="mb-0.5 text-xs text-muted-foreground">
             名称 <span class="text-red-500">*</span>
           </div>
           <AutoComplete
             v-model:value="draft.name"
+            :disabled="isFieldsLocked"
             :options="nameOptions"
             :filter-option="filterAutoCompleteOption"
             allow-clear
@@ -615,59 +659,63 @@ defineExpose({
           />
         </div>
 
-        <div class="col-span-2">
-          <div class="mb-0.5 text-xs text-gray-500">
+        <div class="w-[95px] max-w-[115px] shrink-0">
+          <div class="mb-0.5 text-xs text-muted-foreground">
             材质
             <span v-if="isStandard && !isContractIn" class="text-red-500">*</span>
           </div>
           <AutoComplete
             v-model:value="draft.material"
+            :disabled="isFieldsLocked"
             :options="materialOptions"
             :filter-option="filterAutoCompleteOption"
             allow-clear
             class="w-full"
-            placeholder="碳钢 / 不锈钢"
+            placeholder="碳钢/不锈钢"
           />
         </div>
 
-        <div class="col-span-2">
-          <div class="mb-0.5 text-xs text-gray-500">
+        <div class="w-[95px] max-w-[115px] shrink-0">
+          <div class="mb-0.5 text-xs text-muted-foreground">
             牌号
             <span v-if="isStandard && !isContractIn" class="text-red-500">*</span>
           </div>
           <AutoComplete
             v-model:value="draft.materialGrade"
+            :disabled="isFieldsLocked"
             :options="materialGradeOptions"
             :filter-option="filterAutoCompleteOption"
             allow-clear
             class="w-full"
-            placeholder="20# / 304 / 316L"
+            placeholder="20# / 304"
             @blur="handleGradeBlur"
           />
         </div>
 
-        <div class="col-span-2">
-          <div class="mb-0.5 text-xs text-gray-500">
+        <div class="w-[105px] max-w-[125px] shrink-0">
+          <div class="mb-0.5 text-xs text-muted-foreground">
             连接方式
             <span v-if="isStandard && !isContractIn" class="text-red-500">*</span>
           </div>
           <AutoComplete
             v-model:value="draft.connMethod"
+            :disabled="isFieldsLocked"
             :options="connMethodOptions"
             :filter-option="filterAutoCompleteOption"
             allow-clear
             class="w-full"
-            placeholder="电弧焊 / 氩电联焊"
+            placeholder="电弧焊等"
           />
         </div>
 
-        <div class="col-span-1">
-          <div class="mb-0.5 text-xs text-gray-500">
+        <div class="w-[82px] max-w-[96px] shrink-0">
+          <div class="mb-0.5 text-xs text-muted-foreground">
             DN
             <span v-if="isStandard && !isContractIn" class="text-red-500">*</span>
           </div>
           <AutoComplete
             v-model:value="draft.dn"
+            :disabled="isFieldsLocked"
             :options="dnOptions"
             :filter-option="filterAutoCompleteOption"
             allow-clear
@@ -677,14 +725,14 @@ defineExpose({
           />
         </div>
 
-        <div class="col-span-1">
-          <div class="mb-0.5 text-xs text-gray-500">
+        <div class="w-[74px] max-w-[88px] shrink-0">
+          <div class="mb-0.5 text-xs text-muted-foreground">
             单位
             <span v-if="!isContractIn" class="text-red-500">*</span>
           </div>
           <AutoComplete
             v-model:value="draft.unit"
-            :disabled="isContractIn"
+            :disabled="isFieldsLocked || isContractIn"
             :options="PRICING_UNIT_OPTIONS"
             :filter-option="filterAutoCompleteOption"
             allow-clear
@@ -692,76 +740,123 @@ defineExpose({
             placeholder="米/件"
           />
         </div>
-      </div>
 
-      <div class="mt-2 flex flex-wrap items-end gap-2">
-        <div class="w-28 shrink-0">
-          <div class="mb-0.5 text-xs text-gray-500">数量</div>
+        <div class="w-[92px] max-w-[110px] shrink-0">
+          <div class="mb-0.5 text-xs text-muted-foreground">数量</div>
           <InputNumber
             v-model:value="draft.quantity"
-            :disabled="isContractIn"
+            :disabled="isFieldsLocked || isContractIn"
             class="w-full!"
             :min="0"
+            :precision="1"
             :step="1"
-            placeholder="默认 0"
+            placeholder="0.0"
           />
         </div>
 
-        <div class="w-28 shrink-0">
-          <div class="mb-0.5 text-xs text-gray-500">
+        <div class="w-[100px] max-w-[120px] shrink-0">
+          <div class="mb-0.5 text-xs text-muted-foreground">
             价格 <span v-if="!isContractIn" class="text-red-500">*</span>
           </div>
           <InputNumber
             v-model:value="draft.unitPrice"
-            :disabled="isContractIn"
+            :disabled="isFieldsLocked || isContractIn"
             class="w-full!"
             :min="0"
+            :precision="2"
             :step="1"
-            placeholder="单价（元）"
+            placeholder="单价(元)"
           />
         </div>
 
-        <div class="w-28 shrink-0">
-          <div class="mb-0.5 text-xs text-gray-500">合价（联动）</div>
+        <div class="w-[105px] max-w-[125px] shrink-0">
+          <div class="mb-0.5 text-xs text-muted-foreground">合价</div>
           <Input :value="computedAmountText" disabled class="text-right" />
         </div>
 
-        <div class="w-36 shrink-0">
-          <div class="mb-0.5 text-xs text-gray-500">编号</div>
+        <div class="w-[78px] max-w-[88px] shrink-0">
+          <div class="mb-0.5 text-xs text-muted-foreground">标签</div>
           <Input
-            v-model:value="draft.code"
-            :disabled="isContractIn"
-            allow-clear
-            placeholder="留空自动生成 JJ"
+            :value="
+              isEditMode ? (isContractIn ? '合同内' : '合同外') : '合同外'
+            "
+            disabled
+            class="text-center"
           />
         </div>
 
-        <div class="min-w-48 flex-1">
-          <div class="mb-0.5 text-xs text-gray-500">
+        <div class="w-[92px] max-w-[105px] shrink-0">
+          <div class="mb-0.5 text-xs text-muted-foreground">口径</div>
+          <Select
+            v-model:value="draft.specMode"
+            :disabled="isFieldsLocked"
+            :options="PRICING_SPEC_MODE_OPTIONS"
+            class="w-full"
+          />
+        </div>
+
+        <div class="min-w-[180px] max-w-[260px] flex-1">
+          <div class="mb-0.5 text-xs text-muted-foreground">
             描述
             <span v-if="!isStandard && !isContractIn" class="text-red-500">*</span>
           </div>
           <Input
             v-model:value="draft.description"
+            :disabled="isFieldsLocked"
             allow-clear
             :placeholder="descriptionPreview"
           />
         </div>
 
-        <div class="w-36 shrink-0">
-          <div class="mb-0.5 text-xs text-gray-500">备注</div>
-          <Input v-model:value="draft.remark" allow-clear placeholder="选填" />
+        <div class="w-[82px] max-w-[96px] shrink-0">
+          <div class="mb-0.5 text-xs text-muted-foreground">已计量</div>
+          <Input :value="measuredQuantityText" disabled class="text-right" />
         </div>
 
-        <Button
-          type="primary"
-          class="w-24 shrink-0"
-          :loading="saving"
-          :disabled="Boolean(duplicateFacet)"
-          @click="handleSave"
-        >
-          {{ saveButtonLabel }}
-        </Button>
+        <div class="w-[82px] max-w-[96px] shrink-0">
+          <div class="mb-0.5 text-xs text-muted-foreground">状态</div>
+          <Select
+            v-model:value="draft.status"
+            :disabled="isFieldsLocked || !isEditMode"
+            :options="PRICING_STATUS_OPTIONS"
+            class="w-full"
+          />
+        </div>
+
+        <div class="w-[130px] max-w-[160px] shrink-0">
+          <div class="mb-0.5 text-xs text-muted-foreground">备注</div>
+          <Input
+            v-model:value="draft.remark"
+            :disabled="isFieldsLocked"
+            allow-clear
+            placeholder="选填"
+          />
+        </div>
+
+        <div class="flex shrink-0 items-center gap-1.5">
+          <Button
+            v-if="!isAwaitingSelection && (!isEditMode || canUpdate !== false)"
+            type="primary"
+            :loading="saving"
+            :disabled="Boolean(duplicateFacet) || isFieldsLocked"
+            @click="handleSave"
+          >
+            {{ saveButtonLabel }}
+          </Button>
+          <Popconfirm
+            v-if="
+              isEditMode &&
+              !isContractIn &&
+              editUnlocked &&
+              canDelete &&
+              editingItem?.id
+            "
+            :title="`确认删除合同外计价项 ${editingItem.code ?? ''} 吗？`"
+            @confirm="emit('delete', editingItem.id!)"
+          >
+            <Button danger>删除</Button>
+          </Popconfirm>
+        </div>
       </div>
     </Spin>
   </Card>

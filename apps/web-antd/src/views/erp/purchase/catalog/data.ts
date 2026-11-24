@@ -10,14 +10,36 @@ import { getSupplierSimpleList } from '#/api/erp/purchase/supplier';
 
 /** 物料清单相关字典 */
 export const PURCHASE_CATALOG_DICT = {
-  CATEGORY: 'erp_boq_category',
+  CATEGORY: 'erp_material_category',
   INVOICE_TYPE: 'erp_invoice_type',
   SUPPLIER_TYPE: 'erp_supplier_type',
 } as const;
 
+/** 物料清单分类静态兜底（与 erp_material_category 字典一致） */
+export const MATERIAL_CATEGORY_FALLBACK: Array<{
+  label: string;
+  value: string;
+}> = [
+  { value: 'PIPE_FITTING', label: '管材管件' },
+  { value: 'VALVE_FLANGE', label: '阀门法兰' },
+  { value: 'WELDING_CONSUMABLE', label: '焊材耗材' },
+  { value: 'FASTENER_GASKET', label: '紧固件垫片' },
+  { value: 'ANTICORROSION_INSULATION', label: '防腐保温' },
+  { value: 'ELECTRIC_INSTRUMENT', label: '电气仪表' },
+  { value: 'HARDWARE_PPE', label: '五金劳保' },
+  { value: 'OTHER', label: '其他' },
+];
+
 /** 分类下拉 */
 export function getCategoryOptions() {
-  return getDictOptions(PURCHASE_CATALOG_DICT.CATEGORY, 'string');
+  const options = getDictOptions(PURCHASE_CATALOG_DICT.CATEGORY, 'string');
+  if (options && options.length > 0) {
+    return options;
+  }
+  return MATERIAL_CATEGORY_FALLBACK.map((item) => ({
+    label: item.label,
+    value: item.value,
+  }));
 }
 
 /** 发票类型下拉 */
@@ -95,7 +117,7 @@ export function useFormSchema(): VbenFormSchema[] {
         class: '!w-full',
         placeholder: '请输入参考未税单价',
         min: 0,
-        precision: 6,
+        precision: 2,
       },
       rules: z.number().min(0).optional(),
     },
@@ -105,7 +127,7 @@ export function useFormSchema(): VbenFormSchema[] {
       component: 'InputNumber',
       componentProps: {
         class: '!w-full',
-        precision: 6,
+        precision: 2,
         disabled: true,
       },
       dependencies: {
@@ -116,7 +138,7 @@ export function useFormSchema(): VbenFormSchema[] {
           const taxIncl = price * (1 + taxPercent / 100);
           void actions.setFieldValue(
             'refUnitPriceTaxIncl',
-            Number(taxIncl.toFixed(6)),
+            Number(taxIncl.toFixed(2)),
           );
           return {};
         },
@@ -273,14 +295,14 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
       title: '参考未税单价',
       width: 125,
       align: 'right',
-      formatter: ({ cellValue }) => erpNumberFormatter(cellValue, 4),
+      formatter: ({ cellValue }) => erpNumberFormatter(cellValue, 2),
     },
     {
       field: 'refUnitPriceTaxIncl',
       title: '参考含税单价',
       width: 125,
       align: 'right',
-      formatter: ({ cellValue }) => erpNumberFormatter(cellValue, 4),
+      formatter: ({ cellValue }) => erpNumberFormatter(cellValue, 2),
     },
     {
       field: 'defaultInvoiceType',
@@ -329,7 +351,7 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
     },
     {
       title: '操作',
-      width: 270,
+      width: 180,
       fixed: 'right',
       slots: { default: 'actions' },
     },
@@ -379,14 +401,14 @@ export function useSupplierCatalogColumns(): VxeTableGridOptions['columns'] {
       title: '参考未税单价',
       width: 125,
       align: 'right',
-      formatter: ({ cellValue }) => erpNumberFormatter(cellValue, 4),
+      formatter: ({ cellValue }) => erpNumberFormatter(cellValue, 2),
     },
     {
       field: 'refUnitPriceTaxIncl',
       title: '参考含税单价',
       width: 125,
       align: 'right',
-      formatter: ({ cellValue }) => erpNumberFormatter(cellValue, 4),
+      formatter: ({ cellValue }) => erpNumberFormatter(cellValue, 2),
     },
     {
       field: 'defaultInvoiceType',
