@@ -5,7 +5,11 @@ import cn.iocoder.yudao.framework.security.core.LoginUser;
 import cn.iocoder.yudao.framework.security.core.service.SecurityFrameworkService;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAttachmentMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineShiftMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
+import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngChangeOrderService;
+import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngDailyMeasureService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinReceivableService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinReimburseService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPayableQueryService;
@@ -15,6 +19,7 @@ import cn.iocoder.yudao.module.erp.construction.service.labor.ErpTeamService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpWorkLogService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpWorkerService;
 import cn.iocoder.yudao.module.erp.construction.service.machine.ErpMachineService;
+import cn.iocoder.yudao.module.erp.construction.service.machine.ErpMachineShiftService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.construction.service.report.ErpProjectProfitReportService;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInMapper;
@@ -22,6 +27,8 @@ import cn.iocoder.yudao.module.erp.service.purchase.ErpPurchaseCatalogService;
 import cn.iocoder.yudao.module.erp.service.purchase.ErpPurchaseInService;
 import cn.iocoder.yudao.module.erp.service.purchase.ErpPurchaseOrderService;
 import cn.iocoder.yudao.module.erp.service.purchase.ErpSupplierService;
+import cn.iocoder.yudao.module.erp.service.stock.ErpOwnerReturnService;
+import cn.iocoder.yudao.module.erp.service.stock.ErpOwnerSuppliedInService;
 import cn.iocoder.yudao.module.erp.service.stock.ErpStockLedgerService;
 import cn.iocoder.yudao.module.erp.service.stock.ErpWarehouseService;
 import cn.iocoder.yudao.module.mcp.dal.dataobject.log.ErpAiMcpLogDO;
@@ -76,7 +83,10 @@ class McpToolSecurityAndAuditTest {
             LaborCheckInTool.class,
             ReimburseTool.class,
             PurchaseAndStockTool.class,
+            OwnerSuppliedTool.class,
+            MachineAndEngineeringTool.class,
             FinanceQueryTool.class,
+            BatchEngineTool.class,
             McpToolRegistrationConfiguration.class
     })
     static class TestConfig {
@@ -210,6 +220,41 @@ class McpToolSecurityAndAuditTest {
         ErpFinReceivableService erpFinReceivableService() {
             return mock(ErpFinReceivableService.class);
         }
+
+        @Bean
+        ErpOwnerSuppliedInService erpOwnerSuppliedInService() {
+            return mock(ErpOwnerSuppliedInService.class);
+        }
+
+        @Bean
+        ErpOwnerReturnService erpOwnerReturnService() {
+            return mock(ErpOwnerReturnService.class);
+        }
+
+        @Bean
+        ErpMachineShiftService erpMachineShiftService() {
+            return mock(ErpMachineShiftService.class);
+        }
+
+        @Bean
+        ErpMachineShiftMapper erpMachineShiftMapper() {
+            return mock(ErpMachineShiftMapper.class);
+        }
+
+        @Bean
+        ErpEngDailyMeasureService erpEngDailyMeasureService() {
+            return mock(ErpEngDailyMeasureService.class);
+        }
+
+        @Bean
+        ErpEngChangeOrderService erpEngChangeOrderService() {
+            return mock(ErpEngChangeOrderService.class);
+        }
+
+        @Bean
+        ErpContractMapper erpContractMapper() {
+            return mock(ErpContractMapper.class);
+        }
     }
 
     @Autowired
@@ -224,6 +269,8 @@ class McpToolSecurityAndAuditTest {
     private FinanceQueryTool financeQueryTool;
     @Autowired
     private ReimburseTool reimburseTool;
+    @Autowired
+    private BatchEngineTool batchEngineTool;
     @Autowired
     private ToolCallbackProvider toolCallbackProvider;
 
@@ -245,7 +292,7 @@ class McpToolSecurityAndAuditTest {
     }
 
     @Test
-    void toolCallbackProvider_registersAllPhase1Tools() {
+    void toolCallbackProvider_registersAllPhase1AndPhase2Tools() {
         ToolCallback[] callbacks = toolCallbackProvider.getToolCallbacks();
         List<String> names = Arrays.stream(callbacks)
                 .map(cb -> cb.getToolDefinition().name())
@@ -263,8 +310,15 @@ class McpToolSecurityAndAuditTest {
                 "erp_prepare_purchase_and_in",
                 "erp_commit_purchase_in",
                 "erp_query_stock_and_purchases",
+                "erp_create_owner_supplied_in",
+                "erp_create_owner_return",
+                "erp_batch_record_machine_shifts",
+                "erp_create_daily_measure_draft",
+                "erp_create_change_order_draft",
                 "erp_query_project_finance_overview",
-                "erp_query_payables_and_receivables"
+                "erp_query_payables_and_receivables",
+                "erp_batch_preview",
+                "erp_batch_commit"
         );
     }
 
@@ -344,6 +398,23 @@ class McpToolSecurityAndAuditTest {
         verify(mcpLogService, times(2)).recordLogInNewTx(logCaptor.capture());
         assertThat(logCaptor.getAllValues().get(0).getStatus()).isEqualTo(McpAuditStatusEnum.VALIDATION_ERROR.getCode());
         assertThat(logCaptor.getAllValues().get(1).getStatus()).isEqualTo(McpAuditStatusEnum.FORBIDDEN.getCode());
+    }
+
+    @Test
+    void batchEngineRejectsFinancialOperationAndLogsForbidden() {
+        when(ss.hasPermission(anyString())).thenReturn(true);
+
+        assertThatThrownBy(() -> batchEngineTool.erpBatchPreview(
+                "FIN_PAYMENT_CREATE", 1024L, "[{\"amount\":100}]", "试图批量付款"))
+                .isInstanceOf(AccessDeniedException.class);
+
+        ArgumentCaptor<ErpAiMcpLogDO> logCaptor = ArgumentCaptor.forClass(ErpAiMcpLogDO.class);
+        verify(mcpLogService, times(1)).recordLogInNewTx(logCaptor.capture());
+        ErpAiMcpLogDO recorded = logCaptor.getValue();
+        assertThat(recorded.getToolName()).isEqualTo("erp_batch_preview");
+        assertThat(recorded.getModule()).isEqualTo("GENERAL");
+        assertThat(recorded.getStatus()).isEqualTo(McpAuditStatusEnum.FORBIDDEN.getCode());
+        assertThat(recorded.getErrorCode()).isEqualTo(403);
     }
 
 }

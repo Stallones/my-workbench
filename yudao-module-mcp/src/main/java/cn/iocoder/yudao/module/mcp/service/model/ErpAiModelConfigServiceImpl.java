@@ -31,6 +31,7 @@ import java.util.Objects;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.mcp.enums.McpErrorCodeConstants.AI_MODEL_CONFIG_NAME_EXISTS;
 import static cn.iocoder.yudao.module.mcp.enums.McpErrorCodeConstants.AI_MODEL_CONFIG_NOT_EXISTS;
+import static cn.iocoder.yudao.module.mcp.enums.McpErrorCodeConstants.AI_VISION_MODEL_NOT_CONFIGURED;
 
 /**
  * ERP AI 模型配置 Service 实现类
@@ -169,6 +170,26 @@ public class ErpAiModelConfigServiceImpl implements ErpAiModelConfigService {
                 .latencyMs(latencyMs)
                 .testTime(testTime)
                 .build();
+    }
+
+    @Override
+    public ErpAiModelConfigDO getActiveVisionModelConfig() {
+        ErpAiModelConfigDO config = modelConfigMapper.selectActiveByPurpose(
+                AiModelPurposeEnum.VISION_OCR.getCode(), Boolean.TRUE);
+        if (config != null) {
+            return config;
+        }
+        config = modelConfigMapper.selectActiveByPurpose(
+                AiModelPurposeEnum.VISION_OCR.getCode(), null);
+        if (config != null) {
+            return config;
+        }
+        config = modelConfigMapper.selectActiveByPurpose(
+                AiModelPurposeEnum.GENERAL.getCode(), Boolean.TRUE);
+        if (config != null) {
+            return config;
+        }
+        throw exception(AI_VISION_MODEL_NOT_CONFIGURED);
     }
 
     private String executeProbeRequest(ErpAiModelConfigDO config, String apiKey) {

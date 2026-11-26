@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.mcp.dal.mysql.model;
 
+import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
@@ -39,6 +40,15 @@ public interface ErpAiModelConfigMapper extends BaseMapperX<ErpAiModelConfigDO> 
                 .eq(ErpAiModelConfigDO::getPurpose, purpose)
                 .eq(ErpAiModelConfigDO::getIsDefault, true)
                 .set(ErpAiModelConfigDO::getIsDefault, false));
+    }
+
+    default ErpAiModelConfigDO selectActiveByPurpose(String purpose, Boolean isDefault) {
+        return selectOne(new LambdaQueryWrapperX<ErpAiModelConfigDO>()
+                .eq(ErpAiModelConfigDO::getStatus, CommonStatusEnum.ENABLE.getStatus())
+                .eq(ErpAiModelConfigDO::getPurpose, purpose)
+                .eqIfPresent(ErpAiModelConfigDO::getIsDefault, isDefault)
+                .orderByDesc(ErpAiModelConfigDO::getId)
+                .last("LIMIT 1"));
     }
 
 }

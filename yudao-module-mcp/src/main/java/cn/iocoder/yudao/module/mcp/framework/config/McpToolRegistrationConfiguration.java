@@ -1,8 +1,11 @@
 package cn.iocoder.yudao.module.mcp.framework.config;
 
+import cn.iocoder.yudao.module.mcp.tool.BatchEngineTool;
 import cn.iocoder.yudao.module.mcp.tool.FinanceQueryTool;
 import cn.iocoder.yudao.module.mcp.tool.LaborCheckInTool;
+import cn.iocoder.yudao.module.mcp.tool.MachineAndEngineeringTool;
 import cn.iocoder.yudao.module.mcp.tool.MemoryAndMasterTool;
+import cn.iocoder.yudao.module.mcp.tool.OwnerSuppliedTool;
 import cn.iocoder.yudao.module.mcp.tool.PurchaseAndStockTool;
 import cn.iocoder.yudao.module.mcp.tool.ReimburseTool;
 import org.springframework.ai.tool.ToolCallbackProvider;
@@ -22,14 +25,20 @@ public class McpToolRegistrationConfiguration {
             LaborCheckInTool laborCheckInTool,
             ReimburseTool reimburseTool,
             PurchaseAndStockTool purchaseAndStockTool,
-            FinanceQueryTool financeQueryTool) {
+            OwnerSuppliedTool ownerSuppliedTool,
+            MachineAndEngineeringTool machineAndEngineeringTool,
+            FinanceQueryTool financeQueryTool,
+            BatchEngineTool batchEngineTool) {
         return MethodToolCallbackProvider.builder()
                 .toolObjects(
                         memoryAndMasterTool,
                         laborCheckInTool,
                         reimburseTool,
                         purchaseAndStockTool,
-                        financeQueryTool)
+                        ownerSuppliedTool,
+                        machineAndEngineeringTool,
+                        financeQueryTool,
+                        batchEngineTool)
                 .build();
     }
 
