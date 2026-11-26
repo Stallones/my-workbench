@@ -3,6 +3,8 @@ package cn.iocoder.yudao.module.erp.construction.service.labor;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.system.service.user.AdminUserService;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogAttachmentRespVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogAttachmentSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogCheckInCandidateRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogCheckInReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogCheckInRespVO;
@@ -11,12 +13,15 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklo
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogItemUpdateReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogPageReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinAttachmentDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkLogDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkLogItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkTypeDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAttachmentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkLogItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkLogMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
@@ -82,6 +87,8 @@ class ErpWorkLogServiceImplTest {
     private ErpWorkLogMapper workLogMapper;
     @Mock
     private ErpWorkLogItemMapper workLogItemMapper;
+    @Mock
+    private ErpFinAttachmentMapper attachmentMapper;
     @Mock
     private ErpProjectService projectService;
     @Mock
@@ -1005,7 +1012,158 @@ class ErpWorkLogServiceImplTest {
         verify(workLogMapper, never()).update(any(), any());
     }
 
+    // ========== 记工单附件 ==========
+
+    @Test
+    void createWorkLogAttachment_draftAndSubmittedAllowed_confirmedThrows() {
+        when(workLogMapper.selectByIdForUpdate(WORK_LOG_ID))
+                .thenReturn(buildWorkLog(WorkLogStatusEnum.SUBMITTED.getStatus()));
+        doAnswer(inv -> {
+            ((ErpFinAttachmentDO) inv.getArgument(0)).setId(501L);
+            return 1;
+        }).when(attachmentMapper).insert(any(ErpFinAttachmentDO.class));
+        WorkLogAttachmentSaveReqVO reqVO = buildAttachmentReq("https://example.com/checkin.jpg");
+        reqVO.setBizId(WORK_LOG_ID);
+
+        Long attachmentId = workLogService.createWorkLogAttachment(reqVO);
+
+        assertThat(attachmentId).isEqualTo(501L);
+        ArgumentCaptor<ErpFinAttachmentDO> captor = ArgumentCaptor.forClass(ErpFinAttachmentDO.class);
+        verify(attachmentMapper).insert(captor.capture());
+        assertThat(captor.getValue().getBizType()).isEqualTo(DocumentBizTypeConstants.WORK_LOG);
+        assertThat(captor.getValue().getBizId()).isEqualTo(WORK_LOG_ID);
+        assertThat(captor.getValue().getFileUrl()).isEqualTo("https://example.com/checkin.jpg");
+
+        when(workLogMapper.selectByIdForUpdate(WORK_LOG_ID))
+                .thenReturn(buildWorkLog(WorkLogStatusEnum.CONFIRMED.getStatus()));
+        assertThatThrownBy(() -> workLogService.createWorkLogAttachment(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", WORK_LOG_ATTACHMENT_STATUS_INVALID.getCode());
+    }
+
+    @Test
+    void deleteWorkLogAttachment_confirmedThrows_submittedAllowed() {
+        ErpFinAttachmentDO attachment = ErpFinAttachmentDO.builder()
+                .id(501L)
+                .bizType(DocumentBizTypeConstants.WORK_LOG)
+                .bizId(WORK_LOG_ID)
+                .fileUrl("https://example.com/checkin.jpg")
+                .build();
+        when(attachmentMapper.selectById(501L)).thenReturn(attachment);
+        when(workLogMapper.selectByIdForUpdate(WORK_LOG_ID))
+                .thenReturn(buildWorkLog(WorkLogStatusEnum.CONFIRMED.getStatus()));
+
+        assertThatThrownBy(() -> workLogService.deleteWorkLogAttachment(501L))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", WORK_LOG_ATTACHMENT_STATUS_INVALID.getCode());
+        verify(attachmentMapper, never()).deleteById(any(Long.class));
+
+        when(workLogMapper.selectByIdForUpdate(WORK_LOG_ID))
+                .thenReturn(buildWorkLog(WorkLogStatusEnum.SUBMITTED.getStatus()));
+        workLogService.deleteWorkLogAttachment(501L);
+        verify(attachmentMapper).deleteById(501L);
+    }
+
+    @Test
+    void saveAndLockWorkLog_withAttachments_insertsWorkLogAttachments() {
+        when(workLogMapper.selectByUnique(PROJECT_ID, WORK_DATE)).thenReturn(null);
+        when(noRedisDAO.generate(ErpNoRedisDAO.WORK_LOG_NO_PREFIX)).thenReturn("WG20261127000001");
+        when(workerService.getWorkerList(anyCollection()))
+                .thenReturn(List.of(buildWorker(11L, "360", WORK_TYPE_ID)));
+        when(workTypeService.validateWorkTypeExists(WORK_TYPE_ID)).thenReturn(buildWorkType(300));
+        doAnswer(inv -> {
+            ErpWorkLogDO doc = inv.getArgument(0);
+            doc.setId(WORK_LOG_ID);
+            return 1;
+        }).when(workLogMapper).insert(any(ErpWorkLogDO.class));
+
+        WorkLogSaveReqVO reqVO = buildCreateReqVO(
+                buildItemReq(11L, "FULL", new BigDecimal("9"), BigDecimal.ZERO));
+        reqVO.setAttachments(List.of(
+                buildAttachmentReq("https://example.com/checkin-1.jpg"),
+                buildAttachmentReq("https://example.com/checkin-2.jpg")));
+
+        Long logId = workLogService.saveAndLockWorkLog(reqVO);
+
+        assertThat(logId).isEqualTo(WORK_LOG_ID);
+        ArgumentCaptor<ErpFinAttachmentDO> attCaptor = ArgumentCaptor.forClass(ErpFinAttachmentDO.class);
+        verify(attachmentMapper, times(2)).insert(attCaptor.capture());
+        assertThat(attCaptor.getAllValues()).allSatisfy(att -> {
+            assertThat(att.getBizType()).isEqualTo(DocumentBizTypeConstants.WORK_LOG);
+            assertThat(att.getBizId()).isEqualTo(WORK_LOG_ID);
+        });
+        assertThat(attCaptor.getAllValues()).extracting(ErpFinAttachmentDO::getFileUrl)
+                .containsExactly("https://example.com/checkin-1.jpg", "https://example.com/checkin-2.jpg");
+    }
+
+    @Test
+    void updateWorkLog_nullAttachmentsPreservesExisting_nonNullReplaces() {
+        when(workLogMapper.selectById(WORK_LOG_ID))
+                .thenReturn(buildWorkLog(WorkLogStatusEnum.DRAFT.getStatus()));
+        when(workerService.getWorkerList(anyCollection()))
+                .thenReturn(List.of(buildWorker(11L, "360", WORK_TYPE_ID)));
+        when(workTypeService.validateWorkTypeExists(WORK_TYPE_ID)).thenReturn(buildWorkType(300));
+        when(workLogMapper.update(any(ErpWorkLogDO.class), any())).thenReturn(1);
+
+        WorkLogSaveReqVO keepReq = buildCreateReqVO(buildItemReq(11L, "FULL", null, null));
+        keepReq.setId(WORK_LOG_ID);
+        keepReq.setAttachments(null);
+        workLogService.updateWorkLog(keepReq);
+        verify(attachmentMapper, never()).deleteByBiz(any(), any());
+
+        WorkLogSaveReqVO replaceReq = buildCreateReqVO(buildItemReq(11L, "FULL", null, null));
+        replaceReq.setId(WORK_LOG_ID);
+        replaceReq.setAttachments(List.of(buildAttachmentReq("https://example.com/new.jpg")));
+        workLogService.updateWorkLog(replaceReq);
+        verify(attachmentMapper).deleteByBiz(DocumentBizTypeConstants.WORK_LOG, WORK_LOG_ID);
+        verify(attachmentMapper).insert(any(ErpFinAttachmentDO.class));
+    }
+
+    @Test
+    void getWorkLog_returnsAttachments() {
+        ErpWorkLogDO workLog = buildWorkLog(WorkLogStatusEnum.SUBMITTED.getStatus());
+        when(workLogMapper.selectById(WORK_LOG_ID)).thenReturn(workLog);
+        when(projectService.getProjectList(anyCollection())).thenReturn(List.of(
+                ErpProjectDO.builder().id(PROJECT_ID).name("某某工程").build()));
+        when(workLogItemMapper.selectListByLogId(WORK_LOG_ID)).thenReturn(List.of(
+                buildItem(1L, 11L, "300.000000")));
+        when(workerService.getWorkerList(anyCollection())).thenReturn(List.of(
+                buildWorker(11L, "300", WORK_TYPE_ID)));
+        when(workTypeService.getWorkTypeList(anyCollection())).thenReturn(List.of(buildWorkType(350)));
+        when(attachmentMapper.selectListByBiz(DocumentBizTypeConstants.WORK_LOG, WORK_LOG_ID))
+                .thenReturn(List.of(ErpFinAttachmentDO.builder()
+                        .id(501L)
+                        .bizType(DocumentBizTypeConstants.WORK_LOG)
+                        .bizId(WORK_LOG_ID)
+                        .fileId(88L)
+                        .fileUrl("https://example.com/checkin.jpg")
+                        .fileName("checkin.jpg")
+                        .fileSize(2048L)
+                        .build()));
+
+        WorkLogRespVO respVO = workLogService.getWorkLog(WORK_LOG_ID);
+
+        assertThat(respVO.getAttachments()).singleElement().satisfies(att -> {
+            assertThat(att.getId()).isEqualTo(501L);
+            assertThat(att.getBizType()).isEqualTo(DocumentBizTypeConstants.WORK_LOG);
+            assertThat(att.getBizId()).isEqualTo(WORK_LOG_ID);
+            assertThat(att.getFileId()).isEqualTo(88L);
+            assertThat(att.getFileUrl()).isEqualTo("https://example.com/checkin.jpg");
+            assertThat(att.getFileName()).isEqualTo("checkin.jpg");
+            assertThat(att.getFileSize()).isEqualTo(2048L);
+        });
+    }
+
     // ========== 构造辅助 ==========
+
+    private static WorkLogAttachmentSaveReqVO buildAttachmentReq(String fileUrl) {
+        WorkLogAttachmentSaveReqVO reqVO = new WorkLogAttachmentSaveReqVO();
+        reqVO.setFileId(88L);
+        reqVO.setFileUrl(fileUrl);
+        reqVO.setFileName("checkin.jpg");
+        reqVO.setFileSize(2048L);
+        return reqVO;
+    }
 
     private static WorkLogSaveReqVO buildCreateReqVO(WorkLogItemSaveReqVO... items) {
         WorkLogSaveReqVO reqVO = new WorkLogSaveReqVO();

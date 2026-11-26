@@ -7,6 +7,8 @@ import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
 import cn.iocoder.yudao.module.system.service.user.AdminUserService;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogAttachmentRespVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogAttachmentSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogCheckInCandidateRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogCheckInReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogCheckInRespVO;
@@ -17,11 +19,13 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklo
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinAttachmentDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkLogDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkLogItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkTypeDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAttachmentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkLogItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkLogMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
@@ -82,6 +86,8 @@ public class ErpWorkLogServiceImpl implements ErpWorkLogService {
     @Resource
     private ErpWorkLogItemMapper workLogItemMapper;
     @Resource
+    private ErpFinAttachmentMapper attachmentMapper;
+    @Resource
     private ErpProjectService projectService;
     @Resource
     private ErpWorkerService workerService;
@@ -115,6 +121,7 @@ public class ErpWorkLogServiceImpl implements ErpWorkLogService {
         }
         workLogMapper.insert(workLog);
         saveWorkLogItems(workLog.getId(), items);
+        syncWorkLogAttachments(workLog.getId(), createReqVO.getAttachments(), false);
         return workLog.getId();
     }
 
@@ -149,9 +156,10 @@ public class ErpWorkLogServiceImpl implements ErpWorkLogService {
         if (updated == 0) {
             throw exception(WORK_LOG_UPDATE_FAIL_NOT_DRAFT, updateReqVO.getId());
         }
-        // 5. 整体替换明细
+        // 5. 整体替换明细；显式传入 attachments 时整体替换附件，null 保持原附件不动
         workLogItemMapper.deleteByLogId(updateReqVO.getId());
         saveWorkLogItems(updateReqVO.getId(), items);
+        syncWorkLogAttachments(updateReqVO.getId(), updateReqVO.getAttachments(), true);
     }
 
     @Override
@@ -169,8 +177,9 @@ public class ErpWorkLogServiceImpl implements ErpWorkLogService {
         if (deleted == 0) {
             throw exception(WORK_LOG_DELETE_FAIL_NOT_DRAFT, id);
         }
-        // 3. 逻辑删除明细
+        // 3. 逻辑删除明细与附件
         workLogItemMapper.deleteByLogId(id);
+        attachmentMapper.deleteByBiz(DocumentBizTypeConstants.WORK_LOG, id);
     }
 
     @Override
@@ -209,6 +218,9 @@ public class ErpWorkLogServiceImpl implements ErpWorkLogService {
             itemVO.setProjectName(respVO.getProjectName());
         }
         respVO.setItems(itemVOList);
+        respVO.setAttachments(BeanUtils.toBean(
+                attachmentMapper.selectListByBiz(DocumentBizTypeConstants.WORK_LOG, id),
+                WorkLogAttachmentRespVO.class));
         return respVO;
     }
 
@@ -243,6 +255,7 @@ public class ErpWorkLogServiceImpl implements ErpWorkLogService {
             }
             workLogMapper.insert(workLog);
             saveWorkLogItems(workLog.getId(), items);
+            syncWorkLogAttachments(workLog.getId(), reqVO.getAttachments(), false);
             documentEventService.record(DocumentBizTypeConstants.WORK_LOG, workLog.getId(), "SUBMIT",
                     WorkLogStatusEnum.DRAFT.getStatus(), WorkLogStatusEnum.SUBMITTED.getStatus(),
                     null, null, null);
@@ -270,6 +283,7 @@ public class ErpWorkLogServiceImpl implements ErpWorkLogService {
         }
         workLogItemMapper.deleteByLogId(locked.getId());
         saveWorkLogItems(locked.getId(), items);
+        syncWorkLogAttachments(locked.getId(), reqVO.getAttachments(), true);
         documentEventService.record(DocumentBizTypeConstants.WORK_LOG, locked.getId(), "SUBMIT",
                 WorkLogStatusEnum.DRAFT.getStatus(), WorkLogStatusEnum.SUBMITTED.getStatus(),
                 null, null, null);
@@ -607,6 +621,74 @@ public class ErpWorkLogServiceImpl implements ErpWorkLogService {
         updateObj.setId(workLog.getId());
         updateObj.setTotalAmount(sumAmount(workLogItemMapper.selectListByLogId(workLog.getId())));
         workLogMapper.updateById(updateObj);
+    }
+
+    // ========== 记工附件 ==========
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Long createWorkLogAttachment(WorkLogAttachmentSaveReqVO createReqVO) {
+        if (createReqVO.getBizId() == null) {
+            throw exception(WORK_LOG_ATTACHMENT_BIZ_REQUIRED);
+        }
+        ErpWorkLogDO workLog = validateWorkLogExistsForUpdate(createReqVO.getBizId());
+        if (!isAttachmentEditableStatus(workLog.getStatus())) {
+            throw exception(WORK_LOG_ATTACHMENT_STATUS_INVALID, workLog.getId());
+        }
+        ErpFinAttachmentDO attachment = BeanUtils.toBean(createReqVO, ErpFinAttachmentDO.class);
+        attachment.setId(null);
+        attachment.setBizType(DocumentBizTypeConstants.WORK_LOG);
+        attachment.setBizId(workLog.getId());
+        attachmentMapper.insert(attachment);
+        return attachment.getId();
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteWorkLogAttachment(Long id) {
+        ErpFinAttachmentDO attachment = attachmentMapper.selectById(id);
+        if (attachment == null
+                || !DocumentBizTypeConstants.WORK_LOG.equals(attachment.getBizType())) {
+            throw exception(WORK_LOG_ATTACHMENT_NOT_EXISTS);
+        }
+        ErpWorkLogDO workLog = validateWorkLogExistsForUpdate(attachment.getBizId());
+        if (!isAttachmentEditableStatus(workLog.getStatus())) {
+            throw exception(WORK_LOG_ATTACHMENT_STATUS_INVALID, workLog.getId());
+        }
+        attachmentMapper.deleteById(id);
+    }
+
+    @Override
+    public List<WorkLogAttachmentRespVO> getWorkLogAttachmentList(Long workLogId) {
+        validateWorkLogExists(workLogId);
+        return BeanUtils.toBean(
+                attachmentMapper.selectListByBiz(DocumentBizTypeConstants.WORK_LOG, workLogId),
+                WorkLogAttachmentRespVO.class);
+    }
+
+    private static boolean isAttachmentEditableStatus(Integer status) {
+        return Objects.equals(status, WorkLogStatusEnum.DRAFT.getStatus())
+                || Objects.equals(status, WorkLogStatusEnum.SUBMITTED.getStatus());
+    }
+
+    private void syncWorkLogAttachments(Long logId, List<WorkLogAttachmentSaveReqVO> attachments,
+                                        boolean replaceExisting) {
+        if (attachments == null) {
+            return;
+        }
+        if (replaceExisting) {
+            attachmentMapper.deleteByBiz(DocumentBizTypeConstants.WORK_LOG, logId);
+        }
+        if (CollUtil.isEmpty(attachments)) {
+            return;
+        }
+        for (WorkLogAttachmentSaveReqVO reqVO : attachments) {
+            ErpFinAttachmentDO attachment = BeanUtils.toBean(reqVO, ErpFinAttachmentDO.class);
+            attachment.setId(null);
+            attachment.setBizId(logId);
+            attachment.setBizType(DocumentBizTypeConstants.WORK_LOG);
+            attachmentMapper.insert(attachment);
+        }
     }
 
     // ========== 金额计算 ==========

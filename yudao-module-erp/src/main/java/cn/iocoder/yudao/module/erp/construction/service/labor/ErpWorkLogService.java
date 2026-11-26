@@ -1,6 +1,8 @@
 package cn.iocoder.yudao.module.erp.construction.service.labor;
 
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogAttachmentRespVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogAttachmentSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogCheckInCandidateRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogCheckInReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogCheckInRespVO;
@@ -136,5 +138,28 @@ public interface ErpWorkLogService {
      * @param updateReqVO 改价信息
      */
     void updateWorkLogItem(@Valid WorkLogItemUpdateReqVO updateReqVO);
+
+    /**
+     * 新增记工附件（仅草稿/待确认状态允许调整）
+     *
+     * @param createReqVO 附件信息
+     * @return 附件编号
+     */
+    Long createWorkLogAttachment(@Valid WorkLogAttachmentSaveReqVO createReqVO);
+
+    /**
+     * 删除记工附件（仅草稿/待确认状态允许删除）
+     *
+     * @param id 附件编号
+     */
+    void deleteWorkLogAttachment(Long id);
+
+    /**
+     * 获得记工附件列表
+     *
+     * @param workLogId 记工单编号
+     * @return 附件列表
+     */
+    List<WorkLogAttachmentRespVO> getWorkLogAttachmentList(Long workLogId);
 
 }

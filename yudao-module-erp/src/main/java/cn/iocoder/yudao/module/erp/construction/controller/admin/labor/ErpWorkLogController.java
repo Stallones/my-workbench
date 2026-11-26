@@ -2,6 +2,8 @@ package cn.iocoder.yudao.module.erp.construction.controller.admin.labor;
 
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogAttachmentRespVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogAttachmentSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogCheckInCandidateRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogCheckInReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogCheckInRespVO;
@@ -153,6 +155,32 @@ public class ErpWorkLogController {
     public CommonResult<Boolean> updateWorkLogItem(@Valid @RequestBody WorkLogItemUpdateReqVO updateReqVO) {
         workLogService.updateWorkLogItem(updateReqVO);
         return success(true);
+    }
+
+    @PostMapping("/attachment/create")
+    @Operation(summary = "新增记工附件")
+    @PreAuthorize("@ss.hasAnyPermissions('erp:work-log:create', 'erp:work-log:update')")
+    public CommonResult<Long> createWorkLogAttachment(
+            @Valid @RequestBody WorkLogAttachmentSaveReqVO createReqVO) {
+        return success(workLogService.createWorkLogAttachment(createReqVO));
+    }
+
+    @DeleteMapping("/attachment/delete")
+    @Operation(summary = "删除记工附件")
+    @Parameter(name = "id", description = "编号", required = true)
+    @PreAuthorize("@ss.hasPermission('erp:work-log:update')")
+    public CommonResult<Boolean> deleteWorkLogAttachment(@RequestParam("id") Long id) {
+        workLogService.deleteWorkLogAttachment(id);
+        return success(true);
+    }
+
+    @GetMapping("/attachment/list")
+    @Operation(summary = "获得记工附件列表")
+    @Parameter(name = "workLogId", description = "记工单编号", required = true, example = "1024")
+    @PreAuthorize("@ss.hasPermission('erp:work-log:query')")
+    public CommonResult<List<WorkLogAttachmentRespVO>> getWorkLogAttachmentList(
+            @RequestParam("workLogId") Long workLogId) {
+        return success(workLogService.getWorkLogAttachmentList(workLogId));
     }
 
 }

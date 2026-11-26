@@ -101,6 +101,9 @@ public interface ErrorCodeConstants {
     ErrorCode WORK_LOG_ITEM_UPDATE_FAIL_PAYROLL = new ErrorCode(1_031_014_015, "记工明细({})已进入工资单，无法修改");
     ErrorCode WORK_LOG_ITEM_NOT_EXISTS = new ErrorCode(1_031_014_016, "记工明细不存在");
     ErrorCode WORK_LOG_RETURN_FAIL_STATUS = new ErrorCode(1_031_014_017, "记工单({})当前状态不允许退回，仅待确认单据可退回");
+    ErrorCode WORK_LOG_ATTACHMENT_NOT_EXISTS = new ErrorCode(1_031_014_018, "记工附件不存在");
+    ErrorCode WORK_LOG_ATTACHMENT_STATUS_INVALID = new ErrorCode(1_031_014_019, "记工单({})当前状态不允许新增/删除附件");
+    ErrorCode WORK_LOG_ATTACHMENT_BIZ_REQUIRED = new ErrorCode(1_031_014_020, "记工附件必须指定记工单");
 
     // ========== 工资（1-031-015-000） ==========
     ErrorCode PAYROLL_NOT_EXISTS = new ErrorCode(1_031_015_000, "工资单不存在");

@@ -54,6 +54,9 @@ public class WorkLogRespVO {
     @Schema(description = "记工明细")
     private List<WorkLogItemRespVO> items;
 
+    @Schema(description = "记工附件列表")
+    private List<WorkLogAttachmentRespVO> attachments;
+
     @Schema(description = "创建时间", requiredMode = Schema.RequiredMode.REQUIRED)
     private LocalDateTime createTime;
 

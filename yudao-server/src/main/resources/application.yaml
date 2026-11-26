@@ -199,11 +199,13 @@ spring:
       rerank: false # 是否开启“通义千问”的 Rerank 模型，填写 dashscope 开启
     mcp:
       server:
-        enabled: false
-        name: yudao-mcp-server
+        enabled: true
+        name: my-workbench-erp-mcp
         version: 1.0.0
-        instructions: 一个 MCP 示例服务
-        sse-endpoint: /sse
+        type: SYNC
+        protocol: STREAMABLE
+        streamable-http:
+          mcp-endpoint: /mcp
       client:
         enabled: false
         name: mcp
@@ -358,5 +360,18 @@ yudao:
       type: redis # 消息总线的类型
     storage:
       type: tdengine # 时序存储的类型：tdengine、iotdb，需要配置同名的 spring.datasource.dynamic.datasource 数据源
+  mcp:
+    enabled: true
+    api-key: ${ERP_MCP_API_KEY:}
+    crypto-key: ${AI_CRYPTO_KEY:}
+    gateway-username: ai-gateway
+    allowed-client-ips:
+      - 127.0.0.1
+      - 0:0:0:0:0:0:0:1
+      - "::1"
+    allowed-media-dirs:
+      - ${HERMES_MEDIA_DIR:/home/marcus/.hermes/media}
+    max-media-bytes: 20971520
+    memory-dir: ${ERP_AI_MEMORY_DIR:./data/ai-memory}
 
 debug: false

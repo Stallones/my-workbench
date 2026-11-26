@@ -36,4 +36,8 @@ public class WorkLogSaveReqVO {
     @Valid
     private List<WorkLogItemSaveReqVO> items;
 
+    @Schema(description = "记工附件（如打卡合照）；新增或保存锁定时落盘，修改时非 null 才整体替换（null 保持原附件）")
+    @Valid
+    private List<WorkLogAttachmentSaveReqVO> attachments;
+
 }

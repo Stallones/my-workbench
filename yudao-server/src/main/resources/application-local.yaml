@@ -222,6 +222,7 @@ logging:
     cn.iocoder.yudao.module.statistics.dal.mysql: debug
     cn.iocoder.yudao.module.crm.dal.mysql: debug
     cn.iocoder.yudao.module.erp.dal.mysql: debug
+    cn.iocoder.yudao.module.mcp.dal.mysql: debug
     cn.iocoder.yudao.module.mes.dal.mysql: debug
     cn.iocoder.yudao.module.wms.dal.mysql: debug
     cn.iocoder.yudao.module.iot.dal.mysql: debug
