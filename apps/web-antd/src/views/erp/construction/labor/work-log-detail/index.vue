@@ -8,7 +8,14 @@ import { useAccess } from '@vben/access';
 import { Page } from '@vben/common-ui';
 import { formatDateTime } from '@vben/utils';
 
-import { Button, Descriptions, message, Popconfirm } from 'ant-design-vue';
+import {
+  Button,
+  Descriptions,
+  Image,
+  message,
+  Popconfirm,
+  Tooltip,
+} from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -38,6 +45,24 @@ const { hasAccessByCodes } = useAccess();
 const canConfirm = computed(() => hasAccessByCodes(['erp:work-log:confirm']));
 const canReturnConfirmed = computed(() =>
   hasAccessByCodes(['erp:work-log:confirm', 'erp:work-log:void']),
+);
+
+/** 判断附件是否为图片，便于原图预览 */
+function isImageAttachment(fileName?: string, fileUrl?: string) {
+  const target = fileName || fileUrl || '';
+  return /\.(png|jpe?g|gif|webp|bmp|svg)(\?.*)?$/i.test(target);
+}
+
+const imageAttachments = computed(() =>
+  (selectedLog.value?.attachments ?? []).filter(
+    (item) => item.fileUrl && isImageAttachment(item.fileName, item.fileUrl),
+  ),
+);
+
+const fileAttachments = computed(() =>
+  (selectedLog.value?.attachments ?? []).filter(
+    (item) => item.fileUrl && !isImageAttachment(item.fileName, item.fileUrl),
+  ),
 );
 
 /** 当前选中的记工单（详情） */
@@ -410,6 +435,59 @@ const [Grid, gridApi] = useVbenVxeGrid({
             {{ selectedLog.remark || '-' }}
           </Descriptions.Item>
         </Descriptions>
+
+        <div
+          v-if="
+            selectedLog && (imageAttachments.length || fileAttachments.length)
+          "
+          class="mt-2.5 flex shrink-0 flex-wrap items-center gap-3 rounded-md border border-border bg-muted/20 px-3 py-2"
+        >
+          <span class="text-xs font-medium text-muted-foreground">
+            打卡原图/附件（{{
+              imageAttachments.length + fileAttachments.length
+            }}）：
+          </span>
+          <Image.PreviewGroup v-if="imageAttachments.length">
+            <div class="flex flex-wrap items-center gap-2">
+              <Tooltip
+                v-for="item in imageAttachments"
+                :key="item.id || item.fileUrl"
+                :title="item.fileName || '打卡合照'"
+              >
+                <div class="flex flex-col items-center gap-1">
+                  <Image
+                    :src="item.fileUrl"
+                    :alt="item.fileName || '打卡合照'"
+                    :width="64"
+                    :height="64"
+                    class="rounded border border-border object-cover"
+                  />
+                  <span
+                    v-if="item.fileName"
+                    class="max-w-16 truncate text-[11px] text-muted-foreground"
+                  >
+                    {{ item.fileName }}
+                  </span>
+                </div>
+              </Tooltip>
+            </div>
+          </Image.PreviewGroup>
+          <div
+            v-if="fileAttachments.length"
+            class="flex flex-wrap items-center gap-2"
+          >
+            <a
+              v-for="item in fileAttachments"
+              :key="item.id || item.fileUrl"
+              :href="item.fileUrl"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="text-xs text-primary underline"
+            >
+              {{ item.fileName || '查看附件' }}
+            </a>
+          </div>
+        </div>
 
         <div class="relative mt-3 min-h-0 flex-1">
           <ItemGrid class="h-full" />

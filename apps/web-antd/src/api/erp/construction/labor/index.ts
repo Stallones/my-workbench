@@ -156,6 +156,19 @@ export namespace ErpConstructionLaborApi {
     remark?: string; // 备注
   }
 
+  /** 记工单附件 */
+  export interface WorkLogAttachment {
+    id?: number; // 附件编号
+    bizType?: string; // 业务类型
+    bizId?: number; // 记工单编号
+    fileId?: number; // 文件编号
+    fileUrl: string; // 文件访问地址
+    fileName?: string; // 文件名
+    fileSize?: number; // 文件大小（字节）
+    remark?: string; // 备注
+    createTime?: string; // 创建时间
+  }
+
   /** 记工单 */
   export interface WorkLog {
     id?: number; // 记工单编号
@@ -171,6 +184,7 @@ export namespace ErpConstructionLaborApi {
     confirmTime?: string; // 确认时间
     remark?: string; // 备注
     items?: WorkLogItem[]; // 记工明细
+    attachments?: WorkLogAttachment[]; // 记工附件列表
     createTime?: string; // 创建时间
   }
 
@@ -566,6 +580,14 @@ export function updateWorkLogItem(
   data: ErpConstructionLaborApi.WorkLogItemUpdateReq,
 ) {
   return requestClient.put('/erp/work-log/item/update', data);
+}
+
+/** 查询记工单附件列表 */
+export function getWorkLogAttachmentList(workLogId: number) {
+  return requestClient.get<ErpConstructionLaborApi.WorkLogAttachment[]>(
+    '/erp/work-log/attachment/list',
+    { params: { workLogId } },
+  );
 }
 
 // ==================== 工资 ====================
