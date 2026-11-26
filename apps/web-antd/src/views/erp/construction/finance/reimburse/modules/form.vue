@@ -7,10 +7,11 @@ import { computed, ref } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 
-import { Image, message, Upload } from 'ant-design-vue';
+import { Alert, Button, Image, message, Upload } from 'ant-design-vue';
 import dayjs from 'dayjs';
 
 import { useVbenForm } from '#/adapter/form';
+import { extractReimburseFromImage } from '#/api/erp/ai';
 import {
   createReimburse,
   getReimburse,
@@ -27,7 +28,7 @@ import { $t } from '#/locales';
 import { applyDefaultProjectToForm } from '#/views/erp/construction/shared/use-default-project';
 
 import { toDateString } from '../../owner-constants';
-import { useReimburseFormSchema } from '../data';
+import { getExpenseCategoryOptions, useReimburseFormSchema } from '../data';
 
 interface ReimburseFormData {
   defaultClaimantName?: string;
@@ -49,6 +50,8 @@ const legacyAttachments = ref<ErpConstructionFinanceApi.ReimburseAttachment[]>(
   [],
 );
 const uploading = ref(false);
+const extracting = ref(false);
+const aiWarnings = ref<string[]>([]);
 const workerNameToId = ref<Map<string, number>>(new Map());
 
 /** 加载工人/班组/员工候选姓名供 AutoComplete 快速选择 */
@@ -134,6 +137,67 @@ async function handleUpload(options: UploadRequestOption) {
 /** 仅从当前编辑列表移除截图，确认保存后再同步后端 */
 function removeProofImage(index: number) {
   proofImages.value.splice(index, 1);
+}
+
+/** AI 识别支付截图/票据并自动回填报销表单 */
+async function handleAiExtract(options: UploadRequestOption) {
+  const file = options.file as File;
+  extracting.value = true;
+  aiWarnings.value = [];
+  try {
+    const currentValues = await formApi
+      .getValues<Record<string, any>>()
+      .catch(() => undefined);
+    const projectId =
+      typeof currentValues?.projectId === 'number'
+        ? currentValues.projectId
+        : undefined;
+    const res = await extractReimburseFromImage(file, projectId);
+
+    const patch: Record<string, any> = {};
+    if (res.expenseDate) {
+      patch.expenseDate = res.expenseDate;
+    }
+    if (
+      res.amount !== undefined &&
+      res.amount !== null &&
+      Number(res.amount) > 0
+    ) {
+      patch.amount = Number(res.amount);
+    }
+    if (res.summary) {
+      patch.summary = res.summary;
+    }
+    if (res.remark) {
+      patch.remark = res.remark;
+    }
+    if (!config.value.fixedExpenseCategory && res.expenseCategory) {
+      const validCategories = new Set(
+        getExpenseCategoryOptions().map((option) => option.value),
+      );
+      if (validCategories.has(res.expenseCategory)) {
+        patch.expenseCategory = res.expenseCategory;
+      }
+    }
+    if (Object.keys(patch).length > 0) {
+      await setValuesSilently(patch);
+    }
+    if (res.fileUrl && !proofImages.value.includes(res.fileUrl)) {
+      proofImages.value.push(res.fileUrl);
+    }
+    aiWarnings.value = res.warnings ?? [];
+    message.success(
+      `AI 识图填表完成（模型：${res.modelName || '默认视觉模型'}），请核对回填信息`,
+    );
+    options.onSuccess?.(res);
+  } catch (error) {
+    if (!(error as any)?.isAxiosError) {
+      message.error((error as Error).message || 'AI 识图失败');
+    }
+    options.onError?.(error as Error);
+  } finally {
+    extracting.value = false;
+  }
 }
 
 const getTitle = computed(() => {
@@ -256,8 +320,11 @@ const [Modal, modalApi] = useVbenModal({
       config.value = {};
       proofImages.value = [];
       legacyAttachments.value = [];
+      aiWarnings.value = [];
+      extracting.value = false;
       return;
     }
+    aiWarnings.value = [];
     const data = modalApi.getData() as ReimburseFormData;
     config.value = data ?? {};
     await loadClaimantCandidates();
@@ -324,6 +391,21 @@ const [Modal, modalApi] = useVbenModal({
 
 <template>
   <Modal :title="getTitle" class="w-3/4">
+    <Alert
+      v-if="aiWarnings.length > 0"
+      type="warning"
+      show-icon
+      closable
+      class="mx-3 mb-2"
+      message="AI 识图提示：请人工核对以下事项"
+      @close="aiWarnings = []"
+    >
+      <template #description>
+        <ul class="m-0 list-disc pl-4 text-xs">
+          <li v-for="(warn, idx) in aiWarnings" :key="idx">{{ warn }}</li>
+        </ul>
+      </template>
+    </Alert>
     <div
       class="mx-3 mb-2 rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
     >
@@ -331,11 +413,29 @@ const [Modal, modalApi] = useVbenModal({
     </div>
     <Form class="mx-3" />
     <div class="mx-3 mt-2">
-      <div class="mb-2 text-sm font-medium">
-        支付截图/票据
-        <span class="ml-1 text-xs font-normal text-muted-foreground">
-          建议上传，审批前必须上传（支持多张）
-        </span>
+      <div class="mb-2 flex items-center justify-between gap-2">
+        <div class="text-sm font-medium">
+          支付截图/票据
+          <span class="ml-1 text-xs font-normal text-muted-foreground">
+            建议上传，审批前必须上传（支持多张）
+          </span>
+        </div>
+        <Upload
+          accept="image/*"
+          :custom-request="handleAiExtract"
+          :disabled="extracting || uploading"
+          :show-upload-list="false"
+        >
+          <Button
+            size="small"
+            type="primary"
+            ghost
+            :loading="extracting"
+            :disabled="uploading"
+          >
+            {{ extracting ? 'AI 识别中...' : 'AI 识图自动填表' }}
+          </Button>
+        </Upload>
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <Image.PreviewGroup>

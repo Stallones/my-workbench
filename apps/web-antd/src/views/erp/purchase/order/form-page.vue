@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import type { UploadRequestOption } from 'ant-design-vue/es/vc-upload/interface';
 import type { Dayjs } from 'dayjs';
 
 import type { ErpPurchaseCatalogApi } from '#/api/erp/purchase/catalog';
@@ -16,6 +17,7 @@ import { $t } from '@vben/locales';
 import { erpNumberFormatter } from '@vben/utils';
 
 import {
+  Alert,
   Button,
   DatePicker,
   Empty,
@@ -27,9 +29,11 @@ import {
   Select,
   Spin,
   Tag,
+  Upload,
 } from 'ant-design-vue';
 import dayjs from 'dayjs';
 
+import { extractPurchaseFromImage } from '#/api/erp/ai';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 import { getAccountSimpleList } from '#/api/erp/finance/account';
 import {
@@ -110,6 +114,9 @@ const loadingPage = ref(false);
 const submitting = ref(false);
 const submittingAction = ref<'audit' | 'draft' | null>(null);
 const extraExpanded = ref(false);
+const extracting = ref(false);
+const aiWarnings = ref<string[]>([]);
+const taxRateManuallyEdited = ref(false);
 
 const header = reactive<{
   accountId?: number;
@@ -326,6 +333,9 @@ function resetState() {
   submitting.value = false;
   submittingAction.value = null;
   extraExpanded.value = false;
+  extracting.value = false;
+  aiWarnings.value = [];
+  taxRateManuallyEdited.value = false;
   header.no = undefined;
   header.status = undefined;
   header.projectId = undefined;
@@ -466,6 +476,103 @@ function handleInvoiceTypeChange(val: unknown) {
   const nextType = (val || 'NONE') as ErpPurchaseOrderApi.InvoiceType;
   header.invoiceType = nextType;
   header.defaultTaxPercent = INVOICE_DEFAULT_TAX[nextType] ?? 0;
+  taxRateManuallyEdited.value = true;
+}
+
+/** AI 识别采购送货单/清单并自动填表 */
+async function handleAiExtract(options: UploadRequestOption) {
+  const file = options.file as File;
+  extracting.value = true;
+  aiWarnings.value = [];
+  try {
+    const res = await extractPurchaseFromImage(file, header.projectId);
+    if (res.fileUrl) {
+      header.fileUrl = res.fileUrl;
+      extraExpanded.value = true;
+    }
+    if (res.orderDate && dayjs(res.orderDate).isValid()) {
+      header.orderTime = dayjs(res.orderDate);
+    }
+    if (res.truckNo?.trim()) {
+      header.truckNo = res.truckNo.trim();
+      extraExpanded.value = true;
+    }
+    if (res.remark?.trim()) {
+      header.remark = res.remark.trim();
+      extraExpanded.value = true;
+    }
+    if (
+      res.invoiceType &&
+      ['NONE', 'NORMAL', 'SPECIAL'].includes(res.invoiceType) &&
+      !taxRateManuallyEdited.value
+    ) {
+      header.invoiceType = res.invoiceType;
+      header.defaultTaxPercent = INVOICE_DEFAULT_TAX[res.invoiceType] ?? 0;
+    }
+    if (res.matchedSupplierId) {
+      header.supplierId = res.matchedSupplierId;
+      header.supplierName = res.matchedSupplierName || res.supplierName;
+    } else if (res.supplierName?.trim()) {
+      message.warning(
+        `识别供应商「${res.supplierName.trim()}」未自动匹配，请在表头手动选择或快捷建档供应商`,
+      );
+    }
+
+    const mappedItems: EditableOrderItem[] = (res.items ?? [])
+      .filter(
+        (raw) =>
+          Boolean(raw.itemName?.trim()) ||
+          Number(raw.count ?? 0) > 0 ||
+          Number(raw.purchasePrice ?? 0) > 0,
+      )
+      .map((raw) => {
+        const purchasePrice = round2(Number(raw.purchasePrice ?? 0));
+        const taxPercent =
+          raw.taxPercent !== undefined && raw.taxPercent !== null
+            ? Number(raw.taxPercent)
+            : Number(header.defaultTaxPercent ?? 0);
+        const count =
+          raw.count !== undefined && raw.count !== null && Number(raw.count) > 0
+            ? Number(raw.count)
+            : 1;
+        return {
+          _rowKey: nextRowKey(),
+          entryMode: 'manual',
+          catalogId: undefined,
+          category: 'OTHER',
+          itemName: raw.itemName?.trim() || '',
+          spec: raw.spec?.trim() || '',
+          unit: raw.unit?.trim() || '个',
+          count,
+          purchasePrice,
+          taxPercent,
+          grossUnitPrice: round6(purchasePrice * (1 + taxPercent / 100)),
+          remark: raw.remark?.trim() || '',
+        };
+      });
+
+    if (mappedItems.length > 0) {
+      if (items.value.length === 0) {
+        items.value = mappedItems;
+      } else {
+        items.value.push(...mappedItems);
+        message.info(`已追加 ${mappedItems.length} 行识别明细`);
+      }
+    }
+
+    aiWarnings.value = res.warnings ?? [];
+    message.success(
+      `AI 识图填表完成（模型：${res.modelName || '默认视觉模型'}），请核对表头与明细`,
+    );
+    options.onSuccess?.(res);
+  } catch (error) {
+    if (!(error as any)?.isAxiosError) {
+      message.error(getErrorMessage(error, 'AI 识图失败'));
+    }
+    options.onError?.(error as Error);
+  } finally {
+    extracting.value = false;
+  }
 }
 
 function applyDefaultTaxToAllRows() {
@@ -820,7 +927,26 @@ async function handleSubmit(auditAfterSave: boolean) {
               {{ pageTitle }}
             </span>
           </div>
-          <Button :disabled="submitting" @click="closeToList">返回列表</Button>
+          <div class="flex items-center gap-2">
+            <Upload
+              accept="image/*"
+              :custom-request="handleAiExtract"
+              :disabled="submitting || extracting"
+              :show-upload-list="false"
+            >
+              <Button
+                type="primary"
+                ghost
+                :loading="extracting"
+                :disabled="submitting"
+              >
+                {{ extracting ? 'AI 识别中...' : 'AI 识图自动填表' }}
+              </Button>
+            </Upload>
+            <Button :disabled="submitting" @click="closeToList">
+返回列表
+</Button>
+          </div>
         </div>
 
         <!-- 顶部紧凑可折叠表头 -->
@@ -933,6 +1059,7 @@ async function handleSubmit(auditAfterSave: boolean) {
                   :precision="2"
                   size="small"
                   class="min-w-0 flex-1"
+                  @change="taxRateManuallyEdited = true"
                 />
                 <Button
                   size="small"
@@ -1036,6 +1163,23 @@ async function handleSubmit(auditAfterSave: boolean) {
             </div>
           </div>
         </div>
+
+        <!-- AI 识图核对警告 -->
+        <Alert
+          v-if="aiWarnings.length > 0"
+          type="warning"
+          show-icon
+          closable
+          class="shrink-0"
+          message="AI 识图核对提醒"
+          @close="aiWarnings = []"
+        >
+          <template #description>
+            <ul class="m-0 list-disc pl-4 text-xs">
+              <li v-for="(warn, idx) in aiWarnings" :key="idx">{{ warn }}</li>
+            </ul>
+          </template>
+        </Alert>
 
         <!-- 主体分栏：左 52% 物料清单选材 / 右 48% 订单明细 -->
         <div class="flex min-h-0 flex-1 gap-3">

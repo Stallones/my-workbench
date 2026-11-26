@@ -175,6 +175,49 @@ export namespace ErpAiApi {
     todayMemoryUpdateCount: number;
     todayAbnormalCount: number;
   }
+
+  /** AI 识图自动填表：报销单抽取结果 */
+  export interface VisionReimburseExtractResult {
+    fileUrl: string;
+    modelName: string;
+    expenseDate?: string;
+    amount?: number;
+    expenseCategory?: string;
+    summary?: string;
+    merchantName?: string;
+    paymentChannel?: string;
+    remark?: string;
+    warnings?: string[];
+  }
+
+  /** AI 识图自动填表：采购单明细行 */
+  export interface VisionPurchaseExtractItem {
+    itemName?: string;
+    spec?: string;
+    unit?: string;
+    count?: number;
+    purchasePrice?: number;
+    taxPercent?: number;
+    lineTotal?: number;
+    remark?: string;
+  }
+
+  /** AI 识图自动填表：采购订单抽取结果 */
+  export interface VisionPurchaseExtractResult {
+    fileUrl: string;
+    modelName: string;
+    supplierName?: string;
+    matchedSupplierId?: number;
+    matchedSupplierName?: string;
+    orderDate?: string;
+    truckNo?: string;
+    invoiceType?: 'NONE' | 'NORMAL' | 'SPECIAL';
+    declaredTotal?: number;
+    computedTotal?: number;
+    remark?: string;
+    items?: VisionPurchaseExtractItem[];
+    warnings?: string[];
+  }
 }
 
 // ==================== 模型配置 ====================
@@ -291,4 +334,32 @@ export function getMcpLog(id: number) {
 /** 查询 MCP 审计日志今日统计 */
 export function getMcpLogStats() {
   return requestClient.get<ErpAiApi.McpLogStats>('/erp/ai/mcp-log/stats');
+}
+
+// ==================== AI 视觉识图填表 ====================
+
+/** AI 识别支付截图/票据自动填报销单 */
+export function extractReimburseFromImage(file: File, projectId?: number) {
+  const data: Record<string, any> & { file: File } = { file };
+  if (projectId !== undefined && projectId !== null) {
+    data.projectId = projectId;
+  }
+  return requestClient.upload<ErpAiApi.VisionReimburseExtractResult>(
+    '/erp/ai/vision/extract-reimburse',
+    data,
+    { timeout: 90_000 },
+  );
+}
+
+/** AI 识别采购送货单/清单自动填采购订单 */
+export function extractPurchaseFromImage(file: File, projectId?: number) {
+  const data: Record<string, any> & { file: File } = { file };
+  if (projectId !== undefined && projectId !== null) {
+    data.projectId = projectId;
+  }
+  return requestClient.upload<ErpAiApi.VisionPurchaseExtractResult>(
+    '/erp/ai/vision/extract-purchase',
+    data,
+    { timeout: 90_000 },
+  );
 }
