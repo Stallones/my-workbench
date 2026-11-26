@@ -62,7 +62,7 @@ class AiVisionExtractServiceImplTest {
         ) {
             @Override
             protected String invokeVisionModel(ErpAiModelConfigDO config, String apiKey,
-                                               String prompt, String mimeType, String base64Image) {
+                                               String prompt, String mimeType, String base64Image, String sourceFilename) {
                 return stubModelResponse;
             }
         };
@@ -309,6 +309,19 @@ class AiVisionExtractServiceImplTest {
         AiVisionPurchaseExtractRespVO emptyResp = service.extractPurchase(file, null);
         assertThat(emptyResp.getMatchedSupplierId()).isNull();
         assertThat(emptyResp.getWarnings()).anyMatch(w -> w.contains("未在系统中匹配到记录"));
+    }
+
+    @Test
+    void isLoopbackUrl_onlyMatchesLocalLoopbackHosts() {
+        assertThat(AiVisionExtractServiceImpl.isLoopbackUrl("http://127.0.0.1:18080/v1/chat/completions")).isTrue();
+        assertThat(AiVisionExtractServiceImpl.isLoopbackUrl("http://localhost:18080/api/chat")).isTrue();
+        assertThat(AiVisionExtractServiceImpl.isLoopbackUrl("http://[::1]:18080/v1/messages")).isTrue();
+
+        assertThat(AiVisionExtractServiceImpl.isLoopbackUrl("https://api.openai.com/v1/chat/completions")).isFalse();
+        assertThat(AiVisionExtractServiceImpl.isLoopbackUrl("https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions")).isFalse();
+        assertThat(AiVisionExtractServiceImpl.isLoopbackUrl("")).isFalse();
+        assertThat(AiVisionExtractServiceImpl.isLoopbackUrl(null)).isFalse();
+        assertThat(AiVisionExtractServiceImpl.isLoopbackUrl("http://[::1")).isFalse();
     }
 
 }

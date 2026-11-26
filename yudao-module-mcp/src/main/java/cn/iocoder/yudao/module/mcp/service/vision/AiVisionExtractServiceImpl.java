@@ -29,6 +29,9 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
@@ -237,7 +240,7 @@ public class AiVisionExtractServiceImpl implements AiVisionExtractService {
 
         String fileUrl = fileService.createFile(image.bytes(), image.fileName(), "ai-vision/" + scene, image.mimeType());
         String base64Image = Base64.getEncoder().encodeToString(image.bytes());
-        String rawModelText = invokeVisionModel(config, apiKey, prompt, image.mimeType(), base64Image);
+        String rawModelText = invokeVisionModel(config, apiKey, prompt, image.mimeType(), base64Image, image.fileName());
         JsonNode rootNode = parseJsonObject(rawModelText);
         String modelName = StrUtil.blankToDefault(config.getName(), config.getModelId());
         return new ExtractionContext(fileUrl, modelName, rootNode);
@@ -248,6 +251,14 @@ public class AiVisionExtractServiceImpl implements AiVisionExtractService {
      */
     protected String invokeVisionModel(ErpAiModelConfigDO config, String apiKey,
                                        String prompt, String mimeType, String base64Image) {
+        return invokeVisionModel(config, apiKey, prompt, mimeType, base64Image, null);
+    }
+
+    /**
+     * 调用多模态视觉模型（支持仅在本地回环地址时附带来源文件名请求头，方便 fake-provider 联调）
+     */
+    protected String invokeVisionModel(ErpAiModelConfigDO config, String apiKey,
+                                       String prompt, String mimeType, String base64Image, String sourceFilename) {
         AiModelProviderEnum provider = resolveProvider(config.getProvider());
         String url = buildProviderUrl(config, provider, apiKey);
         Map<String, Object> body = buildProviderRequestBody(config, provider, prompt, mimeType, base64Image);
@@ -273,6 +284,9 @@ public class AiVisionExtractServiceImpl implements AiVisionExtractService {
                         .uri(url)
                         .contentType(MediaType.APPLICATION_JSON);
                 applyProviderHeaders(spec, provider, apiKey);
+                if (StrUtil.isNotBlank(sourceFilename) && isLoopbackUrl(url)) {
+                    spec.header("X-ERP-Source-Filename", URLEncoder.encode(sourceFilename, StandardCharsets.UTF_8));
+                }
                 rawResponse = spec.body(body).retrieve().body(String.class);
                 lastException = null;
                 break;
@@ -287,6 +301,25 @@ public class AiVisionExtractServiceImpl implements AiVisionExtractService {
             throw exception(AI_VISION_EXTRACT_FAILED, errMsg);
         }
         return extractProviderResponseText(provider, rawResponse);
+    }
+
+    static boolean isLoopbackUrl(String rawUrl) {
+        if (StrUtil.isBlank(rawUrl)) {
+            return false;
+        }
+        try {
+            String host = URI.create(rawUrl.trim()).getHost();
+            if (StrUtil.isBlank(host)) {
+                return false;
+            }
+            String lower = host.toLowerCase(Locale.ROOT);
+            return "127.0.0.1".equals(lower)
+                    || "localhost".equals(lower)
+                    || "::1".equals(lower)
+                    || "[::1]".equals(lower);
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
     }
 
     String buildProviderUrl(ErpAiModelConfigDO config, AiModelProviderEnum provider, String apiKey) {
