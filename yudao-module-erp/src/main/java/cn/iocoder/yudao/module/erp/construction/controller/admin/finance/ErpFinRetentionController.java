@@ -137,6 +137,15 @@ public class ErpFinRetentionController {
         return success(true);
     }
 
+    @PostMapping("/release/return")
+    @Operation(summary = "退回质保金释放单")
+    @Parameter(name = "id", description = "释放单编号", required = true, example = "1024")
+    @PreAuthorize("@ss.hasPermission('erp:retention:approve') or @ss.hasPermission('erp:retention:void')")
+    public CommonResult<Boolean> returnRetentionRelease(@RequestParam("id") Long id) {
+        retentionService.returnRetentionRelease(id);
+        return success(true);
+    }
+
     @PostMapping("/release/void")
     @Operation(summary = "作废质保金释放单")
     @Parameter(name = "id", description = "释放单编号", required = true, example = "1024")

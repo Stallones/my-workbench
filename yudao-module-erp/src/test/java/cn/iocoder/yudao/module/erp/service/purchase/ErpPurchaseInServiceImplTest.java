@@ -617,6 +617,43 @@ class ErpPurchaseInServiceImplTest {
         assertThat(summary.getPendingInvoiceAmount()).isEqualByComparingTo("1200.00");
     }
 
+    @Test
+    void returnPurchaseInToOrder_process_deletesDraftAndReopensOrder() {
+        ErpPurchaseInDO purchaseIn = buildPurchaseIn(ErpAuditStatus.PROCESS.getStatus(), 0, new BigDecimal("1000"));
+        when(purchaseInMapper.selectByIdForUpdate(IN_ID)).thenReturn(purchaseIn);
+        stubOrderCountRecalculation();
+        when(purchaseOrderService.getPurchaseOrder(ORDER_ID))
+                .thenReturn(ErpPurchaseOrderDO.builder().id(ORDER_ID).status(ErpAuditStatus.APPROVE.getStatus()).build());
+
+        purchaseInService.returnPurchaseInToOrder(IN_ID);
+
+        verify(purchaseInItemMapper).deleteByInId(IN_ID);
+        verify(purchaseInMapper).deleteById(IN_ID);
+        verify(stockLedgerService, never()).reverse(any());
+        verify(purchaseOrderService).updatePurchaseOrderStatus(ORDER_ID, ErpAuditStatus.PROCESS.getStatus());
+    }
+
+    @Test
+    void returnPurchaseInToOrder_approve_reversesAndReopensOrder() {
+        ErpPurchaseInDO purchaseIn = buildPurchaseIn(ErpAuditStatus.APPROVE.getStatus(), 2, new BigDecimal("1000"));
+        when(purchaseInMapper.selectByIdForUpdate(IN_ID)).thenReturn(purchaseIn);
+        when(purchaseInItemMapper.selectListByInId(IN_ID)).thenReturn(List.of(buildItem()));
+        when(purchaseInMapper.updateByIdAndStatus(eq(IN_ID),
+                eq(ErpAuditStatus.APPROVE.getStatus()), any())).thenReturn(1);
+        stubOrderCountRecalculation();
+        when(purchaseOrderService.getPurchaseOrder(ORDER_ID))
+                .thenReturn(ErpPurchaseOrderDO.builder().id(ORDER_ID).status(ErpAuditStatus.APPROVE.getStatus()).build());
+
+        purchaseInService.returnPurchaseInToOrder(IN_ID);
+
+        verify(stockLedgerService).reverse(any());
+        verify(projectCostService).reverseCost(DocumentBizTypeConstants.PURCHASE_IN, IN_ID, 2);
+        verify(finInvoiceService).voidPurchaseInInvoice(IN_ID);
+        verify(purchaseInItemMapper).deleteByInId(IN_ID);
+        verify(purchaseInMapper).deleteById(IN_ID);
+        verify(purchaseOrderService).updatePurchaseOrderStatus(ORDER_ID, ErpAuditStatus.PROCESS.getStatus());
+    }
+
     // ==================== helper ====================
 
     private void stubApprove(ErpPurchaseInDO purchaseIn) {

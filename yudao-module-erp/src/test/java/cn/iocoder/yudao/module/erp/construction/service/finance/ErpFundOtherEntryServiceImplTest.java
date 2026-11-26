@@ -170,11 +170,10 @@ class ErpFundOtherEntryServiceImplTest {
 
         fundOtherEntryService.voidFundOtherEntry(200L);
 
-        assertThat(entry.getStatus()).isEqualTo(ErpFinOtherEntryMapper.STATUS_VOID);
-        verify(otherEntryMapper).updateById(entry);
+        verify(otherEntryMapper).deleteById(200L);
         verify(documentEventService).record(eq(DocumentBizTypeConstants.OTHER_ENTRY),
-                eq(200L), eq("VOID"), eq(ErpFinOtherEntryMapper.STATUS_ACTIVE),
-                eq(ErpFinOtherEntryMapper.STATUS_VOID), isNull(), isNull(), isNull());
+                eq(200L), eq("DELETE"), eq(ErpFinOtherEntryMapper.STATUS_ACTIVE),
+                isNull(), isNull(), isNull(), isNull());
     }
 
     @Test
@@ -422,7 +421,7 @@ class ErpFundOtherEntryServiceImplTest {
         fundOtherEntryService.voidFundOtherEntry(207L);
 
         verify(projectCostService).reverseCost(DocumentBizTypeConstants.OTHER_ENTRY, 207L);
-        assertThat(entry.getStatus()).isEqualTo(ErpFinOtherEntryMapper.STATUS_VOID);
+        verify(otherEntryMapper).deleteById(207L);
     }
 
     @Test

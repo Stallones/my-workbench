@@ -101,6 +101,13 @@ public interface ErpFinReimburseService {
     void batchApproveReimburse(@Valid ReimburseBatchApproveReqVO batchApproveReqVO);
 
     /**
+     * 退回已审批报销单回草稿：校验未进入工资单/未付款/无待确认付款后反冲借支并返回草稿修改
+     *
+     * @param id 报销单编号
+     */
+    void returnReimburse(Long id);
+
+    /**
      * 作废报销单：反冲成本/借支/采购应付回写并置为已作废
      *
      * @param id 报销单编号

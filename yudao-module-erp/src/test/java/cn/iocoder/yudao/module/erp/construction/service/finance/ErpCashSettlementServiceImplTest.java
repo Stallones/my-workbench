@@ -11,6 +11,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPay
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReceiptAllocationDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReceivableDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinOwnerReceiptMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
@@ -18,6 +19,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentI
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReceiptAllocationMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReceivableMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.OwnerReceiptStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ReceiptAllocationStatusEnum;
@@ -91,6 +93,8 @@ class ErpCashSettlementServiceImplTest {
     private ErpFinPaymentItemMapper paymentItemMapper;
     @Mock
     private ErpFinPaymentItemProjectMapper paymentItemProjectMapper;
+    @Mock
+    private ErpFinReimburseMapper reimburseMapper;
     @Mock
     private ErpProjectService projectService;
     @Mock
@@ -271,6 +275,44 @@ class ErpCashSettlementServiceImplTest {
 
         assertThat(page.getList()).extracting(CashSettlementRespVO::getId)
                 .containsExactlyInAnyOrder(PAYMENT_ID, PAYMENT_ID + 1);
+    }
+
+    @Test
+    void getCashSettlementPage_reimburseOtherPayee_fillsClaimantName() {
+        ErpFinPaymentDO reimbursePay = ErpFinPaymentDO.builder()
+                .id(PAYMENT_ID + 10)
+                .no("FK20261124000010")
+                .paymentType("REIMBURSE")
+                .payeeType("OTHER")
+                .payeeId(null)
+                .paymentMethod("BANK")
+                .paymentDate(PAYMENT_DATE)
+                .totalAmount(new BigDecimal("180"))
+                .projectId(PROJECT_ID)
+                .status(PaymentStatusEnum.DRAFT.getStatus())
+                .build();
+        when(paymentMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(reimbursePay));
+        when(paymentItemMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(
+                ErpFinPaymentItemDO.builder()
+                        .id(81L)
+                        .paymentId(PAYMENT_ID + 10)
+                        .bizType("REIMBURSE")
+                        .bizId(901L)
+                        .bizNo("BX20261124000001")
+                        .build()));
+        when(reimburseMapper.selectBatchIds(anyCollection())).thenReturn(List.of(
+                ErpFinReimburseDO.builder().id(901L).claimantName("王五").build()));
+        when(projectService.getProjectList(anyCollection()))
+                .thenReturn(List.of(ErpProjectDO.builder().id(PROJECT_ID).name("某某工程").build()));
+
+        CashSettlementPageReqVO reqVO = new CashSettlementPageReqVO();
+        reqVO.setDirection("PAYMENT");
+        reqVO.setKeyword("王五");
+
+        PageResult<CashSettlementRespVO> page = cashSettlementService.getCashSettlementPage(reqVO);
+
+        assertThat(page.getTotal()).isEqualTo(1L);
+        assertThat(page.getList().get(0).getCounterpartyName()).isEqualTo("王五");
     }
 
     @Test

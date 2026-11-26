@@ -191,12 +191,10 @@ public class ErpFinInvoiceServiceImpl implements ErpFinInvoiceService {
         if (DocumentBizTypeConstants.PURCHASE_IN.equals(invoice.getSourceBizType())) {
             throw exception(FIN_INVOICE_SYNCED_CANNOT_VOID, invoice.getNo());
         }
-        invoice.setStatus(FinInvoiceStatusEnum.VOID.getStatus());
-        invoiceMapper.updateById(invoice);
         projectCostService.reverseCost(DocumentBizTypeConstants.FIN_INVOICE, id);
-        documentEventService.record(DocumentBizTypeConstants.FIN_INVOICE, id, "VOID",
-                FinInvoiceStatusEnum.ACTIVE.getStatus(), FinInvoiceStatusEnum.VOID.getStatus(),
-                null, null, null);
+        invoiceMapper.deleteById(id);
+        documentEventService.record(DocumentBizTypeConstants.FIN_INVOICE, id, "DELETE",
+                FinInvoiceStatusEnum.ACTIVE.getStatus(), null, null, null, null);
     }
 
     @Override
@@ -305,8 +303,8 @@ public class ErpFinInvoiceServiceImpl implements ErpFinInvoiceService {
         if (invoice == null || !Objects.equals(invoice.getStatus(), FinInvoiceStatusEnum.ACTIVE.getStatus())) {
             return;
         }
-        invoice.setStatus(FinInvoiceStatusEnum.VOID.getStatus());
-        invoiceMapper.updateById(invoice);
+        projectCostService.reverseCost(DocumentBizTypeConstants.FIN_INVOICE, invoice.getId());
+        invoiceMapper.deleteById(invoice.getId());
     }
 
     // ==================== 项目开票与税费汇总 ====================

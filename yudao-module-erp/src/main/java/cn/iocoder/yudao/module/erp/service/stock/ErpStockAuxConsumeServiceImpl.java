@@ -211,8 +211,6 @@ public class ErpStockAuxConsumeServiceImpl implements ErpStockAuxConsumeService 
         if (!Objects.equals(consume.getStatus(), STATUS_ACTIVE)) {
             throw exception(STOCK_AUX_CONSUME_STATUS_INVALID, consume.getNo(), consume.getStatus());
         }
-        consume.setStatus(STATUS_VOID);
-        consumeMapper.updateById(consume);
         // 精确回补当时扣减的原 B 批次，写 131 流水
         stockLedgerService.reverse(ErpStockReverseCmd.builder()
                 .sourceType(ErpStockSourceTypeEnum.AUX_CONSUME.getType())
@@ -223,6 +221,9 @@ public class ErpStockAuxConsumeServiceImpl implements ErpStockAuxConsumeService 
                 .postingVersion(consume.getPostingVersion() != null ? consume.getPostingVersion() : 1)
                 .bizTime(LocalDateTime.now())
                 .build());
+        // 撤回并软删除登记单及明细（不保留作废状态）
+        consumeItemMapper.deleteByConsumeId(id);
+        consumeMapper.deleteById(id);
     }
 
     @Override

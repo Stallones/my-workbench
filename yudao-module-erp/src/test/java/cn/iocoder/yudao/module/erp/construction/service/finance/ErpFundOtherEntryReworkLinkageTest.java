@@ -91,7 +91,7 @@ class ErpFundOtherEntryReworkLinkageTest {
 
         verify(reworkService).reverseDeductClaim(REWORK_ID, DocumentBizTypeConstants.OTHER_ENTRY,
                 ENTRY_ID, new BigDecimal("300.000000"));
-        assertThat(entry.getStatus()).isEqualTo(ErpFinOtherEntryMapper.STATUS_VOID);
+        verify(otherEntryMapper).deleteById(ENTRY_ID);
     }
 
     private static FundOtherEntrySaveReqVO reworkClaimReq() {

@@ -56,6 +56,13 @@ public interface ErpPurchaseInService {
     void updatePurchaseInStatus(Long id, Integer status, List<Long> clearPreviousBoqItemIds);
 
     /**
+     * 一键退回采购订单：若已入库则先反冲库存/成本/同步发票并回扣订单入库数，再删除入库单并将关联采购订单退回待确认草稿。
+     *
+     * @param id 采购入库编号
+     */
+    void returnPurchaseInToOrder(Long id);
+
+    /**
      * 获得本次采购入库涉及的当前现场仓 B 料旧结存。
      *
      * @param id 采购入库编号

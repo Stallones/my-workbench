@@ -115,6 +115,13 @@ public interface ErpPayrollService {
     void confirmPayroll(Long id);
 
     /**
+     * 退回工资单（反确认回草稿）：反冲项目成本/借支冲销并释放随工资报销，允许继续修改或删除
+     *
+     * @param id 工资单编号
+     */
+    void returnPayroll(Long id);
+
+    /**
      * 作废工资单：已确认 -> 已作废；反冲成本、回滚借支冲销、释放记工明细
      *
      * @param id 工资单编号

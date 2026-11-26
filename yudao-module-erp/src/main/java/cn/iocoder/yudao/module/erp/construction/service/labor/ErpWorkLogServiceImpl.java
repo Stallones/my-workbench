@@ -319,22 +319,32 @@ public class ErpWorkLogServiceImpl implements ErpWorkLogService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void returnWorkLog(Long id) {
-        // 1. 加锁校验存在且为待确认状态
+        // 1. 加锁校验存在：待确认（5）或已确认（10）均可退回草稿继续改
         ErpWorkLogDO workLog = validateWorkLogExistsForUpdate(id);
-        if (!Objects.equals(workLog.getStatus(), WorkLogStatusEnum.SUBMITTED.getStatus())) {
+        Integer fromStatus = workLog.getStatus();
+        boolean fromSubmitted = Objects.equals(fromStatus, WorkLogStatusEnum.SUBMITTED.getStatus());
+        boolean fromConfirmed = Objects.equals(fromStatus, WorkLogStatusEnum.CONFIRMED.getStatus());
+        if (!fromSubmitted && !fromConfirmed) {
             throw exception(WORK_LOG_RETURN_FAIL_STATUS, id);
         }
-        // 2. 带状态条件回退为草稿，解锁每日签到修改
+        // 2. 已确认退回需先从工资单退出（草稿直扣；已确认未付款退回草稿并反冲；已付款则拒绝）
+        if (fromConfirmed) {
+            List<ErpWorkLogItemDO> items = workLogItemMapper.selectListByLogId(id);
+            payrollService.withdrawConfirmedWorkLog(workLog, items);
+        }
+        // 3. 带状态条件回退为草稿，解锁每日签到继续修改
         int updated = workLogMapper.update(null, new LambdaUpdateWrapper<ErpWorkLogDO>()
                 .eq(ErpWorkLogDO::getId, id)
-                .eq(ErpWorkLogDO::getStatus, WorkLogStatusEnum.SUBMITTED.getStatus())
-                .set(ErpWorkLogDO::getStatus, WorkLogStatusEnum.DRAFT.getStatus()));
+                .eq(ErpWorkLogDO::getStatus, fromStatus)
+                .set(ErpWorkLogDO::getStatus, WorkLogStatusEnum.DRAFT.getStatus())
+                .set(fromConfirmed, ErpWorkLogDO::getConfirmUserId, null)
+                .set(fromConfirmed, ErpWorkLogDO::getConfirmTime, null));
         if (updated == 0) {
             throw exception(WORK_LOG_RETURN_FAIL_STATUS, id);
         }
-        // 3. 记录退回事件
+        // 4. 记录退回事件
         documentEventService.record(DocumentBizTypeConstants.WORK_LOG, id, "RETURN",
-                WorkLogStatusEnum.SUBMITTED.getStatus(), WorkLogStatusEnum.DRAFT.getStatus(),
+                fromStatus, WorkLogStatusEnum.DRAFT.getStatus(),
                 null, null, null);
     }
 

@@ -198,13 +198,12 @@ public class ErpFinReceivableServiceImpl implements ErpFinReceivableService {
                 || receiptAllocationMapper.selectCountActiveByReceivableId(id) > 0) {
             throw exception(RECEIVABLE_VOID_FAIL_RECEIVED, id);
         }
-        // 3. 置作废并记录事件
+        // 3. 逻辑删除并记录事件（不再保留作废状态）
         Integer fromStatus = receivable.getStatus();
-        receivable.setStatus(ReceivableStatusEnum.VOID.getStatus());
-        receivableMapper.updateById(receivable);
-        documentEventService.record(DocumentBizTypeConstants.RECEIVABLE, id, "VOID",
-                fromStatus, ReceivableStatusEnum.VOID.getStatus(), null, null, null);
-        // 4. 付款计划生成的应收：作废后回置计划
+        receivableMapper.deleteById(id);
+        documentEventService.record(DocumentBizTypeConstants.RECEIVABLE, id, "DELETE",
+                fromStatus, null, null, null, null);
+        // 4. 付款计划生成的应收：删除后回置计划
         if (receivable.getPaymentPlanId() != null) {
             paymentPlanService.resetPlanByReceivableId(id);
         }
@@ -374,12 +373,11 @@ public class ErpFinReceivableServiceImpl implements ErpFinReceivableService {
                 || receiptAllocationMapper.selectCountActiveByReceivableId(locked.getId()) > 0) {
             throw exception(RECEIVABLE_VOID_FAIL_RECEIVED, locked.getId());
         }
-        // 3. 置作废并记录事件
+        // 3. 逻辑删除并记录事件（不再保留作废状态）
         Integer fromStatus = locked.getStatus();
-        locked.setStatus(ReceivableStatusEnum.VOID.getStatus());
-        receivableMapper.updateById(locked);
-        documentEventService.record(DocumentBizTypeConstants.RECEIVABLE, locked.getId(), "VOID",
-                fromStatus, ReceivableStatusEnum.VOID.getStatus(), null, null, null);
+        receivableMapper.deleteById(locked.getId());
+        documentEventService.record(DocumentBizTypeConstants.RECEIVABLE, locked.getId(), "DELETE",
+                fromStatus, null, null, null, null);
     }
 
     @Override

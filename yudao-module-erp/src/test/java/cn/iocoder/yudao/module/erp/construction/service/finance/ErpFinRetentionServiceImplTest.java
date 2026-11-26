@@ -63,6 +63,13 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class ErpFinRetentionServiceImplTest {
 
+    static {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                ErpFinRetentionReleaseDO.class);
+    }
+
     private static final Long PROJECT_ID = 1L;
     private static final Long CONTRACT_ID = 2L;
     private static final Long RETENTION_ID = 3L;
@@ -796,6 +803,33 @@ class ErpFinRetentionServiceImplTest {
     }
 
     @Test
+    void returnRetentionRelease_revertsToDraftAndReversesReceivable() {
+        ErpFinRetentionReleaseDO release = release(
+                RetentionReleaseTypeEnum.PARTIAL.getReleaseType(), "2000", RetentionDocStatusEnum.APPROVED.getStatus());
+        release.setReceivableId(RECEIVABLE_ID);
+        ErpFinRetentionDO retention = retention("5000", "0", "2000",
+                RetentionStatusEnum.RELEASED.getStatus(), LocalDate.of(2027, 1, 1));
+        when(retentionReleaseMapper.selectByIdForUpdate(RELEASE_ID)).thenReturn(release);
+        when(receivableService.getReceivableBySource(ReceivableSourceTypeEnum.RETAINAGE.getSourceType(),
+                RELEASE_ID)).thenReturn(receivable(RECEIVABLE_ID, "2000", "0",
+                ReceivableStatusEnum.PENDING.getStatus()));
+        when(receiptAllocationMapper.selectCountActiveByReceivableId(RECEIVABLE_ID)).thenReturn(0L);
+        when(retentionMapper.selectByIdForUpdate(RETENTION_ID)).thenReturn(retention);
+
+        retentionService.returnRetentionRelease(RELEASE_ID);
+
+        verify(receivableService).voidAutoReceivableBySource(
+                ReceivableSourceTypeEnum.RETAINAGE.getSourceType(), RELEASE_ID);
+        assertThat(retention.getReleasedAmount()).isEqualByComparingTo("0.000000");
+        assertThat(retention.getBalanceAmount()).isEqualByComparingTo("5000.000000");
+        assertThat(retention.getStatus()).isEqualTo(RetentionStatusEnum.SETTLED.getStatus());
+        verify(retentionReleaseMapper).update(isNull(), any());
+        verify(documentEventService).record(eq(DocumentBizTypeConstants.RETENTION_RELEASE), eq(RELEASE_ID),
+                eq("RETURN"), eq(RetentionDocStatusEnum.APPROVED.getStatus()),
+                eq(RetentionDocStatusEnum.DRAFT.getStatus()), isNull(), isNull(), isNull());
+    }
+
+    @Test
     void voidRetentionRelease_receivedReceivable_throws() {
         ErpFinRetentionReleaseDO release = release(
                 RetentionReleaseTypeEnum.PARTIAL.getReleaseType(), "2000", RetentionDocStatusEnum.APPROVED.getStatus());
@@ -1043,7 +1077,7 @@ class ErpFinRetentionServiceImplTest {
     }
 
     @Test
-    void voidRetentionAdjustment_draftVoids() {
+    void voidRetentionAdjustment_draftDeletes() {
         ErpFinRetentionAdjustmentDO adjustment = adjustment(
                 RetentionAdjustmentTypeEnum.MANUAL.getAdjustmentType(), "1000",
                 RetentionDocStatusEnum.DRAFT.getStatus());
@@ -1051,10 +1085,10 @@ class ErpFinRetentionServiceImplTest {
 
         retentionService.voidRetentionAdjustment(ADJUSTMENT_ID);
 
-        assertThat(adjustment.getStatus()).isEqualTo(RetentionDocStatusEnum.VOID.getStatus());
+        verify(retentionAdjustmentMapper).deleteById(ADJUSTMENT_ID);
         verify(documentEventService).record(eq(DocumentBizTypeConstants.RETENTION_ADJUSTMENT),
-                eq(ADJUSTMENT_ID), eq("VOID"), eq(RetentionDocStatusEnum.DRAFT.getStatus()),
-                eq(RetentionDocStatusEnum.VOID.getStatus()), isNull(), isNull(), isNull());
+                eq(ADJUSTMENT_ID), eq("DELETE"), eq(RetentionDocStatusEnum.DRAFT.getStatus()),
+                isNull(), isNull(), isNull(), isNull());
     }
 
     @Test

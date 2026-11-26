@@ -99,6 +99,15 @@ public class ErpReimburseController {
         return success(true);
     }
 
+    @PostMapping("/return")
+    @Operation(summary = "退回报销单")
+    @Parameter(name = "id", description = "编号", required = true, example = "1024")
+    @PreAuthorize("@ss.hasPermission('erp:reimburse:approve')")
+    public CommonResult<Boolean> returnReimburse(@RequestParam("id") Long id) {
+        reimburseService.returnReimburse(id);
+        return success(true);
+    }
+
     @PostMapping("/void")
     @Operation(summary = "作废报销单")
     @Parameter(name = "id", description = "编号", required = true, example = "1024")

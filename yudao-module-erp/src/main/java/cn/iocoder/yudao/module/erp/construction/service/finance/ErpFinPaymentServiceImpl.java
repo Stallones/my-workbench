@@ -40,6 +40,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjec
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemProjectMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollItemMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
@@ -121,6 +122,8 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
     private ErpPayrollService payrollService;
     @Resource
     private ErpFinReimburseService reimburseService;
+    @Resource
+    private ErpFinReimburseMapper reimburseMapper;
     @Resource
     private ErpFinLoanService finLoanService;
     @Resource
@@ -511,21 +514,49 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
     public void returnPayment(CashSettlementReturnReqVO returnReqVO) {
         ErpFinPaymentDO payment = validatePaymentExistsForUpdate(returnReqVO.getId());
         Integer fromStatus = payment.getStatus();
-        if (!Objects.equals(fromStatus, PaymentStatusEnum.DRAFT.getStatus())
-                && !Objects.equals(fromStatus, PaymentStatusEnum.APPROVED.getStatus())) {
+        boolean fromDraftOrApproved = Objects.equals(fromStatus, PaymentStatusEnum.DRAFT.getStatus())
+                || Objects.equals(fromStatus, PaymentStatusEnum.APPROVED.getStatus());
+        boolean fromPosted = Objects.equals(fromStatus, PaymentStatusEnum.POSTED.getStatus());
+        if (!fromDraftOrApproved && !fromPosted) {
             throw exception(PAYMENT_RETURN_FAIL_STATUS, returnReqVO.getId());
         }
+        if (fromDraftOrApproved) {
+            paymentItemProjectMapper.deleteByPaymentId(payment.getId());
+            paymentItemMapper.deleteByPaymentId(payment.getId());
+            int deleted = paymentMapper.delete(new LambdaQueryWrapper<ErpFinPaymentDO>()
+                    .eq(ErpFinPaymentDO::getId, payment.getId())
+                    .in(ErpFinPaymentDO::getStatus, PaymentStatusEnum.DRAFT.getStatus(),
+                            PaymentStatusEnum.APPROVED.getStatus()));
+            if (deleted == 0) {
+                throw exception(PAYMENT_RETURN_FAIL_STATUS, payment.getId());
+            }
+            documentEventService.record(DocumentBizTypeConstants.PAYMENT, payment.getId(), "RETURN",
+                    fromStatus, null, null, returnReqVO.getReturnReason(), null);
+            return;
+        }
+        // 已过账退回待确认：先按明细反冲源单与项目成本，再回退为草稿供出纳核验或二次退回删除
+        List<ErpFinPaymentItemDO> items = paymentItemMapper.selectListByPaymentId(payment.getId());
+        for (ErpFinPaymentItemDO item : items) {
+            if (Objects.equals(item.getStatus(), ErpFinPaymentItemMapper.STATUS_SUCCESS)) {
+                reversePaymentItem(payment, item);
+            }
+        }
+        paymentItemProjectMapper.deleteByPaymentId(payment.getId());
+        paymentItemMapper.update(null, new LambdaUpdateWrapper<ErpFinPaymentItemDO>()
+                .eq(ErpFinPaymentItemDO::getPaymentId, payment.getId())
+                .set(ErpFinPaymentItemDO::getStatus, ErpFinPaymentItemMapper.STATUS_PENDING)
+                .set(ErpFinPaymentItemDO::getFailReason, null));
         int updated = paymentMapper.update(null, new LambdaUpdateWrapper<ErpFinPaymentDO>()
                 .eq(ErpFinPaymentDO::getId, payment.getId())
-                .in(ErpFinPaymentDO::getStatus, PaymentStatusEnum.DRAFT.getStatus(),
-                        PaymentStatusEnum.APPROVED.getStatus())
-                .set(ErpFinPaymentDO::getStatus, PaymentStatusEnum.VOIDED.getStatus())
+                .eq(ErpFinPaymentDO::getStatus, PaymentStatusEnum.POSTED.getStatus())
+                .set(ErpFinPaymentDO::getStatus, PaymentStatusEnum.DRAFT.getStatus())
+                .set(ErpFinPaymentDO::getPostedTime, null)
                 .set(ErpFinPaymentDO::getReturnReason, returnReqVO.getReturnReason()));
         if (updated == 0) {
             throw exception(PAYMENT_RETURN_FAIL_STATUS, payment.getId());
         }
         documentEventService.record(DocumentBizTypeConstants.PAYMENT, payment.getId(), "RETURN",
-                fromStatus, PaymentStatusEnum.VOIDED.getStatus(),
+                fromStatus, PaymentStatusEnum.DRAFT.getStatus(),
                 null, returnReqVO.getReturnReason(), null);
     }
 
@@ -1349,7 +1380,7 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
                 PayeeTypeEnum.SUPPLIER.getType().equals(payment.getPayeeType()) ? payment.getPayeeId() : null);
         Map<Long, ErpSupplierDO> supplierMap = CollUtil.isEmpty(supplierIds) ? Collections.emptyMap()
                 : erpAdapter.getSupplierMap(supplierIds);
-        return BeanUtils.toBean(list, PaymentRespVO.class, vo -> {
+        List<PaymentRespVO> result = BeanUtils.toBean(list, PaymentRespVO.class, vo -> {
             ErpAccountDO account = accountMap.get(vo.getAccountId());
             if (account != null) {
                 vo.setAccountName(account.getName());
@@ -1380,6 +1411,54 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
                 }
             }
         });
+        fillMissingReimbursePayeeNames(result);
+        return result;
+    }
+
+    /**
+     * 对于 payeeType=OTHER 的报销付款单，从关联报销单的 claimantName 回填收款方名称。
+     */
+    private void fillMissingReimbursePayeeNames(List<PaymentRespVO> list) {
+        if (reimburseMapper == null) {
+            return;
+        }
+        Set<Long> missingPaymentIds = convertSet(list, vo ->
+                StrUtil.isBlank(vo.getPayeeName())
+                        && PaymentTypeEnum.REIMBURSE.getType().equals(vo.getPaymentType())
+                        ? vo.getId() : null);
+        if (CollUtil.isEmpty(missingPaymentIds)) {
+            return;
+        }
+        List<ErpFinPaymentItemDO> items = paymentItemMapper.selectList(
+                new LambdaQueryWrapper<ErpFinPaymentItemDO>()
+                        .in(ErpFinPaymentItemDO::getPaymentId, missingPaymentIds)
+                        .eq(ErpFinPaymentItemDO::getBizType, PaymentItemBizTypeEnum.REIMBURSE.getBizType())
+                        .orderByAsc(ErpFinPaymentItemDO::getId));
+        if (CollUtil.isEmpty(items)) {
+            return;
+        }
+        Set<Long> reimburseIds = convertSet(items, ErpFinPaymentItemDO::getBizId);
+        if (CollUtil.isEmpty(reimburseIds)) {
+            return;
+        }
+        Map<Long, ErpFinReimburseDO> reimburseMap = convertMap(
+                reimburseMapper.selectBatchIds(reimburseIds), ErpFinReimburseDO::getId);
+        Map<Long, LinkedHashSet<String>> namesByPayment = new LinkedHashMap<>();
+        for (ErpFinPaymentItemDO item : items) {
+            ErpFinReimburseDO reimburse = reimburseMap.get(item.getBizId());
+            if (reimburse != null && StrUtil.isNotBlank(reimburse.getClaimantName())) {
+                namesByPayment.computeIfAbsent(item.getPaymentId(), key -> new LinkedHashSet<>())
+                        .add(reimburse.getClaimantName().trim());
+            }
+        }
+        for (PaymentRespVO vo : list) {
+            if (StrUtil.isBlank(vo.getPayeeName())) {
+                LinkedHashSet<String> names = namesByPayment.get(vo.getId());
+                if (CollUtil.isNotEmpty(names)) {
+                    vo.setPayeeName(String.join("、", names));
+                }
+            }
+        }
     }
 
     private List<PaymentItemRespVO> buildPaymentItemRespVOList(List<ErpFinPaymentItemDO> items) {

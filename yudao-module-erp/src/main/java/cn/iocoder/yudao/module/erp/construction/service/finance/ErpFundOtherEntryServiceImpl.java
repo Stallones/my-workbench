@@ -218,21 +218,19 @@ public class ErpFundOtherEntryServiceImpl implements ErpFundOtherEntryService {
                 throw exception(FIN_OTHER_ENTRY_REFUND_EXCEED, entry.getAmount(), refundPrice);
             }
         }
-        // 3. 置作废
-        entry.setStatus(ErpFinOtherEntryMapper.STATUS_VOID);
-        otherEntryMapper.updateById(entry);
-        // 3.1 返工赔款收入作废：反冲返工单累计赔款/扣款
+        // 3. 反冲返工赔款 / 成本 / 退款后再撤回软删除（不保留作废状态）
+        // 3.1 返工赔款收入撤回：反冲返工单累计赔款/扣款
         if (BIZ_TYPE_REWORK_CLAIM.equals(entry.getBizType()) && entry.getBizId() != null) {
             reworkService.reverseDeductClaim(entry.getBizId(), DocumentBizTypeConstants.OTHER_ENTRY,
                     entry.getId(), normalizeAmount(entry.getAmount()));
         }
-        // 4. 入成本支出作废：反冲成本（幂等）
+        // 4. 入成本支出撤回：反冲成本（幂等）
         if (DIRECTION_OUT.equals(entry.getDirection())
                 && Boolean.TRUE.equals(entry.getIncludeInCost())
                 && entry.getProjectId() != null) {
             projectCostService.reverseCost(DocumentBizTypeConstants.OTHER_ENTRY, id);
         }
-        // 5. 现金退款作废：扣减退货单已退金额
+        // 5. 现金退款撤回：扣减退货单已退金额
         if (refundPurchaseReturn != null) {
             BigDecimal newRefundPrice = normalizeAmount(refundPurchaseReturn.getRefundPrice())
                     .subtract(normalizeAmount(entry.getAmount()));
@@ -240,9 +238,10 @@ public class ErpFundOtherEntryServiceImpl implements ErpFundOtherEntryService {
                     .setId(refundPurchaseReturn.getId())
                     .setRefundPrice(normalizeAmount(newRefundPrice)));
         }
+        otherEntryMapper.deleteById(id);
         // 6. 记录单据事件
-        documentEventService.record(DocumentBizTypeConstants.OTHER_ENTRY, id, "VOID",
-                fromStatus, ErpFinOtherEntryMapper.STATUS_VOID, null, null, null);
+        documentEventService.record(DocumentBizTypeConstants.OTHER_ENTRY, id, "DELETE",
+                fromStatus, null, null, null, null);
     }
 
     /**

@@ -90,6 +90,8 @@ class ErpMeasurementServiceImplTest {
         // 纯单元测试没有 MyBatis-Plus 启动流程，需要手动初始化实体的 TableInfo 供 LambdaUpdateWrapper 使用
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""),
                 ErpFinPaymentPlanDO.class);
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""),
+                ErpFinMeasurementDO.class);
     }
 
     private static final Long PROJECT_ID = 1L;
@@ -1361,6 +1363,29 @@ class ErpMeasurementServiceImplTest {
         measurementService.voidMeasurement(MEASUREMENT_ID);
         verify(engDailyMeasureService).releaseForMeasurement(MEASUREMENT_ID);
         verify(engChangeOrderService).releaseForMeasurement(MEASUREMENT_ID);
+    }
+
+    @Test
+    void returnMeasurement_approved_revertsToDraftAndReverses() {
+        ErpFinMeasurementDO approved = measurement(MeasurementStatusEnum.APPROVED.getStatus());
+        approved.setReceivableId(RECEIVABLE_ID);
+        approved.setDeductRetentionAmount(new BigDecimal("1500"));
+        when(measurementMapper.selectByIdForUpdate(MEASUREMENT_ID)).thenReturn(approved);
+        when(consumptionMapper.selectListBySourceForUpdate(
+                "MEASUREMENT", MEASUREMENT_ID)).thenReturn(Collections.emptyList());
+        when(receivableService.getReceivableBySource(
+                ReceivableSourceTypeEnum.MEASUREMENT.getSourceType(), MEASUREMENT_ID)).thenReturn(null);
+        when(measurementItemMapper.selectListByMeasurementIdForUpdate(MEASUREMENT_ID))
+                .thenReturn(Collections.emptyList());
+
+        measurementService.returnMeasurement(MEASUREMENT_ID);
+
+        verify(retentionService).reverseRetained(CONTRACT_ID, new BigDecimal("1500.000000"));
+        verify(measurementMapper).update(isNull(), any());
+        verify(measurementItemMapper, never()).deactivateByMeasurementId(any());
+        verify(documentEventService).record(eq(DocumentBizTypeConstants.MEASUREMENT), eq(MEASUREMENT_ID),
+                eq("RETURN"), eq(MeasurementStatusEnum.APPROVED.getStatus()),
+                eq(MeasurementStatusEnum.DRAFT.getStatus()), isNull(), isNull(), isNull());
     }
 
     private static ErpEngChangeOrderItemDO changeOrderItem(Long id, Long changeOrderId, Integer direction,

@@ -57,6 +57,13 @@ public interface ErpMeasurementService {
     void approveMeasurement(@Valid MeasurementApproveReqVO approveReqVO);
 
     /**
+     * 退回月度计量单回草稿：已申报直接回草稿；已审定先校验下游应收未收款并删除自动应收、反冲 BOQ/质保金/消耗流水与付款计划
+     *
+     * @param id 编号
+     */
+    void returnMeasurement(Long id);
+
+    /**
      * 作废月度计量单：0/10 直接作废；20 反冲应收、BOQ、质保金与付款计划
      *
      * @param id 编号

@@ -217,20 +217,11 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
     }
 
     /**
-     * 结算方式初始化与校验：空值按对公应付；私户垫付必须填写垫付人。
-     * PRIVATE_ADVANCE 仍照常写材料成本，仅供应商应付改由报销管理核销回写。
+     * 结算方式统一强制为对公应付，不再产生私户垫付待报销入库单（2A 口径）。
      */
     private static void validateSettlementMode(ErpPurchaseInSaveReqVO reqVO) {
-        String mode = PurchaseSettlementModeEnum.normalize(reqVO.getSettlementMode());
-        if (!PurchaseSettlementModeEnum.isValid(mode)) {
-            throw exception(PURCHASE_IN_SETTLEMENT_MODE_INVALID, reqVO.getSettlementMode());
-        }
-        reqVO.setSettlementMode(mode);
-        if (PurchaseSettlementModeEnum.isPrivateAdvance(mode)) {
-            reqVO.setAdvancePayerName(StrUtil.trimToEmpty(reqVO.getAdvancePayerName()));
-        } else {
-            reqVO.setAdvancePayerName(null);
-        }
+        reqVO.setSettlementMode(PurchaseSettlementModeEnum.PAYABLE.getMode());
+        reqVO.setAdvancePayerName(null);
     }
 
     /**
@@ -363,8 +354,40 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
         updatePurchaseOrderInCount(purchaseIn.getOrderId());
     }
 
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void returnPurchaseInToOrder(Long id) {
+        ErpPurchaseInDO purchaseIn = purchaseInMapper.selectByIdForUpdate(id);
+        if (purchaseIn == null) {
+            throw exception(PURCHASE_IN_NOT_EXISTS);
+        }
+        // 1. 已入库单先反审核（校验未付款、未关联报销，反冲库存、成本与同步票，并重算订单 inCount）
+        if (ErpAuditStatus.APPROVE.getStatus().equals(purchaseIn.getStatus())) {
+            updatePurchaseInStatus(id, ErpAuditStatus.PROCESS.getStatus(), null);
+        } else {
+            if (nullToZero(purchaseIn.getPaymentPrice()).signum() > 0) {
+                throw exception(PURCHASE_IN_PROCESS_FAIL_EXISTS_PAYMENT);
+            }
+            validateNoActiveReimburseLink(id);
+        }
+        // 2. 删除该入库单及其明细并同步订单入库数量
+        purchaseInItemMapper.deleteByInId(id);
+        purchaseInMapper.deleteById(id);
+        Long orderId = purchaseIn.getOrderId();
+        if (orderId != null) {
+            updatePurchaseOrderInCount(orderId);
+            // 3. 若关联采购订单下已无其他入库单且仍为已确认状态，则连带反审批回待确认草稿
+            if (CollUtil.isEmpty(purchaseInMapper.selectListByOrderId(orderId))) {
+                ErpPurchaseOrderDO order = purchaseOrderService.getPurchaseOrder(orderId);
+                if (order != null && ErpAuditStatus.APPROVE.getStatus().equals(order.getStatus())) {
+                    purchaseOrderService.updatePurchaseOrderStatus(orderId, ErpAuditStatus.PROCESS.getStatus());
+                }
+            }
+        }
+    }
+
     /**
-     * 采购入库被未作废报销单关联时禁止反审核；需先删除草稿或作废已审批/已报销单据。
+     * 采购入库被未作废报销单关联时禁止反审核；需先删除草稿或退回已审批单据。
      */
     private void validateNoActiveReimburseLink(Long purchaseInId) {
         List<ErpFinReimbursePurchaseInDO> links =

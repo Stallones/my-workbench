@@ -25,6 +25,7 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reim
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseTreeRespVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinAttachmentDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseItemDO;
@@ -37,6 +38,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpFinCos
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAttachmentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimbursePurchaseInMapper;
@@ -49,6 +51,7 @@ import cn.iocoder.yudao.module.erp.construction.enums.LoanOffsetBizTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayeeTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentItemBizTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentMethodEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.PaymentStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayrollScopeTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayrollStatusEnum;
@@ -136,6 +139,8 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
     @Resource
     private ErpFinPaymentItemMapper paymentItemMapper;
     @Resource
+    private ErpFinPaymentMapper paymentMapper;
+    @Resource
     private ErpPayrollMapper payrollMapper;
     @Resource
     private ErpSupplierMapper supplierMapper;
@@ -157,10 +162,8 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         if (totalAmount.signum() <= 0) {
             throw exception(REIMBURSE_TOTAL_AMOUNT_INVALID);
         }
-        // 1.1 关联采购入库单（采购垫付）：锁定源单并分配本次核销金额
-        validatePurchaseInLinkCategory(CollUtil.isNotEmpty(createReqVO.getPurchaseInIds()), items);
-        List<PurchaseInLinkDraft> links = resolvePurchaseInLinks(
-                createReqVO.getPurchaseInIds(), totalAmount);
+        // 1.1 2A 口径：零星采购报销直接走报销材料成本，不再关联采购入库单
+        createReqVO.setPurchaseInIds(Collections.emptyList());
         // 2. 插入单头（草稿）
         ErpFinReimburseDO reimburse = BeanUtils.toBean(createReqVO, ErpFinReimburseDO.class);
         reimburse.setNo(noRedisDAO.generate(ErpNoRedisDAO.REIMBURSE_NO_PREFIX));
@@ -173,10 +176,9 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         reimburse.setStatus(ReimburseStatusEnum.DRAFT.getStatus());
         applyQuickFields(reimburse, createReqVO);
         reimburseMapper.insert(reimburse);
-        // 3. 插入明细、付款截图凭证与采购入库关联
+        // 3. 插入明细与付款截图凭证
         saveReimburseItems(reimburse.getId(), items);
         saveReimburseAttachments(reimburse.getId(), proofAttachments(createReqVO));
-        savePurchaseInLinks(reimburse.getId(), links);
         // 4. 记录单据事件
         documentEventService.record(DocumentBizTypeConstants.REIMBURSE, reimburse.getId(), "CREATE",
                 null, ReimburseStatusEnum.DRAFT.getStatus(), null, null, null);
@@ -202,13 +204,8 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         if (totalAmount.signum() <= 0) {
             throw exception(REIMBURSE_TOTAL_AMOUNT_INVALID);
         }
-        // 2.1 关联采购入库单：null 保留原关联，空数组表示清空
-        boolean hasPurchaseLinks = updateReqVO.getPurchaseInIds() == null
-                ? CollUtil.isNotEmpty(reimbursePurchaseInMapper.selectListByReimburseId(updateReqVO.getId()))
-                : CollUtil.isNotEmpty(updateReqVO.getPurchaseInIds());
-        validatePurchaseInLinkCategory(hasPurchaseLinks, items);
-        List<PurchaseInLinkDraft> links = updateReqVO.getPurchaseInIds() == null
-                ? null : resolvePurchaseInLinks(updateReqVO.getPurchaseInIds(), totalAmount);
+        // 2.1 2A 口径：不再关联采购入库单；保存草稿时清空已有历史关联
+        updateReqVO.setPurchaseInIds(Collections.emptyList());
         // 3. 带状态条件更新单头，抢占草稿
         ErpFinReimburseDO updateObj = new ErpFinReimburseDO();
         updateObj.setId(updateReqVO.getId());
@@ -243,11 +240,8 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
             attachmentMapper.deleteByBiz(DocumentBizTypeConstants.REIMBURSE, updateReqVO.getId());
             saveReimburseAttachments(updateReqVO.getId(), proofAttachments(updateReqVO));
         }
-        // 4.2 采购入库关联整体替换
-        if (links != null) {
-            reimbursePurchaseInMapper.deleteByReimburseId(updateReqVO.getId());
-            savePurchaseInLinks(updateReqVO.getId(), links);
-        }
+        // 4.2 2A 口径：清理历史采购入库关联
+        reimbursePurchaseInMapper.deleteByReimburseId(updateReqVO.getId());
         // 5. 记录单据事件
         documentEventService.record(DocumentBizTypeConstants.REIMBURSE, updateReqVO.getId(), "UPDATE",
                 ReimburseStatusEnum.DRAFT.getStatus(), ReimburseStatusEnum.DRAFT.getStatus(),
@@ -488,9 +482,6 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         if (payWithSalary) {
             validatePayWithSalaryPayrollWindow(reimburse, items);
         }
-        // 审批时重新校验油修防双计：草稿保存后机械档案的含油/含修可能已变更，
-        // 必须使用落库的 allowIncludedOverride 显式覆盖标记 + remark 原因，而不是信任请求参数。
-        validateMachineIncludedConflicts(items);
         if (loanOffsetAmount.signum() > 0
                 && !ReimburseApplicantTypeEnum.WORKER.getType().equals(reimburse.getApplicantType())) {
             throw exception(REIMBURSE_LOAN_OFFSET_APPLICANT_NOT_WORKER);
@@ -547,16 +538,58 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
             // 批量审批按申请全额通过时必须保留草稿中的冲借支金额，否则会多计现金应付。
             approveReqVO.setLoanOffsetAmount(reimburse.getLoanOffsetAmount());
             approveReqVO.setComment("批量审批");
-            try {
-                approveReimburse(approveReqVO);
-            } catch (ServiceException ex) {
-                if (Objects.equals(ex.getCode(), REIMBURSE_MACHINE_COST_INCLUDED_CONFLICT.getCode())) {
-                    throw exception(REIMBURSE_BATCH_APPROVE_MACHINE_CONFLICT,
-                            reimburse.getNo(), ex.getMessage());
-                }
-                throw ex;
-            }
+            approveReimburse(approveReqVO);
         }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void returnReimburse(Long id) {
+        // 1. 行锁校验，仅已审批且未进入工资单、未付款/无待确认付款可退回草稿
+        ErpFinReimburseDO reimburse = getReimburseForUpdate(id);
+        if (!Objects.equals(reimburse.getStatus(), ReimburseStatusEnum.APPROVED.getStatus())) {
+            throw exception(REIMBURSE_VOID_FAIL_STATUS, id);
+        }
+        if (reimburse.getPayrollId() != null) {
+            throw exception(REIMBURSE_VOID_FAIL_PAYROLL, id);
+        }
+        if (nullToZero(reimburse.getPaidAmount()).signum() > 0 || reimburse.getPaymentId() != null
+                || hasPendingPayment(id)) {
+            throw exception(REIMBURSE_VOID_FAIL_PAID, id);
+        }
+        // 2. 反冲审批时产生的借支冲销等副作用
+        revertSettlementEffects(reimburse);
+        // 3. 回退为草稿，保留明细与采购入库关联供继续编辑
+        int updated = reimburseMapper.update(null, new LambdaUpdateWrapper<ErpFinReimburseDO>()
+                .eq(ErpFinReimburseDO::getId, id)
+                .eq(ErpFinReimburseDO::getStatus, ReimburseStatusEnum.APPROVED.getStatus())
+                .set(ErpFinReimburseDO::getStatus, ReimburseStatusEnum.DRAFT.getStatus())
+                .set(ErpFinReimburseDO::getApprovedAmount, BigDecimal.ZERO)
+                .set(ErpFinReimburseDO::getSettledTime, null)
+                .set(ErpFinReimburseDO::getSettlementMode, null));
+        if (updated == 0) {
+            throw exception(REIMBURSE_VOID_FAIL_STATUS, id);
+        }
+        documentEventService.record(DocumentBizTypeConstants.REIMBURSE, id, "RETURN",
+                ReimburseStatusEnum.APPROVED.getStatus(), ReimburseStatusEnum.DRAFT.getStatus(),
+                null, null, null);
+    }
+
+    private boolean hasPendingPayment(Long reimburseId) {
+        if (paymentItemMapper == null || paymentMapper == null) {
+            return false;
+        }
+        List<ErpFinPaymentItemDO> items = paymentItemMapper.selectListByBiz(
+                DocumentBizTypeConstants.REIMBURSE, reimburseId);
+        if (CollUtil.isEmpty(items)) {
+            return false;
+        }
+        Set<Long> paymentIds = convertSet(items, ErpFinPaymentItemDO::getPaymentId);
+        if (CollUtil.isEmpty(paymentIds)) {
+            return false;
+        }
+        return paymentMapper.selectBatchIds(paymentIds).stream()
+                .anyMatch(payment -> !Objects.equals(payment.getStatus(), PaymentStatusEnum.VOIDED.getStatus()));
     }
 
     @Override
@@ -942,28 +975,9 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
             if (reqItem.getProjectId() != null && !projectMap.containsKey(reqItem.getProjectId())) {
                 throw exception(PROJECT_NOT_EXISTS);
             }
-            // 关联机械：非空必须存在；油修报销命中租金含油/含修时执行防双计校验
-            boolean fuelCategory = isMachineFuelCategory(reqItem.getExpenseCategory());
-            boolean repairCategory = isMachineRepairCategory(reqItem.getExpenseCategory());
-            if (reqItem.getMachineId() != null) {
-                ErpMachineDO machine = machineMap.get(reqItem.getMachineId());
-                if (machine == null) {
-                    throw exception(MACHINE_NOT_EXISTS);
-                }
-                boolean includedConflict = (fuelCategory && Boolean.TRUE.equals(machine.getFuelIncluded()))
-                        || (repairCategory && Boolean.TRUE.equals(machine.getRepairIncluded()));
-                if (includedConflict) {
-                    String itemLabel = StrUtil.isNotBlank(reqItem.getDescription())
-                            ? reqItem.getDescription() : "金额 " + amount.toPlainString();
-                    if (!Boolean.TRUE.equals(reqItem.getAllowIncludedOverride())) {
-                        throw exception(REIMBURSE_MACHINE_COST_INCLUDED_CONFLICT,
-                                itemLabel, machineLabel(machine), fuelCategory ? "含油" : "含修");
-                    }
-                    // 显式覆盖必须留原因，remark 落库作为覆盖原因
-                    if (StrUtil.isBlank(reqItem.getRemark())) {
-                        throw exception(REIMBURSE_MACHINE_OVERRIDE_REASON_REQUIRED, itemLabel);
-                    }
-                }
+            // 3A 口径：关联机械可选且不再拦截含油/含修冲突，零星机械维修/加油直接入机械成本
+            if (reqItem.getMachineId() != null && !machineMap.containsKey(reqItem.getMachineId())) {
+                throw exception(MACHINE_NOT_EXISTS);
             }
             return ErpFinReimburseItemDO.builder()
                     .projectId(reqItem.getProjectId())

@@ -44,6 +44,7 @@ import cn.iocoder.yudao.module.erp.construction.enums.RetentionStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.RetentionTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpDocumentEventService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import jakarta.annotation.Resource;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -345,8 +346,18 @@ public class ErpFinRetentionServiceImpl implements ErpFinRetentionService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public void returnRetentionRelease(Long id) {
+        reverseApprovedRetentionRelease(id, true);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public void voidRetentionRelease(Long id) {
-        // 1. 加锁释放单，仅已审批可作废
+        reverseApprovedRetentionRelease(id, false);
+    }
+
+    private void reverseApprovedRetentionRelease(Long id, boolean returnToDraft) {
+        // 1. 加锁释放单，仅已审批可退回/作废
         ErpFinRetentionReleaseDO release = retentionReleaseMapper.selectByIdForUpdate(id);
         if (release == null) {
             throw exception(RETENTION_RELEASE_NOT_EXISTS);
@@ -354,7 +365,7 @@ public class ErpFinRetentionServiceImpl implements ErpFinRetentionService {
         if (!Objects.equals(release.getStatus(), RetentionDocStatusEnum.APPROVED.getStatus())) {
             throw exception(RETENTION_RELEASE_STATUS_INVALID, id);
         }
-        // 2. 下游应收必须未收款且无有效分配，再按来源作废
+        // 2. 下游应收必须未收款且无有效分配，再按来源回滚/删除
         ErpFinReceivableDO receivable = receivableService.getReceivableBySource(
                 ReceivableSourceTypeEnum.RETAINAGE.getSourceType(), id);
         if (receivable != null
@@ -389,12 +400,25 @@ public class ErpFinRetentionServiceImpl implements ErpFinRetentionService {
         // 4. 恢复台账状态：有余额按是否已结算回 10/0；无余额且仍有释放记录回 20
         applyRetentionStatus(retention);
         retentionMapper.updateById(retention);
-        // 5. 释放单置作废并记录事件
-        release.setStatus(RetentionDocStatusEnum.VOID.getStatus());
-        retentionReleaseMapper.updateById(release);
-        documentEventService.record(DocumentBizTypeConstants.RETENTION_RELEASE, release.getId(), "VOID",
-                RetentionDocStatusEnum.APPROVED.getStatus(), RetentionDocStatusEnum.VOID.getStatus(),
-                null, null, null);
+        // 5. 释放单回退草稿或置作废并记录事件
+        if (returnToDraft) {
+            retentionReleaseMapper.update(null, new LambdaUpdateWrapper<ErpFinRetentionReleaseDO>()
+                    .eq(ErpFinRetentionReleaseDO::getId, release.getId())
+                    .eq(ErpFinRetentionReleaseDO::getStatus, RetentionDocStatusEnum.APPROVED.getStatus())
+                    .set(ErpFinRetentionReleaseDO::getStatus, RetentionDocStatusEnum.DRAFT.getStatus())
+                    .set(ErpFinRetentionReleaseDO::getReceivableId, null)
+                    .set(ErpFinRetentionReleaseDO::getApproveTime, null)
+                    .set(ErpFinRetentionReleaseDO::getApprovedBy, null));
+            documentEventService.record(DocumentBizTypeConstants.RETENTION_RELEASE, release.getId(), "RETURN",
+                    RetentionDocStatusEnum.APPROVED.getStatus(), RetentionDocStatusEnum.DRAFT.getStatus(),
+                    null, null, null);
+        } else {
+            release.setStatus(RetentionDocStatusEnum.VOID.getStatus());
+            retentionReleaseMapper.updateById(release);
+            documentEventService.record(DocumentBizTypeConstants.RETENTION_RELEASE, release.getId(), "VOID",
+                    RetentionDocStatusEnum.APPROVED.getStatus(), RetentionDocStatusEnum.VOID.getStatus(),
+                    null, null, null);
+        }
     }
 
     @Override
@@ -619,11 +643,10 @@ public class ErpFinRetentionServiceImpl implements ErpFinRetentionService {
         if (!Objects.equals(adjustment.getStatus(), RetentionDocStatusEnum.DRAFT.getStatus())) {
             throw exception(RETENTION_ADJUSTMENT_STATUS_INVALID, id);
         }
-        // 2. 置作废并记录事件
-        adjustment.setStatus(RetentionDocStatusEnum.VOID.getStatus());
-        retentionAdjustmentMapper.updateById(adjustment);
-        documentEventService.record(DocumentBizTypeConstants.RETENTION_ADJUSTMENT, adjustment.getId(), "VOID",
-                RetentionDocStatusEnum.DRAFT.getStatus(), RetentionDocStatusEnum.VOID.getStatus(),
+        // 2. 逻辑删除并记录事件（不再保留作废状态）
+        retentionAdjustmentMapper.deleteById(id);
+        documentEventService.record(DocumentBizTypeConstants.RETENTION_ADJUSTMENT, adjustment.getId(), "DELETE",
+                RetentionDocStatusEnum.DRAFT.getStatus(), null,
                 null, null, null);
     }
 

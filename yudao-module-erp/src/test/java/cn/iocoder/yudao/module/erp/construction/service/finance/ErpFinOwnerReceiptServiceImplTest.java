@@ -58,6 +58,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
@@ -665,7 +666,7 @@ class ErpFinOwnerReceiptServiceImplTest {
 
         ArgumentCaptor<ProjectCostSaveReqVO> captor =
                 ArgumentCaptor.forClass(ProjectCostSaveReqVO.class);
-        verify(projectCostService, times(2)).addCost(captor.capture());
+        verify(projectCostService, times(2)).repostCost(captor.capture());
         List<ProjectCostSaveReqVO> costs = captor.getAllValues();
         assertThat(costs.get(0).getCostType()).isEqualTo("TAX");
         assertThat(costs.get(0).getSourceItemId()).isEqualTo(1L);
@@ -778,44 +779,44 @@ class ErpFinOwnerReceiptServiceImplTest {
     }
 
     @Test
-    void returnOwnerReceipt_draft_voidsAllocationsAndRecordsReason() {
+    void returnOwnerReceipt_draft_deletesDraftAndRecordsReason() {
         when(ownerReceiptMapper.selectByIdForUpdate(RECEIPT_ID)).thenReturn(draftReceipt());
-        when(receiptAllocationMapper.selectListByReceiptId(RECEIPT_ID)).thenReturn(List.of(
-                allocationDO(21L, R1, "60000")));
+        when(ownerReceiptMapper.delete(any())).thenReturn(1);
         CashSettlementReturnReqVO reqVO = new CashSettlementReturnReqVO();
         reqVO.setId(RECEIPT_ID);
         reqVO.setReturnReason("账户信息不符");
 
         ownerReceiptService.returnOwnerReceipt(reqVO);
 
-        ArgumentCaptor<ErpFinReceiptAllocationDO> allocationCaptor =
-                ArgumentCaptor.forClass(ErpFinReceiptAllocationDO.class);
-        verify(receiptAllocationMapper).updateById(allocationCaptor.capture());
-        assertThat(allocationCaptor.getValue().getStatus())
-                .isEqualTo(ReceiptAllocationStatusEnum.VOID.getStatus());
-        ArgumentCaptor<ErpFinOwnerReceiptDO> receiptCaptor =
-                ArgumentCaptor.forClass(ErpFinOwnerReceiptDO.class);
-        verify(ownerReceiptMapper).updateById(receiptCaptor.capture());
-        assertThat(receiptCaptor.getValue().getStatus())
-                .isEqualTo(OwnerReceiptStatusEnum.VOID.getStatus());
-        assertThat(receiptCaptor.getValue().getReturnReason()).isEqualTo("账户信息不符");
+        verify(receiptAllocationMapper).deleteByReceiptId(RECEIPT_ID);
+        verify(ownerReceiptMapper).delete(any());
         verifyNoInteractions(receivableService);
         verify(documentEventService).record(DocumentBizTypeConstants.OWNER_RECEIPT, RECEIPT_ID,
                 "RETURN", OwnerReceiptStatusEnum.DRAFT.getStatus(),
-                OwnerReceiptStatusEnum.VOID.getStatus(), null, "账户信息不符", null);
+                null, null, "账户信息不符", null);
     }
 
     @Test
-    void returnOwnerReceipt_notDraft_throws() {
-        when(ownerReceiptMapper.selectByIdForUpdate(RECEIPT_ID)).thenReturn(postedReceipt());
+    void returnOwnerReceipt_posted_reversesAllocationsAndReturnsToDraft() {
+        ErpFinOwnerReceiptDO receipt = postedReceipt();
+        when(ownerReceiptMapper.selectByIdForUpdate(RECEIPT_ID)).thenReturn(receipt);
+        when(receiptAllocationMapper.selectListByReceiptId(RECEIPT_ID)).thenReturn(List.of(
+                allocationDO(22L, R2, "40000"),
+                allocationDO(21L, R1, "60000")));
+        when(ownerReceiptMapper.update(isNull(), any())).thenReturn(1);
         CashSettlementReturnReqVO reqVO = new CashSettlementReturnReqVO();
         reqVO.setId(RECEIPT_ID);
-        reqVO.setReturnReason("账户信息不符");
+        reqVO.setReturnReason("过账科目有误");
 
-        assertThatThrownBy(() -> ownerReceiptService.returnOwnerReceipt(reqVO))
-                .isInstanceOf(ServiceException.class)
-                .hasFieldOrPropertyWithValue("code", OWNER_RECEIPT_RETURN_FAIL_STATUS.getCode());
-        verify(ownerReceiptMapper, never()).updateById(any(ErpFinOwnerReceiptDO.class));
+        ownerReceiptService.returnOwnerReceipt(reqVO);
+
+        verify(receivableService).reverseReceiptAllocation(R1, new BigDecimal("60000.000000"));
+        verify(receivableService).reverseReceiptAllocation(R2, new BigDecimal("40000.000000"));
+        verify(projectCostService).reverseCost(DocumentBizTypeConstants.OWNER_RECEIPT, RECEIPT_ID);
+        verify(ownerReceiptMapper).update(isNull(), any());
+        verify(documentEventService).record(DocumentBizTypeConstants.OWNER_RECEIPT, RECEIPT_ID,
+                "RETURN", OwnerReceiptStatusEnum.POSTED.getStatus(),
+                OwnerReceiptStatusEnum.DRAFT.getStatus(), null, "过账科目有误", null);
     }
 
     @Test

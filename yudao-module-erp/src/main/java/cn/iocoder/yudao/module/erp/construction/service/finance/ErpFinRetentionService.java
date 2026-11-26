@@ -120,6 +120,13 @@ public interface ErpFinRetentionService {
     void approveRetentionRelease(Long id);
 
     /**
+     * 退回质保金释放单回草稿：校验下游应收未收款并删除应收、反减已释放，允许继续修改
+     *
+     * @param id 释放单编号
+     */
+    void returnRetentionRelease(Long id);
+
+    /**
      * 作废质保金释放单：反冲下游应收、已释放金额与台账状态
      *
      * @param id 释放单编号

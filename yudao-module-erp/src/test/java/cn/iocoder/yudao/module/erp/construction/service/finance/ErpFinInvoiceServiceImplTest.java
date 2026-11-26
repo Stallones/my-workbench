@@ -338,9 +338,7 @@ class ErpFinInvoiceServiceImplTest {
 
         invoiceService.voidFinInvoice(INVOICE_ID);
 
-        ArgumentCaptor<ErpFinInvoiceDO> captor = ArgumentCaptor.forClass(ErpFinInvoiceDO.class);
-        verify(invoiceMapper).updateById(captor.capture());
-        assertThat(captor.getValue().getStatus()).isEqualTo(FinInvoiceStatusEnum.VOID.getStatus());
+        verify(invoiceMapper).deleteById(INVOICE_ID);
         verify(projectCostService).reverseCost(DocumentBizTypeConstants.FIN_INVOICE, INVOICE_ID);
     }
 
@@ -398,9 +396,8 @@ class ErpFinInvoiceServiceImplTest {
 
         invoiceService.syncPurchaseInInvoice(purchaseIn);
 
-        ArgumentCaptor<ErpFinInvoiceDO> captor = ArgumentCaptor.forClass(ErpFinInvoiceDO.class);
-        verify(invoiceMapper).updateById(captor.capture());
-        assertThat(captor.getValue().getStatus()).isEqualTo(FinInvoiceStatusEnum.VOID.getStatus());
+        verify(projectCostService).reverseCost(DocumentBizTypeConstants.FIN_INVOICE, INVOICE_ID);
+        verify(invoiceMapper).deleteById(INVOICE_ID);
     }
 
     @Test

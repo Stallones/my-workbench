@@ -20,9 +20,13 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkLogD
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkLogItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkTypeDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkLogItemMapper;
@@ -31,6 +35,7 @@ import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.enums.LoanOffsetBizTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.PaymentStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayrollScopeTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayrollStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.TaxTypeEnum;
@@ -88,6 +93,10 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
     private ErpPayrollMapper payrollMapper;
     @Resource
     private ErpPayrollItemMapper payrollItemMapper;
+    @Resource
+    private ErpFinPaymentItemMapper paymentItemMapper;
+    @Resource
+    private ErpFinPaymentMapper paymentMapper;
     @Resource
     private ErpWorkLogMapper workLogMapper;
     @Resource
@@ -779,6 +788,55 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
         documentEventService.record(DocumentBizTypeConstants.PAYROLL, id, "CONFIRM",
                 PayrollStatusEnum.DRAFT.getStatus(), PayrollStatusEnum.CONFIRMED.getStatus(),
                 null, null, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void returnPayroll(Long id) {
+        // 1. 行锁校验，避免与付款并发
+        ErpPayrollDO payroll = getPayrollForUpdate(id);
+        if (!Objects.equals(payroll.getStatus(), PayrollStatusEnum.CONFIRMED.getStatus())) {
+            throw exception(PAYROLL_VOID_FAIL_STATUS, id);
+        }
+        if ((payroll.getPaidAmount() != null && payroll.getPaidAmount().signum() > 0)
+                || hasPendingPayment(id)) {
+            throw exception(PAYROLL_VOID_FAIL_PAID, id);
+        }
+        // 2. 带状态条件回退为草稿，保留明细供继续修改或删除
+        int updated = payrollMapper.update(null, new LambdaUpdateWrapper<ErpPayrollDO>()
+                .eq(ErpPayrollDO::getId, id)
+                .eq(ErpPayrollDO::getStatus, PayrollStatusEnum.CONFIRMED.getStatus())
+                .set(ErpPayrollDO::getStatus, PayrollStatusEnum.DRAFT.getStatus())
+                .set(ErpPayrollDO::getConfirmUserId, null)
+                .set(ErpPayrollDO::getConfirmTime, null));
+        if (updated == 0) {
+            throw exception(PAYROLL_VOID_FAIL_STATUS, id);
+        }
+        // 3. 反冲项目成本与借支冲销（幂等），并释放随工资发放报销
+        projectCostService.reverseCost(DocumentBizTypeConstants.PAYROLL, id);
+        finLoanService.reverseOffset(DocumentBizTypeConstants.PAYROLL, id);
+        reimburseService.releasePayroll(id);
+        // 4. 记录单据事件
+        documentEventService.record(DocumentBizTypeConstants.PAYROLL, id, "RETURN",
+                PayrollStatusEnum.CONFIRMED.getStatus(), PayrollStatusEnum.DRAFT.getStatus(),
+                null, null, null);
+    }
+
+    private boolean hasPendingPayment(Long payrollId) {
+        if (paymentItemMapper == null || paymentMapper == null) {
+            return false;
+        }
+        List<ErpFinPaymentItemDO> items = paymentItemMapper.selectListByBiz(
+                DocumentBizTypeConstants.PAYROLL, payrollId);
+        if (CollUtil.isEmpty(items)) {
+            return false;
+        }
+        Set<Long> paymentIds = convertSet(items, ErpFinPaymentItemDO::getPaymentId);
+        if (CollUtil.isEmpty(paymentIds)) {
+            return false;
+        }
+        return paymentMapper.selectBatchIds(paymentIds).stream()
+                .anyMatch(payment -> !Objects.equals(payment.getStatus(), PaymentStatusEnum.VOIDED.getStatus()));
     }
 
     @Override

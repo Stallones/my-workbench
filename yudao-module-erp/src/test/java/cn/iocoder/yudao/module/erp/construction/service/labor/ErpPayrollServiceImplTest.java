@@ -839,6 +839,37 @@ class ErpPayrollServiceImplTest {
         verifyNoInteractions(projectCostService, finLoanService);
     }
 
+    @Test
+    void returnPayroll_confirmedUnpaid_revertsToDraftAndReverses() {
+        ErpPayrollDO confirmed = payroll(PayrollStatusEnum.CONFIRMED.getStatus(), false);
+        confirmed.setPaidAmount(BigDecimal.ZERO);
+        when(payrollMapper.selectByIdForUpdate(PAYROLL_ID)).thenReturn(confirmed);
+        when(payrollMapper.update(isNull(), any())).thenReturn(1);
+
+        payrollService.returnPayroll(PAYROLL_ID);
+
+        verify(payrollMapper).update(isNull(), any());
+        verify(projectCostService).reverseCost(DocumentBizTypeConstants.PAYROLL, PAYROLL_ID);
+        verify(finLoanService).reverseOffset(DocumentBizTypeConstants.PAYROLL, PAYROLL_ID);
+        verify(reimburseService).releasePayroll(PAYROLL_ID);
+        verify(documentEventService).record(eq(DocumentBizTypeConstants.PAYROLL), eq(PAYROLL_ID),
+                eq("RETURN"), eq(PayrollStatusEnum.CONFIRMED.getStatus()),
+                eq(PayrollStatusEnum.DRAFT.getStatus()), isNull(), isNull(), isNull());
+    }
+
+    @Test
+    void returnPayroll_paid_throws() {
+        ErpPayrollDO confirmed = payroll(PayrollStatusEnum.CONFIRMED.getStatus(), false);
+        confirmed.setPaidAmount(new BigDecimal("100.000000"));
+        when(payrollMapper.selectByIdForUpdate(PAYROLL_ID)).thenReturn(confirmed);
+
+        assertThatThrownBy(() -> payrollService.returnPayroll(PAYROLL_ID))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PAYROLL_VOID_FAIL_PAID.getCode());
+        verify(payrollMapper, never()).update(any(), any());
+        verifyNoInteractions(projectCostService, finLoanService);
+    }
+
     private static ErpPayrollDO payroll(Integer status, Boolean taxEnabled) {
         return ErpPayrollDO.builder()
                 .id(PAYROLL_ID)

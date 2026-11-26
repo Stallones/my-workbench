@@ -120,8 +120,8 @@ public class ErpPaymentController {
     }
 
     @PostMapping("/return")
-    @Operation(summary = "出纳退回待确认付款单")
-    @PreAuthorize("@ss.hasPermission('erp:payment:void')")
+    @Operation(summary = "出纳退回付款单")
+    @PreAuthorize("@ss.hasPermission('erp:payment:post') or @ss.hasPermission('erp:payment:void')")
     public CommonResult<Boolean> returnPayment(
             @Valid @RequestBody CashSettlementReturnReqVO returnReqVO) {
         paymentService.returnPayment(returnReqVO);

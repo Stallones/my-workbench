@@ -319,6 +319,7 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
         receipt.setQualMgmtFeeAmount(qualMgmtFee);
         receipt.setNetCashAmount(netCashAmount);
         receipt.setRemark(remark);
+        receipt.setReturnReason("");
         ownerReceiptMapper.updateById(receipt);
         // 4. 复用现有过账：资金流水、核销、成本与状态在同一事务内完成
         postOwnerReceipt(reqVO.getId());
@@ -327,23 +328,49 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void returnOwnerReceipt(CashSettlementReturnReqVO reqVO) {
-        // 1. 锁单，仅待确认草稿可退回
+        // 1. 锁单，待确认草稿或已过账均可退回
         ErpFinOwnerReceiptDO receipt = validateOwnerReceiptForUpdate(reqVO.getId());
-        if (!Objects.equals(receipt.getStatus(), OwnerReceiptStatusEnum.DRAFT.getStatus())) {
+        Integer fromStatus = receipt.getStatus();
+        boolean fromDraft = Objects.equals(fromStatus, OwnerReceiptStatusEnum.DRAFT.getStatus());
+        boolean fromPosted = Objects.equals(fromStatus, OwnerReceiptStatusEnum.POSTED.getStatus());
+        if (!fromDraft && !fromPosted) {
             throw exception(OWNER_RECEIPT_RETURN_FAIL_STATUS, reqVO.getId());
         }
-        // 2. 草稿分配未应用到应收，仅作废审计行；不触达资金与成本
-        List<ErpFinReceiptAllocationDO> allocations = selectActiveAllocations(reqVO.getId());
-        for (ErpFinReceiptAllocationDO allocation : allocations) {
-            allocation.setStatus(ReceiptAllocationStatusEnum.VOID.getStatus());
-            receiptAllocationMapper.updateById(allocation);
+        if (fromDraft) {
+            // 2a. 待确认退回：直接释放分配并软删除收款草稿（不保留作废脏单）
+            receiptAllocationMapper.deleteByReceiptId(reqVO.getId());
+            int deleted = ownerReceiptMapper.delete(new LambdaQueryWrapper<ErpFinOwnerReceiptDO>()
+                    .eq(ErpFinOwnerReceiptDO::getId, reqVO.getId())
+                    .eq(ErpFinOwnerReceiptDO::getStatus, OwnerReceiptStatusEnum.DRAFT.getStatus()));
+            if (deleted == 0) {
+                throw exception(OWNER_RECEIPT_RETURN_FAIL_STATUS, reqVO.getId());
+            }
+            documentEventService.record(DocumentBizTypeConstants.OWNER_RECEIPT, receipt.getId(), "RETURN",
+                    OwnerReceiptStatusEnum.DRAFT.getStatus(), null,
+                    null, reqVO.getReturnReason(), null);
+            return;
         }
-        // 3. 记录退回原因并置已退回（沿用 40 作废态）
-        receipt.setReturnReason(reqVO.getReturnReason());
-        receipt.setStatus(OwnerReceiptStatusEnum.VOID.getStatus());
-        ownerReceiptMapper.updateById(receipt);
+        // 2b. 已过账退回待确认：按应收 id 升序反冲有效分配与资质扣点成本，保留草稿供出纳修改或二次退回删除
+        List<ErpFinReceiptAllocationDO> sortedAllocations =
+                sortByReceivableId(selectActiveAllocations(reqVO.getId()));
+        for (ErpFinReceiptAllocationDO allocation : sortedAllocations) {
+            receivableService.reverseReceiptAllocation(allocation.getReceivableId(),
+                    normalizeAmount(allocation.getAmount()));
+        }
+        projectCostService.reverseCost(DocumentBizTypeConstants.OWNER_RECEIPT, receipt.getId());
+        int updated = ownerReceiptMapper.update(null, new LambdaUpdateWrapper<ErpFinOwnerReceiptDO>()
+                .eq(ErpFinOwnerReceiptDO::getId, receipt.getId())
+                .eq(ErpFinOwnerReceiptDO::getStatus, OwnerReceiptStatusEnum.POSTED.getStatus())
+                .set(ErpFinOwnerReceiptDO::getStatus, OwnerReceiptStatusEnum.DRAFT.getStatus())
+                .set(ErpFinOwnerReceiptDO::getPostedTime, null)
+                .set(ErpFinOwnerReceiptDO::getAllocatedAmount, zero())
+                .set(ErpFinOwnerReceiptDO::getUnallocatedAmount, normalizeAmount(receipt.getAmount()))
+                .set(ErpFinOwnerReceiptDO::getReturnReason, reqVO.getReturnReason()));
+        if (updated == 0) {
+            throw exception(OWNER_RECEIPT_RETURN_FAIL_STATUS, reqVO.getId());
+        }
         documentEventService.record(DocumentBizTypeConstants.OWNER_RECEIPT, receipt.getId(), "RETURN",
-                OwnerReceiptStatusEnum.DRAFT.getStatus(), OwnerReceiptStatusEnum.VOID.getStatus(),
+                OwnerReceiptStatusEnum.POSTED.getStatus(), OwnerReceiptStatusEnum.DRAFT.getStatus(),
                 null, reqVO.getReturnReason(), null);
     }
 
@@ -364,7 +391,9 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
             costReqVO.setAmount(qualTaxDeduct);
             costReqVO.setBusinessDate(receipt.getReceiptDate());
             costReqVO.setRemark("收款资质扣税 " + receipt.getNo());
-            projectCostService.addCost(costReqVO);
+            projectCostService.repostCost(costReqVO);
+        } else {
+            projectCostService.reverseCostBySourceItem(DocumentBizTypeConstants.OWNER_RECEIPT, receipt.getId(), 1L);
         }
         BigDecimal qualMgmtFee = normalizeAmount(receipt.getQualMgmtFeeAmount());
         if (qualMgmtFee.signum() > 0) {
@@ -379,7 +408,9 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
             costReqVO.setAmount(qualMgmtFee);
             costReqVO.setBusinessDate(receipt.getReceiptDate());
             costReqVO.setRemark("收款资质管理费 " + receipt.getNo());
-            projectCostService.addCost(costReqVO);
+            projectCostService.repostCost(costReqVO);
+        } else {
+            projectCostService.reverseCostBySourceItem(DocumentBizTypeConstants.OWNER_RECEIPT, receipt.getId(), 2L);
         }
     }
 

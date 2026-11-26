@@ -977,13 +977,31 @@ class ErpWorkLogServiceImplTest {
     }
 
     @Test
-    void returnWorkLog_notSubmitted_throws() {
+    void returnWorkLog_confirmed_withdrawsPayrollAndRevertsToDraft() {
+        ErpWorkLogDO confirmed = buildWorkLog(WorkLogStatusEnum.CONFIRMED.getStatus());
+        ErpWorkLogItemDO item = buildItem(1L, 10L, "270.000000");
+        when(workLogMapper.selectByIdForUpdate(WORK_LOG_ID)).thenReturn(confirmed);
+        when(workLogItemMapper.selectListByLogId(WORK_LOG_ID)).thenReturn(List.of(item));
+        when(workLogMapper.update(isNull(), any())).thenReturn(1);
+
+        workLogService.returnWorkLog(WORK_LOG_ID);
+
+        verify(payrollService).withdrawConfirmedWorkLog(confirmed, List.of(item));
+        verify(workLogMapper).update(isNull(), any());
+        verify(documentEventService).record(eq(DocumentBizTypeConstants.WORK_LOG), eq(WORK_LOG_ID),
+                eq("RETURN"), eq(WorkLogStatusEnum.CONFIRMED.getStatus()),
+                eq(WorkLogStatusEnum.DRAFT.getStatus()), isNull(), isNull(), isNull());
+    }
+
+    @Test
+    void returnWorkLog_draft_throws() {
         when(workLogMapper.selectByIdForUpdate(WORK_LOG_ID))
-                .thenReturn(buildWorkLog(WorkLogStatusEnum.CONFIRMED.getStatus()));
+                .thenReturn(buildWorkLog(WorkLogStatusEnum.DRAFT.getStatus()));
 
         assertThatThrownBy(() -> workLogService.returnWorkLog(WORK_LOG_ID))
                 .isInstanceOf(ServiceException.class)
                 .hasFieldOrPropertyWithValue("code", WORK_LOG_RETURN_FAIL_STATUS.getCode());
+        verifyNoInteractions(payrollService);
         verify(workLogMapper, never()).update(any(), any());
     }
 

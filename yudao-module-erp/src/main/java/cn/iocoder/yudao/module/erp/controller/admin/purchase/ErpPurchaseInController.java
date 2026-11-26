@@ -90,6 +90,15 @@ public class ErpPurchaseInController {
         return success(true);
     }
 
+    @PostMapping("/return-to-order")
+    @Operation(summary = "退回采购订单", description = "待入库直接撤销并退回采购订单；已入库先反冲库存成本及同步票，再退回采购订单")
+    @Parameter(name = "id", description = "采购入库编号", required = true, example = "1024")
+    @PreAuthorize("@ss.hasPermission('erp:purchase-in:update-status')")
+    public CommonResult<Boolean> returnPurchaseInToOrder(@RequestParam("id") Long id) {
+        purchaseInService.returnPurchaseInToOrder(id);
+        return success(true);
+    }
+
     @GetMapping("/previous-b-stock")
     @Operation(summary = "获得本次采购入库涉及的 B 料旧结存")
     @Parameter(name = "id", description = "采购入库编号", required = true, example = "1024")

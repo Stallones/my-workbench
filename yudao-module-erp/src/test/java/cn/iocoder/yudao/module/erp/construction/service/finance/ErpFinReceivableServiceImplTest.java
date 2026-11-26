@@ -261,7 +261,7 @@ class ErpFinReceivableServiceImplTest {
     }
 
     @Test
-    void voidReceivable_manualUnreceived_setsVoid() {
+    void voidReceivable_manualUnreceived_deletesRecord() {
         ErpFinReceivableDO old = receivable("SETTLEMENT", null, "1000", "0",
                 ReceivableStatusEnum.PENDING.getStatus());
         when(receivableMapper.selectByIdForUpdate(RECEIVABLE_ID)).thenReturn(old);
@@ -269,16 +269,16 @@ class ErpFinReceivableServiceImplTest {
 
         receivableService.voidReceivable(RECEIVABLE_ID);
 
-        assertThat(old.getStatus()).isEqualTo(ReceivableStatusEnum.VOID.getStatus());
-        verify(receivableMapper).updateById(old);
-        verify(documentEventService).record(DocumentBizTypeConstants.RECEIVABLE, RECEIVABLE_ID, "VOID",
-                ReceivableStatusEnum.PENDING.getStatus(), ReceivableStatusEnum.VOID.getStatus(),
+        verify(receivableMapper).deleteById(RECEIVABLE_ID);
+        verify(receivableMapper, never()).updateById(any(ErpFinReceivableDO.class));
+        verify(documentEventService).record(DocumentBizTypeConstants.RECEIVABLE, RECEIVABLE_ID, "DELETE",
+                ReceivableStatusEnum.PENDING.getStatus(), null,
                 null, null, null);
         verify(paymentPlanService, never()).resetPlanByReceivableId(any());
     }
 
     @Test
-    void voidReceivable_withPaymentPlan_resetsPlan() {
+    void voidReceivable_withPaymentPlan_resetsPlanAndDeletes() {
         ErpFinReceivableDO old = receivable("SETTLEMENT", null, "1000", "0",
                 ReceivableStatusEnum.PENDING.getStatus());
         old.setPaymentPlanId(77L);
@@ -287,7 +287,7 @@ class ErpFinReceivableServiceImplTest {
 
         receivableService.voidReceivable(RECEIVABLE_ID);
 
-        verify(receivableMapper).updateById(old);
+        verify(receivableMapper).deleteById(RECEIVABLE_ID);
         verify(paymentPlanService).resetPlanByReceivableId(RECEIVABLE_ID);
     }
 
@@ -339,8 +339,7 @@ class ErpFinReceivableServiceImplTest {
 
         receivableService.voidReceivable(RECEIVABLE_ID);
 
-        assertThat(planReceivable.getStatus()).isEqualTo(ReceivableStatusEnum.VOID.getStatus());
-        verify(receivableMapper).updateById(planReceivable);
+        verify(receivableMapper).deleteById(RECEIVABLE_ID);
         verify(paymentPlanService).resetPlanByReceivableId(RECEIVABLE_ID);
     }
 
@@ -420,9 +419,9 @@ class ErpFinReceivableServiceImplTest {
         receivableService.voidAutoReceivableBySource(
                 ReceivableSourceTypeEnum.MEASUREMENT.getSourceType(), 100L);
 
-        assertThat(existing.getStatus()).isEqualTo(ReceivableStatusEnum.VOID.getStatus());
-        verify(documentEventService).record(DocumentBizTypeConstants.RECEIVABLE, RECEIVABLE_ID, "VOID",
-                ReceivableStatusEnum.PENDING.getStatus(), ReceivableStatusEnum.VOID.getStatus(),
+        verify(receivableMapper).deleteById(RECEIVABLE_ID);
+        verify(documentEventService).record(DocumentBizTypeConstants.RECEIVABLE, RECEIVABLE_ID, "DELETE",
+                ReceivableStatusEnum.PENDING.getStatus(), null,
                 null, null, null);
     }
 

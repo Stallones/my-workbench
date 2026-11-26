@@ -90,7 +90,7 @@ public class ErpWorkLogController {
     @PostMapping("/return")
     @Operation(summary = "退回记工单")
     @Parameter(name = "id", description = "编号", required = true, example = "1024")
-    @PreAuthorize("@ss.hasPermission('erp:work-log:confirm')")
+    @PreAuthorize("@ss.hasPermission('erp:work-log:confirm') or @ss.hasPermission('erp:work-log:void')")
     public CommonResult<Boolean> returnWorkLog(@RequestParam("id") Long id) {
         workLogService.returnWorkLog(id);
         return success(true);

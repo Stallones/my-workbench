@@ -102,8 +102,8 @@ public class ErpFinOwnerReceiptController {
     }
 
     @PostMapping("/return")
-    @Operation(summary = "出纳退回待确认收款")
-    @PreAuthorize("@ss.hasPermission('erp:owner-receipt:void')")
+    @Operation(summary = "出纳退回甲方收款")
+    @PreAuthorize("@ss.hasPermission('erp:owner-receipt:post') or @ss.hasPermission('erp:owner-receipt:void')")
     public CommonResult<Boolean> returnOwnerReceipt(
             @Valid @RequestBody CashSettlementReturnReqVO reqVO) {
         ownerReceiptService.returnOwnerReceipt(reqVO);

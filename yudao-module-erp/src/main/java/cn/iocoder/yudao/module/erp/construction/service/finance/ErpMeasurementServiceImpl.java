@@ -562,6 +562,34 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public void returnMeasurement(Long id) {
+        // 1. 加锁校验存在；已申报或已审定可退回草稿
+        ErpFinMeasurementDO measurement = measurementMapper.selectByIdForUpdate(id);
+        if (measurement == null) {
+            throw exception(MEASUREMENT_NOT_EXISTS);
+        }
+        Integer fromStatus = measurement.getStatus();
+        if (Objects.equals(fromStatus, MeasurementStatusEnum.DECLARED.getStatus())) {
+            measurementMapper.update(null, new LambdaUpdateWrapper<ErpFinMeasurementDO>()
+                    .eq(ErpFinMeasurementDO::getId, id)
+                    .eq(ErpFinMeasurementDO::getStatus, MeasurementStatusEnum.DECLARED.getStatus())
+                    .set(ErpFinMeasurementDO::getStatus, MeasurementStatusEnum.DRAFT.getStatus())
+                    .set(ErpFinMeasurementDO::getSubmitTime, null));
+            documentEventService.record(DocumentBizTypeConstants.MEASUREMENT, id, "RETURN",
+                    fromStatus, MeasurementStatusEnum.DRAFT.getStatus(), null, null, null);
+            return;
+        }
+        if (!Objects.equals(fromStatus, MeasurementStatusEnum.APPROVED.getStatus())) {
+            throw exception(MEASUREMENT_VOID_FAIL_STATUS, id);
+        }
+        if (hasCorrectedConsumptions(measurement)) {
+            throw exception(MEASUREMENT_CONSUMPTION_CORRECTION_VOID_BLOCKED, id);
+        }
+        reverseApprovedMeasurementEffects(measurement, true);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public void voidMeasurement(Long id) {
         // 1. 加锁校验存在；重复作废返回状态错误
         ErpFinMeasurementDO measurement = measurementMapper.selectByIdForUpdate(id);
@@ -592,6 +620,11 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
         if (!Objects.equals(measurement.getStatus(), MeasurementStatusEnum.APPROVED.getStatus())) {
             throw exception(MEASUREMENT_VOID_FAIL_STATUS, id);
         }
+        reverseApprovedMeasurementEffects(measurement, false);
+    }
+
+    private void reverseApprovedMeasurementEffects(ErpFinMeasurementDO measurement, boolean returnToDraft) {
+        Long id = measurement.getId();
         // 3. 已审定：先锁应收，校验未收款且无有效分配
         ErpFinReceivableDO receivable = receivableService.getReceivableBySource(
                 ReceivableSourceTypeEnum.MEASUREMENT.getSourceType(), id);
@@ -606,7 +639,7 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
                     || receiptAllocationMapper.selectCountActiveByReceivableId(lockedReceivable.getId()) > 0)) {
                 throw exception(MEASUREMENT_VOID_FAIL_RECEIVED, id);
             }
-            // 自动应收作废；并发收款竞态时把 092_006 统一转成 091_013
+            // 自动应收删除/作废；并发收款竞态时把 092_006 统一转成 091_013
             try {
                 receivableService.voidAutoReceivableBySource(
                         ReceivableSourceTypeEnum.MEASUREMENT.getSourceType(), id);
@@ -644,8 +677,9 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
         // 4.1 反扣定额与计价清单已审定计量；回扣下限为 0
         accumulateQuotaMeasured(items, true);
         accumulatePricingMeasured(items, true);
-        // 4.5 反冲材料消耗：按原批次精确回补，写 101 流水
-        reverseMeasurementConsumptions(measurement);
+        // 4.5 反冲材料消耗：按原批次精确回补，写 101 流水（退回草稿时恢复消耗子行为草稿可继续改）
+        reverseMeasurementConsumptions(measurement,
+                returnToDraft ? CONSUMPTION_STATUS_DRAFT : CONSUMPTION_STATUS_REVERSED);
         // 5. 反向扣减质保金，余额不得为负
         retentionService.reverseRetained(measurement.getContractId(),
                 normalizeAmount(measurement.getDeductRetentionAmount()));
@@ -670,14 +704,31 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
                 }
             }
         }
-        // 7. 明细失效释放来源单防重，计量置作废并记录事件
-        measurementItemMapper.deactivateByMeasurementId(id);
-        releaseSourceDocs(id);
-        measurement.setStatus(MeasurementStatusEnum.VOID.getStatus());
-        measurementMapper.updateById(measurement);
-        documentEventService.record(DocumentBizTypeConstants.MEASUREMENT, id, "VOID",
-                MeasurementStatusEnum.APPROVED.getStatus(), MeasurementStatusEnum.VOID.getStatus(),
-                null, null, null);
+        if (returnToDraft) {
+            // 7a. 退回草稿：保留计量明细与消耗子行供修改，清空审定结果及下游关联
+            measurementMapper.update(null, new LambdaUpdateWrapper<ErpFinMeasurementDO>()
+                    .eq(ErpFinMeasurementDO::getId, id)
+                    .eq(ErpFinMeasurementDO::getStatus, MeasurementStatusEnum.APPROVED.getStatus())
+                    .set(ErpFinMeasurementDO::getStatus, MeasurementStatusEnum.DRAFT.getStatus())
+                    .set(ErpFinMeasurementDO::getReceivableId, null)
+                    .set(ErpFinMeasurementDO::getPaymentPlanId, null)
+                    .set(ErpFinMeasurementDO::getApproveTime, null)
+                    .set(ErpFinMeasurementDO::getApprovedBy, null)
+                    .set(ErpFinMeasurementDO::getApproveRemark, null)
+                    .set(ErpFinMeasurementDO::getSubmitTime, null));
+            documentEventService.record(DocumentBizTypeConstants.MEASUREMENT, id, "RETURN",
+                    MeasurementStatusEnum.APPROVED.getStatus(), MeasurementStatusEnum.DRAFT.getStatus(),
+                    null, null, null);
+        } else {
+            // 7b. 明细失效释放来源单防重，计量置作废并记录事件
+            measurementItemMapper.deactivateByMeasurementId(id);
+            releaseSourceDocs(id);
+            measurement.setStatus(MeasurementStatusEnum.VOID.getStatus());
+            measurementMapper.updateById(measurement);
+            documentEventService.record(DocumentBizTypeConstants.MEASUREMENT, id, "VOID",
+                    MeasurementStatusEnum.APPROVED.getStatus(), MeasurementStatusEnum.VOID.getStatus(),
+                    null, null, null);
+        }
     }
 
     @Override
@@ -1931,7 +1982,7 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
     /**
      * 作废反冲：按原 100 流水精确回补批次，写 101 流水；未过账的草稿行直接置 40。
      */
-    private void reverseMeasurementConsumptions(ErpFinMeasurementDO measurement) {
+    private void reverseMeasurementConsumptions(ErpFinMeasurementDO measurement, Integer postReverseStatus) {
         List<ErpEngineeringConsumptionDO> rows = consumptionMapper.selectListBySourceForUpdate(
                 CONSUMPTION_SOURCE_TYPE, measurement.getId());
         boolean hasPosted = rows.stream()
@@ -1952,9 +2003,11 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
                     .build());
         }
         for (ErpEngineeringConsumptionDO row : rows) {
-            if (!Objects.equals(row.getStatus(), CONSUMPTION_STATUS_REVERSED)) {
+            if (Objects.equals(row.getStatus(), CONSUMPTION_STATUS_POSTED)
+                    || (!Objects.equals(row.getStatus(), CONSUMPTION_STATUS_REVERSED)
+                    && Objects.equals(postReverseStatus, CONSUMPTION_STATUS_REVERSED))) {
                 consumptionMapper.updateById(new ErpEngineeringConsumptionDO().setId(row.getId())
-                        .setStatus(CONSUMPTION_STATUS_REVERSED));
+                        .setStatus(postReverseStatus));
             }
         }
     }

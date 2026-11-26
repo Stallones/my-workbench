@@ -14,6 +14,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPay
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReceiptAllocationDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReceivableDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpTeamDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
@@ -23,9 +24,11 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentI
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReceiptAllocationMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReceivableMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.OwnerReceiptStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.OwnerReceiptTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayeeTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.PaymentItemBizTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ReceiptAllocationStatusEnum;
@@ -88,6 +91,8 @@ public class ErpCashSettlementServiceImpl implements ErpCashSettlementService {
     private ErpFinPaymentItemMapper paymentItemMapper;
     @Resource
     private ErpFinPaymentItemProjectMapper paymentItemProjectMapper;
+    @Resource
+    private ErpFinReimburseMapper reimburseMapper;
     @Resource
     private ErpProjectService projectService;
     @Resource
@@ -331,6 +336,61 @@ public class ErpCashSettlementServiceImpl implements ErpCashSettlementService {
             }
         }
         fillSourceSummaries(rows);
+        fillMissingReimburseCounterpartyNames(rows);
+    }
+
+    /**
+     * 对于自由输入姓名（payeeType=OTHER）的报销付款单，从关联报销单的 claimantName 回填往来方名称。
+     */
+    private void fillMissingReimburseCounterpartyNames(List<SettlementRow> rows) {
+        if (reimburseMapper == null) {
+            return;
+        }
+        Set<Long> missingPaymentIds = rows.stream()
+                .map(SettlementRow::getVo)
+                .filter(vo -> DIRECTION_PAYMENT.equals(vo.getDirection())
+                        && StrUtil.isBlank(vo.getCounterpartyName())
+                        && PaymentTypeEnum.REIMBURSE.getType().equals(vo.getBizType()))
+                .map(CashSettlementRespVO::getId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        if (CollUtil.isEmpty(missingPaymentIds)) {
+            return;
+        }
+        List<ErpFinPaymentItemDO> items = paymentItemMapper.selectList(
+                new LambdaQueryWrapperX<ErpFinPaymentItemDO>()
+                        .in(ErpFinPaymentItemDO::getPaymentId, missingPaymentIds)
+                        .eq(ErpFinPaymentItemDO::getBizType, PaymentItemBizTypeEnum.REIMBURSE.getBizType())
+                        .orderByAsc(ErpFinPaymentItemDO::getId));
+        if (CollUtil.isEmpty(items)) {
+            return;
+        }
+        Set<Long> reimburseIds = items.stream()
+                .map(ErpFinPaymentItemDO::getBizId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        if (CollUtil.isEmpty(reimburseIds)) {
+            return;
+        }
+        Map<Long, ErpFinReimburseDO> reimburseMap = reimburseMapper.selectBatchIds(reimburseIds).stream()
+                .collect(Collectors.toMap(ErpFinReimburseDO::getId, item -> item, (first, second) -> first));
+        Map<Long, LinkedHashSet<String>> namesByPayment = new LinkedHashMap<>();
+        for (ErpFinPaymentItemDO item : items) {
+            ErpFinReimburseDO reimburse = reimburseMap.get(item.getBizId());
+            if (reimburse != null && StrUtil.isNotBlank(reimburse.getClaimantName())) {
+                namesByPayment.computeIfAbsent(item.getPaymentId(), key -> new LinkedHashSet<>())
+                        .add(reimburse.getClaimantName().trim());
+            }
+        }
+        for (SettlementRow row : rows) {
+            CashSettlementRespVO vo = row.getVo();
+            if (DIRECTION_PAYMENT.equals(vo.getDirection()) && StrUtil.isBlank(vo.getCounterpartyName())) {
+                LinkedHashSet<String> names = namesByPayment.get(vo.getId());
+                if (CollUtil.isNotEmpty(names)) {
+                    vo.setCounterpartyName(String.join("、", names));
+                }
+            }
+        }
     }
 
     private void fillSourceSummaries(List<SettlementRow> rows) {

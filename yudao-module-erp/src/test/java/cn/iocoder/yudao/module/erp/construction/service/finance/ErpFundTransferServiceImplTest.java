@@ -129,11 +129,10 @@ class ErpFundTransferServiceImplTest {
 
         fundTransferService.voidAccountTransfer(100L);
 
-        assertThat(transfer.getStatus()).isEqualTo(ErpFinAccountTransferMapper.STATUS_VOID);
-        verify(accountTransferMapper).updateById(transfer);
+        verify(accountTransferMapper).deleteById(100L);
         verify(documentEventService).record(eq(DocumentBizTypeConstants.ACCOUNT_TRANSFER),
-                eq(100L), eq("VOID"), eq(ErpFinAccountTransferMapper.STATUS_ACTIVE),
-                eq(ErpFinAccountTransferMapper.STATUS_VOID), isNull(), isNull(), isNull());
+                eq(100L), eq("DELETE"), eq(ErpFinAccountTransferMapper.STATUS_ACTIVE),
+                isNull(), isNull(), isNull(), isNull());
     }
 
     @Test

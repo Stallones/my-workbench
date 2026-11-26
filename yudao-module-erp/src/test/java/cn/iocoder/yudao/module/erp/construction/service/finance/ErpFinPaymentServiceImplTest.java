@@ -34,6 +34,7 @@ import cn.iocoder.yudao.module.erp.construction.enums.MachineSettlementStatusEnu
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayeeTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.PaymentItemBizTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayrollStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ReimburseStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
@@ -109,6 +110,8 @@ class ErpFinPaymentServiceImplTest {
     static {
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""),
                 ErpFinPaymentDO.class);
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""),
+                ErpFinPaymentItemDO.class);
     }
 
     private static final Long PAYMENT_ID = 800L;
@@ -1201,57 +1204,65 @@ class ErpFinPaymentServiceImplTest {
     }
 
     @Test
-    void returnPayment_draft_voidsAndRecordsReason() {
+    void returnPayment_draft_deletesDraftAndRecordsReason() {
         when(paymentMapper.selectByIdForUpdate(PAYMENT_ID))
                 .thenReturn(payment(PaymentStatusEnum.DRAFT.getStatus()));
-        when(paymentMapper.update(isNull(), any())).thenReturn(1);
+        when(paymentMapper.delete(any())).thenReturn(1);
         CashSettlementReturnReqVO reqVO = new CashSettlementReturnReqVO();
         reqVO.setId(PAYMENT_ID);
         reqVO.setReturnReason("账户信息不符");
 
         paymentService.returnPayment(reqVO);
 
-        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ErpFinPaymentDO>>
-                wrapperCaptor = ArgumentCaptor.forClass(
-                com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
-        verify(paymentMapper).update(isNull(), wrapperCaptor.capture());
-        assertThat(wrapperCaptor.getValue().getSqlSet())
-                .contains("return_reason", "status");
+        verify(paymentItemProjectMapper).deleteByPaymentId(PAYMENT_ID);
+        verify(paymentItemMapper).deleteByPaymentId(PAYMENT_ID);
+        verify(paymentMapper).delete(any());
         verify(documentEventService).record(eq(DocumentBizTypeConstants.PAYMENT), eq(PAYMENT_ID),
                 eq("RETURN"), eq(PaymentStatusEnum.DRAFT.getStatus()),
-                eq(PaymentStatusEnum.VOIDED.getStatus()), isNull(), eq("账户信息不符"), isNull());
+                isNull(), isNull(), eq("账户信息不符"), isNull());
     }
 
     @Test
-    void returnPayment_approved_voidsAndRecordsFromStatus() {
+    void returnPayment_approved_deletesAndRecordsFromStatus() {
         when(paymentMapper.selectByIdForUpdate(PAYMENT_ID))
                 .thenReturn(payment(PaymentStatusEnum.APPROVED.getStatus()));
-        when(paymentMapper.update(isNull(), any())).thenReturn(1);
+        when(paymentMapper.delete(any())).thenReturn(1);
         CashSettlementReturnReqVO reqVO = new CashSettlementReturnReqVO();
         reqVO.setId(PAYMENT_ID);
         reqVO.setReturnReason("历史审批单退回");
 
         paymentService.returnPayment(reqVO);
 
-        verify(paymentMapper).update(isNull(), any());
+        verify(paymentItemProjectMapper).deleteByPaymentId(PAYMENT_ID);
+        verify(paymentItemMapper).deleteByPaymentId(PAYMENT_ID);
+        verify(paymentMapper).delete(any());
         verify(documentEventService).record(eq(DocumentBizTypeConstants.PAYMENT), eq(PAYMENT_ID),
                 eq("RETURN"), eq(PaymentStatusEnum.APPROVED.getStatus()),
-                eq(PaymentStatusEnum.VOIDED.getStatus()), isNull(),
-                eq("历史审批单退回"), isNull());
+                isNull(), isNull(), eq("历史审批单退回"), isNull());
     }
 
     @Test
-    void returnPayment_posted_throws() {
-        when(paymentMapper.selectByIdForUpdate(PAYMENT_ID))
-                .thenReturn(payment(PaymentStatusEnum.POSTED.getStatus()));
+    void returnPayment_posted_reversesItemsAndReturnsToDraft() {
+        long itemId = 881L;
+        ErpFinPaymentDO posted = payment(PaymentStatusEnum.POSTED.getStatus());
+        ErpFinPaymentItemDO item = ErpFinPaymentItemDO.builder()
+                .id(itemId).paymentId(PAYMENT_ID).bizType(PaymentItemBizTypeEnum.OTHER.getBizType())
+                .status(ErpFinPaymentItemMapper.STATUS_SUCCESS).amount(new BigDecimal("100")).build();
+        when(paymentMapper.selectByIdForUpdate(PAYMENT_ID)).thenReturn(posted);
+        when(paymentItemMapper.selectListByPaymentId(PAYMENT_ID)).thenReturn(List.of(item));
+        when(paymentMapper.update(isNull(), any())).thenReturn(1);
         CashSettlementReturnReqVO reqVO = new CashSettlementReturnReqVO();
         reqVO.setId(PAYMENT_ID);
-        reqVO.setReturnReason("账户信息不符");
+        reqVO.setReturnReason("付款金额有误");
 
-        assertThatThrownBy(() -> paymentService.returnPayment(reqVO))
-                .isInstanceOf(ServiceException.class)
-                .hasFieldOrPropertyWithValue("code", PAYMENT_RETURN_FAIL_STATUS.getCode());
-        verify(paymentMapper, never()).update(isNull(), any());
+        paymentService.returnPayment(reqVO);
+
+        verify(projectCostService).reverseCostBySourceItem(DocumentBizTypeConstants.PAYMENT, PAYMENT_ID, itemId);
+        verify(paymentItemProjectMapper).deleteByPaymentId(PAYMENT_ID);
+        verify(paymentMapper).update(isNull(), any());
+        verify(documentEventService).record(eq(DocumentBizTypeConstants.PAYMENT), eq(PAYMENT_ID),
+                eq("RETURN"), eq(PaymentStatusEnum.POSTED.getStatus()),
+                eq(PaymentStatusEnum.DRAFT.getStatus()), isNull(), eq("付款金额有误"), isNull());
     }
 
     // ========== 构造辅助 ==========

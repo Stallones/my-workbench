@@ -232,7 +232,8 @@ class ErpStockAuxConsumeServiceImplTest {
 
         auxConsumeService.voidAuxConsume(100L);
 
-        assertThat(consume.getStatus()).isEqualTo(40);
+        verify(consumeItemMapper).deleteByConsumeId(100L);
+        verify(consumeMapper).deleteById(100L);
         ArgumentCaptor<ErpStockReverseCmd> cmdCaptor = ArgumentCaptor.forClass(ErpStockReverseCmd.class);
         verify(stockLedgerService).reverse(cmdCaptor.capture());
         ErpStockReverseCmd cmd = cmdCaptor.getValue();

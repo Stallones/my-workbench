@@ -107,12 +107,11 @@ public class ErpFundTransferServiceImpl implements ErpFundTransferService {
         if (!Objects.equals(fromStatus, ErpFinAccountTransferMapper.STATUS_ACTIVE)) {
             throw exception(FIN_ACCOUNT_TRANSFER_VOID_FAIL_STATUS, id);
         }
-        // 2. 置作废
-        transfer.setStatus(ErpFinAccountTransferMapper.STATUS_VOID);
-        accountTransferMapper.updateById(transfer);
+        // 2. 撤回并软删除转账（不保留作废状态）
+        accountTransferMapper.deleteById(id);
         // 3. 记录单据事件
-        documentEventService.record(DocumentBizTypeConstants.ACCOUNT_TRANSFER, id, "VOID",
-                fromStatus, ErpFinAccountTransferMapper.STATUS_VOID, null, null, null);
+        documentEventService.record(DocumentBizTypeConstants.ACCOUNT_TRANSFER, id, "DELETE",
+                fromStatus, null, null, null, null);
     }
 
     private List<FundAccountTransferRespVO> buildAccountTransferRespVOList(

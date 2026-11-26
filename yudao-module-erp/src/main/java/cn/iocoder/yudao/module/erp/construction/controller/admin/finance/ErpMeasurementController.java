@@ -123,6 +123,15 @@ public class ErpMeasurementController {
         return success(true);
     }
 
+    @PostMapping("/return")
+    @Operation(summary = "退回月度计量")
+    @Parameter(name = "id", description = "编号", required = true, example = "1024")
+    @PreAuthorize("@ss.hasPermission('erp:measurement:approve') or @ss.hasPermission('erp:measurement:void')")
+    public CommonResult<Boolean> returnMeasurement(@RequestParam("id") Long id) {
+        measurementService.returnMeasurement(id);
+        return success(true);
+    }
+
     @PostMapping("/void")
     @Operation(summary = "作废月度计量")
     @Parameter(name = "id", description = "编号", required = true, example = "1024")

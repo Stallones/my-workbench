@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.erp.dal.mysql.stock;
 
 import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockAuxConsumeItemDO;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.apache.ibatis.annotations.Mapper;
 
 import java.util.Collection;
@@ -10,6 +11,11 @@ import java.util.List;
 
 @Mapper
 public interface ErpStockAuxConsumeItemMapper extends BaseMapperX<ErpStockAuxConsumeItemDO> {
+
+    default int deleteByConsumeId(Long consumeId) {
+        return delete(new LambdaQueryWrapper<ErpStockAuxConsumeItemDO>()
+                .eq(ErpStockAuxConsumeItemDO::getConsumeId, consumeId));
+    }
 
     default List<ErpStockAuxConsumeItemDO> selectListByConsumeId(Long consumeId) {
         return selectList(ErpStockAuxConsumeItemDO::getConsumeId, consumeId);

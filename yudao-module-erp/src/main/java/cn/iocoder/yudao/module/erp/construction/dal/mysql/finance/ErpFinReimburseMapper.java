@@ -14,7 +14,6 @@ import org.apache.ibatis.annotations.Select;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
-import java.util.Objects;
 
 /**
  * erp 报销单 Mapper
@@ -43,13 +42,7 @@ public interface ErpFinReimburseMapper extends BaseMapperX<ErpFinReimburseDO> {
         } else {
             query.eqIfPresent(ErpFinReimburseDO::getProjectId, reqVO.getProjectId());
         }
-        // 业务口径「待报销」同时包含草稿 0 与已审批待付款 10；10 不单独暴露给用户。
-        if (Objects.equals(reqVO.getStatus(), ReimburseStatusEnum.DRAFT.getStatus())) {
-            query.in(ErpFinReimburseDO::getStatus,
-                    ReimburseStatusEnum.DRAFT.getStatus(), ReimburseStatusEnum.APPROVED.getStatus());
-        } else {
-            query.eqIfPresent(ErpFinReimburseDO::getStatus, reqVO.getStatus());
-        }
+        query.eqIfPresent(ErpFinReimburseDO::getStatus, reqVO.getStatus());
         return selectPage(reqVO, query
                 .eqIfPresent(ErpFinReimburseDO::getPayWithSalary, reqVO.getPayWithSalary())
                 .eqIfPresent(ErpFinReimburseDO::getClaimantName, reqVO.getClaimantNameExact())

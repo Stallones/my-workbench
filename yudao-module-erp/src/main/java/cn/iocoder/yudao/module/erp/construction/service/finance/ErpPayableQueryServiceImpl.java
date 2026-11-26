@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.erp.construction.service.finance;
 
 import cn.hutool.core.collection.CollUtil;
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageParam;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payable.PayablePageReqVO;
@@ -90,13 +91,18 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
     private static final String MULTI_PROJECT_NAME = "多项目/全公司";
     private static final String UNASSIGNED_PROJECT_NAME = "未归属项目";
 
+    private static final String SOURCE_GROUP_PURCHASE = "PURCHASE";
+    private static final String SOURCE_GROUP_MACHINE = "MACHINE";
+
     private static final Set<String> SOURCE_TYPES = Set.of(
             PaymentItemBizTypeEnum.PURCHASE_IN.getBizType(),
             PaymentItemBizTypeEnum.PURCHASE_RETURN.getBizType(),
             PaymentItemBizTypeEnum.PAYROLL.getBizType(),
             PaymentItemBizTypeEnum.REIMBURSE.getBizType(),
             PaymentItemBizTypeEnum.MACHINE_SETTLEMENT.getBizType(),
-            PaymentItemBizTypeEnum.MACHINE_SHIFT.getBizType());
+            PaymentItemBizTypeEnum.MACHINE_SHIFT.getBizType(),
+            SOURCE_GROUP_PURCHASE,
+            SOURCE_GROUP_MACHINE);
 
     @Resource
     private ErpPurchaseInMapper purchaseInMapper;
@@ -306,10 +312,14 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
         }
         List<PayableRespVO> rows = new ArrayList<>();
         Map<Long, BigDecimal> pendingPurchaseTransfers = resolvePendingReimbursePurchaseTransfers();
-        if (sourceType == null || PaymentItemBizTypeEnum.PURCHASE_IN.getBizType().equals(sourceType)) {
+        if (sourceType == null
+                || SOURCE_GROUP_PURCHASE.equals(sourceType)
+                || PaymentItemBizTypeEnum.PURCHASE_IN.getBizType().equals(sourceType)) {
             rows.addAll(buildPurchaseInRows(projectId, pendingPurchaseTransfers));
         }
-        if (sourceType == null || PaymentItemBizTypeEnum.PURCHASE_RETURN.getBizType().equals(sourceType)) {
+        if (sourceType == null
+                || SOURCE_GROUP_PURCHASE.equals(sourceType)
+                || PaymentItemBizTypeEnum.PURCHASE_RETURN.getBizType().equals(sourceType)) {
             rows.addAll(buildPurchaseReturnRows(projectId));
         }
         if (sourceType == null || PaymentItemBizTypeEnum.PAYROLL.getBizType().equals(sourceType)) {
@@ -318,10 +328,14 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
         if (sourceType == null || PaymentItemBizTypeEnum.REIMBURSE.getBizType().equals(sourceType)) {
             rows.addAll(buildReimburseRows(projectId));
         }
-        if (sourceType == null || PaymentItemBizTypeEnum.MACHINE_SETTLEMENT.getBizType().equals(sourceType)) {
+        if (sourceType == null
+                || SOURCE_GROUP_MACHINE.equals(sourceType)
+                || PaymentItemBizTypeEnum.MACHINE_SETTLEMENT.getBizType().equals(sourceType)) {
             rows.addAll(buildMachineSettlementRows(projectId));
         }
-        if (sourceType == null || PaymentItemBizTypeEnum.MACHINE_SHIFT.getBizType().equals(sourceType)) {
+        if (sourceType == null
+                || SOURCE_GROUP_MACHINE.equals(sourceType)
+                || PaymentItemBizTypeEnum.MACHINE_SHIFT.getBizType().equals(sourceType)) {
             rows.addAll(buildMachineShiftRows(projectId));
         }
         // 1. 供应商/收款方筛选
@@ -475,34 +489,45 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
             BigDecimal totalAmount = ErpReimburseAllocator.calculatePayableAmount(
                     reimburse.getApprovedAmount(), reimburse.getLoanOffsetAmount());
             BigDecimal paidAmount = scale(reimburse.getPaidAmount());
+            String payeeType = StrUtil.blankToDefault(
+                    reimburse.getClaimantType(), reimburse.getApplicantType());
+            Long rawPayeeId = reimburse.getClaimantId() != null
+                    ? reimburse.getClaimantId() : reimburse.getApplicantId();
+            Long payeeId = (PayeeTypeEnum.OTHER.getType().equals(payeeType)
+                    || rawPayeeId == null || rawPayeeId <= 0) ? null : rawPayeeId;
+            String claimantName = StrUtil.trimToNull(reimburse.getClaimantName());
             ProjectWeights weights = buildReimburseWeights(
                     reimburseItemMap.getOrDefault(reimburse.getId(), Collections.emptyList()),
                     reimburse.getProjectId());
             Long singleProjectId = resolveSingleProject(reimburse.getProjectId(), weights);
             if (projectId != null) {
                 if (Objects.equals(singleProjectId, projectId)) {
-                    rows.add(buildRow(PaymentItemBizTypeEnum.REIMBURSE.getBizType(), reimburse.getId(),
+                    PayableRespVO row = buildRow(PaymentItemBizTypeEnum.REIMBURSE.getBizType(), reimburse.getId(),
                             reimburse.getNo(), reimburse.getReimburseDate(), projectId,
-                            UNASSIGNED_PROJECT_NAME, reimburse.getApplicantType(),
-                            reimburse.getApplicantId(), totalAmount, paidAmount, false));
+                            UNASSIGNED_PROJECT_NAME, payeeType, payeeId, totalAmount, paidAmount, false);
+                    row.setPayeeName(claimantName);
+                    rows.add(row);
                     continue;
                 }
                 BigDecimal weight = weights.weights().get(projectId);
                 if (weight != null && weights.totalWeight().signum() > 0) {
                     // 先乘后除，避免 ratio 四舍五入后再乘金额造成分摊尾差/超付
-                    rows.add(buildRow(PaymentItemBizTypeEnum.REIMBURSE.getBizType(), reimburse.getId(),
+                    PayableRespVO row = buildRow(PaymentItemBizTypeEnum.REIMBURSE.getBizType(), reimburse.getId(),
                             reimburse.getNo(), reimburse.getReimburseDate(), projectId,
-                            UNASSIGNED_PROJECT_NAME, reimburse.getApplicantType(),
-                            reimburse.getApplicantId(),
+                            UNASSIGNED_PROJECT_NAME, payeeType, payeeId,
                             proportionalShare(totalAmount, weight, weights.totalWeight()),
-                            proportionalShare(paidAmount, weight, weights.totalWeight()), true));
+                            proportionalShare(paidAmount, weight, weights.totalWeight()), true);
+                    row.setPayeeName(claimantName);
+                    rows.add(row);
                 }
                 continue;
             }
-            rows.add(buildRow(PaymentItemBizTypeEnum.REIMBURSE.getBizType(), reimburse.getId(),
+            PayableRespVO row = buildRow(PaymentItemBizTypeEnum.REIMBURSE.getBizType(), reimburse.getId(),
                     reimburse.getNo(), reimburse.getReimburseDate(), singleProjectId,
-                    UNASSIGNED_PROJECT_NAME, reimburse.getApplicantType(), reimburse.getApplicantId(),
-                    totalAmount, paidAmount, singleProjectId == null));
+                    UNASSIGNED_PROJECT_NAME, payeeType, payeeId,
+                    totalAmount, paidAmount, singleProjectId == null);
+            row.setPayeeName(claimantName);
+            rows.add(row);
         }
         return rows;
     }
@@ -810,16 +835,24 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
             }
             if (PayeeTypeEnum.WORKER.getType().equals(row.getPayeeType())) {
                 ErpWorkerDO worker = workerMap.get(row.getPayeeId());
-                row.setPayeeName(worker != null ? worker.getName() : null);
+                if (worker != null && StrUtil.isNotBlank(worker.getName())) {
+                    row.setPayeeName(worker.getName());
+                }
             } else if (PayeeTypeEnum.TEAM.getType().equals(row.getPayeeType())) {
                 ErpTeamDO team = teamMap.get(row.getPayeeId());
-                row.setPayeeName(team != null ? team.getName() : null);
+                if (team != null && StrUtil.isNotBlank(team.getName())) {
+                    row.setPayeeName(team.getName());
+                }
             } else if (PayeeTypeEnum.EMPLOYEE.getType().equals(row.getPayeeType())) {
                 AdminUserDO employee = employeeMap.get(row.getPayeeId());
-                row.setPayeeName(employee != null ? employee.getNickname() : null);
+                if (employee != null && StrUtil.isNotBlank(employee.getNickname())) {
+                    row.setPayeeName(employee.getNickname());
+                }
             } else if (PayeeTypeEnum.SUPPLIER.getType().equals(row.getPayeeType())) {
                 ErpSupplierDO supplier = supplierMap.get(row.getPayeeId());
-                row.setPayeeName(supplier != null ? supplier.getName() : null);
+                if (supplier != null && StrUtil.isNotBlank(supplier.getName())) {
+                    row.setPayeeName(supplier.getName());
+                }
             }
         });
     }
