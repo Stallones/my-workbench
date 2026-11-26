@@ -13,7 +13,6 @@ import {
   deleteEngChangeOrder,
   getEngChangeOrderPage,
   unconfirmEngChangeOrder,
-  voidEngChangeOrder,
 } from '#/api/erp/construction/engineering';
 import { $t } from '#/locales';
 
@@ -75,34 +74,15 @@ async function handleUnconfirm(row: ErpConstructionEngineeringApi.ChangeOrder) {
     return;
   }
   const hideLoading = message.loading({
-    content: '反确认中...',
+    content: '退回草稿中...',
     duration: 0,
   });
   try {
     await unconfirmEngChangeOrder(row.id);
-    message.success('已反确认回草稿');
+    message.success('已退回草稿，可继续修改');
     handleRefresh();
   } catch (error: unknown) {
-    message.error(getErrorMessage(error, '反确认每日签证失败'));
-  } finally {
-    hideLoading();
-  }
-}
-
-async function handleVoid(row: ErpConstructionEngineeringApi.ChangeOrder) {
-  if (!row.id) {
-    return;
-  }
-  const hideLoading = message.loading({
-    content: '作废中...',
-    duration: 0,
-  });
-  try {
-    await voidEngChangeOrder(row.id);
-    message.success('每日签证已作废');
-    handleRefresh();
-  } catch (error: unknown) {
-    message.error(getErrorMessage(error, '作废每日签证失败'));
+    message.error(getErrorMessage(error, '退回每日签证失败'));
   } finally {
     hideLoading();
   }
@@ -264,25 +244,14 @@ const [Grid, gridApi] = useVbenVxeGrid({
               },
             },
             {
-              label: '反确认',
+              label: '退回',
               type: 'link',
+              danger: true,
               auth: ['erp:change-order:confirm'],
               ifShow: () => isConfirmedUnmeasured(row),
               popConfirm: {
-                title: `确认反确认 ${row.no ?? ''} 吗？反确认后单据回到草稿状态。`,
+                title: `确认退回 ${row.no ?? ''} 到草稿继续修改吗？`,
                 confirm: handleUnconfirm.bind(null, row),
-              },
-            },
-            {
-              label: '作废',
-              type: 'link',
-              danger: true,
-              icon: ACTION_ICON.CLOSE,
-              auth: ['erp:change-order:void'],
-              ifShow: () => isConfirmedUnmeasured(row),
-              popConfirm: {
-                title: `确认作废 ${row.no ?? ''} 吗？作废后不可再导入月度计量单。`,
-                confirm: handleVoid.bind(null, row),
               },
             },
             {

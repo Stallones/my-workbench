@@ -32,7 +32,6 @@ import { getPayableSourceTypeLabel } from '../../payment-helpers';
 import {
   getReimburseStatusColor,
   getReimburseStatusLabel,
-  getSettlementModeLabel,
 } from '../../reimburse/data';
 
 interface PayableRow extends ErpConstructionFinanceApi.Payable {
@@ -88,7 +87,6 @@ const drawerTitle = computed(() => {
 
 const proofImages = computed(() => reimburse.value?.proofImages ?? []);
 const reimburseItems = computed(() => reimburse.value?.items ?? []);
-const reimbursePurchaseIns = computed(() => reimburse.value?.purchaseIns ?? []);
 
 const purchaseFiles = computed<LinkFile[]>(() => {
   const source = purchaseIn.value ?? purchaseReturn.value;
@@ -254,47 +252,6 @@ const reimburseItemColumns: VxeTableGridOptions<ErpConstructionFinanceApi.Reimbu
     { field: 'remark', title: '备注', minWidth: 140 },
   ];
 
-const reimbursePurchaseInColumns: VxeTableGridOptions<ErpConstructionFinanceApi.ReimbursePurchaseIn>['columns'] =
-  [
-    { field: 'purchaseInNo', title: '采购入库单号', minWidth: 170 },
-    { field: 'supplierName', title: '供应商', minWidth: 140 },
-    {
-      field: 'inTime',
-      title: '入库日期',
-      minWidth: 110,
-      formatter: ({ cellValue }) => toDateString(cellValue) ?? '-',
-    },
-    {
-      field: 'totalPrice',
-      title: '入库金额',
-      minWidth: 110,
-      align: 'right',
-      formatter: ({ cellValue }) => formatMoney(cellValue),
-    },
-    {
-      field: 'amount',
-      title: '本次核销',
-      minWidth: 110,
-      align: 'right',
-      formatter: ({ cellValue }) => formatMoney(cellValue),
-    },
-    {
-      field: 'remainingAmount',
-      title: '可核销余额',
-      minWidth: 110,
-      align: 'right',
-      formatter: ({ cellValue }) => formatMoney(cellValue),
-    },
-    {
-      field: 'settlementMode',
-      title: '结算方式',
-      minWidth: 110,
-      formatter: ({ cellValue }) =>
-        cellValue === 'PRIVATE_ADVANCE' ? '私户垫付' : '对公应付',
-    },
-    { field: 'advancePayerName', title: '垫付人', minWidth: 110 },
-  ];
-
 const settlementColumns: VxeTableGridOptions<SettlementDetailRow>['columns'] = [
   { field: 'itemTypeName', title: '类型', minWidth: 100 },
   { field: 'projectName', title: '项目', minWidth: 140 },
@@ -345,9 +302,6 @@ const [PurchaseItemGrid, purchaseItemGridApi] = useVbenVxeGrid({
 const [ReimburseItemGrid, reimburseItemGridApi] = useVbenVxeGrid({
   gridOptions: buildStaticGridOptions(reimburseItemColumns),
 });
-const [PurchaseInGrid, purchaseInGridApi] = useVbenVxeGrid({
-  gridOptions: buildStaticGridOptions(reimbursePurchaseInColumns),
-});
 const [SettlementGrid, settlementGridApi] = useVbenVxeGrid({
   gridOptions: buildStaticGridOptions(settlementColumns),
 });
@@ -397,10 +351,7 @@ async function loadSourceDetail(type: string, id: number) {
       ]);
       reimburse.value = detail;
       reimburseAttachments.value = attachments ?? [];
-      await Promise.all([
-        reloadGrid(reimburseItemGridApi, detail.items ?? []),
-        reloadGrid(purchaseInGridApi, detail.purchaseIns ?? []),
-      ]);
+      await reloadGrid(reimburseItemGridApi, detail.items ?? []);
       break;
     }
     case 'MACHINE_SHIFT': {
@@ -572,13 +523,6 @@ function getSettlementMachine(row: SettlementDetailRow) {
           <Descriptions.Item label="采购订单">
             {{ purchaseIn.orderNo || '-' }}
           </Descriptions.Item>
-          <Descriptions.Item label="结算方式">
-            {{
-              purchaseIn.settlementMode === 'PRIVATE_ADVANCE'
-                ? '私户垫付'
-                : '对公应付'
-            }}
-          </Descriptions.Item>
           <Descriptions.Item label="含税金额">
             {{ formatMoney(purchaseIn.totalPrice) }}
           </Descriptions.Item>
@@ -600,11 +544,8 @@ function getSettlementMachine(row: SettlementDetailRow) {
           <Descriptions.Item label="开票日期">
             {{ toDateString(purchaseIn.invoiceDate) || '-' }}
           </Descriptions.Item>
-          <Descriptions.Item label="车号">
+          <Descriptions.Item label="车号" :span="2">
             {{ purchaseIn.truckNo || '-' }}
-          </Descriptions.Item>
-          <Descriptions.Item label="垫付人">
-            {{ purchaseIn.advancePayerName || '-' }}
           </Descriptions.Item>
           <Descriptions.Item label="备注" :span="3">
             {{ purchaseIn.remark || '-' }}
@@ -701,20 +642,11 @@ function getSettlementMachine(row: SettlementDetailRow) {
           <Descriptions.Item label="项目">
             {{ reimburse.projectName || '公司公共费用' }}
           </Descriptions.Item>
-          <Descriptions.Item label="金额" :span="2">
+          <Descriptions.Item label="金额">
             {{ formatMoney(reimburse.amount ?? reimburse.totalAmount) }}
-          </Descriptions.Item>
-          <Descriptions.Item label="核销方式">
-            {{ getSettlementModeLabel(reimburse.settlementMode) }}
-          </Descriptions.Item>
-          <Descriptions.Item label="核销时间">
-            {{ toDateString(reimburse.settledTime) || '-' }}
           </Descriptions.Item>
           <Descriptions.Item label="审批金额">
             {{ formatMoney(reimburse.approvedAmount) }}
-          </Descriptions.Item>
-          <Descriptions.Item label="冲借支">
-            {{ formatMoney(reimburse.loanOffsetAmount) }}
           </Descriptions.Item>
           <Descriptions.Item label="已付金额">
             {{ formatMoney(reimburse.paidAmount) }}
@@ -765,10 +697,6 @@ function getSettlementMachine(row: SettlementDetailRow) {
         <ReimburseItemGrid
           v-if="reimburseItems.length"
           table-title="报销明细"
-        />
-        <PurchaseInGrid
-          v-if="reimbursePurchaseIns.length"
-          table-title="关联采购入库"
         />
       </div>
 

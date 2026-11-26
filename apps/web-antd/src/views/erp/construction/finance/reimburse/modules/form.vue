@@ -15,7 +15,6 @@ import {
   createReimburse,
   getReimburse,
   getReimburseAttachmentList,
-  getReimbursePurchaseInOptions,
   updateReimburse,
 } from '#/api/erp/construction/finance';
 import {
@@ -28,7 +27,7 @@ import { $t } from '#/locales';
 import { applyDefaultProjectToForm } from '#/views/erp/construction/shared/use-default-project';
 
 import { toDateString } from '../../owner-constants';
-import { mapReimbursePurchaseInOptions, useReimburseFormSchema } from '../data';
+import { useReimburseFormSchema } from '../data';
 
 interface ReimburseFormData {
   defaultClaimantName?: string;
@@ -51,8 +50,6 @@ const legacyAttachments = ref<ErpConstructionFinanceApi.ReimburseAttachment[]>(
 );
 const uploading = ref(false);
 const workerNameToId = ref<Map<string, number>>(new Map());
-let purchaseInOptionsRequestId = 0;
-let lastAutoSummary: string | undefined;
 
 /** 加载工人/班组/员工候选姓名供 AutoComplete 快速选择 */
 async function loadClaimantCandidates() {
@@ -145,29 +142,6 @@ const getTitle = computed(() => {
     : $t('ui.actionTitle.create', ['报销单']);
 });
 
-/** 只保留有效采购入库单编号 */
-function normalizePurchaseInIds(ids?: null | number[]) {
-  return [
-    ...new Set(
-      (ids ?? []).filter(
-        (id): id is number => typeof id === 'number' && id > 0,
-      ),
-    ),
-  ];
-}
-
-/** 判断两次采购入库选择是否一致 */
-function isSamePurchaseInSelection(first: number[], second: number[]) {
-  return (
-    first.length === second.length && first.every((id) => second.includes(id))
-  );
-}
-
-/** 金额保留两位小数 */
-function roundAmount(value: number) {
-  return Math.round((value + Number.EPSILON) * 100) / 100;
-}
-
 const [Form, formApi] = useVbenForm({
   commonConfig: {
     componentProps: {
@@ -183,24 +157,12 @@ const [Form, formApi] = useVbenForm({
     if (initializing.value) {
       return;
     }
-    if (changedFields.includes('summary')) {
-      lastAutoSummary = undefined;
-    }
     if (
       changedFields.includes('claimantName') &&
       !isWorkerClaimant(values.claimantName) &&
       values.payWithSalary
     ) {
       void setValuesSilently({ payWithSalary: false });
-    }
-    if (
-      changedFields.includes('expenseCategory') &&
-      values.expenseCategory !== 'PURCHASE_ADVANCE'
-    ) {
-      void setValuesSilently({ purchaseInIds: undefined });
-    }
-    if (changedFields.includes('purchaseInIds')) {
-      void fillPurchaseInFields(values.purchaseInIds as number[] | undefined);
     }
   },
 });
@@ -213,95 +175,6 @@ async function setValuesSilently(values: Record<string, any>) {
   } finally {
     initializing.value = false;
   }
-}
-
-/** 按选中的采购入库单回填项目、金额与摘要 */
-async function fillPurchaseInFields(ids?: number[]) {
-  const requestId = ++purchaseInOptionsRequestId;
-  const requestedIds = normalizePurchaseInIds(ids);
-  if (requestedIds.length === 0) {
-    return;
-  }
-  let options: ReturnType<typeof mapReimbursePurchaseInOptions>;
-  try {
-    options = mapReimbursePurchaseInOptions(
-      await getReimbursePurchaseInOptions(),
-    );
-  } catch (error) {
-    if (requestId === purchaseInOptionsRequestId) {
-      message.error(
-        (error as Error).message || '加载采购入库单失败，请稍后重试',
-      );
-    }
-    return;
-  }
-  if (requestId !== purchaseInOptionsRequestId || initializing.value) {
-    return;
-  }
-
-  const currentValues = await formApi.getValues();
-  if (requestId !== purchaseInOptionsRequestId || initializing.value) {
-    return;
-  }
-  if (currentValues.expenseCategory !== 'PURCHASE_ADVANCE') {
-    return;
-  }
-  const currentIds = normalizePurchaseInIds(
-    currentValues.purchaseInIds as number[] | undefined,
-  );
-  if (!isSamePurchaseInSelection(requestedIds, currentIds)) {
-    return;
-  }
-
-  const optionMap = new Map<number, (typeof options)[number]>();
-  for (const option of options) {
-    if (typeof option.value === 'number') {
-      optionMap.set(option.value, option);
-    }
-  }
-  const selected: Array<(typeof options)[number]> = [];
-  for (const id of currentIds) {
-    const option = optionMap.get(id);
-    if (!option) {
-      return;
-    }
-    selected.push(option);
-  }
-
-  const amount = roundAmount(
-    selected.reduce(
-      (sum, option) => sum + Number(option.remainingAmount ?? 0),
-      0,
-    ),
-  );
-  const patch: Record<string, any> = { amount };
-
-  const projectIds = selected.map((option) => option.projectId);
-  const projectId = projectIds[0];
-  if (
-    projectId !== null &&
-    projectId !== undefined &&
-    projectIds.every((id) => id === projectId)
-  ) {
-    patch.projectId = projectId;
-  }
-
-  if (selected.length === 1) {
-    const item = selected[0]!;
-    const currentSummary =
-      typeof currentValues.summary === 'string'
-        ? currentValues.summary.trim()
-        : '';
-    const baseSummary =
-      currentSummary === lastAutoSummary ? '' : currentSummary;
-    const summary = `${item.purchaseInNo ?? item.purchaseInId} · ${
-      item.supplierName || '-'
-    } · ${baseSummary || '采购垫付'}`;
-    patch.summary = summary;
-    lastAutoSummary = summary;
-  }
-
-  await setValuesSilently(patch);
 }
 
 const [Modal, modalApi] = useVbenModal({
@@ -348,10 +221,7 @@ const [Modal, modalApi] = useVbenModal({
         summary: values.summary,
         amount: values.amount,
         proofImages: [...proofImages.value],
-        purchaseInIds:
-          expenseCategory === 'PURCHASE_ADVANCE'
-            ? (values.purchaseInIds ?? [])
-            : [],
+        purchaseInIds: [],
         payWithSalary,
         loanOffsetAmount: 0,
         remark: values.remark,
@@ -381,8 +251,6 @@ const [Modal, modalApi] = useVbenModal({
     }
   },
   async onOpenChange(isOpen: boolean) {
-    purchaseInOptionsRequestId += 1;
-    lastAutoSummary = undefined;
     if (!isOpen) {
       formData.value = undefined;
       config.value = {};
@@ -431,10 +299,6 @@ const [Modal, modalApi] = useVbenModal({
         expenseCategory: detail.expenseCategory ?? 'OTHER',
         summary: detail.summary,
         amount: detail.amount,
-        purchaseInIds:
-          detail.purchaseInIds ??
-          detail.purchaseIns?.map((item) => item.purchaseInId ?? 0) ??
-          [],
         payWithSalary: Boolean(detail.payWithSalary),
         remark: detail.remark,
       });
@@ -463,7 +327,7 @@ const [Modal, modalApi] = useVbenModal({
     <div
       class="mx-3 mb-2 rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
     >
-      流水账式录入：选日期、填报销人、选分类、写摘要和金额即可。私户垫付的采购入库可在费用类别选「采购」后关联，核销后不再重复记项目成本。
+      流水账式录入：选日期、填报销人、选分类、写摘要和金额即可。零星采购直接选「采购」，零星机械维修/加油选「机械/加油」，审批后统一进入应付台账付款。
     </div>
     <Form class="mx-3" />
     <div class="mx-3 mt-2">

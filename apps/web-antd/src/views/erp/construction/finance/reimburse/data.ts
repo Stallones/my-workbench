@@ -2,7 +2,6 @@ import type { VbenFormSchema } from '#/adapter/form';
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionFinanceApi } from '#/api/erp/construction/finance';
 
-import { getReimbursePurchaseInOptions } from '#/api/erp/construction/finance';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 
 import { formatMoney, REIMBURSE_STATUS } from '../constants';
@@ -29,40 +28,17 @@ const LEGACY_EXPENSE_CATEGORY_LABELS: Record<string, string> = {
   OFFICE: '办公/通讯',
 };
 
-/** 核销方式标签 */
-export const REIMBURSE_SETTLEMENT_MODE_OPTIONS = [
-  { label: '账户打款', value: 'ACCOUNT' },
-  { label: '冲借支+补付', value: 'LOAN_OFFSET' },
-  { label: '混合核销', value: 'MIXED' },
-];
-
-/** 关联采购入库下拉展示 */
-export function mapReimbursePurchaseInOptions(
-  list: ErpConstructionFinanceApi.ReimbursePurchaseIn[],
-) {
-  return list.map((item) => ({
-    ...item,
-    label: `${item.purchaseInNo ?? item.purchaseInId}（可核销 ${formatMoney(
-      item.remainingAmount,
-    )}）`,
-    value: item.purchaseInId,
-  }));
-}
-
-/** 报销状态展示（10 为内部已审批待付款，业务口径仍显示待报销） */
+/** 报销状态展示：0 待审批 / 10 已审批待付 / 20 已付款 */
 export function getReimburseStatusLabel(status?: null | number) {
   switch (status) {
-    case REIMBURSE_STATUS.DRAFT: {
-      return '待报销';
-    }
     case REIMBURSE_STATUS.APPROVED: {
-      return '待报销';
+      return '已审批待付';
+    }
+    case REIMBURSE_STATUS.DRAFT: {
+      return '待审批';
     }
     case REIMBURSE_STATUS.PAID: {
-      return '已报销';
-    }
-    case REIMBURSE_STATUS.VOIDED: {
-      return '已作废';
+      return '已付款';
     }
     default: {
       return '-';
@@ -76,22 +52,12 @@ export function getReimburseStatusColor(status?: null | number) {
     return 'orange';
   }
   if (status === REIMBURSE_STATUS.APPROVED) {
-    return 'orange';
+    return 'processing';
   }
   if (status === REIMBURSE_STATUS.PAID) {
-    return 'green';
+    return 'success';
   }
-  return 'red';
-}
-
-/** 核销方式展示 */
-export function getSettlementModeLabel(value?: null | string) {
-  return (
-    REIMBURSE_SETTLEMENT_MODE_OPTIONS.find((option) => option.value === value)
-      ?.label ??
-    value ??
-    '-'
-  );
+  return 'default';
 }
 
 /** 费用分类下拉：固定预设 7 类 */
@@ -123,9 +89,9 @@ export function useGridFormSchema(_options?: {
       component: 'Select',
       componentProps: {
         options: [
-          { label: '待报销', value: REIMBURSE_STATUS.DRAFT },
-          { label: '已报销', value: REIMBURSE_STATUS.PAID },
-          { label: '已作废', value: REIMBURSE_STATUS.VOIDED },
+          { label: '待审批', value: REIMBURSE_STATUS.DRAFT },
+          { label: '已审批待付', value: REIMBURSE_STATUS.APPROVED },
+          { label: '已付款', value: REIMBURSE_STATUS.PAID },
         ],
         allowClear: true,
         placeholder: '请选择状态',
@@ -202,20 +168,14 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionFinanceApi.
       formatter: ({ cellValue }) => (cellValue ? '是' : '否'),
     },
     {
-      field: 'settlementMode',
-      title: '核销方式',
-      width: 120,
-      formatter: ({ cellValue }) => getSettlementModeLabel(cellValue),
-    },
-    {
       field: 'status',
       title: '状态',
-      width: 100,
+      width: 110,
       slots: { default: 'status' },
     },
     {
       title: '操作',
-      width: 280,
+      width: 210,
       fixed: 'right',
       slots: { default: 'actions' },
     },
@@ -301,34 +261,12 @@ export function useReimburseFormSchema(options?: {
       label: '摘要/事由',
       component: 'Input',
       componentProps: {
-        placeholder: '如：工程车加油 / 买水泥 / 班组车费',
+        placeholder: '如：工程车加油 / 零星五金采购 / 班组车费',
         maxlength: 255,
         allowClear: true,
       },
       formItemClass: 'col-span-2',
       rules: 'required',
-    },
-    {
-      fieldName: 'purchaseInIds',
-      label: '关联采购入库',
-      component: 'ApiSelect',
-      dependencies: {
-        triggerFields: ['expenseCategory'],
-        show: (values) => values.expenseCategory === 'PURCHASE_ADVANCE',
-      },
-      componentProps: {
-        api: async () => {
-          const list = await getReimbursePurchaseInOptions();
-          return mapReimbursePurchaseInOptions(list);
-        },
-        labelField: 'label',
-        valueField: 'value',
-        mode: 'multiple',
-        allowClear: true,
-        showSearch: true,
-        placeholder: '选择私户垫付的采购入库单（核销后不再重复记成本）',
-      },
-      formItemClass: 'col-span-2',
     },
     {
       fieldName: 'payWithSalary',
@@ -342,7 +280,7 @@ export function useReimburseFormSchema(options?: {
       defaultValue: false,
       componentProps: {
         checkedChildren: '随工资',
-        unCheckedChildren: '单独核销',
+        unCheckedChildren: '统一进应付',
       },
     },
     {
@@ -354,78 +292,6 @@ export function useReimburseFormSchema(options?: {
         rows: 2,
       },
       formItemClass: 'col-span-2',
-    },
-  ];
-}
-
-/** 报销明细表格的字段 */
-export function useReimburseItemColumns(): VxeTableGridOptions<ErpConstructionFinanceApi.ReimburseItem>['columns'] {
-  return [
-    {
-      type: 'seq',
-      title: '序号',
-      width: 60,
-      fixed: 'left',
-    },
-    {
-      field: 'expenseCategory',
-      title: '费用类型',
-      minWidth: 170,
-      slots: { default: 'expenseCategory' },
-    },
-    {
-      field: 'machineId',
-      title: '关联机械',
-      minWidth: 180,
-      slots: { default: 'machineId' },
-    },
-    {
-      field: 'overrideReason',
-      title: '覆盖原因',
-      minWidth: 200,
-      slots: { default: 'overrideReason' },
-    },
-    {
-      field: 'amount',
-      title: '金额',
-      minWidth: 120,
-      slots: { default: 'amount' },
-    },
-    {
-      field: 'workerId',
-      title: '工人',
-      minWidth: 140,
-      slots: { default: 'workerId' },
-    },
-    {
-      field: 'teamId',
-      title: '班组',
-      minWidth: 140,
-      slots: { default: 'teamId' },
-    },
-    {
-      field: 'projectId',
-      title: '项目',
-      minWidth: 170,
-      slots: { default: 'projectId' },
-    },
-    {
-      field: 'costCodeId',
-      title: '成本科目',
-      minWidth: 150,
-      slots: { default: 'costCodeId' },
-    },
-    {
-      field: 'description',
-      title: '说明',
-      minWidth: 180,
-      slots: { default: 'description' },
-    },
-    {
-      title: '操作',
-      width: 80,
-      fixed: 'right',
-      slots: { default: 'actions' },
     },
   ];
 }

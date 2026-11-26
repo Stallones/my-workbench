@@ -7,6 +7,7 @@ import type { SelectOptionItem } from '#/views/erp/stock/shared/owner-workbench'
 
 import { computed, reactive, ref } from 'vue';
 
+import { useAccess } from '@vben/access';
 import { useVbenDrawer } from '@vben/common-ui';
 import { erpCountInputFormatter, erpNumberFormatter } from '@vben/utils';
 
@@ -34,6 +35,10 @@ import {
 } from '../../catalog/data';
 import { getInvoiceTypeOptions } from '../data';
 
+const emit = defineEmits<{
+  edit: [order: ErpPurchaseOrderApi.PurchaseOrder];
+}>();
+
 const INVOICE_TYPE_FALLBACK: Array<{
   label: string;
   value: ErpPurchaseOrderApi.InvoiceType;
@@ -49,8 +54,26 @@ const INVOICE_DEFAULT_TAX: Record<ErpPurchaseOrderApi.InvoiceType, number> = {
   SPECIAL: 13,
 };
 
+const { hasAccessByCodes } = useAccess();
+
 const detailRecord = ref<ErpPurchaseOrderApi.PurchaseOrder>();
 const items = ref<ErpPurchaseOrderApi.PurchaseOrderItem[]>([]);
+const canEditOrder = computed(
+  () =>
+    header.status === 10 &&
+    Boolean(detailRecord.value?.id) &&
+    hasAccessByCodes(['erp:purchase-order:update']),
+);
+
+function handleEditOrder() {
+  const order = detailRecord.value;
+  if (!order) {
+    return;
+  }
+  void drawerApi.close().then(() => {
+    emit('edit', order);
+  });
+}
 
 const header = reactive<{
   accountId?: number;
@@ -324,6 +347,16 @@ defineExpose({ drawerApi });
 
 <template>
   <Drawer :title="getTitle">
+    <template #extra>
+      <Button
+        v-if="canEditOrder"
+        size="small"
+        type="primary"
+        @click="handleEditOrder"
+      >
+        编辑
+      </Button>
+    </template>
     <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
       <Descriptions size="small" bordered :column="2">
         <Descriptions.Item label="订单单号">

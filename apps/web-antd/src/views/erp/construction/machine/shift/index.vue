@@ -14,15 +14,14 @@ import {
   deleteMachineShift,
   getMachineShiftPage,
   unconfirmMachineShift,
-  voidMachineShift,
 } from '#/api/erp/construction/machine';
 import { $t } from '#/locales';
 import { formatMoney } from '#/views/erp/construction/finance/constants';
 
 import {
   getErrorMessage,
-  getShiftUnpaidAmount,
   getShiftStatusTag,
+  getShiftUnpaidAmount,
   useGridColumns,
   useGridFormSchema,
 } from './data';
@@ -123,35 +122,21 @@ async function handleBatchConfirm() {
   }
 }
 
-/** 反确认回草稿 */
+/** 退回草稿 */
 async function handleUnconfirm(row: ErpConstructionMachineApi.MachineShift) {
   if (!row.id) {
     return;
   }
-  const hideLoading = message.loading({ content: '反确认中...', duration: 0 });
+  const hideLoading = message.loading({
+    content: '退回草稿中...',
+    duration: 0,
+  });
   try {
     await unconfirmMachineShift(row.id);
-    message.success('已反确认回草稿');
+    message.success('已退回草稿，可继续修改');
     handleRefresh();
   } catch (error: unknown) {
-    message.error(getErrorMessage(error, '反确认失败'));
-  } finally {
-    hideLoading();
-  }
-}
-
-/** 作废台班 */
-async function handleVoid(row: ErpConstructionMachineApi.MachineShift) {
-  if (!row.id) {
-    return;
-  }
-  const hideLoading = message.loading({ content: '作废中...', duration: 0 });
-  try {
-    await voidMachineShift(row.id);
-    message.success('台班已作废');
-    handleRefresh();
-  } catch (error: unknown) {
-    message.error(getErrorMessage(error, '作废台班失败'));
+    message.error(getErrorMessage(error, '退回失败'));
   } finally {
     hideLoading();
   }
@@ -316,28 +301,16 @@ const [Grid, gridApi] = useVbenVxeGrid({
               },
             },
             {
-              label: '反确认',
+              label: '退回',
               type: 'link',
+              danger: true,
               icon: ACTION_ICON.REFRESH,
               auth: ['erp:machine-shift:confirm'],
               ifShow: () =>
                 row.status === 10 && !isSettled(row) && !isPaid(row),
               popConfirm: {
-                title: `确认将台班 ${row.no} 反确认回草稿吗？`,
+                title: `确认将台班 ${row.no} 退回草稿继续修改吗？`,
                 confirm: handleUnconfirm.bind(null, row),
-              },
-            },
-            {
-              label: '作废',
-              type: 'link',
-              danger: true,
-              icon: ACTION_ICON.CLOSE,
-              auth: ['erp:machine-shift:void'],
-              ifShow: () =>
-                row.status === 10 && !isSettled(row) && !isPaid(row),
-              popConfirm: {
-                title: `确认作废台班 ${row.no} 吗？`,
-                confirm: handleVoid.bind(null, row),
               },
             },
             {

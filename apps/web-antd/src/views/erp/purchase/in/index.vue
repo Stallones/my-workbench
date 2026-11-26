@@ -5,29 +5,24 @@ import type { ErpPurchaseInApi } from '#/api/erp/purchase/in';
 import { nextTick, ref } from 'vue';
 
 import { useAccess } from '@vben/access';
-import { DocAlert, Page, useVbenModal } from '@vben/common-ui';
-import {
-  downloadFileFromBlobPart,
-  erpNumberFormatter,
-  isEmpty,
-} from '@vben/utils';
+import { DocAlert, Page, useVbenDrawer, useVbenModal } from '@vben/common-ui';
+import { downloadFileFromBlobPart, erpNumberFormatter } from '@vben/utils';
 
 import { Button, message } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
-  deletePurchaseIn,
   exportPurchaseIn,
   getPurchaseInPage,
   getPurchaseInSummary,
-  updatePurchaseInStatus,
+  returnPurchaseInToOrder,
 } from '#/api/erp/purchase/in';
 import { $t } from '#/locales';
 import { useResizablePane } from '#/views/erp/construction/shared/use-resizable-pane';
 
 import { useGridColumns, useGridFormSchema } from './data';
 import ClearPreviousStockModal from './modules/clear-previous-stock-modal.vue';
-import Form from './modules/form.vue';
+import DetailDrawer from './modules/detail-drawer.vue';
 import ItemSubTable from './modules/item-sub-table.vue';
 import RegisterInvoiceForm from './modules/register-invoice-modal.vue';
 
@@ -49,8 +44,8 @@ const {
   bottomMinHeight: 220,
 });
 
-const [FormModal, formModalApi] = useVbenModal({
-  connectedComponent: Form,
+const [DetailDrawerComp, detailDrawerApi] = useVbenDrawer({
+  connectedComponent: DetailDrawer,
   destroyOnClose: true,
 });
 
@@ -107,60 +102,33 @@ async function handleExport() {
   downloadFileFromBlobPart({ fileName: '采购入库.xls', source: data });
 }
 
-/** 核验编辑草稿入库单 */
-function handleEdit(row: ErpPurchaseInApi.PurchaseIn) {
-  formModalApi.setData({ formType: 'edit', id: row.id }).open();
-}
-
-/** 查看采购入库详情 */
+/** 查看采购入库详情（半宽右侧抽屉） */
 function handleDetail(row: ErpPurchaseInApi.PurchaseIn) {
-  formModalApi.setData({ formType: 'detail', id: row.id }).open();
+  detailDrawerApi.setData({ id: row.id }).open();
 }
 
-/** 删除采购入库 */
-async function handleDelete(ids: number[]) {
+/** 确认入库：先弹 B 料前批结存前置校验 */
+function handleApproveIn(row: ErpPurchaseInApi.PurchaseIn) {
+  clearPreviousStockModalApi.setData(row).open();
+}
+
+/** 退回采购订单（删除入库单并反冲已入库账务，解锁采购订单草稿） */
+async function handleReturnToOrder(row: ErpPurchaseInApi.PurchaseIn) {
   const hideLoading = message.loading({
-    content: $t('ui.actionMessage.deleting'),
+    content: '退回采购订单中...',
     duration: 0,
   });
   try {
-    await deletePurchaseIn(ids);
-    message.success($t('ui.actionMessage.deleteSuccess'));
+    await returnPurchaseInToOrder(row.id!);
+    message.success(
+      row.status === 20
+        ? '已反冲入库并退回采购订单，可前往采购订单重新修改'
+        : '已退回采购订单，可前往采购订单修改后重新确认',
+    );
     handleRefresh();
   } finally {
     hideLoading();
   }
-}
-
-/** 审批/反审批操作：审批先弹 B 料前批结存前置校验；反审批直接执行 */
-async function handleUpdateStatus(
-  row: ErpPurchaseInApi.PurchaseIn,
-  status: number,
-) {
-  if (status === 20) {
-    clearPreviousStockModalApi.setData(row).open();
-    return;
-  }
-  const hideLoading = message.loading({
-    content: '反审批中...',
-    duration: 0,
-  });
-  try {
-    await updatePurchaseInStatus(row.id!, status);
-    message.success('反审批成功');
-    handleRefresh();
-  } finally {
-    hideLoading();
-  }
-}
-
-const checkedIds = ref<number[]>([]);
-function handleRowCheckboxChange({
-  records,
-}: {
-  records: ErpPurchaseInApi.PurchaseIn[];
-}) {
-  checkedIds.value = records.map((item) => item.id!);
 }
 
 const [Grid, gridApi] = useVbenVxeGrid({
@@ -208,8 +176,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
     },
   } as VxeTableGridOptions<ErpPurchaseInApi.PurchaseIn>,
   gridEvents: {
-    checkboxAll: handleRowCheckboxChange,
-    checkboxChange: handleRowCheckboxChange,
     cellClick: ({
       row,
       column,
@@ -237,7 +203,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
       />
     </template>
 
-    <FormModal @success="handleRefresh" />
+    <DetailDrawerComp @register-invoice="handleRegisterInvoice" />
     <RegisterInvoiceModal @success="handleRefresh" />
     <ClearPreviousStockCheckModal @success="handleRefresh" />
 
@@ -297,18 +263,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
                     auth: ['erp:purchase-in:export'],
                     onClick: handleExport,
                   },
-                  {
-                    label: '批量删除',
-                    type: 'primary',
-                    danger: true,
-                    disabled: isEmpty(checkedIds),
-                    icon: ACTION_ICON.DELETE,
-                    auth: ['erp:purchase-in:delete'],
-                    popConfirm: {
-                      title: '是否删除所选中数据？',
-                      confirm: handleDelete.bind(null, checkedIds),
-                    },
-                  },
                 ]"
               />
             </template>
@@ -316,46 +270,24 @@ const [Grid, gridApi] = useVbenVxeGrid({
               <TableAction
                 :actions="[
                   {
-                    label: '核验编辑',
-                    type: 'link',
-                    icon: ACTION_ICON.EDIT,
-                    auth: ['erp:purchase-in:update'],
-                    ifShow: () => row.status !== 20,
-                    onClick: handleEdit.bind(null, row),
-                  },
-                  {
-                    label: row.status === 10 ? '审批' : '反审批',
+                    label: '入库',
                     type: 'link',
                     icon: ACTION_ICON.AUDIT,
                     auth: ['erp:purchase-in:update-status'],
-                    ...(row.status === 10
-                      ? {
-                          onClick: handleUpdateStatus.bind(null, row, 20),
-                        }
-                      : {
-                          popConfirm: {
-                            title: `确认反审批${row.no}吗？`,
-                            confirm: handleUpdateStatus.bind(null, row, 10),
-                          },
-                        }),
+                    ifShow: () => row.status === 10,
+                    onClick: handleApproveIn.bind(null, row),
                   },
                   {
-                    label: '登记收票',
-                    type: 'link',
-                    auth: ['erp:purchase-in:register-invoice'],
-                    ifShow: () => row.status === 20,
-                    onClick: handleRegisterInvoice.bind(null, row),
-                  },
-                  {
-                    label: $t('common.delete'),
+                    label: '退回采购订单',
                     type: 'link',
                     danger: true,
-                    icon: ACTION_ICON.DELETE,
-                    auth: ['erp:purchase-in:delete'],
-                    ifShow: () => row.status !== 20,
+                    auth: ['erp:purchase-in:update-status'],
                     popConfirm: {
-                      title: $t('ui.actionMessage.deleteConfirm', [row.no]),
-                      confirm: handleDelete.bind(null, [row.id!]),
+                      title:
+                        row.status === 20
+                          ? `确认反冲入库单 ${row.no} 并退回采购订单重新修改吗？`
+                          : `确认删除待入库单 ${row.no} 并退回采购订单修改吗？`,
+                      confirm: handleReturnToOrder.bind(null, row),
                     },
                   },
                 ]"
@@ -379,12 +311,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
 
         <!-- 明细子表 -->
         <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <ItemSubTable
-            ref="itemSubTableRef"
-            :doc="selectedDoc"
-            @edit="handleEdit"
-            @register-invoice="handleRegisterInvoice"
-          />
+          <ItemSubTable ref="itemSubTableRef" :doc="selectedDoc" />
         </div>
       </div>
     </div>

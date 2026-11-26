@@ -11,8 +11,8 @@ import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
   deleteMeasurement,
   getMeasurementPage,
+  returnMeasurement,
   submitMeasurement,
-  voidMeasurement,
 } from '#/api/erp/construction/owner-finance';
 import { $t } from '#/locales';
 
@@ -94,12 +94,15 @@ async function handleSubmit(row: ErpConstructionOwnerFinanceApi.Measurement) {
   }
 }
 
-/** 作废计量单 */
-async function handleVoid(row: ErpConstructionOwnerFinanceApi.Measurement) {
-  const hideLoading = message.loading({ content: '作废中...', duration: 0 });
+/** 退回计量单（已申报/已审定 -> 退回草稿继续修改） */
+async function handleReturn(row: ErpConstructionOwnerFinanceApi.Measurement) {
+  const hideLoading = message.loading({
+    content: '退回草稿中...',
+    duration: 0,
+  });
   try {
-    await voidMeasurement(row.id as number);
-    message.success('作废成功');
+    await returnMeasurement(row.id as number);
+    message.success('已退回草稿，可继续修改');
     handleRefresh();
   } finally {
     hideLoading();
@@ -121,10 +124,9 @@ async function handleDelete(row: ErpConstructionOwnerFinanceApi.Measurement) {
   }
 }
 
-/** 是否可作废 */
-function canVoid(row: ErpConstructionOwnerFinanceApi.Measurement) {
+/** 是否可退回草稿 */
+function canReturn(row: ErpConstructionOwnerFinanceApi.Measurement) {
   return (
-    row.status === MEASUREMENT_STATUS.DRAFT ||
     row.status === MEASUREMENT_STATUS.DECLARED ||
     row.status === MEASUREMENT_STATUS.APPROVED
   );
@@ -266,18 +268,18 @@ const [Grid, gridApi] = useVbenVxeGrid({
               onClick: handleConsumptions.bind(null, row),
             },
             {
-              label: '作废',
+              label: '退回',
               type: 'link',
               danger: true,
-              icon: ACTION_ICON.CLOSE,
-              auth: ['erp:measurement:void'],
-              ifShow: () => canVoid(row),
+              icon: ACTION_ICON.REFRESH,
+              auth: ['erp:measurement:approve', 'erp:measurement:void'],
+              ifShow: () => canReturn(row),
               popConfirm: {
                 title:
                   row.status === MEASUREMENT_STATUS.APPROVED
-                    ? `确认要作废计量单 ${row.no} 吗？将反冲已生成的应收、质保金与 BOQ 累计计量。`
-                    : `确认要作废计量单 ${row.no} 吗？`,
-                confirm: handleVoid.bind(null, row),
+                    ? `确认将计量单 ${row.no} 退回草稿继续修改吗？将反冲已生成的应收、质保金与 BOQ 累计计量。`
+                    : `确认将计量单 ${row.no} 退回草稿继续修改吗？`,
+                confirm: handleReturn.bind(null, row),
               },
             },
             {

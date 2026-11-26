@@ -17,7 +17,6 @@ import {
   getWorkLog,
   getWorkLogPage,
   returnWorkLog,
-  voidWorkLog,
 } from '#/api/erp/construction/labor';
 import { DictTag } from '#/components/dict-tag';
 import { $t } from '#/locales';
@@ -37,7 +36,9 @@ defineOptions({ name: 'ErpConstructionLaborWorkLogDetail' });
 
 const { hasAccessByCodes } = useAccess();
 const canConfirm = computed(() => hasAccessByCodes(['erp:work-log:confirm']));
-const canVoid = computed(() => hasAccessByCodes(['erp:work-log:void']));
+const canReturnConfirmed = computed(() =>
+  hasAccessByCodes(['erp:work-log:confirm', 'erp:work-log:void']),
+);
 
 /** 当前选中的记工单（详情） */
 const selectedLog = ref<ErpConstructionLaborApi.WorkLog>();
@@ -140,7 +141,7 @@ async function handleConfirm(row: ErpConstructionLaborApi.WorkLog) {
   }
 }
 
-/** 退回记工单（待确认 -> 草稿，解锁每日签到修改） */
+/** 退回记工单（待确认/已确认 -> 草稿，解锁每日签到继续修改） */
 async function handleReturn(row: ErpConstructionLaborApi.WorkLog) {
   if (!row.id) {
     return;
@@ -148,22 +149,11 @@ async function handleReturn(row: ErpConstructionLaborApi.WorkLog) {
   const hideLoading = message.loading({ content: '退回中...', duration: 0 });
   try {
     await returnWorkLog(row.id);
-    message.success('已退回至「每日签到」，可重新修改后保存锁定');
-    await refreshAfterMutation(row);
-  } finally {
-    hideLoading();
-  }
-}
-
-/** 作废记工单 */
-async function handleVoid(row: ErpConstructionLaborApi.WorkLog) {
-  if (!row.id) {
-    return;
-  }
-  const hideLoading = message.loading({ content: '作废中...', duration: 0 });
-  try {
-    await voidWorkLog(row.id);
-    message.success('作废成功');
+    message.success(
+      row.status === WORK_LOG_STATUS_CONFIRMED
+        ? '已从工资单撤回并退回「每日签到」，可继续修改'
+        : '已退回至「每日签到」，可重新修改后保存锁定',
+    );
     await refreshAfterMutation(row);
   } finally {
     hideLoading();
@@ -269,7 +259,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
 <template>
   <Page auto-content-height>
     <div :ref="setSplitContainer" class="flex h-full min-h-0 flex-col">
-      <!-- 主表：全部状态的记工单，支持确认/退回/作废；高度可拖拽调整 -->
+      <!-- 主表：全部状态的记工单，支持确认/退回；高度可拖拽调整 -->
       <div
         class="work-log-master-pane shrink-0"
         :style="{
@@ -298,23 +288,17 @@ const [Grid, gridApi] = useVbenVxeGrid({
                 {
                   label: '退回',
                   type: 'link',
-                  auth: ['erp:work-log:confirm'],
-                  ifShow: () => row.status === WORK_LOG_STATUS_SUBMITTED,
-                  popConfirm: {
-                    title: `确认要退回记工单 ${row.no} 吗？退回后可在「每日签到」重新修改。`,
-                    confirm: handleReturn.bind(null, row),
-                  },
-                },
-                {
-                  label: '作废',
-                  type: 'link',
                   danger: true,
-                  icon: ACTION_ICON.CLOSE,
-                  auth: ['erp:work-log:void'],
-                  ifShow: () => row.status === WORK_LOG_STATUS_CONFIRMED,
+                  auth: ['erp:work-log:confirm', 'erp:work-log:void'],
+                  ifShow: () =>
+                    row.status === WORK_LOG_STATUS_SUBMITTED ||
+                    row.status === WORK_LOG_STATUS_CONFIRMED,
                   popConfirm: {
-                    title: `确认要作废记工单 ${row.no} 吗？将从工资单回退。`,
-                    confirm: handleVoid.bind(null, row),
+                    title:
+                      row.status === WORK_LOG_STATUS_CONFIRMED
+                        ? `确认要退回记工单 ${row.no} 吗？将从工资单撤回并解锁「每日签到」修改。`
+                        : `确认要退回记工单 ${row.no} 吗？退回后可在「每日签到」重新修改。`,
+                    confirm: handleReturn.bind(null, row),
                   },
                 },
                 {
@@ -371,19 +355,19 @@ const [Grid, gridApi] = useVbenVxeGrid({
             </Popconfirm>
             <Popconfirm
               v-if="
-                canConfirm && selectedLog.status === WORK_LOG_STATUS_SUBMITTED
+                (selectedLog.status === WORK_LOG_STATUS_SUBMITTED &&
+                  canConfirm) ||
+                (selectedLog.status === WORK_LOG_STATUS_CONFIRMED &&
+                  canReturnConfirmed)
               "
-              :title="`确认要退回记工单 ${selectedLog.no} 吗？退回后可在「每日签到」重新修改。`"
+              :title="
+                selectedLog.status === WORK_LOG_STATUS_CONFIRMED
+                  ? `确认要退回记工单 ${selectedLog.no} 吗？将从工资单撤回并解锁「每日签到」修改。`
+                  : `确认要退回记工单 ${selectedLog.no} 吗？退回后可在「每日签到」重新修改。`
+              "
               @confirm="handleReturn(selectedLog)"
             >
-              <Button size="small">退回修改</Button>
-            </Popconfirm>
-            <Popconfirm
-              v-if="canVoid && selectedLog.status === WORK_LOG_STATUS_CONFIRMED"
-              :title="`确认要作废记工单 ${selectedLog.no} 吗？将从工资单回退。`"
-              @confirm="handleVoid(selectedLog)"
-            >
-              <Button danger size="small">作废</Button>
+              <Button danger size="small">退回修改</Button>
             </Popconfirm>
           </div>
         </div>

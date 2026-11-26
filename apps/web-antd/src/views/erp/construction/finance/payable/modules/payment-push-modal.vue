@@ -84,8 +84,10 @@ const validationMessage = computed(() => {
     return '只能同时推送同一付款类型的应付单据';
   }
   const payees = new Set(
-    sourceRows.value.map(
-      (row) => `${row.payeeType ?? ''}:${row.payeeId ?? row.payeeName ?? ''}`,
+    sourceRows.value.map((row) =>
+      row.payeeType === 'OTHER'
+        ? `OTHER:${(row.payeeName ?? '').trim()}`
+        : `${row.payeeType ?? ''}:${row.payeeId ?? row.payeeName ?? ''}`,
     ),
   );
   if (payees.size > 1) {

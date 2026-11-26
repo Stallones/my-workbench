@@ -113,7 +113,7 @@ const [Modal, modalApi] = useVbenModal({
   <Modal title="材料消耗更正（管理员）" class="w-1/2">
     <div class="text-warning mx-4 mb-3 text-sm">
       仅更正已审定计量填错的消耗数量，生成 104
-      更正流水，不改计量金额/应收；更正后该计量单不允许作废。
+      更正流水，不改计量金额/应收；更正后该计量单不允许退回。
     </div>
     <Form class="mx-4" />
   </Modal>

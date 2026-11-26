@@ -16,7 +16,6 @@ import {
   createOwnerReceipt,
   deleteReceivable,
   getReceivablePage,
-  voidReceivable,
 } from '#/api/erp/construction/owner-finance';
 import { $t } from '#/locales';
 
@@ -134,18 +133,6 @@ async function handleDelete(row: ErpConstructionOwnerFinanceApi.Receivable) {
   }
 }
 
-/** 作废应收 */
-async function handleVoid(row: ErpConstructionOwnerFinanceApi.Receivable) {
-  const hideLoading = message.loading({ content: '作废中...', duration: 0 });
-  try {
-    await voidReceivable(row.id as number);
-    message.success('作废成功');
-    handleRefresh();
-  } finally {
-    hideLoading();
-  }
-}
-
 function isAutoSource(row: ErpConstructionOwnerFinanceApi.Receivable) {
   return !isManualReceivableSource(row.sourceType);
 }
@@ -158,13 +145,9 @@ function canDelete(row: ErpConstructionOwnerFinanceApi.Receivable) {
   );
 }
 
-function canVoid(row: ErpConstructionOwnerFinanceApi.Receivable) {
-  return !isAutoSource(row) && Number(row.receivedAmount ?? 0) === 0;
-}
-
 function deleteDisabledTip(row: ErpConstructionOwnerFinanceApi.Receivable) {
   if (isAutoSource(row)) {
-    return '自动来源应收，请作废源单';
+    return '自动来源应收，请在源单退回';
   }
   if (Number(row.receivedAmount ?? 0) > 0) {
     return '已有收款，不能删除';
@@ -172,13 +155,6 @@ function deleteDisabledTip(row: ErpConstructionOwnerFinanceApi.Receivable) {
   return row.status === RECEIVABLE_STATUS.PENDING
     ? undefined
     : '当前状态不能删除';
-}
-
-function voidDisabledTip(row: ErpConstructionOwnerFinanceApi.Receivable) {
-  if (isAutoSource(row)) {
-    return '自动来源应收，请作废源单';
-  }
-  return Number(row.receivedAmount ?? 0) > 0 ? '已有收款，不能作废' : undefined;
 }
 
 /** 仅待收款/部分收款且仍有未收金额时允许发起收款 */
@@ -456,7 +432,9 @@ const [Grid, gridApi] = useVbenVxeGrid({
             auth: ['erp:receivable:update'],
             ifShow: () => row.status !== RECEIVABLE_STATUS.VOIDED,
             disabled: isAutoSource(row),
-            tooltip: isAutoSource(row) ? '自动来源应收，请作废源单' : undefined,
+            tooltip: isAutoSource(row)
+              ? '自动来源应收，请在源单退回'
+              : undefined,
             onClick: handleEdit.bind(null, row),
           },
           {
@@ -471,20 +449,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
             popConfirm: {
               title: $t('ui.actionMessage.deleteConfirm', [row.no]),
               confirm: handleDelete.bind(null, row),
-            },
-          },
-          {
-            label: '作废',
-            type: 'link',
-            danger: true,
-            icon: ACTION_ICON.CLOSE,
-            auth: ['erp:receivable:void'],
-            ifShow: () => row.status !== RECEIVABLE_STATUS.VOIDED,
-            disabled: !canVoid(row),
-            tooltip: voidDisabledTip(row),
-            popConfirm: {
-              title: `确认要作废应收 ${row.no} 吗？`,
-              confirm: handleVoid.bind(null, row),
             },
           },
         ]"

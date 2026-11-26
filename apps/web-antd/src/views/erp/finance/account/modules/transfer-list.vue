@@ -22,10 +22,9 @@ import TransferForm from './transfer-form.vue';
 
 const emit = defineEmits(['success']);
 
-/** 转账状态：10 已生效，40 已作废 */
+/** 转账状态：10 已生效 */
 const TRANSFER_STATUS = {
   EFFECTIVE: 10,
-  VOIDED: 40,
 } as const;
 
 const loading = ref(false);
@@ -138,8 +137,8 @@ async function handleSaved() {
   emit('success');
 }
 
-/** 作废转账 */
-async function handleVoid(
+/** 撤回删除转账 */
+async function handleWithdrawDelete(
   row: ErpAccountApi.AccountTransfer | Record<string, any>,
 ) {
   const transfer = row as ErpAccountApi.AccountTransfer;
@@ -147,12 +146,12 @@ async function handleVoid(
     return;
   }
   const hideLoading = message.loading({
-    content: '作废中...',
+    content: '撤回删除中...',
     duration: 0,
   });
   try {
     await voidAccountTransfer(transfer.id);
-    message.success('作废成功');
+    message.success('已撤回删除，账户余额已恢复');
     await loadData();
     emit('success');
   } finally {
@@ -211,24 +210,21 @@ const [FormModal, formModalApi] = useVbenModal({
     >
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'status'">
-          <Tag v-if="record.status === TRANSFER_STATUS.EFFECTIVE" color="green">
-            已生效
-          </Tag>
-          <Tag v-else color="red">已作废</Tag>
+          <Tag color="green">已生效</Tag>
         </template>
         <template v-else-if="column.key === 'actions'">
           <TableAction
             :actions="[
               {
-                label: '作废',
+                label: '撤回删除',
                 type: 'link',
                 danger: true,
-                icon: ACTION_ICON.CLOSE,
+                icon: ACTION_ICON.DELETE,
                 auth: ['erp:account:transfer:void'],
                 ifShow: () => record.status === TRANSFER_STATUS.EFFECTIVE,
                 popConfirm: {
-                  title: `确认要作废转账单 ${record.no ?? record.id} 吗？`,
-                  confirm: handleVoid.bind(null, record),
+                  title: `确认要撤回删除转账单 ${record.no ?? record.id} 吗？将恢复双方账户余额。`,
+                  confirm: handleWithdrawDelete.bind(null, record),
                 },
               },
             ]"

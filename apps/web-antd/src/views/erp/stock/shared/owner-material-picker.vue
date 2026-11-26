@@ -3,7 +3,14 @@ import type { TableColumnsType } from 'ant-design-vue';
 
 import type { ErpOwnerSuppliedInApi } from '#/api/erp/stock/owner-supplied-in';
 
-import { computed, ref, watch } from 'vue';
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from 'vue';
 import { useRouter } from 'vue-router';
 
 import {
@@ -395,6 +402,30 @@ const emptyDescription = computed(() => {
   }
   return '当前筛选条件下无匹配计价项';
 });
+
+const tableWrapRef = ref<HTMLElement>();
+const tableScrollY = ref(380);
+let resizeObserver: null | ResizeObserver = null;
+
+function updateTableScrollY() {
+  const height = tableWrapRef.value?.clientHeight ?? 0;
+  if (height > 0) {
+    tableScrollY.value = Math.max(220, height - 86);
+  }
+}
+
+onMounted(() => {
+  void nextTick(updateTableScrollY);
+  if (typeof ResizeObserver !== 'undefined' && tableWrapRef.value) {
+    resizeObserver = new ResizeObserver(updateTableScrollY);
+    resizeObserver.observe(tableWrapRef.value);
+  }
+});
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect();
+  resizeObserver = null;
+});
 </script>
 
 <template>
@@ -505,8 +536,8 @@ const emptyDescription = computed(() => {
       </Button>
     </div>
 
-    <div class="min-h-0 flex-1 overflow-auto">
-      <Spin :spinning="loading">
+    <div ref="tableWrapRef" class="min-h-0 flex-1 overflow-hidden">
+      <Spin :spinning="loading" wrapper-class-name="h-full">
         <Table
           v-if="filteredItems.length > 0"
           :columns="columns"
@@ -531,7 +562,7 @@ const emptyDescription = computed(() => {
                   Number(record.availableStockCount || 0) <= 0),
             }),
           }"
-          :scroll="{ y: 380 }"
+          :scroll="{ y: tableScrollY }"
         >
           <template #bodyCell="{ column, record }">
             <template v-if="column.key === 'name'">
@@ -614,3 +645,11 @@ const emptyDescription = computed(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+:deep(.ant-spin-nested-loading),
+:deep(.ant-spin-container) {
+  height: 100%;
+  min-height: 0;
+}
+</style>

@@ -751,3 +751,11 @@ async function handleSubmit(auditAfterSave: boolean) {
     </Spin>
   </Page>
 </template>
+
+<style scoped>
+:deep(.ant-spin-nested-loading),
+:deep(.ant-spin-container) {
+  height: 100%;
+  min-height: 0;
+}
+</style>

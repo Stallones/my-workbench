@@ -137,7 +137,7 @@ const privateNegativeCount = computed(
 );
 const selectedTitle = computed(() => selectedAccountName.value ?? '全部账户');
 
-/** 是否为其他收入/支出行（可作废） */
+/** 是否为其他收入/支出行（可撤回删除） */
 function isOtherEntry(row: ErpConstructionFinanceApi.FundLedgerLine) {
   return (
     row.sourceType === 'OTHER_INCOME' || row.sourceType === 'OTHER_EXPENSE'
@@ -154,10 +154,12 @@ function getSourceLabel(row: ErpConstructionFinanceApi.FundLedgerLine) {
   );
 }
 
-/** 作废确认文案 */
-function getVoidConfirmTitle(row: ErpConstructionFinanceApi.FundLedgerLine) {
+/** 撤回删除确认文案 */
+function getWithdrawConfirmTitle(
+  row: ErpConstructionFinanceApi.FundLedgerLine,
+) {
   const label = row.sourceType === 'OTHER_INCOME' ? '其他收入' : '其他支出';
-  return `确认作废该笔${label}吗？作废后将从总账移除并重算余额。`;
+  return `确认撤回删除该笔${label}吗？将回滚关联账务并从总账移除、重算余额。`;
 }
 
 const searchSchema: VbenFormSchema[] = [
@@ -434,17 +436,20 @@ function handleOtherEntry(direction: 'IN' | 'OUT') {
     .open();
 }
 
-/** 作废其他收入/支出 */
-async function handleVoidOtherEntry(
+/** 撤回删除其他收入/支出 */
+async function handleWithdrawOtherEntry(
   row: ErpConstructionFinanceApi.FundLedgerLine,
 ) {
   if (!row.sourceId) {
     return;
   }
-  const hideLoading = message.loading({ content: '作废中...', duration: 0 });
+  const hideLoading = message.loading({
+    content: '撤回删除中...',
+    duration: 0,
+  });
   try {
     await voidOtherEntry(row.sourceId);
-    message.success('作废成功');
+    message.success('已撤回删除，余额已重算');
     await handleRefresh();
   } finally {
     hideLoading();
@@ -814,15 +819,15 @@ async function handleExport() {
               <TableAction
                 :actions="[
                   {
-                    label: '作废',
+                    label: '撤回删除',
                     type: 'link',
                     danger: true,
-                    icon: ACTION_ICON.CLOSE,
+                    icon: ACTION_ICON.DELETE,
                     auth: ['erp:fund-ledger:entry:void'],
                     ifShow: () => isOtherEntry(row),
                     popConfirm: {
-                      title: getVoidConfirmTitle(row),
-                      confirm: handleVoidOtherEntry.bind(null, row),
+                      title: getWithdrawConfirmTitle(row),
+                      confirm: handleWithdrawOtherEntry.bind(null, row),
                     },
                   },
                 ]"

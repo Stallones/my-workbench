@@ -7,7 +7,7 @@ import { computed, ref } from 'vue';
 import { useAccess } from '@vben/access';
 import { useVbenDrawer, useVbenModal } from '@vben/common-ui';
 
-import { Button, Descriptions, message, Tag } from 'ant-design-vue';
+import { Button, Descriptions, message, Segmented, Tag } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -35,6 +35,29 @@ defineOptions({ name: 'ErpConstructionFinancePayableContent' });
 const { hasAccessByCodes } = useAccess();
 const summary = ref<ErpConstructionFinanceApi.PayableSummary[]>([]);
 const selectedRows = ref<PayableRow[]>([]);
+const activeSourceGroup = ref<string>('');
+
+const SOURCE_GROUP_OPTIONS = [
+  { label: '全部', value: '' },
+  { label: '采购', value: 'PURCHASE' },
+  { label: '机械', value: 'MACHINE' },
+  { label: '工资', value: 'PAYROLL' },
+  { label: '报销', value: 'REIMBURSE' },
+];
+
+/** 同一收款方分组键：自由输入报销人(OTHER)按姓名区分 */
+function getPayeeGroupKey(row: ErpConstructionFinanceApi.Payable) {
+  if (row.payeeType === 'OTHER') {
+    return `OTHER:${(row.payeeName ?? '').trim()}`;
+  }
+  return `${row.payeeType ?? ''}:${row.payeeId ?? row.payeeName ?? ''}`;
+}
+
+/** 切换来源分组后立即重新查询 */
+function handleSourceGroupChange(value: number | string) {
+  activeSourceGroup.value = typeof value === 'string' ? value : '';
+  handleRefresh();
+}
 
 const [SourceDetailDrawerComp, sourceDetailDrawerApi] = useVbenDrawer({
   connectedComponent: SourceDetailDrawer,
@@ -51,11 +74,8 @@ function handleRefresh() {
   gridApi.query();
 }
 
-/** 是否允许发起付款：私户垫付由报销核销，不走对公付款 */
+/** 是否允许发起付款 */
 function canPay(row: ErpConstructionFinanceApi.Payable) {
-  if (row.settlementMode === 'PRIVATE_ADVANCE') {
-    return false;
-  }
   return row.status !== 20 && Number(row.unpaidAmount ?? 0) !== 0;
 }
 
@@ -107,11 +127,7 @@ function handlePay(rows: ErpConstructionFinanceApi.Payable[]) {
     message.warning('请选择同一付款类型的应付单据（采购/工资/报销/机械）');
     return;
   }
-  const payees = new Set(
-    payableRows.map(
-      (row) => `${row.payeeType ?? ''}:${row.payeeId ?? row.payeeName ?? ''}`,
-    ),
-  );
+  const payees = new Set(payableRows.map((row) => getPayeeGroupKey(row)));
   if (payees.size > 1) {
     message.warning('请选择同一收款方的应付单据');
     return;
@@ -141,13 +157,17 @@ const [Grid, gridApi] = useVbenVxeGrid({
         query: async ({ page }, formValues) => {
           selectedRows.value = [];
           await gridApi.grid?.clearCheckboxRow();
+          const queryParams = {
+            ...formValues,
+            sourceType: activeSourceGroup.value || undefined,
+          };
           const result = await getPayablePage({
             pageNo: page.currentPage,
             pageSize: page.pageSize,
-            ...formValues,
+            ...queryParams,
           });
           try {
-            summary.value = await getPayableSummary({ ...formValues });
+            summary.value = await getPayableSummary(queryParams);
           } catch {
             summary.value = [];
           }
@@ -207,9 +227,15 @@ const [Grid, gridApi] = useVbenVxeGrid({
           </span>
         </Descriptions.Item>
       </Descriptions>
-      <div class="mt-2 text-xs text-muted-foreground">
-        未付为负数表示采购退货待抵扣（与同一供应商采购入库正数同单轧差）；
-        跨项目工资/报销显示“估算”归属。付款先推送到收付款管理，由出纳确认后过账。
+      <div class="mt-2 flex flex-wrap items-center justify-between gap-2">
+        <div class="text-xs text-muted-foreground">
+          采购入库、机械台班、工资单、报销单确认/审批后统一进入应付台账；勾选同一收款方单据可合并发起付款，推送至收付款管理由出纳确认过账。
+        </div>
+        <Segmented
+          v-model:value="activeSourceGroup"
+          :options="SOURCE_GROUP_OPTIONS"
+          @change="handleSourceGroupChange"
+        />
       </div>
     </div>
     <div class="min-h-0 flex-1">
@@ -251,13 +277,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
           <span v-else>-</span>
         </template>
         <template #status="{ row }">
-          <Tag
-            :color="
-              row.settlementMode === 'PRIVATE_ADVANCE'
-                ? 'orange'
-                : getPayableStatusTag(row.status).color
-            "
-          >
+          <Tag :color="getPayableStatusTag(row.status).color">
             {{ row.statusName || getPayableStatusTag(row.status).label }}
           </Tag>
         </template>

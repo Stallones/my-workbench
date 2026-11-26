@@ -27,7 +27,7 @@ const uploading = ref(false);
 const attachments = ref<ErpConstructionFinanceApi.ReimburseAttachment[]>([]);
 const { hasAccessByCodes } = useAccess();
 
-/** 已作废单据禁止补充上传附件 */
+/** 已审核/已报销状态外允许补充上传附件 */
 const canUpload = computed(
   () =>
     hasAccessByCodes(['erp:reimburse:create']) &&

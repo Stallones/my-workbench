@@ -5,10 +5,9 @@ import type { ErpPurchaseInApi } from '#/api/erp/purchase/in';
 
 import { computed, ref, watch } from 'vue';
 
-import { useAccess } from '@vben/access';
 import { erpCountInputFormatter, erpNumberFormatter } from '@vben/utils';
 
-import { Button, Empty, Table, Tag } from 'ant-design-vue';
+import { Empty, Table, Tag } from 'ant-design-vue';
 
 import { getPurchaseIn } from '#/api/erp/purchase/in';
 import { DictTag } from '#/components/dict-tag';
@@ -24,13 +23,6 @@ defineOptions({ name: 'ErpPurchaseInItemSubTable' });
 const props = defineProps<{
   doc?: ErpPurchaseInApi.PurchaseIn;
 }>();
-
-const emit = defineEmits<{
-  edit: [doc: ErpPurchaseInApi.PurchaseIn];
-  registerInvoice: [doc: ErpPurchaseInApi.PurchaseIn];
-}>();
-
-const { hasAccessByCodes } = useAccess();
 
 const loading = ref(false);
 const detail = ref<ErpPurchaseInApi.PurchaseIn | undefined>(undefined);
@@ -76,19 +68,6 @@ defineExpose({ refresh: loadDetail });
 const displayDoc = computed(() => detail.value ?? props.doc);
 const items = computed(() => detail.value?.items ?? []);
 const isApproved = computed(() => displayDoc.value?.status === 20);
-const canEdit = computed(
-  () =>
-    Boolean(props.doc?.id) &&
-    !isApproved.value &&
-    hasAccessByCodes(['erp:purchase-in:update']),
-);
-const canRegisterInvoice = computed(
-  () =>
-    Boolean(props.doc?.id) &&
-    isApproved.value &&
-    displayDoc.value?.invoiceStatus !== 'RECEIVED' &&
-    hasAccessByCodes(['erp:purchase-in:register-invoice']),
-);
 
 function round2(value: number) {
   return Number(value.toFixed(2));
@@ -298,25 +277,6 @@ const columns: TableColumnsType<ErpPurchaseInApi.PurchaseInItem> = [
               displayDoc.remark
             }}</strong>
           </span>
-        </div>
-
-        <div class="flex shrink-0 items-center gap-2">
-          <Button
-            v-if="canEdit && doc"
-            size="small"
-            type="primary"
-            @click="emit('edit', doc)"
-          >
-            核验编辑
-          </Button>
-          <Button
-            v-if="canRegisterInvoice && doc"
-            size="small"
-            type="primary"
-            @click="emit('registerInvoice', doc)"
-          >
-            登记收票
-          </Button>
         </div>
       </div>
 

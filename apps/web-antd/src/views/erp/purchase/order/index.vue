@@ -228,7 +228,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
       />
     </template>
 
-    <DetailDrawerComp />
+    <DetailDrawerComp @edit="handleEdit" />
     <div :ref="setSplitContainer" class="flex h-full min-h-0 flex-col">
       <!-- 主表：高度可拖拽调整 -->
       <div
@@ -288,25 +288,14 @@ const [Grid, gridApi] = useVbenVxeGrid({
             <TableAction
               :actions="[
                 {
-                  label: '编辑',
-                  type: 'link',
-                  icon: ACTION_ICON.EDIT,
-                  auth: ['erp:purchase-order:update'],
-                  ifShow: () => row.status !== 20,
-                  onClick: handleEdit.bind(null, row),
-                },
-                {
-                  label: row.status === 10 ? '审批' : '反审批',
+                  label: '确认',
                   type: 'link',
                   icon: ACTION_ICON.AUDIT,
                   auth: ['erp:purchase-order:update-status'],
+                  ifShow: () => row.status === 10,
                   popConfirm: {
-                    title: `确认${row.status === 10 ? '审批' : '反审批'}${row.no}吗？`,
-                    confirm: handleUpdateStatus.bind(
-                      null,
-                      row,
-                      row.status === 10 ? 20 : 10,
-                    ),
+                    title: `确认审批${row.no}吗？`,
+                    confirm: handleUpdateStatus.bind(null, row, 20),
                   },
                 },
                 {
@@ -315,7 +304,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
                   danger: true,
                   icon: ACTION_ICON.DELETE,
                   auth: ['erp:purchase-order:delete'],
-                  ifShow: () => row.status !== 20,
+                  ifShow: () => row.status === 10,
                   popConfirm: {
                     title: $t('ui.actionMessage.deleteConfirm', [row.no]),
                     confirm: handleDelete.bind(null, [row.id!]),

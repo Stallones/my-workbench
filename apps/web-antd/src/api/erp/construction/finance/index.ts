@@ -690,6 +690,11 @@ export function batchApproveReimburse(
   return requestClient.post<boolean>('/erp/reimburse/batch-approve', data);
 }
 
+/** 退回报销单（已审批且未进入工资单/未付款 -> 退回草稿） */
+export function returnReimburse(id: number) {
+  return requestClient.post<boolean>(`/erp/reimburse/return?id=${id}`);
+}
+
 /** 作废报销单 */
 export function voidReimburse(id: number) {
   return requestClient.post<boolean>(`/erp/reimburse/void?id=${id}`);

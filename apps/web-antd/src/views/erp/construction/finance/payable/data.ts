@@ -10,7 +10,6 @@ import {
   formatMoneyOrDash,
   getPayableSourceTypeLabel,
   getPayableStatusLabel,
-  PAYABLE_SOURCE_TYPE_OPTIONS,
   PAYABLE_STATUS_OPTIONS,
 } from '../payment-helpers';
 
@@ -28,16 +27,6 @@ export function useGridFormSchema(): VbenFormSchema[] {
         allowClear: true,
         showSearch: true,
         placeholder: '全部项目',
-      },
-    },
-    {
-      fieldName: 'sourceType',
-      label: '来源类型',
-      component: 'Select',
-      componentProps: {
-        options: PAYABLE_SOURCE_TYPE_OPTIONS,
-        allowClear: true,
-        placeholder: '全部来源',
       },
     },
     {

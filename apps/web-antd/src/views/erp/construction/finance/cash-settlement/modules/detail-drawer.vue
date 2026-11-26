@@ -94,7 +94,7 @@ const receiptColumns: VxeTableGridOptions<ErpConstructionOwnerFinanceApi.Receipt
       field: 'status',
       title: '状态',
       minWidth: 100,
-      formatter: ({ cellValue }) => (cellValue === 40 ? '已作废' : '正常'),
+      formatter: ({ cellValue }) => (cellValue === 40 ? '已退回' : '正常'),
     },
     { field: 'remark', title: '备注', minWidth: 160 },
   ];
@@ -191,7 +191,7 @@ function getReceiptStatusLabel(status?: number) {
     return '已过账';
   }
   if (status === 40) {
-    return '已作废';
+    return '已退回';
   }
   return '草稿';
 }
@@ -231,7 +231,7 @@ function getPaymentStatusLabel(status?: number) {
       return '失败';
     }
     case PAYMENT_STATUS.VOIDED: {
-      return '已作废';
+      return '已退回';
     }
     default: {
       return '-';

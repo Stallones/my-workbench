@@ -14,7 +14,7 @@ import {
   deletePayroll,
   exportPayroll,
   getPayrollPage,
-  voidPayroll,
+  returnPayroll,
 } from '#/api/erp/construction/labor';
 import { $t } from '#/locales';
 
@@ -88,15 +88,15 @@ async function handleConfirm(row: ErpConstructionLaborApi.Payroll) {
   }
 }
 
-/** 作废工资单 */
-async function handleVoid(row: ErpConstructionLaborApi.Payroll) {
+/** 退回工资单（已确认且未付款 -> 退回草稿） */
+async function handleReturn(row: ErpConstructionLaborApi.Payroll) {
   const hideLoading = message.loading({
-    content: '作废中...',
+    content: '退回草稿中...',
     duration: 0,
   });
   try {
-    await voidPayroll(row.id as number);
-    message.success('作废成功');
+    await returnPayroll(row.id as number);
+    message.success('已退回草稿，可继续修改或重新生成');
     handleRefresh();
   } finally {
     hideLoading();
@@ -192,16 +192,16 @@ const [Grid, gridApi] = useVbenVxeGrid({
                 },
               },
               {
-                label: '作废',
+                label: '退回',
                 type: 'link',
                 danger: true,
-                icon: ACTION_ICON.CLOSE,
+                icon: ACTION_ICON.REFRESH,
                 auth: ['erp:payroll:confirm'],
                 ifShow: () =>
                   row.status === 10 && Number(row.paidAmount ?? 0) === 0,
                 popConfirm: {
-                  title: `确认要作废工资单 ${row.no} 吗？`,
-                  confirm: handleVoid.bind(null, row),
+                  title: `确认将工资单 ${row.no} 退回草稿继续修改吗？将反冲成本与借支冲销。`,
+                  confirm: handleReturn.bind(null, row),
                 },
               },
               {

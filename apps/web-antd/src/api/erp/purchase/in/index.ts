@@ -124,7 +124,9 @@ export namespace ErpPurchaseInApi {
 }
 
 /** 查询采购入库分页 */
-export function getPurchaseInPage(params: ErpPurchaseInApi.PurchaseInPageParam) {
+export function getPurchaseInPage(
+  params: ErpPurchaseInApi.PurchaseInPageParam,
+) {
   return requestClient.get<PageResult<ErpPurchaseInApi.PurchaseIn>>(
     '/erp/purchase-in/page',
     {
@@ -200,6 +202,13 @@ export function registerPurchaseInInvoice(
   data: ErpPurchaseInApi.RegisterInvoiceReq,
 ) {
   return requestClient.post('/erp/purchase-in/register-invoice', data);
+}
+
+/** 退回采购订单（删除入库单并反冲已入库账务，采购订单退回草稿） */
+export function returnPurchaseInToOrder(id: number) {
+  return requestClient.post('/erp/purchase-in/return-to-order', null, {
+    params: { id },
+  });
 }
 
 /** 导出采购入库 Excel */

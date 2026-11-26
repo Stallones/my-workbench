@@ -12,7 +12,6 @@ import {
   deleteEngDailyMeasure,
   getEngDailyMeasurePage,
   unconfirmEngDailyMeasure,
-  voidEngDailyMeasure,
 } from '#/api/erp/construction/engineering';
 import { $t } from '#/locales';
 import { createDetailCellClickHandler } from '#/views/erp/construction/shared/detail-link';
@@ -73,34 +72,15 @@ async function handleUnconfirm(
     return;
   }
   const hideLoading = message.loading({
-    content: '反确认并回库中...',
+    content: '退回草稿并回库中...',
     duration: 0,
   });
   try {
     await unconfirmEngDailyMeasure(row.id);
-    message.success('已反确认回草稿，装新耗料已红冲回甲供库存');
+    message.success('已退回草稿，装新耗料已红冲回甲供库存');
     handleRefresh();
   } catch (error: unknown) {
-    message.error(getErrorMessage(error, '反确认每日计量单失败'));
-  } finally {
-    hideLoading();
-  }
-}
-
-async function handleVoid(row: ErpConstructionEngineeringApi.DailyMeasure) {
-  if (!row.id) {
-    return;
-  }
-  const hideLoading = message.loading({
-    content: '作废并回库中...',
-    duration: 0,
-  });
-  try {
-    await voidEngDailyMeasure(row.id);
-    message.success('每日计量单已作废，装新耗料已红冲回甲供库存');
-    handleRefresh();
-  } catch (error: unknown) {
-    message.error(getErrorMessage(error, '作废每日计量单失败'));
+    message.error(getErrorMessage(error, '退回每日计量单失败'));
   } finally {
     hideLoading();
   }
@@ -225,25 +205,14 @@ const [Grid, gridApi] = useVbenVxeGrid({
               },
             },
             {
-              label: '反确认',
+              label: '退回',
               type: 'link',
+              danger: true,
               auth: ['erp:daily-measure:confirm'],
               ifShow: () => isConfirmedUnmeasured(row),
               popConfirm: {
-                title: `确认反确认 ${row.no ?? ''} 吗？装新耗料将红冲回甲供库存。`,
+                title: `确认退回 ${row.no ?? ''} 到草稿吗？装新耗料将红冲回甲供库存。`,
                 confirm: handleUnconfirm.bind(null, row),
-              },
-            },
-            {
-              label: '作废',
-              type: 'link',
-              danger: true,
-              icon: ACTION_ICON.CLOSE,
-              auth: ['erp:daily-measure:void'],
-              ifShow: () => isConfirmedUnmeasured(row),
-              popConfirm: {
-                title: `确认作废 ${row.no ?? ''} 吗？装新耗料将红冲回甲供库存。`,
-                confirm: handleVoid.bind(null, row),
               },
             },
             {

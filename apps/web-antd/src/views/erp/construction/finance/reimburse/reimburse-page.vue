@@ -16,8 +16,7 @@ import {
   batchApproveReimburse,
   deleteReimburse,
   getReimbursePage,
-  unsettleReimburse,
-  voidReimburse,
+  returnReimburse,
 } from '#/api/erp/construction/finance';
 import { $t } from '#/locales';
 
@@ -29,7 +28,6 @@ import {
   useGridFormSchema,
 } from './data';
 import ApproveForm from './modules/approve-form.vue';
-import BatchSettleForm from './modules/batch-settle-form.vue';
 import Detail from './modules/detail.vue';
 import Form from './modules/form.vue';
 import ReimburseTree from './modules/reimburse-tree.vue';
@@ -62,11 +60,6 @@ const [ApproveModal, approveModalApi] = useVbenModal({
   destroyOnClose: true,
 });
 
-const [BatchSettleModal, batchSettleModalApi] = useVbenModal({
-  connectedComponent: BatchSettleForm,
-  destroyOnClose: true,
-});
-
 const [DetailModal, detailModalApi] = useVbenModal({
   connectedComponent: Detail,
   destroyOnClose: true,
@@ -84,41 +77,6 @@ function handleTreeSelect(selection: ReimburseTreeSelection) {
   treeSelection.value = selection;
   selectedRows.value = [];
   gridApi.query();
-}
-
-/** 批量核销：只允许同一报销人、待报销/已审批且未随工资的记录 */
-function handleBatchSettle() {
-  const rows = selectedRows.value;
-  if (rows.length === 0) {
-    message.warning('请先勾选要核销的报销记录');
-    return;
-  }
-  const invalid = rows.find(
-    (row) =>
-      row.status !== REIMBURSE_STATUS.DRAFT &&
-      row.status !== REIMBURSE_STATUS.APPROVED,
-  );
-  if (invalid) {
-    message.warning(
-      `报销单 ${invalid.no} 不满足核销条件（仅待审批或已审批待付款）`,
-    );
-    return;
-  }
-  const claimantKeys = [
-    ...new Set(
-      rows.map(
-        (row) =>
-          `${row.claimantType ?? row.applicantType ?? ''}:${
-            row.claimantId ?? row.claimantName ?? ''
-          }`,
-      ),
-    ),
-  ];
-  if (claimantKeys.length > 1) {
-    message.warning('批量核销必须选择同一报销人的记录');
-    return;
-  }
-  batchSettleModalApi.setData({ rows }).open();
 }
 
 /** 批量审批：按申请金额全额审批并进入应付台账，可跨报销人 */
@@ -148,7 +106,7 @@ async function handleBatchApprove() {
     await batchApproveReimburse({
       ids: rows.map((row) => row.id as number),
     });
-    message.success('批量审批成功，可在应付管理发起付款');
+    message.success('批量审批成功，已进入应付台账');
     handleRefresh();
   } finally {
     hideLoading();
@@ -203,40 +161,23 @@ async function handleDelete(row: ErpConstructionFinanceApi.Reimburse) {
   }
 }
 
-/** 作废报销单 */
-async function handleVoid(row: ErpConstructionFinanceApi.Reimburse) {
-  const hideLoading = message.loading({ content: '作废中...', duration: 0 });
-  try {
-    await voidReimburse(row.id as number);
-    message.success('作废成功');
-    handleRefresh();
-  } finally {
-    hideLoading();
-  }
-}
-
-/** 取消核销：已报销且未随工资，回到待报销并反冲资金/借支/采购核销 */
-async function handleUnsettle(row: ErpConstructionFinanceApi.Reimburse) {
+/** 退回报销单（已审批且未发生付款或工资归集 -> 退回草稿） */
+async function handleReturn(row: ErpConstructionFinanceApi.Reimburse) {
   const hideLoading = message.loading({
-    content: '取消核销中...',
+    content: '退回草稿中...',
     duration: 0,
   });
   try {
-    await unsettleReimburse(row.id as number);
-    message.success('已取消核销，可重新编辑或再次核销');
+    await returnReimburse(row.id as number);
+    message.success('已退回草稿，可继续修改');
     handleRefresh();
   } finally {
     hideLoading();
   }
 }
 
-/** 是否允许取消核销 */
-function canUnsettle(row: ErpConstructionFinanceApi.Reimburse) {
-  return row.status === REIMBURSE_STATUS.PAID && !row.payrollId;
-}
-
-/** 是否允许作废：已审批且未发生任何付款或工资归集 */
-function canVoid(row: ErpConstructionFinanceApi.Reimburse) {
+/** 是否允许退回草稿：已审批且未发生任何付款或工资归集 */
+function canReturn(row: ErpConstructionFinanceApi.Reimburse) {
   if (row.status !== REIMBURSE_STATUS.APPROVED) {
     return false;
   }
@@ -315,7 +256,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
   <Page auto-content-height>
     <FormModal @success="handleRefresh" />
     <ApproveModal @success="handleRefresh" />
-    <BatchSettleModal @success="handleRefresh" />
     <DetailModal />
     <div class="flex h-full gap-4">
       <Card class="h-full w-72 shrink-0 overflow-auto" size="small">
@@ -357,18 +297,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
                       : '按申请金额全额审批并进入应付台账',
                   onClick: handleBatchApprove,
                 },
-                {
-                  label: `批量核销${selectedRows.length > 0 ? `（${selectedRows.length}）` : ''}`,
-                  type: 'primary',
-                  icon: ACTION_ICON.EDIT,
-                  auth: ['erp:reimburse:settle'],
-                  disabled: selectedRows.length === 0,
-                  tooltip:
-                    selectedRows.length === 0
-                      ? '请先勾选同一报销人的核销记录'
-                      : '批量核销（私户/冲借支）',
-                  onClick: handleBatchSettle,
-                },
               ]"
             />
           </template>
@@ -396,25 +324,15 @@ const [Grid, gridApi] = useVbenVxeGrid({
                   onClick: handleApprove.bind(null, row),
                 },
                 {
-                  label: '取消核销',
-                  type: 'link',
-                  auth: ['erp:reimburse:unsettle'],
-                  ifShow: () => canUnsettle(row),
-                  popConfirm: {
-                    title: `确认取消报销单 ${row.no} 的核销吗？`,
-                    confirm: handleUnsettle.bind(null, row),
-                  },
-                },
-                {
-                  label: '作废',
+                  label: '退回',
                   type: 'link',
                   danger: true,
-                  icon: ACTION_ICON.CLOSE,
+                  icon: ACTION_ICON.REFRESH,
                   auth: ['erp:reimburse:approve'],
-                  ifShow: () => canVoid(row),
+                  ifShow: () => canReturn(row),
                   popConfirm: {
-                    title: `确认要作废报销单 ${row.no} 吗？`,
-                    confirm: handleVoid.bind(null, row),
+                    title: `确认将报销单 ${row.no} 退回草稿继续修改吗？`,
+                    confirm: handleReturn.bind(null, row),
                   },
                 },
                 {

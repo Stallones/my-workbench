@@ -43,7 +43,6 @@ import {
   WORK_LOG_STATUS_CONFIRMED,
   WORK_LOG_STATUS_DRAFT,
   WORK_LOG_STATUS_SUBMITTED,
-  WORK_LOG_STATUS_VOIDED,
 } from '../constants';
 
 interface EditableWorkLogItem extends ErpConstructionLaborApi.WorkLogItem {
@@ -336,11 +335,7 @@ async function loadMonthMarkers(monthYm = visibleMonth.value) {
     const map: Record<string, number> = {};
     for (const item of res.list ?? []) {
       const dateStr = toDateString(item.workDate);
-      if (
-        dateStr &&
-        item.status !== undefined &&
-        item.status !== WORK_LOG_STATUS_VOIDED
-      ) {
+      if (dateStr && item.status !== undefined) {
         map[dateStr] = item.status;
       }
     }
@@ -748,17 +743,18 @@ onMounted(async () => {
           <Calendar
             :value="calendarValue"
             :fullscreen="false"
+            class="work-log-calendar"
             @select="handleDateSelect"
             @panel-change="handleCalendarPanelChange"
           >
-            <template #dateCellRender="{ current }">
+            <template #dateFullCellRender="{ current }">
               <div
-                v-if="getDateMarkerClass(current)"
-                class="mt-0.5 flex justify-center"
+                class="ant-picker-cell-inner ant-picker-calendar-date work-log-cal-cell"
               >
+                <span class="work-log-cal-num">{{ current.date() }}</span>
                 <span
-                  class="inline-block size-1.5 rounded-full"
-                  :class="getDateMarkerClass(current)"
+                  class="work-log-cal-dot"
+                  :class="getDateMarkerClass(current) || 'opacity-0'"
                 ></span>
               </div>
             </template>
@@ -877,7 +873,7 @@ onMounted(async () => {
             <span v-if="isLocked" class="text-xs text-muted-foreground">
               {{
                 currentWorkLog?.status === WORK_LOG_STATUS_CONFIRMED
-                  ? '工单已确认并进入工资单，如需回滚请在「工单详情」作废'
+                  ? '工单已确认并进入工资单，如需修改请在「工单详情」退回（已付款工资单不可退回）'
                   : '已保存锁定（待确认），如需修改请前往「工单详情」退回'
               }}
             </span>
@@ -987,3 +983,51 @@ onMounted(async () => {
     </div>
   </Page>
 </template>
+
+<style scoped>
+.work-log-calendar :deep(.ant-picker-cell) {
+  padding: 2px 0;
+  vertical-align: middle;
+}
+
+.work-log-calendar :deep(.work-log-cal-cell) {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  margin: 0 auto;
+  line-height: 1;
+  border: 1px solid transparent;
+  border-radius: 6px;
+}
+
+.work-log-calendar :deep(.work-log-cal-num) {
+  font-size: 13px;
+  line-height: 16px;
+}
+
+.work-log-calendar :deep(.work-log-cal-dot) {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+}
+
+.work-log-calendar :deep(.ant-picker-cell-today .work-log-cal-cell) {
+  border-color: var(--ant-color-primary, #1677ff);
+}
+
+.work-log-calendar :deep(.ant-picker-cell-selected .work-log-cal-cell) {
+  color: #fff;
+  background-color: var(--ant-color-primary, #1677ff);
+}
+
+.work-log-calendar :deep(.ant-picker-cell-selected .work-log-cal-dot) {
+  background-color: #fff;
+}
+</style>

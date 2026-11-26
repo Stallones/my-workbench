@@ -9,14 +9,13 @@ import { computed, ref } from 'vue';
 import { useAccess } from '@vben/access';
 import { Page, useVbenDrawer, useVbenModal } from '@vben/common-ui';
 
-import { Button, message, Segmented, Tag } from 'ant-design-vue';
+import { Button, Segmented, Tag } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
   getCashSettlementPage,
   getCashSettlementSummary,
 } from '#/api/erp/construction/finance';
-import { voidOwnerReceipt } from '#/api/erp/construction/owner-finance';
 import { createDetailCellClickHandler } from '#/views/erp/construction/shared/detail-link';
 
 import { formatMoney } from '../constants';
@@ -133,24 +132,6 @@ function handleReturn(row: CashSettlementRow) {
   returnModalApi.setData(row).open();
 }
 
-/** 作废已确认收款（红冲） */
-async function handleVoid(row: CashSettlementRow) {
-  if (!row.id) {
-    return;
-  }
-  const hideLoading = message.loading({
-    content: '作废红冲中...',
-    duration: 0,
-  });
-  try {
-    await voidOwnerReceipt(row.id);
-    message.success('收款已作废并红冲');
-    handleRefresh();
-  } finally {
-    hideLoading();
-  }
-}
-
 const { hasAccessByCodes } = useAccess();
 
 function canViewDetail(row: CashSettlementRow) {
@@ -180,22 +161,11 @@ function getRowActions(row: CashSettlementRow): ActionItem[] {
       label: '退回',
       type: 'link',
       danger: true,
-      icon: ACTION_ICON.CLOSE,
+      icon: ACTION_ICON.REFRESH,
       auth: isReceipt ? ['erp:owner-receipt:void'] : ['erp:payment:void'],
-      ifShow: () => pending && (row.status === 0 || row.status === 10),
+      ifShow: () =>
+        (pending && (row.status === 0 || row.status === 10)) || confirmed,
       onClick: handleReturn.bind(null, row),
-    },
-    {
-      label: '作废红冲',
-      type: 'link',
-      danger: true,
-      icon: ACTION_ICON.CLOSE,
-      auth: ['erp:owner-receipt:void'],
-      ifShow: () => isReceipt && confirmed,
-      popConfirm: {
-        title: `确认作废收款 ${row.no ?? ''} 吗？作废后将反冲核销、资金流水与资质扣点成本。`,
-        confirm: handleVoid.bind(null, row),
-      },
     },
   ];
 }

@@ -25,7 +25,6 @@ export {
 export const DAILY_MEASURE_STATUS_OPTIONS = [
   { label: '草稿', value: 0 },
   { label: '已确认', value: 10 },
-  { label: '已作废', value: 40 },
 ];
 
 export const DAILY_MEASURE_MEASURED_OPTIONS = [
@@ -37,18 +36,12 @@ export function getDailyMeasureStatusTag(status?: number) {
   if (status === 10) {
     return { color: 'success', label: '已确认（已扣库存）' };
   }
-  if (status === 40) {
-    return { color: 'error', label: '已作废（已回库）' };
-  }
   return { color: 'default', label: '草稿' };
 }
 
 export function getDailyMeasureMeasurementTag(
   row: ErpConstructionEngineeringApi.DailyMeasure,
 ) {
-  if (row.status === 40) {
-    return { color: 'default', label: '已作废' };
-  }
   if (row.measurementId) {
     return {
       color: 'processing',

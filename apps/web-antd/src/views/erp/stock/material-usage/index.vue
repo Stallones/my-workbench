@@ -8,7 +8,7 @@ import { nextTick, ref } from 'vue';
 import { Page, useVbenModal } from '@vben/common-ui';
 import { erpCountInputFormatter } from '@vben/utils';
 
-import { message, Tag } from 'ant-design-vue';
+import { message } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
@@ -18,14 +18,14 @@ import { useResizablePane } from '#/views/erp/construction/shared/use-resizable-
 
 import UsageFormModal from './modules/usage-form-modal.vue';
 
-/** 工程管理 - 物料使用登记（B 料领用与盘点消耗登记） */
+/** 工程管理 - 物料盘点登记（B 料仅采购入库与实盘余量核销） */
 defineOptions({ name: 'ErpStockMaterialUsage' });
 
 const OP_TYPE_LABELS: Record<string, string> = {
-  DIRECT_USE: '直接领用消耗',
-  MARK_EMPTY: '批量标记用完',
-  PHYSICAL_ADJUST: '实盘余量核销',
-  RESTOCK_CLEAR: '采购入库顺手核销',
+  DIRECT_USE: '历史领用',
+  MARK_EMPTY: '批量清零',
+  PHYSICAL_ADJUST: '盘点余量',
+  RESTOCK_CLEAR: '入库清旧',
 };
 
 function getOpTypeLabel(value?: string) {
@@ -97,31 +97,17 @@ function useGridFormSchema(): VbenFormSchema[] {
       component: 'Select',
       componentProps: {
         options: [
-          { label: '直接领用消耗', value: 'DIRECT_USE' },
-          { label: '实盘余量核销', value: 'PHYSICAL_ADJUST' },
-          { label: '批量标记用完', value: 'MARK_EMPTY' },
-          { label: '采购入库顺手核销', value: 'RESTOCK_CLEAR' },
+          { label: '盘点余量', value: 'PHYSICAL_ADJUST' },
+          { label: '批量清零', value: 'MARK_EMPTY' },
+          { label: '入库清旧', value: 'RESTOCK_CLEAR' },
         ],
         allowClear: true,
         placeholder: '请选择登记方式',
       },
     },
     {
-      fieldName: 'status',
-      label: '状态',
-      component: 'Select',
-      componentProps: {
-        options: [
-          { label: '有效', value: 20 },
-          { label: '已作废', value: 40 },
-        ],
-        allowClear: true,
-        placeholder: '请选择状态',
-      },
-    },
-    {
       fieldName: 'bizDate',
-      label: '使用日期',
+      label: '盘点日期',
       component: 'RangePicker',
       componentProps: {
         format: 'YYYY-MM-DD',
@@ -131,11 +117,11 @@ function useGridFormSchema(): VbenFormSchema[] {
     },
     {
       fieldName: 'no',
-      label: '登记单号',
+      label: '盘点单号',
       component: 'Input',
       componentProps: {
         allowClear: true,
-        placeholder: '请输入登记单号',
+        placeholder: '请输入盘点单号',
       },
     },
   ];
@@ -149,17 +135,20 @@ function handleCreate() {
   formModalApi.setData({}).open();
 }
 
-async function handleVoid(row: ErpStockAuxConsumeApi.AuxConsume) {
+async function handleWithdrawDelete(row: ErpStockAuxConsumeApi.AuxConsume) {
   if (!row.id) {
     return;
   }
-  const hideLoading = message.loading({ content: '作废中...', duration: 0 });
+  const hideLoading = message.loading({
+    content: '撤回删除中...',
+    duration: 0,
+  });
   try {
     await voidAuxConsume(row.id);
-    message.success('登记单已作废，对应库存数量已回补');
+    message.success('盘点单已撤回删除，对应 B 料库存数量已回补');
     handleRefresh();
   } catch (error: unknown) {
-    message.error(getErrorMessage(error, '作废登记单失败'));
+    message.error(getErrorMessage(error, '撤回删除盘点单失败'));
   } finally {
     hideLoading();
   }
@@ -178,14 +167,14 @@ const [Grid, gridApi] = useVbenVxeGrid({
   },
   gridOptions: {
     columns: [
-      { field: 'no', title: '登记单号', minWidth: 165, fixed: 'left' },
-      { field: 'bizDate', title: '使用日期', width: 110 },
+      { field: 'no', title: '盘点单号', minWidth: 165, fixed: 'left' },
+      { field: 'bizDate', title: '盘点日期', width: 110 },
       { field: 'projectName', title: '项目', minWidth: 150 },
       { field: 'warehouseName', title: '现场仓', minWidth: 120 },
       {
         field: 'opType',
         title: '登记方式',
-        width: 140,
+        width: 120,
         formatter: ({ cellValue }) => getOpTypeLabel(cellValue),
       },
       {
@@ -197,7 +186,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
       },
       {
         field: 'consumeTotal',
-        title: '消耗数量合计',
+        title: '推算消耗合计',
         width: 125,
         align: 'right',
         formatter: ({ row }) =>
@@ -208,12 +197,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
             ),
           ) || '-',
       },
-      {
-        field: 'status',
-        title: '状态',
-        width: 90,
-        slots: { default: 'status' },
-      },
       { field: 'remark', title: '备注', minWidth: 160 },
       {
         field: 'createTime',
@@ -223,7 +206,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
       },
       {
         title: '操作',
-        width: 90,
+        width: 100,
         fixed: 'right',
         slots: { default: 'actions' },
       },
@@ -276,21 +259,22 @@ const [ItemGrid, itemGridApi] = useVbenVxeGrid({
       { field: 'unit', title: '单位', width: 80 },
       {
         field: 'bookCount',
-        title: '登记前结存',
-        minWidth: 110,
-        align: 'right',
-        formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
-      },
-      {
-        field: 'consumeCount',
-        title: '本次消耗',
+        title: '账面结存',
         minWidth: 110,
         align: 'right',
         formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
       },
       {
         field: 'actualRemainCount',
-        title: '登记后余量',
+        title: '实盘余量',
+        minWidth: 110,
+        align: 'right',
+        formatter: ({ cellValue }) =>
+          erpCountInputFormatter(cellValue) || '0.0',
+      },
+      {
+        field: 'consumeCount',
+        title: '推算消耗',
         minWidth: 110,
         align: 'right',
         formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
@@ -310,7 +294,7 @@ const [ItemGrid, itemGridApi] = useVbenVxeGrid({
   <Page auto-content-height>
     <FormModal @success="handleRefresh" />
     <div :ref="setSplitContainer" class="flex h-full min-h-0 flex-col">
-      <!-- 主表：物料使用登记 -->
+      <!-- 主表：物料盘点登记 -->
       <div
         class="shrink-0"
         :style="{
@@ -319,12 +303,12 @@ const [ItemGrid, itemGridApi] = useVbenVxeGrid({
           minHeight: '220px',
         }"
       >
-        <Grid table-title="物料使用登记">
+        <Grid table-title="物料盘点登记">
           <template #toolbar-tools>
             <TableAction
               :actions="[
                 {
-                  label: '新增使用登记',
+                  label: '新增盘点登记',
                   type: 'primary',
                   icon: ACTION_ICON.ADD,
                   auth: ['erp:stock:aux-consume'],
@@ -333,23 +317,17 @@ const [ItemGrid, itemGridApi] = useVbenVxeGrid({
               ]"
             />
           </template>
-          <template #status="{ row }">
-            <Tag :color="row.status === 20 ? 'success' : 'default'">
-              {{ row.status === 20 ? '有效' : '已作废' }}
-            </Tag>
-          </template>
           <template #actions="{ row }">
             <TableAction
               :actions="[
                 {
-                  label: '作废',
+                  label: '撤回删除',
                   type: 'link',
                   danger: true,
                   auth: ['erp:stock:aux-consume-void'],
-                  ifShow: () => row.status === 20,
                   popConfirm: {
-                    title: `确认作废登记单 ${row.no} 吗？对应消耗数量将回补原批次。`,
-                    confirm: handleVoid.bind(null, row),
+                    title: `确认撤回删除盘点单 ${row.no} 吗？对应 B 料库存批次将回补并删除该记录。`,
+                    confirm: handleWithdrawDelete.bind(null, row),
                   },
                 },
               ]"
@@ -377,12 +355,12 @@ const [ItemGrid, itemGridApi] = useVbenVxeGrid({
       >
         <div class="mb-2 text-sm font-medium text-foreground">
           <template v-if="selectedDoc">
-            使用明细 - {{ selectedDoc.no }}（{{
+            盘点明细 - {{ selectedDoc.no }}（{{
               getOpTypeLabel(selectedDoc.opType)
             }}）
           </template>
           <span v-else class="text-muted-foreground">
-            请选择一条物料使用登记查看明细
+            请选择一条物料盘点登记查看明细
           </span>
         </div>
         <div class="min-h-0 flex-1">

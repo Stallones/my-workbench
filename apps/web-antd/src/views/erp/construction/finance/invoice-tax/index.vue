@@ -23,7 +23,6 @@ import {
   deleteInvoice,
   getInvoicePage,
   getInvoiceProjectSummary,
-  voidInvoice,
 } from '#/api/erp/construction/finance/invoice';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 import { $t } from '#/locales';
@@ -62,22 +61,7 @@ function handleEdit(row: ErpConstructionFinanceInvoiceApi.Invoice) {
   formModalApi.setData({ id: row.id }).open();
 }
 
-/** 作废发票（同步票须回采购入库反审核） */
-async function handleVoid(row: ErpConstructionFinanceInvoiceApi.Invoice) {
-  if (!row.id) {
-    return;
-  }
-  const hideLoading = message.loading({ content: '作废中...', duration: 0 });
-  try {
-    await voidInvoice(row.id);
-    message.success('作废成功');
-    handleRefresh();
-  } finally {
-    hideLoading();
-  }
-}
-
-/** 删除发票（同步票须回采购入库反审核） */
+/** 删除发票（同步票须回采购入库退回） */
 async function handleDelete(row: ErpConstructionFinanceInvoiceApi.Invoice) {
   if (!row.id) {
     return;
@@ -341,18 +325,6 @@ const summaryColumns: TableColumnsType<ErpConstructionFinanceInvoiceApi.InvoiceP
                       auth: ['erp:fin-invoice:update'],
                       ifShow: () => !isVoid(row),
                       onClick: handleEdit.bind(null, row),
-                    },
-                    {
-                      label: '作废',
-                      type: 'link',
-                      danger: true,
-                      icon: ACTION_ICON.CLOSE,
-                      auth: ['erp:fin-invoice:void'],
-                      ifShow: () => !isVoid(row) && !isSynced(row),
-                      popConfirm: {
-                        title: `确认作废发票 ${row.no} 吗？`,
-                        confirm: handleVoid.bind(null, row),
-                      },
                     },
                     {
                       label: $t('common.delete'),

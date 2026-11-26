@@ -612,6 +612,11 @@ export function confirmPayroll(id: number) {
   return requestClient.post(`/erp/payroll/confirm?id=${id}`);
 }
 
+/** 退回工资单（已确认且未付款 -> 退回草稿，反冲成本与借支冲销） */
+export function returnPayroll(id: number) {
+  return requestClient.post(`/erp/payroll/return?id=${id}`);
+}
+
 /** 作废工资单 */
 export function voidPayroll(id: number) {
   return requestClient.post(`/erp/payroll/void?id=${id}`);

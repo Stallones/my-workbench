@@ -4,7 +4,14 @@ import type { Key } from 'ant-design-vue/es/table/interface';
 
 import type { ErpPurchaseCatalogApi } from '#/api/erp/purchase/catalog';
 
-import { computed, onMounted, ref, watch } from 'vue';
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from 'vue';
 
 import { erpNumberFormatter } from '@vben/utils';
 
@@ -366,6 +373,30 @@ function customRow(record: EnrichedCatalogSimple) {
   };
 }
 
+const tableWrapRef = ref<HTMLElement>();
+const tableScrollY = ref(360);
+let resizeObserver: null | ResizeObserver = null;
+
+function updateTableScrollY() {
+  const height = tableWrapRef.value?.clientHeight ?? 0;
+  if (height > 0) {
+    tableScrollY.value = Math.max(220, height - 88);
+  }
+}
+
+onMounted(() => {
+  void nextTick(updateTableScrollY);
+  if (typeof ResizeObserver !== 'undefined' && tableWrapRef.value) {
+    resizeObserver = new ResizeObserver(updateTableScrollY);
+    resizeObserver.observe(tableWrapRef.value);
+  }
+});
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect();
+  resizeObserver = null;
+});
+
 defineExpose({ refresh: loadCatalogItems });
 </script>
 
@@ -493,7 +524,7 @@ defineExpose({ refresh: loadCatalogItems });
     </div>
 
     <!-- 选材列表 -->
-    <div class="min-h-0 flex-1 overflow-hidden">
+    <div ref="tableWrapRef" class="min-h-0 flex-1 overflow-hidden">
       <Table
         size="small"
         bordered
@@ -503,7 +534,7 @@ defineExpose({ refresh: loadCatalogItems });
         :data-source="filteredItems"
         :row-selection="rowSelection"
         :custom-row="customRow"
-        :scroll="{ x: 'max-content', y: 'calc(100vh - 430px)' }"
+        :scroll="{ x: 'max-content', y: tableScrollY }"
         :pagination="{
           defaultPageSize: 50,
           pageSizeOptions: ['20', '50', '100', '200'],

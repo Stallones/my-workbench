@@ -951,6 +951,11 @@ export function correctMeasurementConsumption(data: {
   );
 }
 
+/** 退回计量单（已申报/已审定 -> 退回草稿，反冲应收/BOQ/库存/质保金） */
+export function returnMeasurement(id: number) {
+  return requestClient.post<boolean>(`/erp/measurement/return?id=${id}`);
+}
+
 /** 作废计量单 */
 export function voidMeasurement(id: number) {
   return requestClient.post<boolean>(`/erp/measurement/void?id=${id}`);
@@ -1159,6 +1164,11 @@ export function deleteRetentionRelease(id: number) {
 /** 审批质保金释放单（生成 RETAINAGE 应收） */
 export function approveRetentionRelease(id: number) {
   return requestClient.post<boolean>(`/erp/retention/release/approve?id=${id}`);
+}
+
+/** 退回质保金释放单（已审批且应收未收款 -> 退回草稿） */
+export function returnRetentionRelease(id: number) {
+  return requestClient.post<boolean>(`/erp/retention/release/return?id=${id}`);
 }
 
 /** 作废质保金释放单 */

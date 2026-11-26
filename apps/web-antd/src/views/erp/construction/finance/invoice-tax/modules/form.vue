@@ -120,7 +120,7 @@ const [Modal, modalApi] = useVbenModal({
     const values = await formApi.getValues();
     modalApi.lock();
     try {
-      // 采购入库同步票只允许改抬头，避免绕过采购入库改金额/作废
+      // 采购入库同步票只允许改抬头，避免绕过采购入库改金额或删除
       if (invoice.value?.purchaseInSynced && invoice.value.id) {
         await updateInvoiceReceiverType({
           id: invoice.value.id,
@@ -223,7 +223,7 @@ const [Modal, modalApi] = useVbenModal({
       v-if="invoice?.purchaseInSynced"
       class="mx-3 mb-2 rounded border border-orange-300 bg-orange-50 p-2 text-sm text-orange-600"
     >
-      该发票由采购入库自动同步生成，仅允许修改受票抬头归属；金额、票号请回到采购入库单修改，作废请走采购入库反审核。
+      该发票由采购入库自动同步生成，仅允许修改受票抬头归属；金额、票号或退回请回到采购入库操作。
     </div>
     <Form class="mx-3" />
   </Modal>

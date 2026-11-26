@@ -20,7 +20,6 @@ import {
   getExpenseCategoryLabel,
   getReimburseStatusColor,
   getReimburseStatusLabel,
-  getSettlementModeLabel,
 } from '../data';
 import Attachment from './attachment.vue';
 
@@ -145,17 +144,8 @@ const [Modal, modalApi] = useVbenModal({
         <Descriptions.Item label="随工资发放">
           {{ reimburse.payWithSalary ? '是' : '否' }}
         </Descriptions.Item>
-        <Descriptions.Item label="核销方式">
-          {{ getSettlementModeLabel(reimburse.settlementMode) }}
-        </Descriptions.Item>
-        <Descriptions.Item label="核销时间">
-          {{ toDateString(reimburse.settledTime) || '-' }}
-        </Descriptions.Item>
         <Descriptions.Item label="审批金额">
           {{ formatMoney(reimburse.approvedAmount) }}
-        </Descriptions.Item>
-        <Descriptions.Item label="冲借支">
-          {{ formatMoney(reimburse.loanOffsetAmount) }}
         </Descriptions.Item>
         <Descriptions.Item label="已付金额">
           {{ formatMoney(reimburse.paidAmount) }}
@@ -168,23 +158,6 @@ const [Modal, modalApi] = useVbenModal({
         </Descriptions.Item>
         <Descriptions.Item label="备注">
           {{ reimburse.remark || '-' }}
-        </Descriptions.Item>
-        <Descriptions.Item
-          v-if="reimburse.purchaseIns?.length"
-          label="关联采购入库"
-          :span="3"
-        >
-          <div class="flex flex-col gap-1">
-            <div
-              v-for="item in reimburse.purchaseIns"
-              :key="item.purchaseInId"
-              class="text-sm"
-            >
-              {{ item.purchaseInNo }} · {{ item.supplierName || '-' }} ·
-              本次核销 {{ formatMoney(item.amount) }} / 可核销
-              {{ formatMoney(item.remainingAmount) }}
-            </div>
-          </div>
         </Descriptions.Item>
       </Descriptions>
 

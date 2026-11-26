@@ -20,7 +20,6 @@ export const MACHINE_SHIFT_STATUS_DICT = 'erp_machine_shift_status';
 const SHIFT_STATUS_FALLBACK = [
   { label: '草稿', value: 0 },
   { label: '已确认', value: 10 },
-  { label: '已作废', value: 40 },
 ];
 
 /** 结算状态筛选 */

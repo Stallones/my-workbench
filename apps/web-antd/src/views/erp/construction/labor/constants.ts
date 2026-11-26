@@ -9,11 +9,10 @@ export const ERP_LABOR_DICT = {
   LOAN_STATUS: 'erp_loan_status',
 } as const;
 
-/** 记工单状态：草稿（0）、待确认（5）、已确认（10）、已作废（20） */
+/** 记工单状态：草稿（0）、待确认（5）、已确认（10） */
 export const WORK_LOG_STATUS_DRAFT = 0;
 export const WORK_LOG_STATUS_SUBMITTED = 5;
 export const WORK_LOG_STATUS_CONFIRMED = 10;
-export const WORK_LOG_STATUS_VOIDED = 20;
 
 /** 工种状态（后端无专用字典，与班组状态取值一致） */
 export const WORK_TYPE_STATUS_OPTIONS = [

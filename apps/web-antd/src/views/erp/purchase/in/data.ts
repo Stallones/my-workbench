@@ -143,37 +143,6 @@ export function useFormSchema(formType: FormType): VbenFormSchema[] {
       rules: 'required',
     },
     {
-      fieldName: 'settlementMode',
-      label: '结算方式',
-      component: 'Select',
-      defaultValue: 'PAYABLE',
-      componentProps: {
-        disabled,
-        placeholder: '请选择结算方式',
-        options: [
-          { label: '对公应付', value: 'PAYABLE' },
-          { label: '私户垫付待报销', value: 'PRIVATE_ADVANCE' },
-        ],
-      },
-      rules: 'selectRequired',
-    },
-    {
-      fieldName: 'advancePayerName',
-      label: '垫付人',
-      component: 'Input',
-      dependencies: {
-        triggerFields: ['settlementMode'],
-        show: (values) => values.settlementMode === 'PRIVATE_ADVANCE',
-        rules: (values) =>
-          values.settlementMode === 'PRIVATE_ADVANCE' ? 'required' : null,
-      },
-      componentProps: {
-        disabled,
-        placeholder: '私户垫付人姓名',
-        allowClear: true,
-      },
-    },
-    {
       fieldName: 'invoiceType',
       label: '发票类型',
       component: 'Select',
@@ -577,21 +546,6 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
       field: 'supplierName',
       title: '供应商',
       minWidth: 120,
-    },
-    {
-      field: 'settlementMode',
-      title: '结算方式',
-      minWidth: 150,
-      formatter: ({ row }) => {
-        if (row.settlementMode === 'PRIVATE_ADVANCE') {
-          const remaining =
-            Number(row.totalPrice ?? 0) - Number(row.paymentPrice ?? 0);
-          return remaining > 0
-            ? `私户垫付·待报销${row.advancePayerName ? `（${row.advancePayerName}）` : ''}`
-            : '私户垫付·已核销';
-        }
-        return '对公应付';
-      },
     },
     {
       field: 'invoiceType',

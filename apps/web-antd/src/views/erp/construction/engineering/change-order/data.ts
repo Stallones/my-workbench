@@ -24,7 +24,6 @@ const CHANGE_TYPE_FALLBACK = [
 const CHANGE_STATUS_FALLBACK = [
   { label: '草稿', value: 0 },
   { label: '已确认', value: 10 },
-  { label: '已作废', value: 40 },
 ];
 
 const PRICING_SOURCE_FALLBACK = [
@@ -61,9 +60,6 @@ export function getChangeStatusTag(status?: number) {
   if (status === 10) {
     return { color: 'success', label: '已确认' };
   }
-  if (status === 40) {
-    return { color: 'error', label: '已作废' };
-  }
   return { color: 'default', label: '草稿' };
 }
 
@@ -72,9 +68,6 @@ export function getMeasurementTag(row: {
   measurementNo?: string;
   status?: number;
 }) {
-  if (row.status === 40) {
-    return { color: 'default', label: '已作废' };
-  }
   if (row.measurementId) {
     return {
       color: 'processing',
