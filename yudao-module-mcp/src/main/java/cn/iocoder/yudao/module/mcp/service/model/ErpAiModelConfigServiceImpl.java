@@ -70,7 +70,7 @@ public class ErpAiModelConfigServiceImpl implements ErpAiModelConfigService {
         applyDefaults(entity);
 
         if (Boolean.TRUE.equals(entity.getIsDefault())) {
-            modelConfigMapper.clearDefaultByPurpose(purpose);
+            modelConfigMapper.clearAllDefaults();
         }
         modelConfigMapper.insert(entity);
         return entity.getId();
@@ -81,7 +81,9 @@ public class ErpAiModelConfigServiceImpl implements ErpAiModelConfigService {
     public void updateModelConfig(AiModelConfigSaveReqVO reqVO) {
         ErpAiModelConfigDO existing = validateModelConfigExists(reqVO.getId());
         String provider = normalizeProvider(reqVO.getProvider());
-        String purpose = normalizePurpose(reqVO.getPurpose());
+        String purpose = StrUtil.isNotBlank(reqVO.getPurpose())
+                ? normalizePurpose(reqVO.getPurpose())
+                : StrUtil.blankToDefault(existing.getPurpose(), AiModelPurposeEnum.GENERAL.getCode());
         validateNameUnique(reqVO.getId(), reqVO.getName());
 
         ErpAiModelConfigDO updateObj = BeanUtils.toBean(reqVO, ErpAiModelConfigDO.class);
@@ -99,7 +101,7 @@ public class ErpAiModelConfigServiceImpl implements ErpAiModelConfigService {
         }
 
         if (Boolean.TRUE.equals(updateObj.getIsDefault())) {
-            modelConfigMapper.clearDefaultByPurpose(purpose);
+            modelConfigMapper.clearAllDefaults();
         }
         modelConfigMapper.updateById(updateObj);
     }
@@ -123,8 +125,8 @@ public class ErpAiModelConfigServiceImpl implements ErpAiModelConfigService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void setDefaultModelConfig(Long id) {
-        ErpAiModelConfigDO existing = validateModelConfigExists(id);
-        modelConfigMapper.clearDefaultByPurpose(existing.getPurpose());
+        validateModelConfigExists(id);
+        modelConfigMapper.clearAllDefaults();
         modelConfigMapper.updateById(ErpAiModelConfigDO.builder()
                 .id(id)
                 .isDefault(true)
@@ -173,23 +175,21 @@ public class ErpAiModelConfigServiceImpl implements ErpAiModelConfigService {
     }
 
     @Override
-    public ErpAiModelConfigDO getActiveVisionModelConfig() {
-        ErpAiModelConfigDO config = modelConfigMapper.selectActiveByPurpose(
-                AiModelPurposeEnum.VISION_OCR.getCode(), Boolean.TRUE);
+    public ErpAiModelConfigDO getActiveDefaultModelConfig() {
+        ErpAiModelConfigDO config = modelConfigMapper.selectActiveDefault();
         if (config != null) {
             return config;
         }
-        config = modelConfigMapper.selectActiveByPurpose(
-                AiModelPurposeEnum.VISION_OCR.getCode(), null);
-        if (config != null) {
-            return config;
-        }
-        config = modelConfigMapper.selectActiveByPurpose(
-                AiModelPurposeEnum.GENERAL.getCode(), Boolean.TRUE);
+        config = modelConfigMapper.selectLatestActive();
         if (config != null) {
             return config;
         }
         throw exception(AI_VISION_MODEL_NOT_CONFIGURED);
+    }
+
+    @Override
+    public ErpAiModelConfigDO getActiveVisionModelConfig() {
+        return getActiveDefaultModelConfig();
     }
 
     private String executeProbeRequest(ErpAiModelConfigDO config, String apiKey) {

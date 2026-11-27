@@ -303,7 +303,7 @@ public class AiVisionExtractServiceImpl implements AiVisionExtractService {
         return extractProviderResponseText(provider, rawResponse);
     }
 
-    static boolean isLoopbackUrl(String rawUrl) {
+    public static boolean isLoopbackUrl(String rawUrl) {
         if (StrUtil.isBlank(rawUrl)) {
             return false;
         }

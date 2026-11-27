@@ -45,6 +45,11 @@ public class McpServerProperties {
     private List<String> allowedMediaDirs = new ArrayList<>();
 
     /**
+     * AI 链路测试台临时上传媒体目录（自动纳入本地媒体白名单）
+     */
+    private String playgroundMediaDir = "./data/ai-playground-media";
+
+    /**
      * 单个媒体文件最大字节数（默认 20MB）
      */
     private long maxMediaBytes = 20L * 1024 * 1024;

@@ -153,8 +153,14 @@ public class McpMediaIngestService {
     }
 
     private List<Path> resolveAllowedRoots() {
-        List<String> dirs = properties.getAllowedMediaDirs();
-        if (CollUtil.isEmpty(dirs)) {
+        List<String> dirs = new ArrayList<>();
+        if (CollUtil.isNotEmpty(properties.getAllowedMediaDirs())) {
+            dirs.addAll(properties.getAllowedMediaDirs());
+        }
+        if (StrUtil.isNotBlank(properties.getPlaygroundMediaDir())) {
+            dirs.add(properties.getPlaygroundMediaDir());
+        }
+        if (dirs.isEmpty()) {
             return Collections.emptyList();
         }
         List<Path> roots = new ArrayList<>();

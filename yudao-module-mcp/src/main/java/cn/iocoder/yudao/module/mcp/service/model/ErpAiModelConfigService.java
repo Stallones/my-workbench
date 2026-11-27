@@ -27,12 +27,18 @@ public interface ErpAiModelConfigService {
     AiModelConfigTestRespVO testConnection(Long id);
 
     /**
-     * 获取当前启用的视觉识别模型配置
+     * 获取当前启用的全局默认模型配置（同时服务文本对话与视觉识图）
      *
      * 路由优先级：
-     * 1. status = 0 且 purpose = VISION_OCR 且 is_default = true
-     * 2. status = 0 且 purpose = VISION_OCR（按 id DESC 取第 1 条）
-     * 3. status = 0 且 purpose = GENERAL 且 is_default = true
+     * 1. status = 0 且 is_default = true（按 id DESC 取第 1 条）
+     * 2. status = 0 任意最新启用配置（按 id DESC 取第 1 条）
+     *
+     * @return 默认模型配置
+     */
+    ErpAiModelConfigDO getActiveDefaultModelConfig();
+
+    /**
+     * 获取当前启用的视觉识别模型配置（默认委托给全局默认模型）
      *
      * @return 视觉模型配置
      */

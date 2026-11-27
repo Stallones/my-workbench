@@ -51,4 +51,25 @@ public interface ErpAiModelConfigMapper extends BaseMapperX<ErpAiModelConfigDO> 
                 .last("LIMIT 1"));
     }
 
+    default void clearAllDefaults() {
+        update(null, new LambdaUpdateWrapper<ErpAiModelConfigDO>()
+                .eq(ErpAiModelConfigDO::getIsDefault, true)
+                .set(ErpAiModelConfigDO::getIsDefault, false));
+    }
+
+    default ErpAiModelConfigDO selectActiveDefault() {
+        return selectOne(new LambdaQueryWrapperX<ErpAiModelConfigDO>()
+                .eq(ErpAiModelConfigDO::getStatus, CommonStatusEnum.ENABLE.getStatus())
+                .eq(ErpAiModelConfigDO::getIsDefault, true)
+                .orderByDesc(ErpAiModelConfigDO::getId)
+                .last("LIMIT 1"));
+    }
+
+    default ErpAiModelConfigDO selectLatestActive() {
+        return selectOne(new LambdaQueryWrapperX<ErpAiModelConfigDO>()
+                .eq(ErpAiModelConfigDO::getStatus, CommonStatusEnum.ENABLE.getStatus())
+                .orderByDesc(ErpAiModelConfigDO::getId)
+                .last("LIMIT 1"));
+    }
+
 }

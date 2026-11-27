@@ -16,7 +16,7 @@ public interface McpErrorCodeConstants {
     ErrorCode AI_CRYPTO_KEY_MISSING = new ErrorCode(1_031_120_003, "未配置主密钥环境变量 AI_CRYPTO_KEY，拒绝保存模型密钥");
     ErrorCode AI_CRYPTO_FAILED = new ErrorCode(1_031_120_004, "模型密钥加解密失败");
     ErrorCode AI_MODEL_TEST_FAILED = new ErrorCode(1_031_120_005, "模型连通性测试失败：{}");
-    ErrorCode AI_VISION_MODEL_NOT_CONFIGURED = new ErrorCode(1_031_120_006, "未配置启用的视觉识别(VISION_OCR)或通用模型，请先在「AI 管理 → 模型配置」中配置");
+    ErrorCode AI_VISION_MODEL_NOT_CONFIGURED = new ErrorCode(1_031_120_006, "未配置启用的默认模型，请先在「AI 管理 → 模型配置」中配置并启用");
     ErrorCode AI_VISION_EXTRACT_FAILED = new ErrorCode(1_031_120_007, "AI 识别截图失败：{}");
     ErrorCode AI_VISION_IMAGE_INVALID = new ErrorCode(1_031_120_008, "上传文件必须为图片（JPG/PNG/WEBP）且不超过 10MB");
 

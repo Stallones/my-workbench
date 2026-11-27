@@ -98,24 +98,18 @@ class AiVisionExtractServiceImplTest {
         cn.iocoder.yudao.module.mcp.service.model.ErpAiModelConfigServiceImpl realModelService =
                 new cn.iocoder.yudao.module.mcp.service.model.ErpAiModelConfigServiceImpl(mapper, modelCryptoService);
 
-        ErpAiModelConfigDO defaultVision = ErpAiModelConfigDO.builder()
-                .id(1L).name("Vision-Default").purpose(AiModelPurposeEnum.VISION_OCR.getCode()).isDefault(true).status(0).build();
-        when(mapper.selectActiveByPurpose(AiModelPurposeEnum.VISION_OCR.getCode(), Boolean.TRUE)).thenReturn(defaultVision);
-        assertThat(realModelService.getActiveVisionModelConfig()).isSameAs(defaultVision);
+        ErpAiModelConfigDO defaultModel = ErpAiModelConfigDO.builder()
+                .id(1L).name("Default-Model").purpose(AiModelPurposeEnum.GENERAL.getCode()).isDefault(true).status(0).build();
+        when(mapper.selectActiveDefault()).thenReturn(defaultModel);
+        assertThat(realModelService.getActiveVisionModelConfig()).isSameAs(defaultModel);
 
-        when(mapper.selectActiveByPurpose(AiModelPurposeEnum.VISION_OCR.getCode(), Boolean.TRUE)).thenReturn(null);
-        ErpAiModelConfigDO fallbackVision = ErpAiModelConfigDO.builder()
-                .id(2L).name("Vision-Any").purpose(AiModelPurposeEnum.VISION_OCR.getCode()).isDefault(false).status(0).build();
-        when(mapper.selectActiveByPurpose(AiModelPurposeEnum.VISION_OCR.getCode(), null)).thenReturn(fallbackVision);
-        assertThat(realModelService.getActiveVisionModelConfig()).isSameAs(fallbackVision);
+        when(mapper.selectActiveDefault()).thenReturn(null);
+        ErpAiModelConfigDO latestActive = ErpAiModelConfigDO.builder()
+                .id(2L).name("Latest-Active").purpose(AiModelPurposeEnum.GENERAL.getCode()).isDefault(false).status(0).build();
+        when(mapper.selectLatestActive()).thenReturn(latestActive);
+        assertThat(realModelService.getActiveVisionModelConfig()).isSameAs(latestActive);
 
-        when(mapper.selectActiveByPurpose(AiModelPurposeEnum.VISION_OCR.getCode(), null)).thenReturn(null);
-        ErpAiModelConfigDO generalDefault = ErpAiModelConfigDO.builder()
-                .id(3L).name("General-Default").purpose(AiModelPurposeEnum.GENERAL.getCode()).isDefault(true).status(0).build();
-        when(mapper.selectActiveByPurpose(AiModelPurposeEnum.GENERAL.getCode(), Boolean.TRUE)).thenReturn(generalDefault);
-        assertThat(realModelService.getActiveVisionModelConfig()).isSameAs(generalDefault);
-
-        when(mapper.selectActiveByPurpose(AiModelPurposeEnum.GENERAL.getCode(), Boolean.TRUE)).thenReturn(null);
+        when(mapper.selectLatestActive()).thenReturn(null);
         assertThatThrownBy(realModelService::getActiveVisionModelConfig)
                 .isInstanceOf(ServiceException.class)
                 .extracting("code")
