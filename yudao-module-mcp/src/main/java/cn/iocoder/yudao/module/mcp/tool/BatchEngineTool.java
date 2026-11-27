@@ -24,6 +24,7 @@ import cn.iocoder.yudao.module.erp.construction.enums.ExpenseCategoryEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MeasurementWorkCategoryEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ReimburseApplicantTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ReimbursePayChannelEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.WorkerStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngDailyMeasureService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinReimburseService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpWorkerService;
@@ -277,20 +278,39 @@ public class BatchEngineTool {
 
         List<Long> createdIds = executeCommit(op, normalizedRows);
         Long firstId = CollUtil.isNotEmpty(createdIds) ? createdIds.get(0) : null;
+        String resolvedBizType = resolveCommitBizType(op);
         String bizNo = op + "(" + createdIds.size() + ")";
-        McpAuditContext.setBizRef(BIZ_TYPE_BATCH, firstId, bizNo);
-        McpToolResult.BizRef bizRef = new McpToolResult.BizRef(BIZ_TYPE_BATCH, firstId, bizNo);
+        McpAuditContext.setBizRef(resolvedBizType, firstId, bizNo);
+        McpToolResult.BizRef bizRef = new McpToolResult.BizRef(resolvedBizType, firstId, bizNo);
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("operation", op);
         data.put("committedCount", createdIds.size());
         data.put("createdIds", createdIds);
 
+        String summary = "WORKER_CREATE".equals(op)
+                ? String.format("批量操作 %s 已在单事务中提交完成，共写入 %d 条工人档案（默认置为停用状态，待人工确认后启用）", op, createdIds.size())
+                : String.format("批量操作 %s 已在单事务中提交完成，共写入 %d 条记录", op, createdIds.size());
+
         McpToolResult result = McpToolResult.ok(
-                String.format("批量操作 %s 已在单事务中提交完成，共写入 %d 条记录", op, createdIds.size()),
+                summary,
                 bizRef,
                 data);
         return McpToolSupport.cacheAndReturn(idempotencyService, "erp_batch_commit", idempotencyKey, result);
+    }
+
+    private String resolveCommitBizType(String op) {
+        return switch (op) {
+            case "WORKER_CREATE" -> "WORKER";
+            case "SUPPLIER_CREATE" -> "SUPPLIER";
+            case "CATALOG_CREATE" -> "CATALOG";
+            case "MACHINE_CREATE" -> "MACHINE";
+            case "MACHINE_SHIFT_CREATE" -> "MACHINE_SHIFT";
+            case "REIMBURSE_DRAFT_CREATE" -> "REIMBURSE";
+            case "OWNER_SUPPLIED_IN_CREATE" -> "OWNER_SUPPLIED_IN";
+            case "DAILY_MEASURE_DRAFT_CREATE" -> "DAILY_MEASURE";
+            default -> BIZ_TYPE_BATCH;
+        };
     }
 
     // ========== 红线拦截与解析 ==========
@@ -450,6 +470,10 @@ public class BatchEngineTool {
         LocalDate entryDate = readDate(rowIndex, row, "entryDate", null, rowErrors);
         LocalDate leaveDate = readDate(rowIndex, row, "leaveDate", null, rowErrors);
         Integer status = readInteger(rowIndex, row, "status", rowErrors);
+        if (status == null && row.get("status") == null) {
+            // AI 批量新建工人默认处于停用状态(20)，待人工确认后启用
+            status = WorkerStatusEnum.DISABLED.getStatus();
+        }
 
         if (rowErrors.size() == errorBefore) {
             Map<String, Object> norm = new LinkedHashMap<>();
@@ -1023,7 +1047,8 @@ public class BatchEngineTool {
         req.setTaxType(McpToolSupport.toStr(row.get("taxType")));
         req.setEntryDate(McpToolSupport.parseDate(McpToolSupport.toStr(row.get("entryDate")), null));
         req.setLeaveDate(McpToolSupport.parseDate(McpToolSupport.toStr(row.get("leaveDate")), null));
-        req.setStatus(McpToolSupport.toInteger(row.get("status")));
+        Integer status = McpToolSupport.toInteger(row.get("status"));
+        req.setStatus(status != null ? status : WorkerStatusEnum.DISABLED.getStatus());
         req.setRemark(McpToolSupport.toStr(row.get("remark")));
         return workerService.createWorker(req);
     }

@@ -80,4 +80,13 @@ public class McpLogRespVO {
     @Schema(description = "创建时间")
     private LocalDateTime createTime;
 
+    @Schema(description = "关联业务单据当前最新状态编码")
+    private Integer currentBizStatus;
+
+    @Schema(description = "关联业务单据当前最新状态名称")
+    private String currentBizStatusLabel;
+
+    @Schema(description = "关联业务单据当前最新状态标签色")
+    private String currentBizStatusColor;
+
 }

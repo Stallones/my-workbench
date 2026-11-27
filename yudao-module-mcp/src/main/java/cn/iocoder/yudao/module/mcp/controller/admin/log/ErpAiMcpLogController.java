@@ -8,6 +8,7 @@ import cn.iocoder.yudao.module.mcp.controller.admin.log.vo.McpLogRespVO;
 import cn.iocoder.yudao.module.mcp.controller.admin.log.vo.McpLogStatsRespVO;
 import cn.iocoder.yudao.module.mcp.dal.dataobject.log.ErpAiMcpLogDO;
 import cn.iocoder.yudao.module.mcp.service.log.ErpAiMcpLogService;
+import cn.iocoder.yudao.module.mcp.service.log.McpLogBizStatusResolver;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -30,13 +31,17 @@ public class ErpAiMcpLogController {
 
     @Resource
     private ErpAiMcpLogService mcpLogService;
+    @Resource
+    private McpLogBizStatusResolver bizStatusResolver;
 
     @GetMapping("/page")
     @Operation(summary = "获得 MCP 审计日志分页")
     @PreAuthorize("@ss.hasPermission('erp:ai-mcp-log:query')")
     public CommonResult<PageResult<McpLogRespVO>> getMcpLogPage(@Valid McpLogPageReqVO pageReqVO) {
         PageResult<ErpAiMcpLogDO> pageResult = mcpLogService.getLogPage(pageReqVO);
-        return success(BeanUtils.toBean(pageResult, McpLogRespVO.class));
+        PageResult<McpLogRespVO> voPage = BeanUtils.toBean(pageResult, McpLogRespVO.class);
+        bizStatusResolver.enrich(voPage.getList());
+        return success(voPage);
     }
 
     @GetMapping("/get")
@@ -44,7 +49,9 @@ public class ErpAiMcpLogController {
     @Parameter(name = "id", description = "日志编号", required = true)
     @PreAuthorize("@ss.hasPermission('erp:ai-mcp-log:query')")
     public CommonResult<McpLogRespVO> getMcpLog(@RequestParam("id") Long id) {
-        return success(BeanUtils.toBean(mcpLogService.getLog(id), McpLogRespVO.class));
+        McpLogRespVO respVO = BeanUtils.toBean(mcpLogService.getLog(id), McpLogRespVO.class);
+        bizStatusResolver.enrich(respVO);
+        return success(respVO);
     }
 
     @GetMapping("/stats")

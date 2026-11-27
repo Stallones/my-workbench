@@ -513,4 +513,31 @@ class BatchEngineToolTest {
                 .hasMessageContaining("模拟第二行数据库约束异常");
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void workerCreate_defaultsToDisabledStatusAndSetsWorkerBizRef() {
+        when(securityFrameworkService.hasPermission("erp:worker:create")).thenReturn(true);
+        when(workerService.createWorker(any(WorkerSaveReqVO.class))).thenReturn(31L);
+
+        String rowsJson = """
+                [
+                  {"name": "测试停用工", "idCard": "321102199001018888", "defaultDailyWage": 320}
+                ]
+                """;
+        McpToolResult preview = batchEngineTool.erpBatchPreview("WORKER_CREATE", 2L, rowsJson, null);
+        assertThat(preview.getStatus()).isEqualTo(McpToolResult.STATUS_NEED_CONFIRM);
+
+        McpToolResult commit = batchEngineTool.erpBatchCommit(preview.getConfirmToken(), null);
+        assertThat(commit.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
+        assertThat(commit.getSummary()).contains("默认置为停用状态");
+        assertThat(commit.getBizRef()).isNotNull();
+        assertThat(commit.getBizRef().getBizType()).isEqualTo("WORKER");
+        assertThat(commit.getBizRef().getBizId()).isEqualTo(31L);
+
+        ArgumentCaptor<WorkerSaveReqVO> workerCaptor = ArgumentCaptor.forClass(WorkerSaveReqVO.class);
+        verify(workerService).createWorker(workerCaptor.capture());
+        assertThat(workerCaptor.getValue().getStatus())
+                .isEqualTo(cn.iocoder.yudao.module.erp.construction.enums.WorkerStatusEnum.DISABLED.getStatus());
+    }
+
 }
