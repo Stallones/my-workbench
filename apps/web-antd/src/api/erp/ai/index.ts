@@ -166,6 +166,9 @@ export namespace ErpAiApi {
     durationMs?: number;
     creator?: string;
     createTime?: string;
+    currentBizStatus?: number;
+    currentBizStatusLabel?: string;
+    currentBizStatusColor?: string;
   }
 
   /** MCP 审计日志今日统计 */

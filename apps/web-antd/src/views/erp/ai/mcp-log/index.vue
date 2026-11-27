@@ -237,18 +237,29 @@ onMounted(() => {
           </template>
 
           <template #bizNo="{ row }">
-            <Button
-              v-if="row.bizNo || row.bizType"
-              class="!px-0 font-mono text-xs"
-              size="small"
-              type="link"
-              @click.stop="handleJumpBiz(row)"
-            >
-              {{
-                row.bizNo || resolveBizRoute(row.bizType)?.label || row.bizType
-              }}
-            </Button>
-            <span v-else class="text-xs text-muted-foreground">-</span>
+            <div class="flex flex-wrap items-center gap-1">
+              <Button
+                v-if="row.bizNo || row.bizType"
+                class="!px-0 font-mono text-xs"
+                size="small"
+                type="link"
+                @click.stop="handleJumpBiz(row)"
+              >
+                {{
+                  row.bizNo ||
+                  resolveBizRoute(row.bizType)?.label ||
+                  row.bizType
+                }}
+              </Button>
+              <span v-else class="text-xs text-muted-foreground">-</span>
+              <Tag
+                v-if="row.currentBizStatusLabel"
+                :color="row.currentBizStatusColor || 'default'"
+                class="mr-0 text-[11px]"
+              >
+                {{ row.currentBizStatusLabel }}
+              </Tag>
+            </div>
           </template>
 
           <template #mediaCount="{ row }">

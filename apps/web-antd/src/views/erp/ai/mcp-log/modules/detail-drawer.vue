@@ -179,6 +179,13 @@ const [Drawer, drawerApi] = useVbenDrawer({
               <span class="font-mono font-medium text-foreground">
                 {{ logDetail.bizNo || `#${logDetail.bizId}` }}
               </span>
+              <Tag
+                v-if="logDetail.currentBizStatusLabel"
+                :color="logDetail.currentBizStatusColor || 'default'"
+                class="mr-0"
+              >
+                最新状态：{{ logDetail.currentBizStatusLabel }}
+              </Tag>
             </div>
             <Button size="small" type="primary" ghost @click="handleJumpBiz">
               {{ bizRoute ? `前往${bizRoute.label}` : '查看单据类型' }}
