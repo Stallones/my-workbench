@@ -25,14 +25,6 @@ interface PendingUploadItem {
   previewUrl: string;
 }
 
-defineProps<{
-  showClose?: boolean;
-}>();
-
-const emit = defineEmits<{
-  close: [];
-}>();
-
 interface ChatUiMessage {
   id: string;
   role: 'assistant' | 'user';
@@ -44,6 +36,104 @@ interface ChatUiMessage {
     replyText: string;
   };
 }
+
+interface VoucherPreset {
+  accentColor: string;
+  buttonLabel: string;
+  fileName: string;
+  lines: string[];
+  prompt: string;
+  tip: string;
+  title: string;
+}
+
+defineProps<{
+  showClose?: boolean;
+}>();
+
+const emit = defineEmits<{
+  close: [];
+}>();
+
+const WRITE_IMAGE_PRESETS: VoucherPreset[] = [
+  {
+    buttonLabel: '打卡(带图)',
+    fileName: 'checkin_daily.png',
+    title: '镇江项目 · 今日全体打卡合照（不识图）',
+    lines: [
+      '项目：镇江项目管道安装',
+      '动作：全员出勤建记工单(status=5)',
+      '凭证：直接挂接 WORK_LOG 原图',
+    ],
+    prompt: '请按默认流程登记今日打卡',
+    tip: '自动生成 checkin_daily.png 并提交今日打卡记工单（严禁识图）',
+    accentColor: '#1677ff',
+  },
+  {
+    buttonLabel: '报销(带图)',
+    fileName: 'reimburse_ok.png',
+    title: '微信支付凭证 · 加班工作餐',
+    lines: ['商户：老味道餐馆', '实付金额：¥328.50', '报销人：张伟（MEAL）'],
+    prompt: '登记报销：张伟 328.50元 工作餐',
+    tip: '自动生成 reimburse_ok.png 并创建待审批报销单草稿',
+    accentColor: '#13c2c2',
+  },
+  {
+    buttonLabel: '采购入库(带图)',
+    fileName: 'purchase_ok.png',
+    title: '材料送货单 · 顺达/材料供应商1',
+    lines: [
+      '镀锌铁丝 DN12：100kg × ¥12.50 = ¥1250',
+      '膨胀螺栓 M12：20盒 × ¥30.00 = ¥600',
+      '合计：¥1850.00（两阶段确认入库）',
+    ],
+    prompt: '录入送货单并准备采购入库',
+    tip: '自动生成 purchase_ok.png 建采购单+待入库单，支持一键确认入库',
+    accentColor: '#52c41a',
+  },
+  {
+    buttonLabel: '现场签证(带图)',
+    fileName: 'change_order.png',
+    title: '工程现场签证 · 管道沟槽应急处置',
+    lines: [
+      '内容：东侧管道沟槽临时抽水与支护',
+      '工时：2人 × 8小时 × ¥60 = ¥960',
+      '附件：现场签证原图直接挂载',
+    ],
+    prompt: '请根据现场照片创建现场签证草稿',
+    tip: '自动生成 change_order.png 并创建工程变更/签证草稿',
+    accentColor: '#722ed1',
+  },
+];
+
+const FAULT_PRESETS: VoucherPreset[] = [
+  {
+    buttonLabel: '金额不符拦截',
+    fileName: 'reimburse_mismatch.png',
+    title: '报销截图交叉校验测试',
+    lines: [
+      '口述金额：¥500.00',
+      '截图识别：¥328.50',
+      '预期：NEED_CONFIRM 拦截二次确认',
+    ],
+    prompt: '登记报销：张伟 500元 工作餐',
+    tip: '口述 500 vs 截图 328.50，验证 NEED_CONFIRM 拦截',
+    accentColor: '#fa8c16',
+  },
+  {
+    buttonLabel: '采购偏差拦截',
+    fileName: 'purchase_diff.png',
+    title: '送货单金额偏差拦截测试',
+    lines: [
+      '行1小计虚报：1200 != 1250',
+      '宣称总额：2000 != 1850',
+      '预期：BigDecimal VALIDATION_ERROR 拒绝建单',
+    ],
+    prompt: '录入送货单并准备采购入库',
+    tip: '触发服务端 BigDecimal 算术拦截，拒绝入库',
+    accentColor: '#f5222d',
+  },
+];
 
 const loadingMenu = ref(false);
 const sending = ref(false);
@@ -84,6 +174,50 @@ function formatTraceJson(val: any): string {
   } catch {
     return String(val);
   }
+}
+
+async function createTestVoucherFile(preset: VoucherPreset): Promise<File> {
+  const canvas = document.createElement('canvas');
+  canvas.width = 480;
+  canvas.height = 240;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('浏览器不支持 Canvas 绘图');
+  }
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.fillStyle = preset.accentColor;
+  ctx.fillRect(0, 0, canvas.width, 48);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 18px sans-serif';
+  ctx.fillText(preset.title, 18, 31);
+
+  ctx.fillStyle = '#1f2937';
+  ctx.font = '15px sans-serif';
+  preset.lines.forEach((line, idx) => {
+    ctx.fillText(line, 20, 86 + idx * 34);
+  });
+
+  ctx.strokeStyle = '#e5e7eb';
+  ctx.strokeRect(1, 1, canvas.width - 2, canvas.height - 2);
+
+  ctx.fillStyle = '#6b7280';
+  ctx.font = '12px monospace';
+  ctx.fillText(`AI-PLAYGROUND FIXTURE · ${preset.fileName}`, 20, 218);
+
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((res) => {
+      if (res) {
+        resolve(res);
+      } else {
+        reject(new Error('生成测试凭证图片失败'));
+      }
+    }, 'image/png');
+  });
+  return new File([blob], preset.fileName, { type: 'image/png' });
 }
 
 function revokePendingUrls() {
@@ -202,29 +336,53 @@ function resolveConfirmAction(
   if (needConfirm.toolName === 'erp_prepare_purchase_and_in') {
     return { label: '一键确认入库', replyText: '确认入库' };
   }
+  if (needConfirm.toolName === 'erp_batch_preview') {
+    return { label: '一键确认批量提交', replyText: '确认提交' };
+  }
   return { label: '一键回复确认', replyText: '确认' };
 }
 
-async function handleSend(overrideText?: string) {
+async function handlePresetVoucherTest(preset: VoucherPreset) {
+  if (sending.value) {
+    return;
+  }
+  try {
+    const file = await createTestVoucherFile(preset);
+    await handleSend(preset.prompt, [file]);
+  } catch (error: any) {
+    message.error(error?.message || '生成测试图片失败');
+  }
+}
+
+async function handleSend(overrideText?: string, overrideFiles?: File[]) {
   if (sending.value) {
     return;
   }
   if (!menuInfo.value?.modelReady) {
-    message.warning('请先在左侧新增并启用一条默认模型配置');
+    message.warning('请先在「AI 管理 → 模型配置」中新增并启用默认模型');
     return;
   }
 
   const text = (overrideText ?? inputText.value).trim();
-  const filesToSend = pendingImages.value.map((item) => item.file);
+  const useOverrideFiles = Boolean(overrideFiles?.length);
+  const filesToSend = useOverrideFiles
+    ? (overrideFiles as File[])
+    : pendingImages.value.map((item) => item.file);
+
   if (!text && filesToSend.length === 0) {
     message.warning('请输入测试指令或选择测试图片');
     return;
   }
 
-  const localUserImages = pendingImages.value.map((item) => ({
-    fileName: item.file.name,
-    fileUrl: item.previewUrl,
-  }));
+  const localUserImages = useOverrideFiles
+    ? filesToSend.map((file) => ({
+        fileName: file.name,
+        fileUrl: URL.createObjectURL(file),
+      }))
+    : pendingImages.value.map((item) => ({
+        fileName: item.file.name,
+        fileUrl: item.previewUrl,
+      }));
 
   chatMessages.value.push({
     id: `u-${Date.now()}`,
@@ -236,7 +394,9 @@ async function handleSend(overrideText?: string) {
   if (overrideText === undefined) {
     inputText.value = '';
   }
-  pendingImages.value = [];
+  if (!useOverrideFiles) {
+    pendingImages.value = [];
+  }
   await scrollToBottom();
 
   sending.value = true;
@@ -368,23 +528,114 @@ defineExpose({
         </Popover>
       </div>
 
-      <!-- 数字快捷指令 1~9 -->
-      <div class="flex flex-wrap gap-1">
-        <Tooltip
-          v-for="cmd in (menuInfo?.commands || []).filter(
-            (c) => c.code !== '0',
-          )"
-          :key="cmd.code"
-          :title="cmd.description"
-        >
-          <Button
-            size="small"
-            :disabled="sending"
-            @click="handleSend(cmd.sampleInput)"
+      <!-- 真实写入测试区 -->
+      <div class="space-y-1">
+        <div class="text-[11px] font-medium text-primary">
+          写入链路测试（点击直接落库并写审计日志）
+        </div>
+        <div class="flex flex-wrap gap-1">
+          <Tooltip title="写入项目记忆：老王 → 王强">
+            <Button
+              size="small"
+              type="primary"
+              ghost
+              :disabled="sending"
+              @click="handleSend('10')"
+            >
+              写记忆
+            </Button>
+          </Tooltip>
+          <Tooltip
+            v-for="preset in WRITE_IMAGE_PRESETS"
+            :key="preset.fileName"
+            :title="preset.tip"
           >
-            {{ cmd.code }}.{{ cmd.label }}
-          </Button>
-        </Tooltip>
+            <Button
+              size="small"
+              type="primary"
+              ghost
+              :disabled="sending"
+              @click="handlePresetVoucherTest(preset)"
+            >
+              {{ preset.buttonLabel }}
+            </Button>
+          </Tooltip>
+          <Tooltip title="写入机械台班草稿（挖掘机 0.5 天）">
+            <Button
+              size="small"
+              type="primary"
+              ghost
+              :disabled="sending"
+              @click="handleSend('11')"
+            >
+              机械台班
+            </Button>
+          </Tooltip>
+          <Tooltip title="批量新建工人（预检 -> 一键确认提交）">
+            <Button
+              size="small"
+              type="primary"
+              ghost
+              :disabled="sending"
+              @click="handleSend('7')"
+            >
+              批量建工人
+            </Button>
+          </Tooltip>
+          <Popover placement="bottomRight" trigger="click">
+            <template #content>
+              <div class="flex flex-col gap-1.5">
+                <Button
+                  v-for="fault in FAULT_PRESETS"
+                  :key="fault.fileName"
+                  size="small"
+                  danger
+                  ghost
+                  :disabled="sending"
+                  @click="handlePresetVoucherTest(fault)"
+                >
+                  {{ fault.buttonLabel }}
+                </Button>
+                <Button
+                  size="small"
+                  danger
+                  ghost
+                  :disabled="sending"
+                  @click="handleSend('8')"
+                >
+                  8.财务红线越权(403)
+                </Button>
+              </div>
+            </template>
+            <Button size="small" danger ghost :disabled="sending">
+              拦截测试
+            </Button>
+          </Popover>
+        </div>
+      </div>
+
+      <!-- 只读查询测试区 -->
+      <div class="space-y-1">
+        <div class="text-[11px] font-medium text-muted-foreground">
+          只读查询测试
+        </div>
+        <div class="flex flex-wrap gap-1">
+          <Tooltip
+            v-for="cmd in (menuInfo?.commands || []).filter(
+              (c) => !['0', '7', '8'].includes(c.code),
+            )"
+            :key="cmd.code"
+            :title="cmd.description"
+          >
+            <Button
+              size="small"
+              :disabled="sending"
+              @click="handleSend(cmd.sampleInput)"
+            >
+              {{ cmd.code }}.{{ cmd.label }}
+            </Button>
+          </Tooltip>
+        </div>
       </div>
 
       <Alert
@@ -392,7 +643,7 @@ defineExpose({
         banner
         show-icon
         type="warning"
-        message="当前没有启用的默认模型，请先在左侧配置并开启「默认模型」。"
+        message="当前没有启用的默认模型，请先在「AI 管理 → 模型配置」中配置并启用默认模型。"
         class="rounded text-xs"
       />
     </div>
@@ -402,7 +653,7 @@ defineExpose({
       <Empty
         v-if="chatMessages.length === 0"
         :image="Empty.PRESENTED_IMAGE_SIMPLE"
-        description="点击上方 1~9 指令、直接打字（如发送 0 查看菜单）、或上传/粘贴固定名称图片即可跑通完整工具链路"
+        description="点上方「写入链路测试」可一键生成凭证图并落库；也可发送数字 0~11 或自己上传固定名图片"
         class="my-8"
       />
 
@@ -559,14 +810,14 @@ result: {{ formatTraceJson(trace.rawResult) }}</pre>
       <Input.TextArea
         v-model:value="inputText"
         :auto-size="{ minRows: 2, maxRows: 4 }"
-        placeholder="输入数字指令(0~9)或业务消息，支持粘贴/上传固定名称测试图（Enter 发送，Shift+Enter 换行）"
+        placeholder="输入数字指令(0~11)或业务消息，支持粘贴/上传固定名称测试图（Enter 发送，Shift+Enter 换行）"
         @keydown="handleTextareaKeydown"
         @paste="handlePaste"
       />
 
       <div class="mt-2 flex items-center justify-between gap-2">
         <span class="text-[11px] text-muted-foreground">
-          支持：打卡图 / 支付截图 / 采购清单图
+          支持：打卡图 / 支付截图 / 采购清单图 / 现场签证图
         </span>
         <div class="flex items-center gap-1.5">
           <Button size="small" :disabled="sending" @click="triggerFilePick">
