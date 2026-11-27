@@ -47,12 +47,15 @@ const [Modal, modalApi] = useVbenModal({
     }
     const values = (await formApi.getValues()) as ErpAiApi.ModelConfigSaveReq;
     const payload: ErpAiApi.ModelConfigSaveReq = {
-      ...values,
       id: formData.value?.id,
       name: String(values.name ?? '').trim(),
+      provider: values.provider,
       baseUrl: String(values.baseUrl ?? '').trim(),
       modelId: String(values.modelId ?? '').trim(),
       apiKey: values.apiKey ? String(values.apiKey).trim() : '',
+      isDefault: Boolean(values.isDefault),
+      status: values.status ?? 0,
+      remark: values.remark ? String(values.remark).trim() : '',
     };
 
     modalApi.lock();

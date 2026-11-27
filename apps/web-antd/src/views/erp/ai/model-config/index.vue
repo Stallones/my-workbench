@@ -2,10 +2,12 @@
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpAiApi } from '#/api/erp/ai';
 
+import { ref } from 'vue';
+
 import { Page, useVbenModal } from '@vben/common-ui';
 import { formatDateTime } from '@vben/utils';
 
-import { message, Tag, Tooltip } from 'ant-design-vue';
+import { Button, message, Tag, Tooltip } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -18,15 +20,18 @@ import { $t } from '#/locales';
 
 import {
   getProviderMeta,
-  getPurposeMeta,
   getStatusMeta,
   getTestStatusMeta,
   useGridColumns,
   useGridFormSchema,
 } from './data';
 import FormModalComponent from './modules/form.vue';
+import TestChatPanel from './modules/test-chat-panel.vue';
 
 defineOptions({ name: 'ErpAiModelConfig' });
+
+const showTestPanel = ref(true);
+const chatPanelRef = ref<InstanceType<typeof TestChatPanel>>();
 
 const [FormModal, formModalApi] = useVbenModal({
   connectedComponent: FormModalComponent,
@@ -35,6 +40,7 @@ const [FormModal, formModalApi] = useVbenModal({
 
 function handleRefresh() {
   void gridApi.query();
+  void chatPanelRef.value?.refreshMenu();
 }
 
 function handleCreate() {
@@ -83,7 +89,7 @@ async function handleSetDefault(row: ErpAiApi.ModelConfig) {
   });
   try {
     await setDefaultModelConfig(row.id);
-    message.success('已设为同用途默认模型');
+    message.success('已设为全局默认模型（同时服务文本对话与图片识图）');
     handleRefresh();
   } finally {
     hideLoading();
@@ -141,102 +147,115 @@ const [Grid, gridApi] = useVbenVxeGrid({
 <template>
   <Page auto-content-height>
     <FormModal @success="handleRefresh" />
-    <Grid table-title="AI 模型配置">
-      <template #toolbar-tools>
-        <TableAction
-          :actions="[
-            {
-              label: $t('ui.actionTitle.create', ['模型配置']),
-              type: 'primary',
-              icon: ACTION_ICON.ADD,
-              auth: ['erp:ai-model:create'],
-              onClick: handleCreate,
-            },
-          ]"
-        />
-      </template>
+    <div class="flex h-full gap-3 overflow-hidden">
+      <div class="h-full min-w-0 flex-1">
+        <Grid table-title="AI 模型配置">
+          <template #toolbar-tools>
+            <div class="flex items-center gap-2">
+              <TableAction
+                :actions="[
+                  {
+                    label: $t('ui.actionTitle.create', ['模型配置']),
+                    type: 'primary',
+                    icon: ACTION_ICON.ADD,
+                    auth: ['erp:ai-model:create'],
+                    onClick: handleCreate,
+                  },
+                ]"
+              />
+              <Button @click="showTestPanel = !showTestPanel">
+                {{ showTestPanel ? '收起测试台' : '展开测试台' }}
+              </Button>
+            </div>
+          </template>
 
-      <template #provider="{ row }">
-        <Tag :color="getProviderMeta(row.provider).color">
-          {{ getProviderMeta(row.provider).label }}
-        </Tag>
-      </template>
-
-      <template #purpose="{ row }">
-        <Tag :color="getPurposeMeta(row.purpose).color">
-          {{ getPurposeMeta(row.purpose).label }}
-        </Tag>
-      </template>
-
-      <template #isDefault="{ row }">
-        <Tag v-if="row.isDefault" color="gold">默认路由</Tag>
-        <span v-else class="text-xs text-muted-foreground">-</span>
-      </template>
-
-      <template #status="{ row }">
-        <Tag :color="getStatusMeta(row.status).color">
-          {{ getStatusMeta(row.status).label }}
-        </Tag>
-      </template>
-
-      <template #lastTest="{ row }">
-        <div class="flex flex-col gap-0.5 py-1">
-          <div class="flex items-center gap-1.5">
-            <Tag :color="getTestStatusMeta(row.lastTestStatus).color">
-              {{ getTestStatusMeta(row.lastTestStatus).label }}
+          <template #provider="{ row }">
+            <Tag :color="getProviderMeta(row.provider).color">
+              {{ getProviderMeta(row.provider).label }}
             </Tag>
-            <span v-if="row.lastTestTime" class="text-xs text-muted-foreground">
-              {{ formatDateTime(row.lastTestTime) }}
-            </span>
-          </div>
-          <Tooltip v-if="row.lastTestMessage" :title="row.lastTestMessage">
-            <span class="max-w-56 truncate text-xs text-muted-foreground">
-              {{ row.lastTestMessage }}
-            </span>
-          </Tooltip>
-        </div>
-      </template>
+          </template>
 
-      <template #actions="{ row }">
-        <TableAction
-          :actions="[
-            {
-              label: '测试连通',
-              type: 'link',
-              auth: ['erp:ai-model:test'],
-              onClick: handleTest.bind(null, row),
-            },
-            {
-              label: '设为默认',
-              type: 'link',
-              auth: ['erp:ai-model:update'],
-              ifShow: () => !row.isDefault,
-              popConfirm: {
-                title: `确认将「${row.name}」设为「${getPurposeMeta(row.purpose).label}」用途的默认模型吗？`,
-                confirm: handleSetDefault.bind(null, row),
-              },
-            },
-            {
-              label: $t('common.edit'),
-              type: 'link',
-              icon: ACTION_ICON.EDIT,
-              auth: ['erp:ai-model:update'],
-              onClick: handleEdit.bind(null, row),
-            },
-            {
-              label: $t('common.delete'),
-              type: 'link',
-              danger: true,
-              icon: ACTION_ICON.DELETE,
-              auth: ['erp:ai-model:delete'],
-              popConfirm: {
-                title: $t('ui.actionMessage.deleteConfirm', [row.name]),
-                confirm: handleDelete.bind(null, row),
-              },
-            },
-          ]"
-        />
-      </template>
-    </Grid>
+          <template #isDefault="{ row }">
+            <Tag v-if="row.isDefault" color="gold">默认模型</Tag>
+            <span v-else class="text-xs text-muted-foreground">-</span>
+          </template>
+
+          <template #status="{ row }">
+            <Tag :color="getStatusMeta(row.status).color">
+              {{ getStatusMeta(row.status).label }}
+            </Tag>
+          </template>
+
+          <template #lastTest="{ row }">
+            <div class="flex flex-col gap-0.5 py-1">
+              <div class="flex items-center gap-1.5">
+                <Tag :color="getTestStatusMeta(row.lastTestStatus).color">
+                  {{ getTestStatusMeta(row.lastTestStatus).label }}
+                </Tag>
+                <span
+                  v-if="row.lastTestTime"
+                  class="text-xs text-muted-foreground"
+                >
+                  {{ formatDateTime(row.lastTestTime) }}
+                </span>
+              </div>
+              <Tooltip v-if="row.lastTestMessage" :title="row.lastTestMessage">
+                <span class="max-w-56 truncate text-xs text-muted-foreground">
+                  {{ row.lastTestMessage }}
+                </span>
+              </Tooltip>
+            </div>
+          </template>
+
+          <template #actions="{ row }">
+            <TableAction
+              :actions="[
+                {
+                  label: '测试连通',
+                  type: 'link',
+                  auth: ['erp:ai-model:test'],
+                  onClick: handleTest.bind(null, row),
+                },
+                {
+                  label: '设为默认',
+                  type: 'link',
+                  auth: ['erp:ai-model:update'],
+                  ifShow: () => !row.isDefault,
+                  popConfirm: {
+                    title: `确认将「${row.name}」设为全局默认模型吗？`,
+                    confirm: handleSetDefault.bind(null, row),
+                  },
+                },
+                {
+                  label: $t('common.edit'),
+                  type: 'link',
+                  icon: ACTION_ICON.EDIT,
+                  auth: ['erp:ai-model:update'],
+                  onClick: handleEdit.bind(null, row),
+                },
+                {
+                  label: $t('common.delete'),
+                  type: 'link',
+                  danger: true,
+                  icon: ACTION_ICON.DELETE,
+                  auth: ['erp:ai-model:delete'],
+                  popConfirm: {
+                    title: $t('ui.actionMessage.deleteConfirm', [row.name]),
+                    confirm: handleDelete.bind(null, row),
+                  },
+                },
+              ]"
+            />
+          </template>
+        </Grid>
+      </div>
+
+      <div
+        v-show="showTestPanel"
+        class="h-full w-[420px] shrink-0 xl:w-[460px]"
+      >
+        <TestChatPanel ref="chatPanelRef" />
+      </div>
+    </div>
   </Page>
 </template>

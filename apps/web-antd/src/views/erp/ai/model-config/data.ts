@@ -13,17 +13,6 @@ export const MODEL_PROVIDER_OPTIONS: Array<{
   { label: '本地 Ollama', value: 'OLLAMA', color: 'cyan' },
 ];
 
-export const MODEL_PURPOSE_OPTIONS: Array<{
-  color: string;
-  label: string;
-  value: string;
-}> = [
-  { label: '通用对话', value: 'GENERAL', color: 'default' },
-  { label: '视觉识图 / OCR', value: 'VISION_OCR', color: 'processing' },
-  { label: '文本结构化抽取', value: 'TEXT_EXTRACT', color: 'gold' },
-  { label: '向量嵌入', value: 'EMBEDDING', color: 'cyan' },
-];
-
 export const MODEL_STATUS_OPTIONS: Array<{
   color: string;
   label: string;
@@ -47,16 +36,6 @@ export function getProviderMeta(provider?: string) {
     MODEL_PROVIDER_OPTIONS.find((item) => item.value === provider) ?? {
       label: provider || '-',
       value: provider || '',
-      color: 'default',
-    }
-  );
-}
-
-export function getPurposeMeta(purpose?: string) {
-  return (
-    MODEL_PURPOSE_OPTIONS.find((item) => item.value === purpose) ?? {
-      label: purpose || '-',
-      value: purpose || '',
       color: 'default',
     }
   );
@@ -107,19 +86,6 @@ export function useGridFormSchema(): VbenFormSchema[] {
       },
     },
     {
-      fieldName: 'purpose',
-      label: '用途',
-      component: 'Select',
-      componentProps: {
-        options: MODEL_PURPOSE_OPTIONS.map(({ label, value }) => ({
-          label,
-          value,
-        })),
-        allowClear: true,
-        placeholder: '请选择用途',
-      },
-    },
-    {
       fieldName: 'status',
       label: '状态',
       component: 'Select',
@@ -141,68 +107,62 @@ export function useGridColumns(): VxeTableGridOptions<ErpAiApi.ModelConfig>['col
     {
       field: 'name',
       title: '配置名称',
-      minWidth: 160,
+      minWidth: 140,
       fixed: 'left',
     },
     {
       field: 'provider',
       title: '供应商',
-      width: 150,
+      width: 140,
       slots: { default: 'provider' },
-    },
-    {
-      field: 'purpose',
-      title: '用途',
-      width: 150,
-      slots: { default: 'purpose' },
     },
     {
       field: 'modelId',
       title: 'Model ID',
-      minWidth: 160,
+      minWidth: 140,
     },
     {
       field: 'baseUrl',
       title: 'Base URL',
-      minWidth: 230,
+      minWidth: 200,
       showOverflow: 'tooltip',
     },
     {
       field: 'apiKeyMasked',
       title: 'API Key（脱敏）',
-      width: 150,
+      width: 130,
       formatter: ({ cellValue }) => cellValue || '-',
     },
     {
       field: 'isDefault',
-      title: '默认路由',
-      width: 110,
+      title: '默认模型',
+      width: 100,
       align: 'center',
       slots: { default: 'isDefault' },
     },
     {
       field: 'status',
       title: '状态',
-      width: 90,
+      width: 80,
       align: 'center',
       slots: { default: 'status' },
     },
     {
       field: 'lastTestStatus',
       title: '最近连通测试',
-      minWidth: 210,
+      minWidth: 190,
       slots: { default: 'lastTest' },
     },
     {
       title: '操作',
-      width: 260,
+      width: 240,
       fixed: 'right',
       slots: { default: 'actions' },
     },
   ];
 }
 
-/** 新增/编辑表单 Schema */
+/** 新增/编辑表单 Schema（精简版：单默认模型同时服务文本与图片） */
 export function useFormSchema(): VbenFormSchema[] {
   return [
     {
@@ -220,7 +180,7 @@ export function useFormSchema(): VbenFormSchema[] {
       rules: 'required',
       componentProps: {
         maxlength: 100,
-        placeholder: '如：阿里云千问视觉 / Gemini Flash',
+        placeholder: '如：Fake 测试网关 / 阿里云千问多模态',
       },
     },
     {
@@ -238,27 +198,14 @@ export function useFormSchema(): VbenFormSchema[] {
       },
     },
     {
-      fieldName: 'purpose',
-      label: '用途',
-      component: 'Select',
-      rules: 'required',
-      defaultValue: 'GENERAL',
-      componentProps: {
-        options: MODEL_PURPOSE_OPTIONS.map(({ label, value }) => ({
-          label,
-          value,
-        })),
-        placeholder: '请选择用途',
-      },
-    },
-    {
       fieldName: 'modelId',
       label: 'Model ID',
       component: 'Input',
       rules: 'required',
+      formItemClass: 'col-span-2',
       componentProps: {
         maxlength: 128,
-        placeholder: '如：qwen-vl-max / gemini-2.5-flash',
+        placeholder: '如：fake-vision-v1 / qwen-vl-max / gemini-2.5-flash',
       },
     },
     {
@@ -269,7 +216,8 @@ export function useFormSchema(): VbenFormSchema[] {
       formItemClass: 'col-span-2',
       componentProps: {
         maxlength: 512,
-        placeholder: '如：https://dashscope.aliyuncs.com/compatible-mode/v1',
+        placeholder:
+          '如：http://127.0.0.1:18080/v1 或 https://dashscope.aliyuncs.com/compatible-mode/v1',
       },
     },
     {
@@ -281,41 +229,6 @@ export function useFormSchema(): VbenFormSchema[] {
       componentProps: {
         autocomplete: 'new-password',
         placeholder: '请输入 API Key（AES-256-GCM 加密存储）',
-      },
-    },
-    {
-      fieldName: 'temperature',
-      label: '采样温度',
-      component: 'InputNumber',
-      defaultValue: 0.1,
-      componentProps: {
-        min: 0,
-        max: 2,
-        step: 0.05,
-        precision: 2,
-        placeholder: '表单抽取建议 0.00~0.20',
-      },
-    },
-    {
-      fieldName: 'timeoutSeconds',
-      label: '超时时间(秒)',
-      component: 'InputNumber',
-      defaultValue: 60,
-      componentProps: {
-        min: 3,
-        max: 600,
-        precision: 0,
-      },
-    },
-    {
-      fieldName: 'maxRetries',
-      label: '最大重试次数',
-      component: 'InputNumber',
-      defaultValue: 1,
-      componentProps: {
-        min: 0,
-        max: 5,
-        precision: 0,
       },
     },
     {
@@ -332,10 +245,10 @@ export function useFormSchema(): VbenFormSchema[] {
     },
     {
       fieldName: 'isDefault',
-      label: '设为默认路由',
+      label: '设为默认模型',
       component: 'Switch',
-      defaultValue: false,
-      help: '同用途下仅允许一个默认启用模型',
+      defaultValue: true,
+      help: '全局默认模型同时接管文本对话与图片识图，采用系统默认参数',
     },
     {
       fieldName: 'remark',

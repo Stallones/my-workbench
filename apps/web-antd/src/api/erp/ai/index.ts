@@ -218,6 +218,62 @@ export namespace ErpAiApi {
     items?: VisionPurchaseExtractItem[];
     warnings?: string[];
   }
+
+  /** AI 链路测试台：数字快捷指令 */
+  export interface PlaygroundMenuCommand {
+    code: string;
+    label: string;
+    description: string;
+    sampleInput: string;
+  }
+
+  /** AI 链路测试台：固定图片触发剧本 */
+  export interface PlaygroundImageFlow {
+    fileName: string;
+    label: string;
+    description: string;
+  }
+
+  /** AI 链路测试台：默认菜单与活跃模型信息 */
+  export interface PlaygroundMenuInfo {
+    activeModelName?: string;
+    activeProvider?: ModelProvider;
+    modelReady: boolean;
+    commands: PlaygroundMenuCommand[];
+    imageFlows: PlaygroundImageFlow[];
+    registeredTools: string[];
+  }
+
+  /** AI 链路测试台：上传图片回传元数据 */
+  export interface PlaygroundUploadedMedia {
+    fileName: string;
+    localPath: string;
+    fileUrl: string;
+  }
+
+  /** AI 链路测试台：工具调用轨迹 */
+  export interface PlaygroundToolTrace {
+    toolName: string;
+    argumentsJson: string;
+    status: string;
+    summary: string;
+    bizType?: string;
+    bizId?: number;
+    bizNo?: string;
+    warnings?: string[];
+    durationMs?: number;
+    rawResult?: any;
+  }
+
+  /** AI 链路测试台：对话响应 */
+  export interface PlaygroundChatResult {
+    reply: string;
+    modelName: string;
+    provider: ModelProvider;
+    uploadedImages: PlaygroundUploadedMedia[];
+    toolTraces: PlaygroundToolTrace[];
+    messages: Array<Record<string, any>>;
+  }
 }
 
 // ==================== 模型配置 ====================
@@ -361,5 +417,46 @@ export function extractPurchaseFromImage(file: File, projectId?: number) {
     '/erp/ai/vision/extract-purchase',
     data,
     { timeout: 90_000 },
+  );
+}
+
+// ==================== AI 链路测试台 ====================
+
+/** 获取 AI 链路测试台默认菜单与模型状态 */
+export function getPlaygroundMenu() {
+  return requestClient.get<ErpAiApi.PlaygroundMenuInfo>(
+    '/erp/ai/playground/menu',
+  );
+}
+
+/** 发送文本/图片消息至 AI 链路测试台 */
+export function sendPlaygroundChat(params: {
+  files?: File[];
+  historyJson?: string;
+  message?: string;
+  projectId?: number;
+}) {
+  const formData = new FormData();
+  if (params.message !== undefined && params.message !== '') {
+    formData.append('message', params.message);
+  }
+  if (params.historyJson) {
+    formData.append('historyJson', params.historyJson);
+  }
+  if (params.projectId !== undefined && params.projectId !== null) {
+    formData.append('projectId', String(params.projectId));
+  }
+  if (params.files?.length) {
+    for (const file of params.files) {
+      formData.append('files', file);
+    }
+  }
+  return requestClient.post<ErpAiApi.PlaygroundChatResult>(
+    '/erp/ai/playground/chat',
+    formData,
+    {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 90_000,
+    },
   );
 }
