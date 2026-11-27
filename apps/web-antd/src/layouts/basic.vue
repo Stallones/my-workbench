@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import type { NotificationItem } from '@vben/layouts';
 
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue';
 
 import { AuthenticationLoginExpiredModal, useVbenModal } from '@vben/common-ui';
 import { VBEN_DOC_URL, VBEN_GITHUB_URL } from '@vben/constants';
@@ -47,6 +47,15 @@ const [HelpModal, helpModalApi] = useVbenModal({
   connectedComponent: Help,
 });
 const { isDark } = usePreferences();
+
+const enableAiPlayground =
+  import.meta.env.DEV &&
+  import.meta.env.VITE_APP_AI_PLAYGROUND_ENABLE !== 'false';
+const AiPlaygroundFloat = enableAiPlayground
+  ? defineAsyncComponent(
+      () => import('#/components/erp-ai-playground/ai-playground-float.vue'),
+    )
+  : null;
 
 const menus = computed(() => [
   {
@@ -270,4 +279,5 @@ watch(
     </template>
   </BasicLayout>
   <HelpModal />
+  <AiPlaygroundFloat v-if="enableAiPlayground && AiPlaygroundFloat" />
 </template>

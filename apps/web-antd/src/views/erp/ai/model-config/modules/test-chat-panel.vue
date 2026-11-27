@@ -25,6 +25,14 @@ interface PendingUploadItem {
   previewUrl: string;
 }
 
+defineProps<{
+  showClose?: boolean;
+}>();
+
+const emit = defineEmits<{
+  close: [];
+}>();
+
 interface ChatUiMessage {
   id: string;
   role: 'assistant' | 'user';
@@ -316,6 +324,9 @@ defineExpose({
           菜单
         </Button>
         <Button size="small" @click="handleClearSession">清空</Button>
+        <Button v-if="showClose" size="small" @click="emit('close')">
+          关闭
+        </Button>
       </div>
     </div>
 
