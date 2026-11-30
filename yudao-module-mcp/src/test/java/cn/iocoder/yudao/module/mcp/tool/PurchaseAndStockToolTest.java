@@ -6,7 +6,6 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAttachme
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
-import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInItemDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseOrderDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseOrderItemDO;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInMapper;
@@ -20,7 +19,6 @@ import cn.iocoder.yudao.module.infra.dal.mysql.file.FileMapper;
 import cn.iocoder.yudao.module.infra.service.file.FileService;
 import cn.iocoder.yudao.module.mcp.framework.config.McpServerProperties;
 import cn.iocoder.yudao.module.mcp.framework.support.McpAuditContext;
-import cn.iocoder.yudao.module.mcp.framework.support.McpConfirmTokenService;
 import cn.iocoder.yudao.module.mcp.framework.support.McpIdempotencyService;
 import cn.iocoder.yudao.module.mcp.framework.support.McpMediaIngestService;
 import cn.iocoder.yudao.module.mcp.framework.support.McpToolResult;
@@ -32,25 +30,21 @@ import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.ValueOperations;
 
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 /**
- * 验收测试 4：目标 3 — 采购 BigDecimal 核算阻断、两阶段确认令牌签发、防篡改指纹校验与审核入库
+ * 验收测试 4：目标 3 — 采购 BigDecimal 核算阻断、待审核入库单（status=10）生成与送货单原图挂载
  */
 @ExtendWith(MockitoExtension.class)
 class PurchaseAndStockToolTest {
@@ -80,12 +74,7 @@ class PurchaseAndStockToolTest {
     private McpIdempotencyService idempotencyService;
     @Mock
     private SecurityFrameworkService securityFrameworkService;
-    @Mock
-    private StringRedisTemplate stringRedisTemplate;
-    @Mock
-    private ValueOperations<String, String> valueOperations;
 
-    private final Map<String, String> redisStore = new ConcurrentHashMap<>();
     private PurchaseAndStockTool purchaseAndStockTool;
     private Path allowedMediaDir;
 
@@ -99,15 +88,6 @@ class PurchaseAndStockToolTest {
         props.setMaxMediaBytes(10 * 1024 * 1024L);
         McpMediaIngestService mediaIngestService = new McpMediaIngestService(props, fileService, fileMapper);
 
-        lenient().when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
-        lenient().doAnswer(inv -> {
-            redisStore.put(inv.getArgument(0), inv.getArgument(1));
-            return null;
-        }).when(valueOperations).set(anyString(), anyString(), any(Duration.class));
-        lenient().when(valueOperations.get(anyString())).thenAnswer(inv -> redisStore.get(inv.<String>getArgument(0)));
-        lenient().when(valueOperations.getAndDelete(anyString())).thenAnswer(inv -> redisStore.remove(inv.<String>getArgument(0)));
-
-        McpConfirmTokenService confirmTokenService = new McpConfirmTokenService(stringRedisTemplate);
         purchaseAndStockTool = new PurchaseAndStockTool(
                 purchaseOrderService,
                 purchaseInService,
@@ -117,7 +97,6 @@ class PurchaseAndStockToolTest {
                 projectWarehouseMapper,
                 finAttachmentMapper,
                 mediaIngestService,
-                confirmTokenService,
                 idempotencyService,
                 securityFrameworkService);
     }
@@ -152,7 +131,7 @@ class PurchaseAndStockToolTest {
     }
 
     @Test
-    void prepareAndCommitPurchaseIn_fullFlowAndTamperProtection() throws Exception {
+    void preparePurchaseAndIn_createsDraftPurchaseInAndAttachesProofImage() throws Exception {
         Path deliveryNote = allowedMediaDir.resolve("delivery.jpg");
         byte[] bytes = new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, 0x22};
         Files.write(deliveryNote, bytes);
@@ -195,20 +174,8 @@ class PurchaseAndStockToolTest {
         draftIn.setProjectId(1024L);
         draftIn.setStatus(ErpAuditStatus.PROCESS.getStatus());
         draftIn.setTotalPrice(new BigDecimal("1850.00"));
-        List<ErpPurchaseInItemDO> draftItems = List.of(
-                ErpPurchaseInItemDO.builder()
-                        .id(1L).inId(1088L).orderItemId(3011L).catalogId(88L).itemName("镀锌铁丝")
-                        .count(new BigDecimal("10")).purchasePrice(new BigDecimal("150.00"))
-                        .totalPrice(new BigDecimal("1500.00")).taxPrice(BigDecimal.ZERO).build(),
-                ErpPurchaseInItemDO.builder()
-                        .id(2L).inId(1088L).orderItemId(3012L).catalogId(89L).itemName("焊条")
-                        .count(new BigDecimal("2")).purchasePrice(new BigDecimal("175.00"))
-                        .totalPrice(new BigDecimal("350.00")).taxPrice(BigDecimal.ZERO).build()
-        );
         when(purchaseInService.getPurchaseIn(1088L)).thenReturn(draftIn);
-        when(purchaseInService.getPurchaseInItemListByInId(1088L)).thenReturn(draftItems);
 
-        // 1. 第一阶段 prepare
         List<PurchaseAndStockTool.PurchaseLineItem> lines = List.of(
                 PurchaseAndStockTool.PurchaseLineItem.builder()
                         .itemName("镀锌铁丝").spec("DN12").unit("捆")
@@ -219,49 +186,26 @@ class PurchaseAndStockToolTest {
                         .count(new BigDecimal("2")).purchasePrice(new BigDecimal("175.00"))
                         .build()
         );
-        McpToolResult prepareResult = purchaseAndStockTool.erpPreparePurchaseAndIn(
+        McpToolResult result = purchaseAndStockTool.erpPreparePurchaseAndIn(
                 1024L, 15L, 200L, "2026-11-27T10:00:00",
                 lines, new BigDecimal("1850.00"), List.of(deliveryNote.toString()), "顺达五金送货", "idem-prep-1");
 
-        assertThat(prepareResult.getStatus()).isEqualTo(McpToolResult.STATUS_NEED_CONFIRM);
-        assertThat(prepareResult.getConfirmToken()).startsWith("tk_");
-        assertThat(prepareResult.getBizRef().getBizType()).isEqualTo(DocumentBizTypeConstants.PURCHASE_IN);
-        assertThat(prepareResult.getBizRef().getBizId()).isEqualTo(1088L);
+        assertThat(result.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
+        assertThat(result.getConfirmToken()).isNull();
+        assertThat(result.getBizRef().getBizType()).isEqualTo(DocumentBizTypeConstants.PURCHASE_IN);
+        assertThat(result.getBizRef().getBizId()).isEqualTo(1088L);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> data = (Map<String, Object>) result.getData();
+        assertThat(data.get("status")).isEqualTo(ErpAuditStatus.PROCESS.getStatus());
         verify(purchaseOrderService).updatePurchaseOrderStatus(301L, ErpAuditStatus.APPROVE.getStatus());
+        // 停在待审核入库态（status=10），不自动审核入库
+        verify(purchaseInService, never()).updatePurchaseInStatus(anyLong(), anyInt());
 
         ArgumentCaptor<ErpFinAttachmentDO> attCaptor = ArgumentCaptor.forClass(ErpFinAttachmentDO.class);
         verify(finAttachmentMapper).insert(attCaptor.capture());
         assertThat(attCaptor.getValue().getBizType()).isEqualTo(DocumentBizTypeConstants.PURCHASE_IN);
         assertThat(attCaptor.getValue().getBizId()).isEqualTo(1088L);
         assertThat(attCaptor.getValue().getFileUrl()).isEqualTo(imgUrl);
-
-        String confirmToken = prepareResult.getConfirmToken();
-
-        // 2. 模拟确认前人工篡改入库单价格（1850 -> 2050），持旧 token 提交必须被拒绝
-        ErpPurchaseInDO tamperedIn = new ErpPurchaseInDO();
-        tamperedIn.setId(1088L);
-        tamperedIn.setNo("CGRK20261127001");
-        tamperedIn.setProjectId(1024L);
-        tamperedIn.setStatus(ErpAuditStatus.PROCESS.getStatus());
-        tamperedIn.setTotalPrice(new BigDecimal("2050.00"));
-        when(purchaseInService.getPurchaseIn(1088L)).thenReturn(tamperedIn);
-
-        McpToolResult tamperedCommit = purchaseAndStockTool.erpCommitPurchaseIn(confirmToken, null);
-        assertThat(tamperedCommit.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
-        assertThat(tamperedCommit.getSummary()).contains("指纹");
-        verify(purchaseInService, never()).updatePurchaseInStatus(anyLong(), anyInt());
-
-        // 3. 恢复为原一致单据，持有效 token 正常确认入库
-        when(purchaseInService.getPurchaseIn(1088L)).thenReturn(draftIn);
-        McpToolResult commitResult = purchaseAndStockTool.erpCommitPurchaseIn(confirmToken, "idem-commit-1");
-        assertThat(commitResult.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
-        assertThat(commitResult.getBizRef().getBizId()).isEqualTo(1088L);
-        verify(purchaseInService, times(1)).updatePurchaseInStatus(1088L, ErpAuditStatus.APPROVE.getStatus());
-
-        // 4. 令牌单次消费后不可重放
-        McpToolResult replayResult = purchaseAndStockTool.erpCommitPurchaseIn(confirmToken, null);
-        assertThat(replayResult.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
-        verify(purchaseInService, times(1)).updatePurchaseInStatus(anyLong(), anyInt());
     }
 
 }

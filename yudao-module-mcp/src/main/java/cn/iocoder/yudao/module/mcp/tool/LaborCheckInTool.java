@@ -16,9 +16,6 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.RequiredArgsConstructor;
-import org.springframework.ai.tool.annotation.Tool;
-import org.springframework.ai.tool.annotation.ToolParam;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -54,27 +51,42 @@ public class LaborCheckInTool {
         private String remark;
     }
 
-    @Tool(name = "erp_get_checkin_candidates",
-            description = "获取指定项目在某日的每日签到候选工人列表及当日记工单状态。")
-    @McpAudit(toolName = "erp_get_checkin_candidates", module = "LABOR", actionType = "READ", bizType = "WORK_LOG")
-    @PreAuthorize("@ss.hasPermission('erp:work-log:query')")
     public McpToolResult erpGetCheckinCandidates(
-            @ToolParam(description = "项目编号") Long projectId,
-            @ToolParam(required = false, description = "记工日期（yyyy-MM-dd），留空默认今天") String workDate) {
+            Long projectId,
+            String workDate) {
+        return erpGetCheckinCandidates(projectId, workDate, null, null);
+    }
+
+    public McpToolResult erpGetCheckinCandidates(
+            Long projectId,
+            String workDate,
+            Integer pageNo,
+            Integer pageSize) {
         if (projectId == null) {
             return McpToolResult.validationError("项目编号 projectId 不能为空");
         }
         LocalDate date = McpToolSupport.parseDate(workDate, LocalDate.now());
         McpAuditContext.setProjectId(projectId);
 
-        List<WorkLogCheckInCandidateRespVO> candidates = workLogService.getCheckInCandidates(projectId, date);
+        int page = pageNo != null && pageNo > 0 ? pageNo : 1;
+        int size = pageSize != null && pageSize > 0 ? Math.min(pageSize, 100) : 20;
+
+        List<WorkLogCheckInCandidateRespVO> allCandidates = workLogService.getCheckInCandidates(projectId, date);
+        List<WorkLogCheckInCandidateRespVO> fullList = allCandidates != null ? allCandidates : Collections.emptyList();
+        int total = fullList.size();
+        int fromIndex = Math.min((page - 1) * size, total);
+        int toIndex = Math.min(fromIndex + size, total);
+        List<WorkLogCheckInCandidateRespVO> pagedCandidates = fullList.subList(fromIndex, toIndex);
+
         WorkLogRespVO existing = workLogService.getWorkLogByDate(projectId, date);
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("projectId", projectId);
         data.put("workDate", date.toString());
-        data.put("totalCandidates", candidates != null ? candidates.size() : 0);
-        data.put("candidates", candidates != null ? candidates : Collections.emptyList());
+        data.put("total", total);
+        data.put("pageNo", page);
+        data.put("pageSize", size);
+        data.put("items", pagedCandidates);
         if (existing != null) {
             data.put("existingWorkLog", Map.of(
                     "id", existing.getId(),
@@ -86,23 +98,19 @@ public class LaborCheckInTool {
             McpAuditContext.setBizRef(DocumentBizTypeConstants.WORK_LOG, existing.getId(), existing.getNo());
         }
         return McpToolResult.ok(
-                "项目 " + projectId + " 在 " + date + " 共有 " + (candidates != null ? candidates.size() : 0) + " 名候选工人",
+                "项目 " + projectId + " 在 " + date + " 共有 " + total + " 名候选工人（本页返回 " + pagedCandidates.size() + " 人）",
                 data);
     }
 
-    @Tool(name = "erp_submit_daily_checkin",
-            description = "提交每日打卡记工单（status=5 待确认）。严禁对打卡合照调用视觉模型算人头，仅将原图路径直接挂载为 WORK_LOG 附件；未在缺勤列表的候选工人默认按全天出勤（9小时）提交。")
-    @McpAudit(toolName = "erp_submit_daily_checkin", module = "LABOR", actionType = "WRITE", bizType = "WORK_LOG")
-    @PreAuthorize("@ss.hasAnyPermissions('erp:work-log:create', 'erp:work-log:update')")
     public McpToolResult erpSubmitDailyCheckin(
-            @ToolParam(description = "项目编号") Long projectId,
-            @ToolParam(required = false, description = "记工日期（yyyy-MM-dd），留空默认今天") String workDate,
-            @ToolParam(required = false, description = "缺勤/请假工人姓名或别名列表") List<String> absentNames,
-            @ToolParam(required = false, description = "特殊工时/加班/半天覆盖明细列表") List<CheckInOverride> overrides,
-            @ToolParam(required = false, description = "天气") String weather,
-            @ToolParam(required = false, description = "备注") String remark,
-            @ToolParam(required = false, description = "本地打卡合照路径列表（不识图，直接安全入库挂载）") List<String> photoPaths,
-            @ToolParam(required = false, description = "可选幂等键") String idempotencyKey) {
+            Long projectId,
+            String workDate,
+            List<String> absentNames,
+            List<CheckInOverride> overrides,
+            String weather,
+            String remark,
+            List<String> photoPaths,
+            String idempotencyKey) {
         Optional<McpToolResult> cached = McpToolSupport.getCached(idempotencyService, "erp_submit_daily_checkin", idempotencyKey);
         if (cached.isPresent()) {
             return cached.get();
@@ -265,27 +273,37 @@ public class LaborCheckInTool {
         return McpToolSupport.cacheAndReturn(idempotencyService, "erp_submit_daily_checkin", idempotencyKey, result);
     }
 
-    @Tool(name = "erp_query_work_logs",
-            description = "按项目、日期范围或工人编号查询每日记工单与工人考勤工时记录。")
-    @McpAudit(toolName = "erp_query_work_logs", module = "LABOR", actionType = "READ", bizType = "WORK_LOG")
-    @PreAuthorize("@ss.hasPermission('erp:work-log:query')")
     public McpToolResult erpQueryWorkLogs(
-            @ToolParam(required = false, description = "项目编号") Long projectId,
-            @ToolParam(required = false, description = "开始日期（yyyy-MM-dd）") String startDate,
-            @ToolParam(required = false, description = "结束日期（yyyy-MM-dd）") String endDate,
-            @ToolParam(required = false, description = "工人编号（传入时返回该工人明细列表）") Long workerId) {
+            Long projectId,
+            String startDate,
+            String endDate,
+            Long workerId) {
+        return erpQueryWorkLogs(projectId, startDate, endDate, workerId, null, null, null);
+    }
+
+    public McpToolResult erpQueryWorkLogs(
+            Long projectId,
+            String startDate,
+            String endDate,
+            Long workerId,
+            Integer status,
+            Integer pageNo,
+            Integer pageSize) {
         if (projectId != null) {
             McpAuditContext.setProjectId(projectId);
         }
         LocalDate start = McpToolSupport.parseDate(startDate, null);
         LocalDate end = McpToolSupport.parseDate(endDate, null);
+        int page = pageNo != null && pageNo > 0 ? pageNo : 1;
+        int size = pageSize != null && pageSize > 0 ? Math.min(pageSize, 100) : 20;
 
         Map<String, Object> data = new LinkedHashMap<>();
         if (workerId != null) {
             Set<Long> projectLogIds = null;
-            if (projectId != null) {
+            if (projectId != null || status != null) {
                 WorkLogPageReqVO logPageReq = new WorkLogPageReqVO();
                 logPageReq.setProjectId(projectId);
+                logPageReq.setStatus(status);
                 if (start != null || end != null) {
                     logPageReq.setWorkDateRange(new LocalDate[]{
                             start != null ? start : LocalDate.of(2000, 1, 1),
@@ -293,7 +311,7 @@ public class LaborCheckInTool {
                     });
                 }
                 logPageReq.setPageNo(1);
-                logPageReq.setPageSize(100);
+                logPageReq.setPageSize(200);
                 PageResult<WorkLogRespVO> logPage = workLogService.getWorkLogPage(logPageReq);
                 projectLogIds = new HashSet<>();
                 if (logPage != null && CollUtil.isNotEmpty(logPage.getList())) {
@@ -305,7 +323,7 @@ public class LaborCheckInTool {
             WorkLogItemPageReqVO itemReq = new WorkLogItemPageReqVO();
             itemReq.setWorkerId(workerId);
             itemReq.setPageNo(1);
-            itemReq.setPageSize(50);
+            itemReq.setPageSize(200);
             PageResult<WorkLogItemRespVO> itemPage = workLogService.getWorkLogItemPage(itemReq);
             final Set<Long> allowedLogIds = projectLogIds;
             List<WorkLogItemRespVO> filtered = itemPage != null && CollUtil.isNotEmpty(itemPage.getList())
@@ -322,27 +340,38 @@ public class LaborCheckInTool {
                 return true;
             }).toList()
                     : Collections.emptyList();
+            int total = filtered.size();
+            int fromIdx = Math.min((page - 1) * size, total);
+            int toIdx = Math.min(fromIdx + size, total);
+            List<WorkLogItemRespVO> paged = filtered.subList(fromIdx, toIdx);
             data.put("workerId", workerId);
-            data.put("items", filtered);
-            data.put("total", filtered.size());
-            return McpToolResult.ok("查询到工人 " + workerId + " 的记工明细共 " + filtered.size() + " 条", data);
+            data.put("items", paged);
+            data.put("total", total);
+            data.put("pageNo", page);
+            data.put("pageSize", size);
+            return McpToolResult.ok("查询到工人 " + workerId + " 的记工明细共 " + total + " 条（本页返回 " + paged.size() + " 条）", data);
         }
 
         WorkLogPageReqVO req = new WorkLogPageReqVO();
         req.setProjectId(projectId);
+        req.setStatus(status);
         if (start != null || end != null) {
             req.setWorkDateRange(new LocalDate[]{
                     start != null ? start : LocalDate.of(2000, 1, 1),
                     end != null ? end : LocalDate.of(2099, 12, 31)
             });
         }
-        req.setPageNo(1);
-        req.setPageSize(30);
-        PageResult<WorkLogRespVO> page = workLogService.getWorkLogPage(req);
-        long total = page != null && page.getTotal() != null ? page.getTotal() : 0L;
+        req.setPageNo(page);
+        req.setPageSize(size);
+        PageResult<WorkLogRespVO> resultPage = workLogService.getWorkLogPage(req);
+        long total = resultPage != null && resultPage.getTotal() != null ? resultPage.getTotal() : 0L;
+        List<WorkLogRespVO> items = resultPage != null && resultPage.getList() != null
+                ? resultPage.getList() : Collections.emptyList();
         data.put("total", total);
-        data.put("list", page != null ? page.getList() : Collections.emptyList());
-        return McpToolResult.ok("查询到记工单共 " + total + " 条", data);
+        data.put("pageNo", page);
+        data.put("pageSize", size);
+        data.put("items", items);
+        return McpToolResult.ok("查询到记工单共 " + total + " 条（本页返回 " + items.size() + " 条）", data);
     }
 
     private List<MemoryMarkdownEngine.MemoryTableRow> loadWorkerMemoryRows(Long projectId) {

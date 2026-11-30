@@ -17,6 +17,7 @@ import cn.iocoder.yudao.module.mcp.framework.config.McpServerProperties;
 import cn.iocoder.yudao.module.mcp.framework.support.ModelCryptoService;
 import cn.iocoder.yudao.module.mcp.service.model.ErpAiModelConfigService;
 import cn.iocoder.yudao.module.mcp.service.vision.AiVisionExtractServiceImpl;
+import cn.iocoder.yudao.module.mcp.tool.gateway.ErpResourceCatalog;
 import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
 import cn.iocoder.yudao.module.system.service.permission.PermissionService;
 import cn.iocoder.yudao.module.system.service.permission.RoleService;
@@ -56,7 +57,7 @@ import static cn.iocoder.yudao.module.mcp.enums.McpErrorCodeConstants.MCP_GATEWA
 /**
  * AI 链路测试台 Service 实现类
  *
- * 将默认模型（文本 + 图片）与本地已注册的 21 个 MCP 工具对接，
+ * 将默认模型（文本 + 图片）与收敛后的 3 个统一 MCP 工具（erp_schema / erp_query / erp_write）对接，
  * 并以 ai-gateway 受限身份执行工具调用，实现端到端联调与权限红线验证。
  */
 @Service
@@ -88,23 +89,25 @@ public class AiPlaygroundServiceImpl implements AiPlaygroundService {
             AiPlaygroundMenuRespVO.MenuCommand.builder()
                     .code("0").label("查看菜单").description("列出全部数字快捷指令与固定图片触发剧本").sampleInput("0").build(),
             AiPlaygroundMenuRespVO.MenuCommand.builder()
-                    .code("1").label("项目记忆").description("调用 erp_memory_read 读取全局与项目记忆").sampleInput("1").build(),
+                    .code("1").label("项目记忆").description("调用 erp_query(MEMORY) 读取全局与项目记忆").sampleInput("1").build(),
             AiPlaygroundMenuRespVO.MenuCommand.builder()
-                    .code("2").label("打卡候选人").description("调用 erp_get_checkin_candidates 查询今日可签到工人").sampleInput("2").build(),
+                    .code("2").label("打卡候选人").description("调用 erp_query(CHECKIN_CANDIDATE) 查询今日可签到工人").sampleInput("2").build(),
             AiPlaygroundMenuRespVO.MenuCommand.builder()
-                    .code("3").label("报销列表").description("调用 erp_query_reimburses 查询报销单据与审批状态").sampleInput("3").build(),
+                    .code("3").label("报销列表").description("调用 erp_query(REIMBURSE) 查询报销单据与审批状态").sampleInput("3").build(),
             AiPlaygroundMenuRespVO.MenuCommand.builder()
-                    .code("4").label("采购库存").description("调用 erp_query_stock_and_purchases 查询库存与采购入库").sampleInput("4").build(),
+                    .code("4").label("采购库存").description("调用 erp_query(STOCK) 查询库存与采购入库").sampleInput("4").build(),
             AiPlaygroundMenuRespVO.MenuCommand.builder()
-                    .code("5").label("成本毛利").description("调用 erp_query_project_finance_overview 查询财务只读总览").sampleInput("5").build(),
+                    .code("5").label("成本毛利").description("调用 erp_query(FINANCE_OVERVIEW) 查询财务只读总览").sampleInput("5").build(),
             AiPlaygroundMenuRespVO.MenuCommand.builder()
-                    .code("6").label("应收应付").description("调用 erp_query_payables_and_receivables 查询往来款项").sampleInput("6").build(),
+                    .code("6").label("应收应付").description("调用 erp_query(PAYABLE) 查询往来款项").sampleInput("6").build(),
             AiPlaygroundMenuRespVO.MenuCommand.builder()
-                    .code("7").label("批量预览").description("调用 erp_batch_preview 预演批量新建工人（non-financial）").sampleInput("7").build(),
+                    .code("7").label("批量建工人").description("调用 erp_write(WORKER) 直接批量新建工人档案（停用态入库，页面确认启用）").sampleInput("7").build(),
             AiPlaygroundMenuRespVO.MenuCommand.builder()
-                    .code("8").label("红线越权测试").description("故意调用财务付款批量写入，验证 ai-gateway 返回 403 FORBIDDEN").sampleInput("8").build(),
+                    .code("8").label("红线越权测试").description("故意调用 erp_write(FIN_PAYMENT)，验证 ai-gateway 返回 403 FORBIDDEN").sampleInput("8").build(),
             AiPlaygroundMenuRespVO.MenuCommand.builder()
-                    .code("9").label("项目搜索").description("调用 erp_search_entities 检索当前启用项目列表").sampleInput("9").build()
+                    .code("9").label("项目搜索").description("调用 erp_query(PROJECT) 检索当前启用项目列表").sampleInput("9").build(),
+            AiPlaygroundMenuRespVO.MenuCommand.builder()
+                    .code("12").label("操作手册").description("调用 erp_schema 查看全部可读写资源目录与字段白名单").sampleInput("12").build()
     );
 
     private static final List<AiPlaygroundMenuRespVO.ImageFlow> DEFAULT_IMAGE_FLOWS = List.of(
@@ -121,8 +124,8 @@ public class AiPlaygroundServiceImpl implements AiPlaygroundService {
                     .fileName("reimburse_mismatch.png").label("报销金额不一致拦截")
                     .description("演示口述 500 vs 截图 328.50 触发 NEED_CONFIRM 二次确认").build(),
             AiPlaygroundMenuRespVO.ImageFlow.builder()
-                    .fileName("purchase_ok.png").label("采购下单+两阶段入库")
-                    .description("BigDecimal 核算下单 -> NEED_CONFIRM -> 回复确认入库提交").build(),
+                    .fileName("purchase_ok.png").label("采购下单生成待入库单")
+                    .description("BigDecimal 核算下单 -> 生成待入库单(status=10) -> 采购入库页面审核").build(),
             AiPlaygroundMenuRespVO.ImageFlow.builder()
                     .fileName("purchase_diff.png").label("采购算术偏差拦截")
                     .description("故意触发金额偏差 >0.01 元，验证 VALIDATION_ERROR 拦截").build()
@@ -132,6 +135,7 @@ public class AiPlaygroundServiceImpl implements AiPlaygroundService {
     private final ModelCryptoService modelCryptoService;
     private final ToolCallbackProvider toolCallbackProvider;
     private final McpServerProperties mcpServerProperties;
+    private final ErpResourceCatalog resourceCatalog;
     private final AdminUserService adminUserService;
     private final PermissionService permissionService;
     private final RoleService roleService;
@@ -527,10 +531,14 @@ public class AiPlaygroundServiceImpl implements AiPlaygroundService {
 
     private void ensureSystemPrompt(List<Map<String, Object>> history, Long projectId) {
         String projectHint = projectId != null ? "默认项目ID为 " + projectId + "（projectId=" + projectId + "）。" : "若未指定项目ID，可先按 projectId=2 或查询项目列表确认。";
-        String sysPrompt = "你是工程施工 ERP 本地 AI 助手，运行在链路测试台中。请优先通过工具执行实际查询或业务操作；"
-                + "收到打卡合照时严禁视觉识别人头，直接传递本地图片路径给打卡工具；"
-                + "涉及采购入库或报销金额不一致需等待用户明确回复确认后再提交。用户输入 0 可展示快捷测试菜单。"
-                + projectHint;
+        String catalogIndex = resourceCatalog != null ? "\n\n" + resourceCatalog.renderIndexMarkdown() : "";
+        String sysPrompt = "你是工程施工 ERP 本地 AI 助手，运行在链路测试台中。系统仅暴露 3 个 MCP 工具：`erp_schema`（查阅资源操作手册与字段白名单）、`erp_query`（统一只读查询）、`erp_write`（统一直接写入单条或批量记录）。"
+                + "请先按需调用 `erp_schema` 查看目标资源可写字段再执行写入；"
+                + "主数据新建默认停用、业务单据默认草稿/待审批（采购入库停在待审核入库 status=10），均由人工在页面二次确认；"
+                + "收到打卡合照时严禁视觉识别人头，直接传递本地图片路径给 `erp_write(WORK_LOG)`；"
+                + "报销金额与截图金额不一致需等待用户明确回复确认后再提交。用户输入 0 可展示快捷测试菜单。"
+                + projectHint
+                + catalogIndex;
         Map<String, Object> sysMsg = buildSimpleMessage("system", sysPrompt);
         if (!history.isEmpty() && "system".equals(history.get(0).get("role"))) {
             history.set(0, sysMsg);
@@ -633,7 +641,7 @@ public class AiPlaygroundServiceImpl implements AiPlaygroundService {
     private String buildProviderUrl(ErpAiModelConfigDO config, AiModelProviderEnum provider, String apiKey) {
         String baseUrl = StrUtil.removeSuffix(StrUtil.blankToDefault(config.getBaseUrl(), "").trim(), "/");
         return switch (provider) {
-            case OPENAI_COMPAT -> baseUrl.endsWith("/chat/completions") ? baseUrl : baseUrl + "/chat/completions";
+            case OPENAI_COMPAT, DEEPSEEK -> baseUrl.endsWith("/chat/completions") ? baseUrl : baseUrl + "/chat/completions";
             case GEMINI -> baseUrl + "/models/" + config.getModelId() + ":generateContent?key=" + StrUtil.nullToEmpty(apiKey);
             case ANTHROPIC -> baseUrl.endsWith("/messages") ? baseUrl : baseUrl + "/v1/messages";
             case OLLAMA -> baseUrl.endsWith("/api/chat") ? baseUrl : baseUrl + "/api/chat";
@@ -647,7 +655,7 @@ public class AiPlaygroundServiceImpl implements AiPlaygroundService {
             List<Map<String, Object>> openAiTools) {
         BigDecimal temperature = config.getTemperature() != null ? config.getTemperature() : new BigDecimal("0.10");
         return switch (provider) {
-            case OPENAI_COMPAT -> {
+            case OPENAI_COMPAT, DEEPSEEK -> {
                 Map<String, Object> body = new LinkedHashMap<>();
                 body.put("model", config.getModelId());
                 body.put("temperature", temperature);
@@ -705,7 +713,7 @@ public class AiPlaygroundServiceImpl implements AiPlaygroundService {
 
     private void applyProviderHeaders(RestClient.RequestBodySpec spec, AiModelProviderEnum provider, String apiKey) {
         switch (provider) {
-            case OPENAI_COMPAT -> {
+            case OPENAI_COMPAT, DEEPSEEK -> {
                 if (StrUtil.isNotBlank(apiKey)) {
                     spec.header(HttpHeaders.AUTHORIZATION, "Bearer " + apiKey);
                 }
@@ -727,7 +735,7 @@ public class AiPlaygroundServiceImpl implements AiPlaygroundService {
         try {
             JsonNode root = objectMapper.readTree(rawResponse);
             return switch (provider) {
-                case OPENAI_COMPAT -> parseOpenAiTurn(root);
+                case OPENAI_COMPAT, DEEPSEEK -> parseOpenAiTurn(root);
                 case GEMINI -> new ProviderTurnResponse(extractTextParts(root.path("candidates").path(0).path("content").path("parts")), Collections.emptyList());
                 case ANTHROPIC -> new ProviderTurnResponse(extractTextParts(root.path("content")), Collections.emptyList());
                 case OLLAMA -> new ProviderTurnResponse(root.path("message").path("content").asText(""), Collections.emptyList());

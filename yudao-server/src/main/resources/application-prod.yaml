@@ -1,0 +1,181 @@
+server:
+  port: 48080
+
+--- #################### 数据库与缓存配置 ####################
+spring:
+  servlet:
+    multipart:
+      max-file-size: 64MB # 合同附件等本地文件上传
+      max-request-size: 128MB
+  autoconfigure:
+    # noinspection SpringBootApplicationYaml
+    exclude:
+      - org.springframework.boot.autoconfigure.quartz.QuartzAutoConfiguration # 与 local 一致，不开启 Quartz 自动配置
+      - org.springframework.ai.vectorstore.qdrant.autoconfigure.QdrantVectorStoreAutoConfiguration # 禁用 AI 模块的 Qdrant
+      - org.springframework.ai.vectorstore.milvus.autoconfigure.MilvusVectorStoreAutoConfiguration # 禁用 AI 模块的 Milvus
+  datasource:
+    druid:
+      web-stat-filter:
+        enabled: false
+      stat-view-servlet:
+        enabled: false # 生产关闭未鉴权 Druid 监控页
+      filter:
+        stat:
+          enabled: true
+          log-slow-sql: true
+          slow-sql-millis: 200
+          merge-sql: true
+        wall:
+          config:
+            multi-statement-allow: true
+    dynamic:
+      druid:
+        initial-size: 2
+        min-idle: 2
+        max-active: 20
+        max-wait: 60000
+        time-between-eviction-runs-millis: 60000
+        min-evictable-idle-time-millis: 600000
+        max-evictable-idle-time-millis: 1800000
+        validation-query: SELECT 1
+        test-while-idle: true
+        test-on-borrow: false
+        test-on-return: false
+        # PostgreSQL 下必须同时关闭 Druid PreparedStatement 缓存，避免复用已关闭语句导致登录隔次 500
+        pool-prepared-statements: false
+        max-pool-prepared-statement-per-connection-size: 0
+      primary: master
+      datasource:
+        master:
+          url: jdbc:postgresql://${DB_HOST:prod-postgres}:${DB_PORT:5432}/${DB_NAME:my_workbench}
+          username: ${DB_USERNAME:svc_workbench}
+          password: ${DB_PASSWORD}
+        slave:
+          lazy: true
+          url: jdbc:postgresql://${DB_HOST:prod-postgres}:${DB_PORT:5432}/${DB_NAME:my_workbench}
+          username: ${DB_USERNAME:svc_workbench}
+          password: ${DB_PASSWORD}
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+    baseline-version: 0
+    baseline-description: yudao-official-pg-baseline
+    validate-on-migrate: true
+    out-of-order: false
+
+  data:
+    redis:
+      host: ${REDIS_HOST:workbench-redis}
+      port: ${REDIS_PORT:6379}
+      database: ${REDIS_DATABASE:0}
+      password: ${REDIS_PASSWORD}
+
+--- #################### 定时任务相关配置 ####################
+spring:
+  quartz:
+    auto-startup: false
+    scheduler-name: schedulerName
+    job-store-type: jdbc
+    wait-for-jobs-to-complete-on-shutdown: true
+    properties:
+      org:
+        quartz:
+          scheduler:
+            instanceName: schedulerName
+            instanceId: AUTO
+          jobStore:
+            class: org.springframework.scheduling.quartz.LocalDataSourceJobStore
+            isClustered: true
+            clusterCheckinInterval: 15000
+            misfireThreshold: 60000
+          threadPool:
+            threadCount: 10
+            threadPriority: 5
+            class: org.quartz.simpl.SimpleThreadPool
+    jdbc:
+      initialize-schema: NEVER
+
+--- #################### 服务保障与监控配置 ####################
+lock4j:
+  acquire-timeout: 3000
+  expire: 30000
+
+management:
+  endpoints:
+    web:
+      base-path: /actuator
+      exposure:
+        include: health,info
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+knife4j:
+  enable: false
+
+spring:
+  boot:
+    admin:
+      client:
+        url: http://127.0.0.1:${server.port}/${spring.boot.admin.context-path}
+        instance:
+          service-host-type: IP
+      context-path: /admin
+      frame-ancestors: "'self' localhost localhost:28080 127.0.0.1 127.0.0.1:28080"
+
+logging:
+  file:
+    name: /logs/${spring.application.name}.log
+  level:
+    org.springframework.context.support.PostProcessorRegistrationDelegate: ERROR
+
+debug: false
+
+--- #################### 微信公众号 / 小程序占位配置 ####################
+# SocialClientServiceImpl 无条件注入 WxMpService / WxMaService，app-id 不能为 null
+wx:
+  mp:
+    app-id: ${WX_MP_APP_ID:wx-placeholder}
+    secret: ${WX_MP_SECRET:wx-placeholder-secret}
+    config-storage:
+      type: RedisTemplate
+      key-prefix: wx
+      http-client-type: HttpComponents
+  miniapp:
+    appid: ${WX_MINIAPP_APP_ID:wa-placeholder}
+    secret: ${WX_MINIAPP_SECRET:wa-placeholder-secret}
+    config-storage:
+      type: RedisTemplate
+      key-prefix: wa
+      http-client-type: HttpComponents
+
+--- #################### 芋道与 AI/MCP 生产配置 ####################
+justauth:
+  enabled: false
+
+yudao:
+  captcha:
+    enable: ${YUDAO_CAPTCHA_ENABLE:false} # 本机线上默认免滑块，可通过环境变量开启
+  security:
+    mock-enable: false
+  access-log:
+    enable: false
+  demo: false
+  mcp:
+    enabled: true
+    api-key: ${ERP_MCP_API_KEY:}
+    crypto-key: ${AI_CRYPTO_KEY:}
+    gateway-username: ai-gateway
+    allowed-client-ips:
+      - 127.0.0.1
+      - 0:0:0:0:0:0:0:1
+      - "::1"
+    allowed-media-dirs: []
+    max-media-bytes: 20971520
+    memory-dir: ${ERP_AI_MEMORY_DIR:/data/ai-memory}
+    playground-media-dir: ${ERP_AI_PLAYGROUND_MEDIA_DIR:/data/ai-playground-media}

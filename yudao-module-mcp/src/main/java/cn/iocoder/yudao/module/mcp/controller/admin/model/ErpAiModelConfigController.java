@@ -7,6 +7,8 @@ import cn.iocoder.yudao.module.mcp.controller.admin.model.vo.AiModelConfigPageRe
 import cn.iocoder.yudao.module.mcp.controller.admin.model.vo.AiModelConfigRespVO;
 import cn.iocoder.yudao.module.mcp.controller.admin.model.vo.AiModelConfigSaveReqVO;
 import cn.iocoder.yudao.module.mcp.controller.admin.model.vo.AiModelConfigTestRespVO;
+import cn.iocoder.yudao.module.mcp.controller.admin.model.vo.AiModelFetchReqVO;
+import cn.iocoder.yudao.module.mcp.controller.admin.model.vo.AiModelFetchRespVO;
 import cn.iocoder.yudao.module.mcp.dal.dataobject.model.ErpAiModelConfigDO;
 import cn.iocoder.yudao.module.mcp.service.model.ErpAiModelConfigService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -84,6 +86,13 @@ public class ErpAiModelConfigController {
     @PreAuthorize("@ss.hasPermission('erp:ai-model:test')")
     public CommonResult<AiModelConfigTestRespVO> testModelConnection(@RequestParam("id") Long id) {
         return success(modelConfigService.testConnection(id));
+    }
+
+    @PostMapping("/fetch-models")
+    @Operation(summary = "从 Base URL 自动拉取可用模型并填充上下文窗口与思考强度")
+    @PreAuthorize("@ss.hasPermission('erp:ai-model:query') or @ss.hasPermission('erp:ai-model:create') or @ss.hasPermission('erp:ai-model:update')")
+    public CommonResult<AiModelFetchRespVO> fetchRemoteModels(@Valid @RequestBody AiModelFetchReqVO reqVO) {
+        return success(modelConfigService.fetchRemoteModels(reqVO));
     }
 
 }

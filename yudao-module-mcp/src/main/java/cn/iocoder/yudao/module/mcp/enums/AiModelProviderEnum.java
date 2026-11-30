@@ -14,6 +14,7 @@ import java.util.Arrays;
 public enum AiModelProviderEnum {
 
     OPENAI_COMPAT("OPENAI_COMPAT", "OpenAI 兼容接口"),
+    DEEPSEEK("DEEPSEEK", "DeepSeek"),
     GEMINI("GEMINI", "Google Gemini"),
     ANTHROPIC("ANTHROPIC", "Anthropic Claude"),
     OLLAMA("OLLAMA", "本地 Ollama");

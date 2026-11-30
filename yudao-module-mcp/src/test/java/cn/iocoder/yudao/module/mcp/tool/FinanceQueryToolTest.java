@@ -104,8 +104,10 @@ class FinanceQueryToolTest {
         payable.setSourceType("PURCHASE_IN");
         payable.setSourceNo("CGRK001");
         payable.setUnpaidAmount(new BigDecimal("1850.00"));
-        when(payableQueryService.getPayablePage(any())).thenReturn(new PageResult<>(List.of(payable), 1L));
-        when(payableQueryService.getSummary(any())).thenReturn(List.of(new PayableSummaryRespVO()));
+        PayableSummaryRespVO sumRow = new PayableSummaryRespVO();
+        sumRow.setUnpaidAmount(new BigDecimal("12740.00"));
+        when(payableQueryService.getPayablePage(any())).thenReturn(new PageResult<>(List.of(payable), 5L));
+        when(payableQueryService.getSummary(any())).thenReturn(List.of(sumRow));
 
         ReceivableRespVO receivable = new ReceivableRespVO();
         receivable.setNo("YS001");
@@ -116,7 +118,9 @@ class FinanceQueryToolTest {
 
         assertThat(result.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
         Map<String, Object> data = (Map<String, Object>) result.getData();
+        assertThat((BigDecimal) data.get("totalUnpaidAmount")).isEqualByComparingTo("12740.00");
         assertThat((BigDecimal) data.get("pageUnpaidPayableAmount")).isEqualByComparingTo("1850.00");
+        assertThat((BigDecimal) data.get("totalUnreceivedAmount")).isEqualByComparingTo("60000.00");
         assertThat((BigDecimal) data.get("pageUnreceivedReceivableAmount")).isEqualByComparingTo("60000.00");
 
         verify(payableQueryService, times(1)).getPayablePage(any());

@@ -26,45 +26,69 @@ public class McpLogBizStatusResolver {
     private record BizTableSpec(String tableName, Map<Integer, StatusMeta> statusMap) {
     }
 
-    private static final Map<String, BizTableSpec> BIZ_TABLE_SPECS = Map.of(
-            "PURCHASE_IN", new BizTableSpec("erp_purchase_in", Map.of(
+    private static final Map<String, BizTableSpec> BIZ_TABLE_SPECS = Map.ofEntries(
+            Map.entry("PURCHASE_IN", new BizTableSpec("erp_purchase_in", Map.of(
                     10, new StatusMeta("待审核", "processing"),
                     20, new StatusMeta("已审核入库", "success")
-            )),
-            "PURCHASE_ORDER", new BizTableSpec("erp_purchase_order", Map.of(
+            ))),
+            Map.entry("PURCHASE_ORDER", new BizTableSpec("erp_purchase_order", Map.of(
                     10, new StatusMeta("待审核", "processing"),
                     20, new StatusMeta("已审核", "success")
-            )),
-            "WORK_LOG", new BizTableSpec("erp_work_log", Map.of(
+            ))),
+            Map.entry("WORK_LOG", new BizTableSpec("erp_work_log", Map.of(
                     0, new StatusMeta("草稿", "default"),
                     5, new StatusMeta("待确认", "warning"),
                     10, new StatusMeta("已确认", "success"),
                     20, new StatusMeta("已结算", "cyan")
-            )),
-            "REIMBURSE", new BizTableSpec("erp_fin_reimburse", Map.of(
+            ))),
+            Map.entry("REIMBURSE", new BizTableSpec("erp_fin_reimburse", Map.of(
                     0, new StatusMeta("待审批", "processing"),
                     10, new StatusMeta("已审批待付", "warning"),
                     20, new StatusMeta("已报销", "success"),
                     40, new StatusMeta("已作废", "default")
-            )),
-            "MACHINE_SHIFT", new BizTableSpec("erp_machine_shift", Map.of(
+            ))),
+            Map.entry("MACHINE_SHIFT", new BizTableSpec("erp_machine_shift", Map.of(
                     0, new StatusMeta("草稿", "default"),
                     10, new StatusMeta("已确认", "success"),
                     20, new StatusMeta("已结算", "cyan")
-            )),
-            "CHANGE_ORDER", new BizTableSpec("erp_eng_change_order", Map.of(
+            ))),
+            Map.entry("CHANGE_ORDER", new BizTableSpec("erp_eng_change_order", Map.of(
                     0, new StatusMeta("草稿", "default"),
                     10, new StatusMeta("已确认", "success")
-            )),
-            "DAILY_MEASURE", new BizTableSpec("erp_eng_daily_measure", Map.of(
+            ))),
+            Map.entry("DAILY_MEASURE", new BizTableSpec("erp_eng_daily_measure", Map.of(
                     0, new StatusMeta("草稿", "default"),
                     10, new StatusMeta("已确认", "success")
-            )),
-            "WORKER", new BizTableSpec("erp_worker", Map.of(
+            ))),
+            Map.entry("WORKER", new BizTableSpec("erp_worker", Map.of(
                     0, new StatusMeta("在职", "success"),
                     10, new StatusMeta("退场", "default"),
                     20, new StatusMeta("停用", "warning")
-            ))
+            ))),
+            Map.entry("SUPPLIER", new BizTableSpec("erp_supplier", Map.of(
+                    0, new StatusMeta("启用", "success"),
+                    1, new StatusMeta("停用", "warning")
+            ))),
+            Map.entry("CATALOG", new BizTableSpec("erp_purchase_catalog", Map.of(
+                    0, new StatusMeta("启用", "success"),
+                    1, new StatusMeta("停用", "warning")
+            ))),
+            Map.entry("MACHINE", new BizTableSpec("erp_machine", Map.of(
+                    0, new StatusMeta("启用", "success"),
+                    1, new StatusMeta("停用", "warning")
+            ))),
+            Map.entry("TEAM", new BizTableSpec("erp_team", Map.of(
+                    0, new StatusMeta("启用", "success"),
+                    20, new StatusMeta("停用", "warning")
+            ))),
+            Map.entry("OWNER_SUPPLIED_IN", new BizTableSpec("erp_stock_in", Map.of(
+                    10, new StatusMeta("待审核", "processing"),
+                    20, new StatusMeta("已审核入库", "success")
+            ))),
+            Map.entry("OWNER_RETURN", new BizTableSpec("erp_stock_out", Map.of(
+                    10, new StatusMeta("待审核", "processing"),
+                    20, new StatusMeta("已审核出库", "success")
+            )))
     );
 
     private final JdbcTemplate jdbcTemplate;

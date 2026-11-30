@@ -4,6 +4,8 @@ import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.mcp.controller.admin.model.vo.AiModelConfigPageReqVO;
 import cn.iocoder.yudao.module.mcp.controller.admin.model.vo.AiModelConfigSaveReqVO;
 import cn.iocoder.yudao.module.mcp.controller.admin.model.vo.AiModelConfigTestRespVO;
+import cn.iocoder.yudao.module.mcp.controller.admin.model.vo.AiModelFetchReqVO;
+import cn.iocoder.yudao.module.mcp.controller.admin.model.vo.AiModelFetchRespVO;
 import cn.iocoder.yudao.module.mcp.dal.dataobject.model.ErpAiModelConfigDO;
 import jakarta.validation.Valid;
 
@@ -25,6 +27,14 @@ public interface ErpAiModelConfigService {
     void setDefaultModelConfig(Long id);
 
     AiModelConfigTestRespVO testConnection(Long id);
+
+    /**
+     * 从供应商 Base URL 的 /models 接口拉取模型列表，并自动填充上下文窗口与推荐思考强度
+     *
+     * @param reqVO 请求参数（包含 Base URL、API Key 或已有配置 ID）
+     * @return 模型清单与推荐参数
+     */
+    AiModelFetchRespVO fetchRemoteModels(@Valid AiModelFetchReqVO reqVO);
 
     /**
      * 获取当前启用的全局默认模型配置（同时服务文本对话与视觉识图）

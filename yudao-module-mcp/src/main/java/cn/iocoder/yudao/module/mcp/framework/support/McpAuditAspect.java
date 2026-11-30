@@ -78,7 +78,17 @@ public class McpAuditAspect {
                 if (StrUtil.isBlank(toolResult.getTraceId())) {
                     toolResult.setTraceId(traceId);
                 }
-                status = mapToolResultStatus(toolResult.getStatus(), McpAuditContext.get().isIdempotentHit());
+                if (StrUtil.isBlank(toolResult.getServerDate())) {
+                    toolResult.setServerDate(java.time.LocalDate.now().toString());
+                }
+                McpAuditContext.ContextData ctxSnapshot = McpAuditContext.get();
+                if (toolResult.getBizRef() == null && StrUtil.isNotBlank(ctxSnapshot.getBizType())) {
+                    toolResult.setBizRef(new McpToolResult.BizRef(
+                            ctxSnapshot.getBizType(), ctxSnapshot.getBizId(), StrUtil.trimToNull(ctxSnapshot.getBizNo())));
+                } else if (toolResult.getBizRef() != null) {
+                    toolResult.getBizRef().setBizNo(toolResult.getBizRef().getBizNo());
+                }
+                status = mapToolResultStatus(toolResult.getStatus(), ctxSnapshot.isIdempotentHit());
                 responseSummary = StrUtil.maxLength(StrUtil.emptyToDefault(toolResult.getSummary(), ""), 980);
                 responseData = toolResult.getData();
                 resultBizRef = toolResult.getBizRef();
@@ -109,13 +119,17 @@ public class McpAuditAspect {
             status = McpAuditStatusEnum.FAILED.getCode();
             errorCode = 500;
             errorMessage = ExceptionUtil.stacktraceToString(ex, 4000);
-            responseSummary = StrUtil.maxLength(StrUtil.emptyToDefault(ExceptionUtil.getRootCauseMessage(ex), "系统执行异常"), 980);
+            Throwable root = ExceptionUtil.getRootCause(ex);
+            String cleanMsg = root != null ? root.getMessage() : ex.getMessage();
+            responseSummary = StrUtil.maxLength(StrUtil.blankToDefault(cleanMsg, "系统执行异常"), 980);
             throw ex;
         } finally {
             int durationMs = (int) Math.min(Integer.MAX_VALUE, (System.nanoTime() - startNanos) / 1_000_000L);
             try {
                 McpAuditContext.ContextData ctx = McpAuditContext.get();
                 List<String> mergedWarnings = mergeWarnings(ctx.getWarnings(), resultWarnings);
+                String effectiveModule = StrUtil.blankToDefault(ctx.getModule(), module);
+                String effectiveActionType = StrUtil.blankToDefault(ctx.getActionType(), actionType);
                 String bizType = StrUtil.blankToDefault(
                         resultBizRef != null ? resultBizRef.getBizType() : null,
                         StrUtil.blankToDefault(ctx.getBizType(), defaultBizType));
@@ -129,8 +143,8 @@ public class McpAuditAspect {
                         .idempotencyKey(StrUtil.emptyToDefault(ctx.getIdempotencyKey(), ""))
                         .clientIp(clientIp)
                         .toolName(toolName)
-                        .module(module)
-                        .actionType(actionType)
+                        .module(effectiveModule)
+                        .actionType(effectiveActionType)
                         .projectId(ctx.getProjectId())
                         .bizType(StrUtil.emptyToDefault(bizType, ""))
                         .bizId(bizId)
@@ -177,7 +191,7 @@ public class McpAuditAspect {
                 return StrUtil.maxLength(headerTrace.trim(), 60);
             }
         }
-        return "mcp-" + IdUtil.fastSimpleUUID().substring(0, 12);
+        return "mcp-" + IdUtil.fastSimpleUUID().substring(0, 16);
     }
 
     private String resolveClientIp() {
@@ -189,7 +203,7 @@ public class McpAuditAspect {
     }
 
     private String mapToolResultStatus(String resultStatus, boolean idempotentHit) {
-        if (idempotentHit) {
+        if (idempotentHit || McpToolResult.STATUS_IDEMPOTENT_HIT.equals(resultStatus)) {
             return McpAuditStatusEnum.IDEMPOTENT_HIT.getCode();
         }
         if (McpToolResult.STATUS_OK.equals(resultStatus)) {

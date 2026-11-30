@@ -35,9 +35,6 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.RequiredArgsConstructor;
-import org.springframework.ai.tool.annotation.Tool;
-import org.springframework.ai.tool.annotation.ToolParam;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -117,16 +114,12 @@ public class MachineAndEngineeringTool {
         }
     }
 
-    @Tool(name = "erp_batch_record_machine_shifts",
-            description = "批量录入机械台班草稿（不自动确认）：缺省单价自动读取机械默认日租单价；按(机械,日期)聚合校验同日累计是否超过 1.0 天，超限未确认则拦截并提示已有/本次/合计天数。")
-    @McpAudit(toolName = "erp_batch_record_machine_shifts", module = "MACHINE", actionType = "WRITE", bizType = DocumentBizTypeConstants.MACHINE_SHIFT)
-    @PreAuthorize("@ss.hasPermission('erp:machine-shift:create')")
     @Transactional(rollbackFor = Exception.class)
     public McpToolResult erpBatchRecordMachineShifts(
-            @ToolParam(required = false, description = "默认项目编号（明细行未传 projectId 时使用）") Long projectId,
-            @ToolParam(required = false, description = "默认作业日期 yyyy-MM-dd，留空默认今天") String workDate,
-            @ToolParam(description = "台班明细列表（最多 100 行）") List<MachineShiftLineItem> shifts,
-            @ToolParam(required = false, description = "可选幂等键") String idempotencyKey) {
+            Long projectId,
+            String workDate,
+            List<MachineShiftLineItem> shifts,
+            String idempotencyKey) {
         Optional<McpToolResult> cached = McpToolSupport.getCached(
                 idempotencyService, "erp_batch_record_machine_shifts", idempotencyKey);
         if (cached.isPresent()) {
@@ -276,19 +269,15 @@ public class MachineAndEngineeringTool {
         return McpToolSupport.cacheAndReturn(idempotencyService, "erp_batch_record_machine_shifts", idempotencyKey, result);
     }
 
-    @Tool(name = "erp_create_daily_measure_draft",
-            description = "创建工程每日计量草稿单（不自动确认）：自动解析项目生效业主合同与默认现场仓，支持通过项目记忆第3节与计价清单模糊关键字解析 pricingItemId。")
-    @McpAudit(toolName = "erp_create_daily_measure_draft", module = "ENG", actionType = "WRITE", bizType = DocumentBizTypeConstants.DAILY_MEASURE)
-    @PreAuthorize("@ss.hasPermission('erp:daily-measure:create')")
     @Transactional(rollbackFor = Exception.class)
     public McpToolResult erpCreateDailyMeasureDraft(
-            @ToolParam(description = "项目编号") Long projectId,
-            @ToolParam(required = false, description = "业主合同编号（留空自动解析）") Long contractId,
-            @ToolParam(required = false, description = "现场仓编号（留空自动取项目默认仓）") Long warehouseId,
-            @ToolParam(required = false, description = "计量日期 yyyy-MM-dd，留空默认今天") String measureDate,
-            @ToolParam(description = "每日计量明细行列表") List<DailyMeasureLineItem> items,
-            @ToolParam(required = false, description = "备注") String remark,
-            @ToolParam(required = false, description = "可选幂等键") String idempotencyKey) {
+            Long projectId,
+            Long contractId,
+            Long warehouseId,
+            String measureDate,
+            List<DailyMeasureLineItem> items,
+            String remark,
+            String idempotencyKey) {
         Optional<McpToolResult> cached = McpToolSupport.getCached(
                 idempotencyService, "erp_create_daily_measure_draft", idempotencyKey);
         if (cached.isPresent()) {
@@ -415,26 +404,22 @@ public class MachineAndEngineeringTool {
         return McpToolSupport.cacheAndReturn(idempotencyService, "erp_create_daily_measure_draft", idempotencyKey, result);
     }
 
-    @Tool(name = "erp_create_change_order_draft",
-            description = "创建工程变更/现场签证草稿单（不自动确认）：自动解析项目生效业主合同，校验通过后安全入库现场签证照片并同时填充 imageUrls 与 attachments。")
-    @McpAudit(toolName = "erp_create_change_order_draft", module = "ENG", actionType = "WRITE", bizType = DocumentBizTypeConstants.CHANGE_ORDER)
-    @PreAuthorize("@ss.hasPermission('erp:change-order:create')")
     @Transactional(rollbackFor = Exception.class)
     public McpToolResult erpCreateChangeOrderDraft(
-            @ToolParam(description = "项目编号") Long projectId,
-            @ToolParam(required = false, description = "业主合同编号（留空自动解析）") Long contractId,
-            @ToolParam(required = false, description = "发生/签证日期 yyyy-MM-dd，留空默认今天") String occurDate,
-            @ToolParam(required = false, description = "变更类型，默认 SITE_VISA") String changeType,
-            @ToolParam(required = false, description = "签证主题（留空自动截取工作内容前 60 字）") String title,
-            @ToolParam(description = "工作内容（必填）") String workContent,
-            @ToolParam(required = false, description = "工人数") BigDecimal workerCount,
-            @ToolParam(required = false, description = "总工时（小时）") BigDecimal workHours,
-            @ToolParam(required = false, description = "工时单价") BigDecimal hourlyRate,
-            @ToolParam(required = false, description = "签证总金额（元）") BigDecimal totalAmount,
-            @ToolParam(required = false, description = "变更/签证原因及依据") String reason,
-            @ToolParam(required = false, description = "现场签证图片本地路径列表") List<String> sitePhotoPaths,
-            @ToolParam(required = false, description = "备注") String remark,
-            @ToolParam(required = false, description = "可选幂等键") String idempotencyKey) {
+            Long projectId,
+            Long contractId,
+            String occurDate,
+            String changeType,
+            String title,
+            String workContent,
+            BigDecimal workerCount,
+            BigDecimal workHours,
+            BigDecimal hourlyRate,
+            BigDecimal totalAmount,
+            String reason,
+            List<String> sitePhotoPaths,
+            String remark,
+            String idempotencyKey) {
         Optional<McpToolResult> cached = McpToolSupport.getCached(
                 idempotencyService, "erp_create_change_order_draft", idempotencyKey);
         if (cached.isPresent()) {

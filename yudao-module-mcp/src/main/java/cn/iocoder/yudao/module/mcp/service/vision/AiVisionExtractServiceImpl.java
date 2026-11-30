@@ -325,7 +325,7 @@ public class AiVisionExtractServiceImpl implements AiVisionExtractService {
     String buildProviderUrl(ErpAiModelConfigDO config, AiModelProviderEnum provider, String apiKey) {
         String baseUrl = StrUtil.removeSuffix(StrUtil.blankToDefault(config.getBaseUrl(), "").trim(), "/");
         return switch (provider) {
-            case OPENAI_COMPAT -> baseUrl.endsWith("/chat/completions") ? baseUrl : baseUrl + "/chat/completions";
+            case OPENAI_COMPAT, DEEPSEEK -> baseUrl.endsWith("/chat/completions") ? baseUrl : baseUrl + "/chat/completions";
             case GEMINI -> baseUrl + "/models/" + config.getModelId() + ":generateContent?key=" + StrUtil.nullToEmpty(apiKey);
             case ANTHROPIC -> baseUrl.endsWith("/messages") ? baseUrl : baseUrl + "/v1/messages";
             case OLLAMA -> baseUrl.endsWith("/api/chat") ? baseUrl : baseUrl + "/api/chat";
@@ -336,7 +336,7 @@ public class AiVisionExtractServiceImpl implements AiVisionExtractService {
                                                  String prompt, String mimeType, String base64Image) {
         BigDecimal temperature = config.getTemperature() != null ? config.getTemperature() : new BigDecimal("0.10");
         return switch (provider) {
-            case OPENAI_COMPAT -> {
+            case OPENAI_COMPAT, DEEPSEEK -> {
                 Map<String, Object> imagePart = Map.of(
                         "type", "image_url",
                         "image_url", Map.of("url", "data:" + mimeType + ";base64," + base64Image)
@@ -406,7 +406,7 @@ public class AiVisionExtractServiceImpl implements AiVisionExtractService {
         try {
             JsonNode root = objectMapper.readTree(rawResponse);
             String text = switch (provider) {
-                case OPENAI_COMPAT -> extractOpenAiText(root);
+                case OPENAI_COMPAT, DEEPSEEK -> extractOpenAiText(root);
                 case GEMINI -> extractGeminiText(root);
                 case ANTHROPIC -> extractAnthropicText(root);
                 case OLLAMA -> extractOllamaText(root);
@@ -443,7 +443,7 @@ public class AiVisionExtractServiceImpl implements AiVisionExtractService {
 
     private void applyProviderHeaders(RestClient.RequestBodySpec spec, AiModelProviderEnum provider, String apiKey) {
         switch (provider) {
-            case OPENAI_COMPAT -> {
+            case OPENAI_COMPAT, DEEPSEEK -> {
                 if (StrUtil.isNotBlank(apiKey)) {
                     spec.header(HttpHeaders.AUTHORIZATION, "Bearer " + apiKey);
                 }

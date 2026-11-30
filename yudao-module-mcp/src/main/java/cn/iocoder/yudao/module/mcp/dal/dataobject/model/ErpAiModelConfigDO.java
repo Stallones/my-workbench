@@ -31,7 +31,7 @@ public class ErpAiModelConfigDO extends BaseDO {
     private String name;
 
     /**
-     * 供应商：OPENAI_COMPAT / GEMINI / ANTHROPIC / OLLAMA
+     * 供应商：OPENAI_COMPAT / DEEPSEEK
      */
     private String provider;
 
@@ -56,9 +56,19 @@ public class ErpAiModelConfigDO extends BaseDO {
     private String apiKeyMasked;
 
     /**
-     * 模型标识，如 qwen-vl-max / gemini-2.5-flash
+     * 模型标识，如 qwen-vl-max / deepseek-chat / deepseek-reasoner
      */
     private String modelId;
+
+    /**
+     * 上下文窗口大小（token，默认 32768）
+     */
+    private Integer contextWindow;
+
+    /**
+     * 思考强度：NONE / LOW / MEDIUM / HIGH
+     */
+    private String reasoningEffort;
 
     /**
      * 采样温度（0.00 ~ 2.00）

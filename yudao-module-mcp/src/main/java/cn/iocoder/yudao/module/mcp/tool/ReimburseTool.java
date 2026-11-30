@@ -17,9 +17,6 @@ import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinReimburseS
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpWorkerService;
 import cn.iocoder.yudao.module.mcp.framework.support.*;
 import lombok.RequiredArgsConstructor;
-import org.springframework.ai.tool.annotation.Tool;
-import org.springframework.ai.tool.annotation.ToolParam;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -38,25 +35,21 @@ public class ReimburseTool {
     private final McpMediaIngestService mediaIngestService;
     private final McpIdempotencyService idempotencyService;
 
-    @Tool(name = "erp_create_reimburse_draft",
-            description = "创建待审批报销单草稿（V52 快捷报销口径）。会交叉比对填报金额 amount 与网关识别的截图金额 ocrAmount：若不一致且 confirmAmountMismatch 未传 true，将拦截建单并返回 NEED_CONFIRM 与告警。")
-    @McpAudit(toolName = "erp_create_reimburse_draft", module = "REIMBURSE", actionType = "WRITE", bizType = "REIMBURSE")
-    @PreAuthorize("@ss.hasPermission('erp:reimburse:create')")
     public McpToolResult erpCreateReimburseDraft(
-            @ToolParam(required = false, description = "项目编号（为空表示公司公共费用）") Long projectId,
-            @ToolParam(required = false, description = "实际消费日期（yyyy-MM-dd），留空默认今天") String expenseDate,
-            @ToolParam(required = false, description = "报销人姓名（未传 claimantId 时必填）") String claimantName,
-            @ToolParam(required = false, description = "报销人类型：WORKER/TEAM/EMPLOYEE/OTHER") String claimantType,
-            @ToolParam(required = false, description = "报销人编号（如工人ID）") Long claimantId,
-            @ToolParam(required = false, description = "费用类别：FUEL/PURCHASE_ADVANCE/WORKER_TRAVEL/MEAL/REPAIR/OFFICE/OTHER 等") String expenseCategory,
-            @ToolParam(description = "报销金额（元，必须大于 0）") BigDecimal amount,
-            @ToolParam(required = false, description = "网关从支付截图识别到的金额（元），用于与 amount 交叉校验") BigDecimal ocrAmount,
-            @ToolParam(description = "摘要/事由") String summary,
-            @ToolParam(required = false, description = "原私下支付方式：WECHAT/ALIPAY/PERSONAL_CARD/CASH") String originalPayChannel,
-            @ToolParam(required = false, description = "本地支付截图/票据路径列表") List<String> receiptImagePaths,
-            @ToolParam(required = false, description = "金额不一致时用户是否已明确确认仍按 amount 建单") Boolean confirmAmountMismatch,
-            @ToolParam(required = false, description = "备注") String remark,
-            @ToolParam(required = false, description = "可选幂等键") String idempotencyKey) {
+            Long projectId,
+            String expenseDate,
+            String claimantName,
+            String claimantType,
+            Long claimantId,
+            String expenseCategory,
+            BigDecimal amount,
+            BigDecimal ocrAmount,
+            String summary,
+            String originalPayChannel,
+            List<String> receiptImagePaths,
+            Boolean confirmAmountMismatch,
+            String remark,
+            String idempotencyKey) {
         Optional<McpToolResult> cached = McpToolSupport.getCached(idempotencyService, "erp_create_reimburse_draft", idempotencyKey);
         if (cached.isPresent()) {
             return cached.get();
@@ -183,31 +176,56 @@ public class ReimburseTool {
         return McpToolSupport.cacheAndReturn(idempotencyService, "erp_create_reimburse_draft", idempotencyKey, result);
     }
 
-    @Tool(name = "erp_query_reimburses",
-            description = "分页查询报销单据与审批/核销状态。")
-    @McpAudit(toolName = "erp_query_reimburses", module = "REIMBURSE", actionType = "READ", bizType = "REIMBURSE")
-    @PreAuthorize("@ss.hasPermission('erp:reimburse:query')")
     public McpToolResult erpQueryReimburses(
-            @ToolParam(required = false, description = "项目编号") Long projectId,
-            @ToolParam(required = false, description = "报销人姓名（模糊匹配）") String claimantName,
-            @ToolParam(required = false, description = "状态：0 待审批，10 已审批待付款，20 已报销，40 已作废") Integer status,
-            @ToolParam(required = false, description = "页码，默认 1") Integer pageNo,
-            @ToolParam(required = false, description = "每页条数，默认 20") Integer pageSize) {
+            Long projectId,
+            String claimantName,
+            Integer status,
+            Integer pageNo,
+            Integer pageSize) {
+        return erpQueryReimburses(projectId, claimantName, status, null, null, null, pageNo, pageSize);
+    }
+
+    public McpToolResult erpQueryReimburses(
+            Long projectId,
+            String claimantName,
+            Integer status,
+            String expenseCategory,
+            String startDate,
+            String endDate,
+            Integer pageNo,
+            Integer pageSize) {
         if (projectId != null) {
             McpAuditContext.setProjectId(projectId);
         }
+        int page = pageNo != null && pageNo > 0 ? pageNo : 1;
+        int size = pageSize != null && pageSize > 0 ? Math.min(pageSize, 100) : 20;
+
         ReimbursePageReqVO reqVO = new ReimbursePageReqVO();
         reqVO.setProjectId(projectId);
         reqVO.setClaimantName(StrUtil.trimToNull(claimantName));
         reqVO.setStatus(status);
-        reqVO.setPageNo(pageNo != null && pageNo > 0 ? pageNo : 1);
-        reqVO.setPageSize(pageSize != null && pageSize > 0 ? Math.min(pageSize, 100) : 20);
+        reqVO.setExpenseCategory(StrUtil.trimToNull(expenseCategory));
+        LocalDate start = McpToolSupport.parseDate(startDate, null);
+        LocalDate end = McpToolSupport.parseDate(endDate, null);
+        if (start != null || end != null) {
+            reqVO.setExpenseDate(new LocalDate[]{
+                    start != null ? start : LocalDate.of(2000, 1, 1),
+                    end != null ? end : LocalDate.of(2099, 12, 31)
+            });
+        }
+        reqVO.setPageNo(page);
+        reqVO.setPageSize(size);
 
-        PageResult<ReimburseRespVO> page = reimburseService.getReimbursePage(reqVO);
-        long total = page != null && page.getTotal() != null ? page.getTotal() : 0L;
-        return McpToolResult.ok(
-                "查询到报销单共 " + total + " 条",
-                Map.of("total", total, "list", page != null ? page.getList() : Collections.emptyList()));
+        PageResult<ReimburseRespVO> resultPage = reimburseService.getReimbursePage(reqVO);
+        long total = resultPage != null && resultPage.getTotal() != null ? resultPage.getTotal() : 0L;
+        List<ReimburseRespVO> items = resultPage != null && resultPage.getList() != null
+                ? resultPage.getList() : Collections.emptyList();
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("total", total);
+        data.put("pageNo", page);
+        data.put("pageSize", size);
+        data.put("items", items);
+        return McpToolResult.ok("查询到报销单共 " + total + " 条（本页返回 " + items.size() + " 条）", data);
     }
 
     private ResolvedClaimant resolveClaimant(String rawType, Long rawId, String rawName) {

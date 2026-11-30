@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.mcp.framework.support;
 
+import cn.hutool.core.util.StrUtil;
 import lombok.Data;
 
 import java.util.ArrayList;
@@ -20,9 +21,11 @@ public final class McpAuditContext {
         private String idempotencyKey = "";
         private boolean idempotentHit;
         private Long projectId;
+        private String module = "";
+        private String actionType = "";
         private String bizType = "";
         private Long bizId;
-        private String bizNo = "";
+        private String bizNo;
         private final List<String> warnings = new ArrayList<>();
         private final List<Long> mediaFileIds = new ArrayList<>();
         private final List<String> mediaUrls = new ArrayList<>();
@@ -50,16 +53,28 @@ public final class McpAuditContext {
         HOLDER.get().setProjectId(projectId);
     }
 
+    public static void setModule(String module) {
+        if (module != null && !module.isBlank()) {
+            HOLDER.get().setModule(module.trim());
+        }
+    }
+
+    public static void setActionType(String actionType) {
+        if (actionType != null && !actionType.isBlank()) {
+            HOLDER.get().setActionType(actionType.trim());
+        }
+    }
+
     public static void setBizRef(String bizType, Long bizId, String bizNo) {
         ContextData data = HOLDER.get();
         if (bizType != null) {
-            data.setBizType(bizType);
+            data.setBizType(StrUtil.trimToNull(bizType));
+            data.setBizNo(StrUtil.trimToNull(bizNo));
+        } else if (bizNo != null) {
+            data.setBizNo(StrUtil.trimToNull(bizNo));
         }
         if (bizId != null) {
             data.setBizId(bizId);
-        }
-        if (bizNo != null) {
-            data.setBizNo(bizNo);
         }
     }
 

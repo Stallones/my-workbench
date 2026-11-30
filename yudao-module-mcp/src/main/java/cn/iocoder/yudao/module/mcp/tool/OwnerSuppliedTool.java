@@ -28,9 +28,6 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.RequiredArgsConstructor;
-import org.springframework.ai.tool.annotation.Tool;
-import org.springframework.ai.tool.annotation.ToolParam;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -81,23 +78,19 @@ public class OwnerSuppliedTool {
         private String remark;
     }
 
-    @Tool(name = "erp_create_owner_supplied_in",
-            description = "创建甲供材料入库草稿单（不自动审核过账）：自动解析项目默认现场仓与计价清单别名（项目记忆第3节+计价清单库），校验通过后入库送货单/签收单原图并挂载附件。")
-    @McpAudit(toolName = "erp_create_owner_supplied_in", module = "STOCK", actionType = "WRITE", bizType = BIZ_TYPE_OWNER_SUPPLIED_IN)
-    @PreAuthorize("@ss.hasPermission('erp:owner-supplied:create')")
     @Transactional(rollbackFor = Exception.class)
     public McpToolResult erpCreateOwnerSuppliedIn(
-            @ToolParam(description = "项目编号") Long projectId,
-            @ToolParam(required = false, description = "合同编号") Long contractId,
-            @ToolParam(required = false, description = "现场仓编号（留空自动取项目默认仓）") Long warehouseId,
-            @ToolParam(required = false, description = "甲方（客户）编号") Long customerId,
-            @ToolParam(required = false, description = "入库时间，默认当前时间") String inTime,
-            @ToolParam(required = false, description = "到场验收日 yyyy-MM-dd") String arrivalDate,
-            @ToolParam(required = false, description = "车号") String truckNo,
-            @ToolParam(description = "甲供入库明细行") List<OwnerSuppliedLineItem> items,
-            @ToolParam(required = false, description = "本地送货单/签收单图片路径列表") List<String> proofImagePaths,
-            @ToolParam(required = false, description = "备注") String remark,
-            @ToolParam(required = false, description = "可选幂等键") String idempotencyKey) {
+            Long projectId,
+            Long contractId,
+            Long warehouseId,
+            Long customerId,
+            String inTime,
+            String arrivalDate,
+            String truckNo,
+            List<OwnerSuppliedLineItem> items,
+            List<String> proofImagePaths,
+            String remark,
+            String idempotencyKey) {
         Optional<McpToolResult> cached = McpToolSupport.getCached(
                 idempotencyService, "erp_create_owner_supplied_in", idempotencyKey);
         if (cached.isPresent()) {
@@ -198,21 +191,17 @@ public class OwnerSuppliedTool {
         return McpToolSupport.cacheAndReturn(idempotencyService, "erp_create_owner_supplied_in", idempotencyKey, result);
     }
 
-    @Tool(name = "erp_create_owner_return",
-            description = "创建甲供退回草稿单（不自动审核过账）：支持指定批次或按 FIFO 退回，自动解析默认现场仓与计价清单别名，校验通过后入库退货凭证原图并挂载附件。")
-    @McpAudit(toolName = "erp_create_owner_return", module = "STOCK", actionType = "WRITE", bizType = BIZ_TYPE_OWNER_RETURN)
-    @PreAuthorize("@ss.hasPermission('erp:owner-return:create')")
     @Transactional(rollbackFor = Exception.class)
     public McpToolResult erpCreateOwnerReturn(
-            @ToolParam(description = "项目编号") Long projectId,
-            @ToolParam(required = false, description = "合同编号") Long contractId,
-            @ToolParam(required = false, description = "现场仓编号（留空自动取项目默认仓）") Long warehouseId,
-            @ToolParam(required = false, description = "甲方（客户）编号") Long customerId,
-            @ToolParam(required = false, description = "退回时间，默认当前时间") String outTime,
-            @ToolParam(description = "甲供退回明细行") List<OwnerReturnLineItem> items,
-            @ToolParam(required = false, description = "本地退回签收单/照片路径列表") List<String> proofImagePaths,
-            @ToolParam(required = false, description = "备注") String remark,
-            @ToolParam(required = false, description = "可选幂等键") String idempotencyKey) {
+            Long projectId,
+            Long contractId,
+            Long warehouseId,
+            Long customerId,
+            String outTime,
+            List<OwnerReturnLineItem> items,
+            List<String> proofImagePaths,
+            String remark,
+            String idempotencyKey) {
         Optional<McpToolResult> cached = McpToolSupport.getCached(
                 idempotencyService, "erp_create_owner_return", idempotencyKey);
         if (cached.isPresent()) {

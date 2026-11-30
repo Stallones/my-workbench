@@ -1,0 +1,109 @@
+package cn.iocoder.yudao.module.agent.service.state;
+
+import cn.iocoder.yudao.module.agent.dal.dataobject.session.ErpAgentSessionDO;
+import cn.iocoder.yudao.module.agent.dal.mysql.session.ErpAgentSessionMapper;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.agentscope.core.message.*;
+import io.agentscope.core.state.AgentState;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.lenient;
+
+@ExtendWith(MockitoExtension.class)
+class DbAgentStateStoreTest {
+
+    @Mock
+    private ErpAgentSessionMapper sessionMapper;
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final Map<String, ErpAgentSessionDO> db = new ConcurrentHashMap<>();
+    private final AtomicLong idSeq = new AtomicLong(1);
+    private DbAgentStateStore store;
+
+    @BeforeEach
+    void setUp() {
+        db.clear();
+        lenient().when(sessionMapper.selectBySessionKey(anyString()))
+                .thenAnswer(inv -> db.get(inv.getArgument(0, String.class)));
+        lenient().when(sessionMapper.insert(any(ErpAgentSessionDO.class)))
+                .thenAnswer(inv -> {
+                    ErpAgentSessionDO s = inv.getArgument(0);
+                    if (s.getId() == null) {
+                        s.setId(idSeq.getAndIncrement());
+                    }
+                    db.put(s.getSessionKey(), s);
+                    return 1;
+                });
+        lenient().when(sessionMapper.updateById(any(ErpAgentSessionDO.class)))
+                .thenAnswer(inv -> {
+                    ErpAgentSessionDO s = inv.getArgument(0);
+                    db.put(s.getSessionKey(), s);
+                    return 1;
+                });
+        lenient().when(sessionMapper.deleteById(any(Long.class)))
+                .thenAnswer(inv -> {
+                    Long id = inv.getArgument(0);
+                    db.values().removeIf(s -> Objects.equals(s.getId(), id));
+                    return 1;
+                });
+        lenient().when(sessionMapper.selectListByUserId(any(Long.class), any(Integer.class)))
+                .thenAnswer(inv -> {
+                    Long uid = inv.getArgument(0);
+                    return db.values().stream().filter(s -> Objects.equals(s.getUserId(), uid)).toList();
+                });
+
+        store = new DbAgentStateStore(sessionMapper, objectMapper);
+    }
+
+    @Test
+    void shouldRoundTripAgentStateWithMessagesAndSummary() {
+        Msg userMsg = Msg.builder()
+                .role(MsgRole.USER)
+                .content(List.of(
+                        TextBlock.builder().text("查询今日打卡").build(),
+                        ImageBlock.builder().source(Base64Source.builder().mediaType("image/png").data("AQID").build()).build()
+                ))
+                .build();
+        Msg assistantMsg = Msg.builder().role(MsgRole.ASSISTANT).textContent("已查到 3 名候选人").build();
+
+        AgentState state = AgentState.builder()
+                .userId("101")
+                .sessionId("ag_test_1")
+                .summary("前序汇总：项目 2")
+                .context(List.of(userMsg, assistantMsg))
+                .build();
+
+        store.save("101", "ag_test_1", "agent_state", state);
+
+        assertTrue(store.exists("101", "ag_test_1"));
+        assertFalse(store.exists("202", "ag_test_1"), "Other user must not access session");
+        assertEquals(Set.of("ag_test_1"), store.listSessionIds("101"));
+
+        ErpAgentSessionDO storedRow = db.get("ag_test_1");
+        assertNotNull(storedRow);
+        assertEquals("前序汇总：项目 2", storedRow.getSummaryText());
+        assertEquals(2, storedRow.getMessageCount());
+
+        Optional<AgentState> loadedOpt = store.get("101", "ag_test_1", "agent_state", AgentState.class);
+        assertTrue(loadedOpt.isPresent());
+        AgentState loaded = loadedOpt.get();
+        assertEquals("前序汇总：项目 2", loaded.getSummary());
+        assertEquals(2, loaded.getContext().size());
+        assertEquals("已查到 3 名候选人", loaded.getContext().get(1).getTextContent());
+
+        store.delete("101", "ag_test_1");
+        assertFalse(store.exists("101", "ag_test_1"));
+    }
+
+}

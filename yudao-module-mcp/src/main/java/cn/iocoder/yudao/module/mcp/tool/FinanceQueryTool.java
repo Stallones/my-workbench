@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.mcp.tool;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
+import cn.iocoder.yudao.framework.common.pojo.PageParam;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostRespVO;
@@ -20,32 +21,44 @@ import cn.iocoder.yudao.module.mcp.framework.support.McpAudit;
 import cn.iocoder.yudao.module.mcp.framework.support.McpAuditContext;
 import cn.iocoder.yudao.module.mcp.framework.support.McpToolResult;
 import lombok.RequiredArgsConstructor;
-import org.springframework.ai.tool.annotation.Tool;
-import org.springframework.ai.tool.annotation.ToolParam;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.util.*;
 
 /**
- * Group F：财务只读查询 MCP 工具（严禁任何财务写/审/过账动作）
+ * Group F：财务只读查询内部执行器（严禁任何财务写/审/过账动作）
  */
 @Component
 @RequiredArgsConstructor
 public class FinanceQueryTool {
+
+    private static final List<String> SUMMARY_OVERVIEW_FIELDS = List.of(
+            "ownerContractAmount", "approvedOutputAmount", "totalCost",
+            "investedGrossProfit", "investedGrossProfitRate", "endingStockValuation",
+            "referenceGrossProfitWithStock", "receivableBalance", "payableBalance",
+            "receivedAmount", "paidAmount", "netCashFlow");
+
+    public static final List<String> CONCRETE_OVERVIEW_FIELDS = List.of(
+            "projectId", "projectNo", "projectName",
+            "ownerContractAmount", "approvedOutputAmount", "sixCategoryCosts", "totalCost",
+            "investedGrossProfit", "investedGrossProfitRate", "endingStockValuation",
+            "referenceGrossProfitWithStock", "receivableBalance", "payableBalance",
+            "receivedAmount", "paidAmount", "netCashFlow",
+            "recentCosts", "recentCostsTotal");
+
+    private static final Set<String> ALLOWED_OVERVIEW_FIELD_SET = new LinkedHashSet<>(CONCRETE_OVERVIEW_FIELDS);
 
     private final ErpProjectProfitReportService projectProfitReportService;
     private final ErpProjectCostService projectCostService;
     private final ErpPayableQueryService payableQueryService;
     private final ErpFinReceivableService receivableService;
 
-    @Tool(name = "erp_query_project_finance_overview",
-            description = "只读汇总项目财务概览：审定产值、6类有效成本（人工/材料/机械/费用/税金/其他）、期末在库 B 料估值、参考毛利、未付应付/甲方应收及近期成本明细。")
-    @McpAudit(toolName = "erp_query_project_finance_overview", module = "FINANCE_QUERY", actionType = "READ", bizType = "PROJECT_PROFIT")
-    @PreAuthorize("@ss.hasPermission('erp:report:profit:query') and @ss.hasPermission('erp:project-cost:query')")
-    public McpToolResult erpQueryProjectFinanceOverview(
-            @ToolParam(description = "项目编号") Long projectId) {
+    public McpToolResult erpQueryProjectFinanceOverview(Long projectId) {
+        return erpQueryProjectFinanceOverview(projectId, null, null);
+    }
+
+    public McpToolResult erpQueryProjectFinanceOverview(Long projectId, List<String> fields, Integer recentCostLimit) {
         if (projectId == null) {
             return McpToolResult.validationError("项目编号 projectId 不能为空");
         }
@@ -56,19 +69,58 @@ public class FinanceQueryTool {
             return McpToolResult.validationError("未找到项目 " + projectId + " 的毛利报表数据");
         }
 
-        ProjectCostPageReqVO costReq = new ProjectCostPageReqVO();
-        costReq.setProjectId(projectId);
-        costReq.setPageNo(1);
-        costReq.setPageSize(20);
-        PageResult<ProjectCostRespVO> costPage = projectCostService.getProjectCostPage(costReq);
+        Set<String> requestedFields = new LinkedHashSet<>();
+        List<String> unknownFields = new ArrayList<>();
+        boolean hasExplicitFilter = false;
+        if (CollUtil.isNotEmpty(fields)) {
+            for (String f : fields) {
+                if (StrUtil.isBlank(f)) {
+                    continue;
+                }
+                String trimmed = f.trim();
+                if ("summary".equalsIgnoreCase(trimmed)) {
+                    hasExplicitFilter = true;
+                    requestedFields.addAll(SUMMARY_OVERVIEW_FIELDS);
+                } else if ("all".equalsIgnoreCase(trimmed)) {
+                    // 全量返回
+                } else if (ALLOWED_OVERVIEW_FIELD_SET.contains(trimmed)) {
+                    hasExplicitFilter = true;
+                    requestedFields.add(trimmed);
+                    if ("recentCosts".equals(trimmed)) {
+                        requestedFields.add("recentCostsTotal");
+                    }
+                } else {
+                    hasExplicitFilter = true;
+                    unknownFields.add(trimmed);
+                }
+            }
+        }
+        List<String> warnings = new ArrayList<>();
+        if (!unknownFields.isEmpty()) {
+            String warn = "已忽略未定义的 fields 键名：" + String.join(", ", unknownFields)
+                    + "（允许值：all, summary, " + String.join(", ", CONCRETE_OVERVIEW_FIELDS) + "）";
+            warnings.add(warn);
+            McpAuditContext.addWarning(warn);
+        }
+        int costLimit = recentCostLimit != null ? Math.max(0, Math.min(recentCostLimit, 50)) : 5;
+        boolean needRecentCosts = costLimit > 0 && (!hasExplicitFilter || requestedFields.contains("recentCosts"));
 
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("projectId", profit.getProjectId());
-        data.put("projectNo", profit.getProjectNo());
-        data.put("projectName", profit.getProjectName());
-        data.put("ownerContractAmount", profit.getOwnerContractAmount());
-        data.put("approvedOutputAmount", profit.getApprovedOutputAmount());
-        data.put("sixCategoryCosts", Map.of(
+        PageResult<ProjectCostRespVO> costPage = null;
+        if (needRecentCosts) {
+            ProjectCostPageReqVO costReq = new ProjectCostPageReqVO();
+            costReq.setProjectId(projectId);
+            costReq.setPageNo(1);
+            costReq.setPageSize(costLimit);
+            costPage = projectCostService.getProjectCostPage(costReq);
+        }
+
+        Map<String, Object> fullData = new LinkedHashMap<>();
+        fullData.put("projectId", profit.getProjectId());
+        fullData.put("projectNo", profit.getProjectNo());
+        fullData.put("projectName", profit.getProjectName());
+        fullData.put("ownerContractAmount", profit.getOwnerContractAmount());
+        fullData.put("approvedOutputAmount", profit.getApprovedOutputAmount());
+        fullData.put("sixCategoryCosts", Map.of(
                 "laborCost", zeroIfNull(profit.getLaborCost()),
                 "materialCost", zeroIfNull(profit.getMaterialCost()),
                 "machineCost", zeroIfNull(profit.getMachineCost()),
@@ -76,17 +128,43 @@ public class FinanceQueryTool {
                 "taxCost", zeroIfNull(profit.getTaxCost()),
                 "otherCost", zeroIfNull(profit.getOtherCost())
         ));
-        data.put("totalCost", zeroIfNull(profit.getTotalCost()));
-        data.put("investedGrossProfit", zeroIfNull(profit.getInvestedGrossProfit()));
-        data.put("investedGrossProfitRate", profit.getInvestedGrossProfitRate());
-        data.put("endingStockValuation", zeroIfNull(profit.getEndingStockValuation()));
-        data.put("referenceGrossProfitWithStock", zeroIfNull(profit.getReferenceGrossProfitWithStock()));
-        data.put("receivableBalance", zeroIfNull(profit.getReceivableBalance()));
-        data.put("payableBalance", zeroIfNull(profit.getPayableBalance()));
-        data.put("receivedAmount", zeroIfNull(profit.getReceivedAmount()));
-        data.put("paidAmount", zeroIfNull(profit.getPaidAmount()));
-        data.put("netCashFlow", zeroIfNull(profit.getNetCashFlow()));
-        data.put("recentCosts", costPage != null ? costPage.getList() : Collections.emptyList());
+        fullData.put("totalCost", zeroIfNull(profit.getTotalCost()));
+        fullData.put("investedGrossProfit", zeroIfNull(profit.getInvestedGrossProfit()));
+        fullData.put("investedGrossProfitRate", profit.getInvestedGrossProfitRate());
+        fullData.put("endingStockValuation", zeroIfNull(profit.getEndingStockValuation()));
+        fullData.put("referenceGrossProfitWithStock", zeroIfNull(profit.getReferenceGrossProfitWithStock()));
+        fullData.put("receivableBalance", zeroIfNull(profit.getReceivableBalance()));
+        fullData.put("payableBalance", zeroIfNull(profit.getPayableBalance()));
+        fullData.put("receivedAmount", zeroIfNull(profit.getReceivedAmount()));
+        fullData.put("paidAmount", zeroIfNull(profit.getPaidAmount()));
+        fullData.put("netCashFlow", zeroIfNull(profit.getNetCashFlow()));
+        if (needRecentCosts) {
+            List<ProjectCostRespVO> costs = costPage != null && costPage.getList() != null
+                    ? costPage.getList() : Collections.emptyList();
+            if (costs.size() > costLimit) {
+                costs = costs.subList(0, costLimit);
+            }
+            fullData.put("recentCosts", costs);
+            fullData.put("recentCostsTotal", costPage != null && costPage.getTotal() != null ? costPage.getTotal() : costs.size());
+        } else {
+            fullData.put("recentCosts", Collections.emptyList());
+            fullData.put("recentCostsTotal", 0L);
+        }
+
+        Map<String, Object> data;
+        if (!hasExplicitFilter) {
+            data = fullData;
+        } else {
+            data = new LinkedHashMap<>();
+            data.put("projectId", profit.getProjectId());
+            data.put("projectNo", profit.getProjectNo());
+            data.put("projectName", profit.getProjectName());
+            for (String key : requestedFields) {
+                if (fullData.containsKey(key)) {
+                    data.put(key, fullData.get(key));
+                }
+            }
+        }
 
         McpAuditContext.setBizRef("PROJECT", projectId, profit.getProjectNo());
         return McpToolResult.ok(
@@ -99,17 +177,28 @@ public class FinanceQueryTool {
                         zeroIfNull(profit.getPayableBalance()).toPlainString(),
                         zeroIfNull(profit.getReceivableBalance()).toPlainString()),
                 new McpToolResult.BizRef("PROJECT", projectId, profit.getProjectNo()),
-                data);
+                data,
+                warnings);
     }
 
-    @Tool(name = "erp_query_payables_and_receivables",
-            description = "只读查询项目或供应商的统一未付应付台账与甲方应收台账明细及未结汇总。")
-    @McpAudit(toolName = "erp_query_payables_and_receivables", module = "FINANCE_QUERY", actionType = "READ", bizType = "PAYABLE_RECEIVABLE")
-    @PreAuthorize("@ss.hasPermission('erp:payable:query') and @ss.hasPermission('erp:receivable:query')")
     public McpToolResult erpQueryPayablesAndReceivables(
-            @ToolParam(required = false, description = "项目编号") Long projectId,
-            @ToolParam(required = false, description = "供应商编号（仅筛选采购应付与退货）") Long supplierId,
-            @ToolParam(required = false, description = "查询维度：PAYABLE / RECEIVABLE / BOTH（默认 BOTH）") String type) {
+            Long projectId,
+            Long supplierId,
+            String type) {
+        return erpQueryPayablesAndReceivables(projectId, supplierId, type, null, null, null, null, null, null, null);
+    }
+
+    public McpToolResult erpQueryPayablesAndReceivables(
+            Long projectId,
+            Long supplierId,
+            String type,
+            Integer status,
+            String sourceType,
+            Long customerId,
+            String startDate,
+            String endDate,
+            Integer pageNo,
+            Integer pageSize) {
         if (projectId != null) {
             McpAuditContext.setProjectId(projectId);
         }
@@ -118,55 +207,128 @@ public class FinanceQueryTool {
             return McpToolResult.validationError("不支持的查询维度 type（应为 PAYABLE/RECEIVABLE/BOTH）：" + type);
         }
 
+        int page = pageNo != null && pageNo > 0 ? pageNo : 1;
+        int size = pageSize != null && pageSize > 0 ? Math.min(pageSize, 100) : 20;
+
         Map<String, Object> data = new LinkedHashMap<>();
-        BigDecimal totalUnpaidPayable = BigDecimal.ZERO;
-        BigDecimal totalUnreceivedReceivable = BigDecimal.ZERO;
+        BigDecimal pageUnpaidPayable = BigDecimal.ZERO;
+        BigDecimal totalUnpaidPayableAll = BigDecimal.ZERO;
+        BigDecimal pageUnreceivedReceivable = BigDecimal.ZERO;
+        BigDecimal totalUnreceivedReceivableAll = BigDecimal.ZERO;
 
         if ("PAYABLE".equals(queryType) || "BOTH".equals(queryType)) {
             PayablePageReqVO payableReq = new PayablePageReqVO();
             payableReq.setProjectId(projectId);
             payableReq.setSupplierId(supplierId);
-            payableReq.setPageNo(1);
-            payableReq.setPageSize(30);
+            payableReq.setStatus(status);
+            payableReq.setSourceType(StrUtil.trimToNull(sourceType));
+            payableReq.setPageNo(page);
+            payableReq.setPageSize(size);
             PageResult<PayableRespVO> payablePage = payableQueryService.getPayablePage(payableReq);
 
             PayableSummaryReqVO summaryReq = new PayableSummaryReqVO();
             summaryReq.setProjectId(projectId);
             summaryReq.setSupplierId(supplierId);
+            summaryReq.setStatus(status);
+            summaryReq.setSourceType(StrUtil.trimToNull(sourceType));
             List<PayableSummaryRespVO> payableSummaries = payableQueryService.getSummary(summaryReq);
 
-            if (payablePage != null && CollUtil.isNotEmpty(payablePage.getList())) {
-                for (PayableRespVO row : payablePage.getList()) {
-                    if (row.getUnpaidAmount() != null) {
-                        totalUnpaidPayable = totalUnpaidPayable.add(row.getUnpaidAmount());
+            List<PayableRespVO> payableList = payablePage != null && payablePage.getList() != null
+                    ? payablePage.getList() : Collections.emptyList();
+            long payableTotal = payablePage != null && payablePage.getTotal() != null ? payablePage.getTotal() : 0L;
+            for (PayableRespVO row : payableList) {
+                if (row.getUnpaidAmount() != null) {
+                    pageUnpaidPayable = pageUnpaidPayable.add(row.getUnpaidAmount());
+                }
+            }
+            boolean hasSummaryUnpaid = false;
+            if (CollUtil.isNotEmpty(payableSummaries)) {
+                for (PayableSummaryRespVO sumRow : payableSummaries) {
+                    if (sumRow != null && sumRow.getUnpaidAmount() != null) {
+                        totalUnpaidPayableAll = totalUnpaidPayableAll.add(sumRow.getUnpaidAmount());
+                        hasSummaryUnpaid = true;
                     }
                 }
             }
-            data.put("payablePage", payablePage);
+            if (!hasSummaryUnpaid && payableTotal <= payableList.size()) {
+                totalUnpaidPayableAll = pageUnpaidPayable;
+            }
+            if ("PAYABLE".equals(queryType)) {
+                data.put("items", payableList);
+                data.put("total", payableTotal);
+                data.put("pageNo", page);
+                data.put("pageSize", size);
+            } else {
+                data.put("payablePage", payablePage);
+            }
             data.put("payableSummaries", payableSummaries != null ? payableSummaries : Collections.emptyList());
-            data.put("pageUnpaidPayableAmount", totalUnpaidPayable);
+            data.put("totalUnpaidAmount", totalUnpaidPayableAll);
+            data.put("pageUnpaidPayableAmount", pageUnpaidPayable);
         }
 
         if ("RECEIVABLE".equals(queryType) || "BOTH".equals(queryType)) {
             ReceivablePageReqVO recReq = new ReceivablePageReqVO();
             recReq.setProjectId(projectId);
-            recReq.setPageNo(1);
-            recReq.setPageSize(30);
+            recReq.setCustomerId(customerId);
+            recReq.setStatus(status);
+            recReq.setSourceType(StrUtil.trimToNull(sourceType));
+            java.time.LocalDate start = McpToolSupport.parseDate(startDate, null);
+            java.time.LocalDate end = McpToolSupport.parseDate(endDate, null);
+            if (start != null || end != null) {
+                recReq.setDueDate(new java.time.LocalDate[]{
+                        start != null ? start : java.time.LocalDate.of(2000, 1, 1),
+                        end != null ? end : java.time.LocalDate.of(2099, 12, 31)
+                });
+            }
+            recReq.setPageNo(page);
+            recReq.setPageSize(size);
             PageResult<ReceivableRespVO> receivablePage = receivableService.getReceivablePage(recReq);
-            if (receivablePage != null && CollUtil.isNotEmpty(receivablePage.getList())) {
-                for (ReceivableRespVO row : receivablePage.getList()) {
-                    if (row.getUnreceivedAmount() != null) {
-                        totalUnreceivedReceivable = totalUnreceivedReceivable.add(row.getUnreceivedAmount());
-                    }
+            List<ReceivableRespVO> recList = receivablePage != null && receivablePage.getList() != null
+                    ? receivablePage.getList() : Collections.emptyList();
+            long recTotal = receivablePage != null && receivablePage.getTotal() != null ? receivablePage.getTotal() : 0L;
+            for (ReceivableRespVO row : recList) {
+                if (row.getUnreceivedAmount() != null) {
+                    pageUnreceivedReceivable = pageUnreceivedReceivable.add(row.getUnreceivedAmount());
                 }
             }
-            data.put("receivablePage", receivablePage);
-            data.put("pageUnreceivedReceivableAmount", totalUnreceivedReceivable);
+            totalUnreceivedReceivableAll = pageUnreceivedReceivable;
+            if (recTotal > recList.size()) {
+                ReceivablePageReqVO allRecReq = new ReceivablePageReqVO();
+                allRecReq.setProjectId(recReq.getProjectId());
+                allRecReq.setCustomerId(recReq.getCustomerId());
+                allRecReq.setStatus(recReq.getStatus());
+                allRecReq.setSourceType(recReq.getSourceType());
+                allRecReq.setDueDate(recReq.getDueDate());
+                allRecReq.setPageNo(1);
+                allRecReq.setPageSize(PageParam.PAGE_SIZE_NONE);
+                PageResult<ReceivableRespVO> allRecPage = receivableService.getReceivablePage(allRecReq);
+                if (allRecPage != null && CollUtil.isNotEmpty(allRecPage.getList())) {
+                    BigDecimal sumAll = BigDecimal.ZERO;
+                    for (ReceivableRespVO row : allRecPage.getList()) {
+                        if (row.getUnreceivedAmount() != null) {
+                            sumAll = sumAll.add(row.getUnreceivedAmount());
+                        }
+                    }
+                    totalUnreceivedReceivableAll = sumAll;
+                }
+            }
+            if ("RECEIVABLE".equals(queryType)) {
+                data.put("items", recList);
+                data.put("total", recTotal);
+                data.put("pageNo", page);
+                data.put("pageSize", size);
+            } else {
+                data.put("receivablePage", receivablePage);
+            }
+            data.put("totalUnreceivedAmount", totalUnreceivedReceivableAll);
+            data.put("pageUnreceivedReceivableAmount", pageUnreceivedReceivable);
         }
 
         return McpToolResult.ok(
-                String.format("已查询往来台账（维度=%s，本页未付应付 %s 元，本页未收应收 %s 元）",
-                        queryType, totalUnpaidPayable.toPlainString(), totalUnreceivedReceivable.toPlainString()),
+                String.format("已查询往来台账（维度=%s，未付应付合计 %s 元[本页 %s 元]，未收应收合计 %s 元[本页 %s 元]）",
+                        queryType,
+                        totalUnpaidPayableAll.toPlainString(), pageUnpaidPayable.toPlainString(),
+                        totalUnreceivedReceivableAll.toPlainString(), pageUnreceivedReceivable.toPlainString()),
                 data);
     }
 

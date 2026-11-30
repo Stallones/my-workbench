@@ -10,6 +10,7 @@ import cn.iocoder.yudao.module.mcp.enums.McpErrorCodeConstants;
 import cn.iocoder.yudao.module.mcp.framework.config.McpServerProperties;
 import cn.iocoder.yudao.module.mcp.framework.support.ModelCryptoService;
 import cn.iocoder.yudao.module.mcp.service.model.ErpAiModelConfigService;
+import cn.iocoder.yudao.module.mcp.tool.gateway.ErpResourceCatalog;
 import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
 import cn.iocoder.yudao.module.system.service.permission.PermissionService;
 import cn.iocoder.yudao.module.system.service.permission.RoleService;
@@ -82,6 +83,7 @@ class AiPlaygroundServiceImplTest {
                 modelCryptoService,
                 toolCallbackProvider,
                 properties,
+                new ErpResourceCatalog(),
                 adminUserService,
                 permissionService,
                 roleService,
@@ -105,7 +107,7 @@ class AiPlaygroundServiceImplTest {
 
     @Test
     void getMenuInfo_reportsReadyAndUnconfiguredStates() {
-        ToolCallback cb = mockTool("erp_memory_read", "{\"status\":\"OK\"}");
+        ToolCallback cb = mockTool("erp_query", "{\"status\":\"OK\"}");
         when(toolCallbackProvider.getToolCallbacks()).thenReturn(new ToolCallback[]{cb});
 
         ErpAiModelConfigDO cfg = ErpAiModelConfigDO.builder()
@@ -115,9 +117,9 @@ class AiPlaygroundServiceImplTest {
         AiPlaygroundMenuRespVO readyMenu = service.getMenuInfo();
         assertThat(readyMenu.getModelReady()).isTrue();
         assertThat(readyMenu.getActiveModelName()).isEqualTo("Fake默认模型");
-        assertThat(readyMenu.getCommands()).hasSize(10);
+        assertThat(readyMenu.getCommands()).hasSize(11);
         assertThat(readyMenu.getImageFlows()).hasSize(6);
-        assertThat(readyMenu.getRegisteredTools()).containsExactly("erp_memory_read");
+        assertThat(readyMenu.getRegisteredTools()).containsExactly("erp_query");
 
         when(modelConfigService.getActiveDefaultModelConfig())
                 .thenThrow(exception(McpErrorCodeConstants.AI_VISION_MODEL_NOT_CONFIGURED));
@@ -144,25 +146,24 @@ class AiPlaygroundServiceImplTest {
         when(fileService.createFile(any(), eq("purchase_ok.png"), eq("ai-playground"), eq("image/png")))
                 .thenReturn("http://127.0.0.1:48080/files/purchase_ok.png");
 
-        ToolCallback okTool = mockTool("erp_prepare_purchase_and_in",
-                "{\"status\":\"NEED_CONFIRM\",\"summary\":\"共2行，合计1850.00元\",\"confirmToken\":\"tk_1\",\"bizRef\":{\"bizType\":\"PURCHASE_IN\",\"bizId\":99,\"bizNo\":\"CGRK001\"}}");
+        ToolCallback schemaTool = mockTool("erp_schema", "{\"status\":\"OK\",\"summary\":\"已返回操作手册\"}");
         ToolCallback deniedTool = mock(ToolCallback.class);
         ToolDefinition deniedDef = ToolDefinition.builder()
-                .name("erp_batch_preview").description("batch").inputSchema("{\"type\":\"object\"}").build();
+                .name("erp_write").description("write").inputSchema("{\"type\":\"object\"}").build();
         when(deniedTool.getToolDefinition()).thenReturn(deniedDef);
         when(deniedTool.call(any())).thenThrow(new RuntimeException(new AccessDeniedException("403 forbidden")));
-        when(toolCallbackProvider.getToolCallbacks()).thenReturn(new ToolCallback[]{okTool, deniedTool});
+        when(toolCallbackProvider.getToolCallbacks()).thenReturn(new ToolCallback[]{schemaTool, deniedTool});
 
-        // Round 1 -> erp_prepare_purchase_and_in; Round 2 -> erp_batch_preview (denied); Round 3 -> final reply
+        // Round 1 -> erp_schema; Round 2 -> erp_write (denied); Round 3 -> final reply
         scriptedResponses.add(new AiPlaygroundServiceImpl.ProviderTurnResponse(null, List.of(Map.of(
                 "id", "call_1", "type", "function",
-                "function", Map.of("name", "erp_prepare_purchase_and_in", "arguments", "{\"projectId\":2}")
+                "function", Map.of("name", "erp_schema", "arguments", "{\"resources\":[\"PURCHASE_IN\"]}")
         ))));
         scriptedResponses.add(new AiPlaygroundServiceImpl.ProviderTurnResponse(null, List.of(Map.of(
                 "id", "call_2", "type", "function",
-                "function", Map.of("name", "erp_batch_preview", "arguments", "{\"operationType\":\"FIN_PAYMENT_CREATE\"}")
+                "function", Map.of("name", "erp_write", "arguments", "{\"resource\":\"FIN_PAYMENT\",\"recordsJson\":\"[{}]\"}")
         ))));
-        scriptedResponses.add(new AiPlaygroundServiceImpl.ProviderTurnResponse("已核算完成，且财务越权操作已被拦截。", Collections.emptyList()));
+        scriptedResponses.add(new AiPlaygroundServiceImpl.ProviderTurnResponse("已查阅手册，且财务越权操作已被拦截。", Collections.emptyList()));
 
         // Outer admin auth must remain intact after gateway tool swap
         LoginUser adminUser = new LoginUser().setId(1L).setUserType(1);
@@ -179,13 +180,12 @@ class AiPlaygroundServiceImplTest {
             assertThat(Files.exists(stagedPath)).isTrue();
 
             assertThat(resp.getToolTraces()).hasSize(2);
-            assertThat(resp.getToolTraces().get(0).getToolName()).isEqualTo("erp_prepare_purchase_and_in");
-            assertThat(resp.getToolTraces().get(0).getStatus()).isEqualTo("NEED_CONFIRM");
-            assertThat(resp.getToolTraces().get(0).getBizNo()).isEqualTo("CGRK001");
-            assertThat(resp.getToolTraces().get(1).getToolName()).isEqualTo("erp_batch_preview");
+            assertThat(resp.getToolTraces().get(0).getToolName()).isEqualTo("erp_schema");
+            assertThat(resp.getToolTraces().get(0).getStatus()).isEqualTo("OK");
+            assertThat(resp.getToolTraces().get(1).getToolName()).isEqualTo("erp_write");
             assertThat(resp.getToolTraces().get(1).getStatus()).isEqualTo("FORBIDDEN");
 
-            assertThat(capturedToolInputs).containsExactly("{\"projectId\":2}");
+            assertThat(capturedToolInputs).containsExactly("{\"resources\":[\"PURCHASE_IN\"]}");
             assertThat(((LoginUser) SecurityContextHolder.getContext().getAuthentication().getPrincipal()).getId())
                     .isEqualTo(1L);
         } finally {

@@ -31,25 +31,20 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.RequiredArgsConstructor;
-import org.springframework.ai.tool.annotation.Tool;
-import org.springframework.ai.tool.annotation.ToolParam;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.*;
 
 /**
- * Group D：采购下单、两阶段确认入库与库存查询 MCP 工具（目标 3）
+ * Group D：采购下单、待审核入库与库存查询内部执行器
  */
 @Component
 @RequiredArgsConstructor
 public class PurchaseAndStockTool {
 
-    private static final String ACTION_PURCHASE_IN_COMMIT = "PURCHASE_IN_COMMIT";
     private static final BigDecimal TOLERANCE = new BigDecimal("0.01");
 
     private final ErpPurchaseOrderService purchaseOrderService;
@@ -60,7 +55,6 @@ public class PurchaseAndStockTool {
     private final ErpProjectWarehouseMapper projectWarehouseMapper;
     private final ErpFinAttachmentMapper finAttachmentMapper;
     private final McpMediaIngestService mediaIngestService;
-    private final McpConfirmTokenService confirmTokenService;
     private final McpIdempotencyService idempotencyService;
     private final SecurityFrameworkService securityFrameworkService;
 
@@ -82,21 +76,17 @@ public class PurchaseAndStockTool {
         private String remark;
     }
 
-    @Tool(name = "erp_prepare_purchase_and_in",
-            description = "准备采购订单与待入库单（第一阶段）：服务端 BigDecimal 逐行核算并比对宣称总额 declaredTotal（偏差超 0.01 元拒绝建单）；核算通过后自动建订单（审批 20）、生成待入库单（status=10）并挂载送货单原图，返回逐行核对清单与 confirmToken。")
-    @McpAudit(toolName = "erp_prepare_purchase_and_in", module = "PURCHASE", actionType = "WRITE", bizType = "PURCHASE_IN")
-    @PreAuthorize("@ss.hasPermission('erp:purchase-order:create') and @ss.hasPermission('erp:purchase-order:update-status') and @ss.hasPermission('erp:purchase-in:create')")
     @Transactional(rollbackFor = Exception.class)
     public McpToolResult erpPreparePurchaseAndIn(
-            @ToolParam(description = "项目编号") Long projectId,
-            @ToolParam(description = "供应商编号") Long supplierId,
-            @ToolParam(required = false, description = "现场仓编号（留空自动取项目默认现场仓）") Long warehouseId,
-            @ToolParam(required = false, description = "采购时间（yyyy-MM-ddTHH:mm:ss 或 yyyy-MM-dd），留空默认当前时间") String orderTime,
-            @ToolParam(description = "采购明细行列表") List<PurchaseLineItem> items,
-            @ToolParam(required = false, description = "采购清单宣称总额（元），服务端按 BigDecimal 核算后比对，偏差超过 0.01 元直接拒绝") BigDecimal declaredTotal,
-            @ToolParam(required = false, description = "送货单/采购清单本地图片路径列表") List<String> listImagePaths,
-            @ToolParam(required = false, description = "备注") String remark,
-            @ToolParam(required = false, description = "可选幂等键") String idempotencyKey) {
+            Long projectId,
+            Long supplierId,
+            Long warehouseId,
+            String orderTime,
+            List<PurchaseLineItem> items,
+            BigDecimal declaredTotal,
+            List<String> listImagePaths,
+            String remark,
+            String idempotencyKey) {
         Optional<McpToolResult> cached = McpToolSupport.getCached(idempotencyService, "erp_prepare_purchase_and_in", idempotencyKey);
         if (cached.isPresent()) {
             return cached.get();
@@ -257,21 +247,11 @@ public class PurchaseAndStockTool {
             }
         }
 
-        // 5. 读取实时入库单与明细计算防篡改 SHA-256 指纹并签发 confirmToken
+        // 5. 读取实时入库单并直接返回待审核入库单（status=10），由人工在采购入库页面二次确认审核
         ErpPurchaseInDO purchaseIn = purchaseInService.getPurchaseIn(purchaseInId);
-        List<ErpPurchaseInItemDO> inItems = purchaseInService.getPurchaseInItemListByInId(purchaseInId);
         BigDecimal liveTotal = purchaseIn != null && purchaseIn.getTotalPrice() != null
                 ? purchaseIn.getTotalPrice() : computedTotal;
         String purchaseInNo = purchaseIn != null ? StrUtil.nullToEmpty(purchaseIn.getNo()) : "";
-
-        String fingerprint = computePurchaseInFingerprint(purchaseInId, liveTotal, inItems);
-        Map<String, Object> tokenData = new LinkedHashMap<>();
-        tokenData.put("purchaseInId", purchaseInId);
-        tokenData.put("purchaseInNo", purchaseInNo);
-        tokenData.put("orderId", orderId);
-        tokenData.put("projectId", projectId);
-        tokenData.put("totalPrice", liveTotal);
-        String confirmToken = confirmTokenService.issue(ACTION_PURCHASE_IN_COMMIT, fingerprint, tokenData);
 
         McpAuditContext.setBizRef(DocumentBizTypeConstants.PURCHASE_IN, purchaseInId, purchaseInNo);
         McpToolResult.BizRef bizRef = new McpToolResult.BizRef(DocumentBizTypeConstants.PURCHASE_IN, purchaseInId, purchaseInNo);
@@ -289,116 +269,61 @@ public class PurchaseAndStockTool {
         data.put("fileUrl", mainFileUrl);
         data.put("mediaUrls", ingestedImages.stream().map(McpMediaIngestService.IngestedMedia::getFileUrl).toList());
 
-        McpToolResult result = McpToolResult.needConfirm(
-                String.format("已生成采购订单及待入库单 %s（共 %d 行，服务端核算合计 %s 元），请核对明细并回复确认后调用 erp_commit_purchase_in 入库",
+        McpToolResult result = McpToolResult.ok(
+                String.format("已生成采购订单及待入库单 %s（共 %d 行，服务端核算合计 %s 元，当前为待审核入库状态 status=10，请前往采购入库页面审核入库）",
                         StrUtil.blankToDefault(purchaseInNo, "#" + purchaseInId),
                         verificationLines.size(),
                         liveTotal.toPlainString()),
                 bizRef,
-                data,
-                confirmToken,
-                Collections.emptyList());
+                data);
         return McpToolSupport.cacheAndReturn(idempotencyService, "erp_prepare_purchase_and_in", idempotencyKey, result);
     }
 
-    @Tool(name = "erp_commit_purchase_in",
-            description = "两阶段确认提交采购入库（status=20）：先校验 confirmToken 有效性与实时单据 SHA-256 指纹未发生篡改，再完成审核入库（写 B 料批次库存与 MATERIAL 成本）。")
-    @McpAudit(toolName = "erp_commit_purchase_in", module = "PURCHASE", actionType = "WRITE", bizType = "PURCHASE_IN")
-    @PreAuthorize("@ss.hasPermission('erp:purchase-in:update-status')")
-    @Transactional(rollbackFor = Exception.class)
-    public McpToolResult erpCommitPurchaseIn(
-            @ToolParam(description = "erp_prepare_purchase_and_in 返回的确认令牌 confirmToken") String confirmToken,
-            @ToolParam(required = false, description = "可选幂等键") String idempotencyKey) {
-        Optional<McpToolResult> cached = McpToolSupport.getCached(idempotencyService, "erp_commit_purchase_in", idempotencyKey);
-        if (cached.isPresent()) {
-            return cached.get();
-        }
-        if (StrUtil.isBlank(confirmToken)) {
-            return McpToolResult.validationError("确认令牌 confirmToken 不能为空");
-        }
-
-        // 1. 先 peek 取 purchaseInId，重算实时指纹并比对（防期间价格/数量被人工修改）
-        McpConfirmTokenService.ConfirmPayload payload;
-        try {
-            payload = confirmTokenService.peek(confirmToken);
-        } catch (RuntimeException ex) {
-            return McpToolResult.validationError("确认令牌无效或已过期：" + ex.getMessage());
-        }
-        if (payload == null || !ACTION_PURCHASE_IN_COMMIT.equals(payload.getAction())) {
-            return McpToolResult.validationError("确认令牌动作类型不匹配");
-        }
-        Long purchaseInId = payload.getData() != null
-                ? McpToolSupport.toLong(payload.getData().get("purchaseInId")) : null;
-        if (purchaseInId == null) {
-            return McpToolResult.validationError("确认令牌缺少采购入库单编号");
-        }
-
-        ErpPurchaseInDO liveIn = purchaseInService.getPurchaseIn(purchaseInId);
-        if (liveIn == null) {
-            return McpToolResult.validationError("采购入库单(" + purchaseInId + ")不存在");
-        }
-        if (liveIn.getProjectId() != null) {
-            McpAuditContext.setProjectId(liveIn.getProjectId());
-        }
-        String purchaseInNo = StrUtil.nullToEmpty(liveIn.getNo());
-        McpAuditContext.setBizRef(DocumentBizTypeConstants.PURCHASE_IN, purchaseInId, purchaseInNo);
-
-        List<ErpPurchaseInItemDO> liveItems = purchaseInService.getPurchaseInItemListByInId(purchaseInId);
-        String currentFingerprint = computePurchaseInFingerprint(purchaseInId, liveIn.getTotalPrice(), liveItems);
-        if (!Objects.equals(currentFingerprint, payload.getFingerprint())) {
-            return McpToolResult.validationError(
-                    "待入库单 " + StrUtil.blankToDefault(purchaseInNo, "#" + purchaseInId)
-                            + " 的金额或明细在确认前已被修改（指纹校验不一致），已拒绝入库，请重新核对生成确认单");
-        }
-
-        // 2. 指纹一致后原子消费令牌并完成审核入库（20）
-        confirmTokenService.verifyAndConsume(confirmToken, ACTION_PURCHASE_IN_COMMIT, currentFingerprint);
-        purchaseInService.updatePurchaseInStatus(purchaseInId, ErpAuditStatus.APPROVE.getStatus());
-
-        McpToolResult.BizRef bizRef = new McpToolResult.BizRef(DocumentBizTypeConstants.PURCHASE_IN, purchaseInId, purchaseInNo);
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("purchaseInId", purchaseInId);
-        data.put("purchaseInNo", purchaseInNo);
-        data.put("status", ErpAuditStatus.APPROVE.getStatus());
-        data.put("totalPrice", liveIn.getTotalPrice());
-
-        McpToolResult result = McpToolResult.ok(
-                String.format("采购入库单 %s 已审核入库（金额 %s 元，已写入 B 料批次库存与材料成本；后续付款需由财务人员操作）",
-                        StrUtil.blankToDefault(purchaseInNo, "#" + purchaseInId),
-                        liveIn.getTotalPrice() != null ? liveIn.getTotalPrice().toPlainString() : "0"),
-                bizRef,
-                data);
-        return McpToolSupport.cacheAndReturn(idempotencyService, "erp_commit_purchase_in", idempotencyKey, result);
+    public McpToolResult erpQueryStockAndPurchases(
+            Long projectId,
+            String keyword,
+            String queryType,
+            Integer pageNo,
+            Integer pageSize) {
+        Map<String, Object> filters = keyword != null ? Map.of("keyword", keyword) : Collections.emptyMap();
+        return erpQueryStockAndPurchases(projectId, filters, queryType, pageNo, pageSize);
     }
 
-    @Tool(name = "erp_query_stock_and_purchases",
-            description = "只读查询项目现场仓库存余量汇总、采购入库单或采购订单状态。")
-    @McpAudit(toolName = "erp_query_stock_and_purchases", module = "STOCK", actionType = "READ", bizType = "STOCK")
-    @PreAuthorize("@ss.hasAnyPermissions('erp:stock:query', 'erp:purchase-in:query', 'erp:purchase-order:query')")
     public McpToolResult erpQueryStockAndPurchases(
-            @ToolParam(required = false, description = "项目编号") Long projectId,
-            @ToolParam(required = false, description = "搜索关键字（材料名/单号）") String keyword,
-            @ToolParam(required = false, description = "查询类型：STOCK（默认）/ PURCHASE_IN / PURCHASE_ORDER / ALL") String queryType,
-            @ToolParam(required = false, description = "页码，默认 1") Integer pageNo,
-            @ToolParam(required = false, description = "每页条数，默认 20") Integer pageSize) {
+            Long projectId,
+            Map<String, Object> filters,
+            String queryType,
+            Integer pageNo,
+            Integer pageSize) {
         if (projectId != null) {
             McpAuditContext.setProjectId(projectId);
         }
+        Map<String, Object> f = filters != null ? filters : Collections.emptyMap();
         String type = StrUtil.isBlank(queryType) ? "STOCK" : queryType.trim().toUpperCase(Locale.ROOT);
         int page = pageNo != null && pageNo > 0 ? pageNo : 1;
         int size = pageSize != null && pageSize > 0 ? Math.min(pageSize, 100) : 20;
-        String kw = StrUtil.trimToNull(keyword);
+        String kw = StrUtil.trimToNull(McpToolSupport.toStr(f.get("keyword")));
+        Integer status = McpToolSupport.toInteger(f.get("status"));
+        Long supplierId = McpToolSupport.toLong(f.get("supplierId"));
+        Integer inStatus = McpToolSupport.toInteger(f.get("inStatus"));
+        Integer paymentStatus = McpToolSupport.toInteger(f.get("paymentStatus"));
+        Long warehouseId = McpToolSupport.toLong(f.get("warehouseId"));
+        String ownerType = StrUtil.trimToNull(McpToolSupport.toStr(f.get("ownerType")));
+        Boolean onlyPositive = McpToolSupport.toBoolean(f.get("onlyPositive"));
+        LocalDateTime[] timeRange = parseDateTimeRange(
+                McpToolSupport.toStr(f.get("startDate")),
+                McpToolSupport.toStr(f.get("endDate")));
 
         Map<String, Object> data = new LinkedHashMap<>();
         switch (type) {
             case "STOCK" -> {
                 McpToolSupport.requirePermission(securityFrameworkService, "erp:stock:query");
-                fillStockData(data, projectId, kw, page, size);
+                fillStockData(data, projectId, kw, warehouseId, ownerType, onlyPositive, page, size, true);
                 return McpToolResult.ok("已查询项目库存与结存汇总", data);
             }
             case "PURCHASE_IN" -> {
                 McpToolSupport.requirePermission(securityFrameworkService, "erp:purchase-in:query");
-                fillPurchaseInData(data, projectId, kw, page, size);
+                fillPurchaseInData(data, projectId, kw, status, supplierId, warehouseId, paymentStatus, timeRange, page, size, true);
                 return McpToolResult.ok("已查询采购入库单列表", data);
             }
             case "PURCHASE_ORDER" -> {
@@ -406,17 +331,28 @@ public class PurchaseAndStockTool {
                 ErpPurchaseOrderPageReqVO req = new ErpPurchaseOrderPageReqVO();
                 req.setProjectId(projectId);
                 req.setNo(kw);
+                req.setStatus(status);
+                req.setSupplierId(supplierId);
+                req.setWarehouseId(warehouseId);
+                req.setInStatus(inStatus);
+                req.setOrderTime(timeRange);
                 req.setPageNo(page);
                 req.setPageSize(size);
                 PageResult<ErpPurchaseOrderDO> orderPage = purchaseOrderService.getPurchaseOrderPage(req);
-                data.put("purchaseOrders", orderPage);
-                return McpToolResult.ok("已查询采购订单列表", data);
+                List<ErpPurchaseOrderDO> items = orderPage != null && orderPage.getList() != null
+                        ? orderPage.getList() : Collections.emptyList();
+                long total = orderPage != null && orderPage.getTotal() != null ? orderPage.getTotal() : 0L;
+                data.put("items", items);
+                data.put("total", total);
+                data.put("pageNo", page);
+                data.put("pageSize", size);
+                return McpToolResult.ok("已查询采购订单列表（共 " + total + " 条，本页返回 " + items.size() + " 条）", data);
             }
             case "ALL" -> {
                 McpToolSupport.requirePermission(securityFrameworkService, "erp:stock:query");
                 McpToolSupport.requirePermission(securityFrameworkService, "erp:purchase-in:query");
-                fillStockData(data, projectId, kw, page, size);
-                fillPurchaseInData(data, projectId, kw, page, size);
+                fillStockData(data, projectId, kw, warehouseId, ownerType, onlyPositive, page, size, true);
+                fillPurchaseInData(data, projectId, kw, status, supplierId, warehouseId, paymentStatus, timeRange, page, size, false);
                 return McpToolResult.ok("已查询项目库存与近期采购入库单", data);
             }
             default -> {
@@ -425,27 +361,97 @@ public class PurchaseAndStockTool {
         }
     }
 
-    private void fillStockData(Map<String, Object> data, Long projectId, String kw, int page, int size) {
+    private LocalDateTime[] parseDateTimeRange(String startDate, String endDate) {
+        java.time.LocalDate start = McpToolSupport.parseDate(startDate, null);
+        java.time.LocalDate end = McpToolSupport.parseDate(endDate, null);
+        if (start == null && end == null) {
+            return null;
+        }
+        LocalDateTime startDt = (start != null ? start : java.time.LocalDate.of(2000, 1, 1)).atStartOfDay();
+        LocalDateTime endDt = (end != null ? end : java.time.LocalDate.of(2099, 12, 31)).atTime(23, 59, 59);
+        return new LocalDateTime[]{startDt, endDt};
+    }
+
+    private void fillStockData(Map<String, Object> data, Long projectId, String kw,
+                               Long warehouseId, String ownerType, Boolean onlyPositive,
+                               int page, int size, boolean primaryEnvelope) {
         ErpProjectStockPageReqVO req = new ErpProjectStockPageReqVO();
         req.setProjectId(projectId);
         req.setKeyword(kw);
-        req.setOnlyPositive(true);
+        req.setWarehouseId(warehouseId);
+        req.setOwnerType(ownerType);
+        req.setOnlyPositive(onlyPositive != null ? onlyPositive : Boolean.TRUE);
         req.setPageNo(page);
         req.setPageSize(size);
         PageResult<ErpStockDO> stockPage = stockLedgerService.getProjectStockPage(req);
         ErpStockSummaryRespVO summary = stockLedgerService.getStockSummary(req);
-        data.put("stockSummary", summary);
-        data.put("stockPage", stockPage);
+        List<ErpStockDO> items = stockPage != null && stockPage.getList() != null
+                ? stockPage.getList() : Collections.emptyList();
+        long total = stockPage != null && stockPage.getTotal() != null ? stockPage.getTotal() : 0L;
+
+        Map<String, Object> summaryMap = new LinkedHashMap<>();
+        summaryMap.put("aMaterialCount", summary != null && summary.getAMaterialCount() != null ? summary.getAMaterialCount() : 0L);
+        summaryMap.put("bMaterialCount", summary != null && summary.getBMaterialCount() != null ? summary.getBMaterialCount() : 0L);
+        summaryMap.put("bValuationAmount", summary != null && summary.getBValuationAmount() != null ? summary.getBValuationAmount() : BigDecimal.ZERO);
+        boolean filtered = StrUtil.isNotBlank(kw) || warehouseId != null
+                || StrUtil.isNotBlank(ownerType) || Boolean.FALSE.equals(onlyPositive);
+        summaryMap.put("summaryScope", filtered ? "filtered" : (projectId != null ? "project" : "all"));
+        if (filtered) {
+            Map<String, Object> appliedFilters = new LinkedHashMap<>();
+            if (StrUtil.isNotBlank(kw)) {
+                appliedFilters.put("keyword", kw);
+            }
+            if (warehouseId != null) {
+                appliedFilters.put("warehouseId", warehouseId);
+            }
+            if (StrUtil.isNotBlank(ownerType)) {
+                appliedFilters.put("ownerType", ownerType);
+            }
+            if (Boolean.FALSE.equals(onlyPositive)) {
+                appliedFilters.put("onlyPositive", false);
+            }
+            summaryMap.put("appliedFilters", appliedFilters);
+        }
+
+        data.put("stockSummary", summaryMap);
+        if (primaryEnvelope) {
+            data.put("items", items);
+            data.put("total", total);
+            data.put("pageNo", page);
+            data.put("pageSize", size);
+        } else {
+            data.put("stockItems", items);
+            data.put("stockTotal", total);
+        }
     }
 
-    private void fillPurchaseInData(Map<String, Object> data, Long projectId, String kw, int page, int size) {
+    private void fillPurchaseInData(Map<String, Object> data, Long projectId, String kw,
+                                    Integer status, Long supplierId, Long warehouseId,
+                                    Integer paymentStatus, LocalDateTime[] inTimeRange,
+                                    int page, int size, boolean primaryEnvelope) {
         ErpPurchaseInPageReqVO req = new ErpPurchaseInPageReqVO();
         req.setProjectId(projectId);
         req.setNo(kw);
+        req.setStatus(status);
+        req.setSupplierId(supplierId);
+        req.setWarehouseId(warehouseId);
+        req.setPaymentStatus(paymentStatus);
+        req.setInTime(inTimeRange);
         req.setPageNo(page);
         req.setPageSize(size);
         PageResult<ErpPurchaseInDO> inPage = purchaseInService.getPurchaseInPage(req);
-        data.put("purchaseIns", inPage);
+        List<ErpPurchaseInDO> items = inPage != null && inPage.getList() != null
+                ? inPage.getList() : Collections.emptyList();
+        long total = inPage != null && inPage.getTotal() != null ? inPage.getTotal() : 0L;
+        if (primaryEnvelope) {
+            data.put("items", items);
+            data.put("total", total);
+            data.put("pageNo", page);
+            data.put("pageSize", size);
+        } else {
+            data.put("purchaseInItems", items);
+            data.put("purchaseInTotal", total);
+        }
     }
 
     private Long resolveWarehouseId(Long projectId, Long requestedWarehouseId) {
@@ -509,39 +515,6 @@ public class PurchaseAndStockTool {
         }
         inReq.setItems(inItems);
         return purchaseInService.createPurchaseIn(inReq);
-    }
-
-    String computePurchaseInFingerprint(Long purchaseInId, BigDecimal totalPrice, List<ErpPurchaseInItemDO> items) {
-        List<ErpPurchaseInItemDO> safeItems = items != null ? new ArrayList<>(items) : new ArrayList<>();
-        safeItems.sort(Comparator
-                .comparing((ErpPurchaseInItemDO it) -> it.getCatalogId() != null ? it.getCatalogId() : 0L)
-                .thenComparing(it -> StrUtil.nullToEmpty(it.getItemName()))
-                .thenComparing(it -> it.getOrderItemId() != null ? it.getOrderItemId() : 0L)
-                .thenComparing(it -> it.getId() != null ? it.getId() : 0L));
-
-        List<Map<String, Object>> canonicalItems = new ArrayList<>(safeItems.size());
-        for (ErpPurchaseInItemDO item : safeItems) {
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("catalogId", item.getCatalogId());
-            row.put("itemName", StrUtil.nullToEmpty(item.getItemName()));
-            row.put("count", normalizeScale(item.getCount()));
-            BigDecimal price = item.getPurchasePrice() != null ? item.getPurchasePrice() : item.getProductPrice();
-            row.put("price", normalizeScale(price));
-            row.put("totalPrice", normalizeScale(item.getTotalPrice()));
-            row.put("taxPrice", normalizeScale(item.getTaxPrice()));
-            canonicalItems.add(row);
-        }
-
-        Map<String, Object> canonical = new LinkedHashMap<>();
-        canonical.put("purchaseInId", purchaseInId);
-        canonical.put("totalPrice", normalizeScale(totalPrice));
-        canonical.put("itemCount", canonicalItems.size());
-        canonical.put("items", canonicalItems);
-        return confirmTokenService.sha256Hex(canonical);
-    }
-
-    private String normalizeScale(BigDecimal val) {
-        return (val != null ? val : BigDecimal.ZERO).setScale(6, RoundingMode.HALF_UP).toPlainString();
     }
 
 }

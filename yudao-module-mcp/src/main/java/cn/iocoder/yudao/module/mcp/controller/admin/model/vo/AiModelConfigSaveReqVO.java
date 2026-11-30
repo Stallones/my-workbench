@@ -23,7 +23,7 @@ public class AiModelConfigSaveReqVO {
     @Size(max = 100, message = "配置名称长度不能超过 100")
     private String name;
 
-    @Schema(description = "供应商：OPENAI_COMPAT / GEMINI / ANTHROPIC / OLLAMA", requiredMode = Schema.RequiredMode.REQUIRED, example = "OPENAI_COMPAT")
+    @Schema(description = "供应商：OPENAI_COMPAT / DEEPSEEK", requiredMode = Schema.RequiredMode.REQUIRED, example = "OPENAI_COMPAT")
     @NotBlank(message = "供应商不能为空")
     private String provider;
 
@@ -38,10 +38,19 @@ public class AiModelConfigSaveReqVO {
     @Schema(description = "API Key（编辑时留空或保留脱敏占位符则维持原密文不变）", example = "sk-xxxxxxxx")
     private String apiKey;
 
-    @Schema(description = "模型标识", requiredMode = Schema.RequiredMode.REQUIRED, example = "qwen-vl-max")
+    @Schema(description = "模型标识", requiredMode = Schema.RequiredMode.REQUIRED, example = "deepseek-chat")
     @NotBlank(message = "模型标识不能为空")
     @Size(max = 128, message = "模型标识长度不能超过 128")
     private String modelId;
+
+    @Schema(description = "上下文窗口大小（token）", example = "131072")
+    @Min(value = 1024, message = "上下文窗口不能小于 1024")
+    @Max(value = 4000000, message = "上下文窗口不能大于 4000000")
+    private Integer contextWindow;
+
+    @Schema(description = "思考强度：NONE / LOW / MEDIUM / HIGH", example = "MEDIUM")
+    @Size(max = 16, message = "思考强度长度不能超过 16")
+    private String reasoningEffort;
 
     @Schema(description = "采样温度", example = "0.10")
     @DecimalMin(value = "0.00", message = "采样温度不能小于 0")

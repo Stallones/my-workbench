@@ -15,6 +15,8 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.team.T
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worker.WorkerPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worker.WorkerRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worker.WorkerSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worktype.WorkTypePageReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worktype.WorkTypeRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.machine.MachinePageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.machine.MachineRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.machine.MachineSaveReqVO;
@@ -22,15 +24,17 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.project.vo.proj
 import cn.iocoder.yudao.module.erp.construction.controller.admin.project.vo.project.ProjectRespVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectWarehouseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
+import cn.iocoder.yudao.module.erp.construction.enums.MachineStatusEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.WorkerStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpTeamService;
+import cn.iocoder.yudao.module.erp.construction.service.labor.ErpWorkTypeService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpWorkerService;
 import cn.iocoder.yudao.module.erp.construction.service.machine.ErpMachineService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.catalog.ErpPurchaseCatalogPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.catalog.ErpPurchaseCatalogSaveReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.supplier.ErpSupplierPageReqVO;
-import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.supplier.ErpSupplierQuickCreateReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.supplier.ErpSupplierSaveReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.warehouse.ErpWarehousePageReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseCatalogDO;
@@ -47,15 +51,12 @@ import cn.iocoder.yudao.module.mcp.framework.support.McpToolResult;
 import cn.iocoder.yudao.module.mcp.service.memory.ErpAiMemoryService;
 import cn.iocoder.yudao.module.mcp.service.memory.MemoryMarkdownEngine;
 import lombok.RequiredArgsConstructor;
-import org.springframework.ai.tool.annotation.Tool;
-import org.springframework.ai.tool.annotation.ToolParam;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Component;
 
 import java.util.*;
 
 /**
- * Group A：项目记忆与主数据 MCP 工具
+ * Group A：项目记忆与主数据内部执行器
  */
 @Component
 @RequiredArgsConstructor
@@ -65,6 +66,7 @@ public class MemoryAndMasterTool {
             "PROJECT", "erp:project:query",
             "WORKER", "erp:worker:query",
             "TEAM", "erp:team:query",
+            "WORK_TYPE", "erp:work-type:query",
             "SUPPLIER", "erp:supplier:query",
             "CATALOG", "erp:purchase-catalog:query",
             "PRICING_ITEM", "erp:pricing:query",
@@ -94,6 +96,7 @@ public class MemoryAndMasterTool {
     private final ErpProjectService projectService;
     private final ErpWorkerService workerService;
     private final ErpTeamService teamService;
+    private final ErpWorkTypeService workTypeService;
     private final ErpSupplierService supplierService;
     private final ErpPurchaseCatalogService purchaseCatalogService;
     private final ErpPricingItemService pricingItemService;
@@ -101,13 +104,7 @@ public class MemoryAndMasterTool {
     private final ErpProjectWarehouseMapper projectWarehouseMapper;
     private final ErpMachineService machineService;
 
-    @Tool(name = "erp_memory_read",
-            description = "读取项目记忆与全局记忆（global.md 与 project-{id}.md）。在进行人员、物料、供应商或计价清单消歧前先调用本工具获取别名与业务习惯。")
-    @McpAudit(toolName = "erp_memory_read", module = "MEMORY", actionType = "READ", bizType = "MEMORY")
-    @PreAuthorize("@ss.hasPermission('erp:ai-memory:query')")
-    public McpToolResult erpMemoryRead(
-            @ToolParam(required = false, description = "记忆作用域：传 'global' 或留空只读全局记忆；传项目ID（如 '1024'）或 'project-1024' 时同时返回全局与该项目记忆")
-            String scope) {
+    public McpToolResult erpMemoryRead(String scope) {
         String normalized = normalizeMemoryScope(scope, true);
         if (normalized == null) {
             return McpToolResult.validationError("记忆作用域格式不合法，应为 global、project-{id} 或纯数字项目ID：" + scope);
@@ -130,18 +127,14 @@ public class MemoryAndMasterTool {
                 data);
     }
 
-    @Tool(name = "erp_memory_upsert",
-            description = "按章节和键名原子新增或更新一条项目记忆或全局记忆（禁止整篇覆盖）。仅允许在用户明确确认映射或规则后调用，禁止擅自写入猜测。")
-    @McpAudit(toolName = "erp_memory_upsert", module = "MEMORY", actionType = "MEMORY", bizType = "MEMORY")
-    @PreAuthorize("@ss.hasPermission('erp:ai-memory:update')")
     public McpToolResult erpMemoryUpsert(
-            @ToolParam(description = "作用域：'global'、'project-{id}' 或项目ID") String scope,
-            @ToolParam(description = "章节号（1=人员与班组映射，2=供应商与物料目录映射，3=计价清单映射，4=业务规则与习惯）") Integer section,
-            @ToolParam(description = "口语别名/现场简称/规则键名，第4节可传 '[分类]' 或简述") String key,
-            @ToolParam(required = false, description = "目标类型：WORKER/TEAM/SUPPLIER/CATALOG/PRICING_ITEM，第4节可传规则分类如 报销/采购") String type,
-            @ToolParam(required = false, description = "目标实体ID（第1~3节填写）") String targetId,
-            @ToolParam(required = false, description = "标准名称/规格/清单编码与名称（第1~3节填写）") String standardName,
-            @ToolParam(required = false, description = "备注/换算/习惯口径，或第4节规则正文（提示：仅在用户明确确认后写入）") String note) {
+            String scope,
+            Integer section,
+            String key,
+            String type,
+            String targetId,
+            String standardName,
+            String note) {
         String normalized = normalizeMemoryScope(scope, false);
         if (normalized == null) {
             return McpToolResult.validationError("记忆作用域格式不合法，应为 global 或 project-{id}：" + scope);
@@ -187,13 +180,20 @@ public class MemoryAndMasterTool {
                 updated);
     }
 
-    @Tool(name = "erp_search_entities",
-            description = "统一模糊检索 ERP 主数据：PROJECT/WORKER/TEAM/SUPPLIER/CATALOG/PRICING_ITEM/WAREHOUSE/MACHINE；自动结合全局与项目记忆同义词匹配并返回候选。")
-    @McpAudit(toolName = "erp_search_entities", module = "MASTER", actionType = "READ", bizType = "MASTER_SEARCH")
     public McpToolResult erpSearchEntities(
-            @ToolParam(description = "实体类型：PROJECT / WORKER / TEAM / SUPPLIER / CATALOG / PRICING_ITEM / WAREHOUSE / MACHINE") String entityType,
-            @ToolParam(required = false, description = "搜索关键字/口语别名/编码") String keyword,
-            @ToolParam(required = false, description = "所属项目ID，用于限定范围与读取 project-{id} 记忆") Long projectId) {
+            String entityType,
+            String keyword,
+            Long projectId) {
+        Map<String, Object> filters = keyword != null ? Map.of("keyword", keyword) : Collections.emptyMap();
+        return erpSearchEntities(entityType, filters, projectId, null, null);
+    }
+
+    public McpToolResult erpSearchEntities(
+            String entityType,
+            Map<String, Object> filters,
+            Long projectId,
+            Integer pageNo,
+            Integer pageSize) {
         if (StrUtil.isBlank(entityType)) {
             return McpToolResult.validationError("实体类型 entityType 不能为空");
         }
@@ -207,10 +207,32 @@ public class MemoryAndMasterTool {
             McpAuditContext.setProjectId(projectId);
         }
 
-        String kw = StrUtil.trimToEmpty(keyword);
-        List<MemoryMarkdownEngine.MemoryTableRow> memoryMatches = findMemoryAliasMatches(normalizedType, kw, projectId);
-        List<Map<String, Object>> dbCandidates = queryDbCandidates(normalizedType, kw, projectId);
+        Map<String, Object> f = filters != null ? filters : Collections.emptyMap();
+        String kw = StrUtil.trimToEmpty(McpToolSupport.toStr(f.get("keyword")));
+        String modeParam = StrUtil.trimToNull(McpToolSupport.toStr(f.get("mode")));
+        boolean listMode = "LIST".equalsIgnoreCase(modeParam)
+                || (StrUtil.isBlank(kw) && !"SEARCH".equalsIgnoreCase(modeParam));
+        int page = pageNo != null && pageNo > 0 ? pageNo : 1;
+        int size = pageSize != null && pageSize > 0 ? Math.min(pageSize, 100) : 20;
 
+        DbQueryResult dbResult = queryDbCandidates(normalizedType, kw, f, projectId, page, size);
+        List<Map<String, Object>> dbCandidates = dbResult.items();
+
+        if (listMode) {
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("entityType", normalizedType);
+            data.put("mode", "LIST");
+            data.put("items", dbCandidates);
+            data.put("total", dbResult.total());
+            data.put("pageNo", page);
+            data.put("pageSize", size);
+            return McpToolResult.ok(
+                    String.format("已分页查询 %s 共 %d 条（第 %d 页，本页返回 %d 条）",
+                            normalizedType, dbResult.total(), page, dbCandidates.size()),
+                    data);
+        }
+
+        List<MemoryMarkdownEngine.MemoryTableRow> memoryMatches = findMemoryAliasMatches(normalizedType, kw, projectId);
         Map<Long, Map<String, Object>> mergedById = new LinkedHashMap<>();
         Set<String> exactMatchKeys = new LinkedHashSet<>();
 
@@ -268,34 +290,62 @@ public class MemoryAndMasterTool {
         }
 
         List<Map<String, Object>> candidates = new ArrayList<>(mergedById.values());
+        long effectiveTotal = Math.max(dbResult.total(), candidates.size());
         if (candidates.isEmpty()) {
-            return McpToolResult.ok("未找到匹配的 " + normalizedType + "（关键字：" + kw + "）",
-                    Map.of("entityType", normalizedType, "matchedCount", 0, "exactMatch", false, "candidates", candidates));
+            Map<String, Object> emptyData = new LinkedHashMap<>();
+            emptyData.put("entityType", normalizedType);
+            emptyData.put("mode", "SEARCH");
+            emptyData.put("matchedCount", 0);
+            emptyData.put("exactMatch", false);
+            emptyData.put("items", candidates);
+            emptyData.put("total", 0L);
+            emptyData.put("pageNo", page);
+            emptyData.put("pageSize", size);
+            return McpToolResult.ok("未找到匹配的 " + normalizedType + "（关键字：" + kw + "）", emptyData);
         }
         if (candidates.size() == 1 || exactMatchKeys.size() == 1) {
             Map<String, Object> chosen = candidates.size() == 1 ? candidates.get(0)
                     : candidates.stream()
                     .filter(c -> exactMatchKeys.contains(String.valueOf(c.get("id"))))
                     .findFirst().orElse(candidates.get(0));
-            return McpToolResult.ok(
-                    "已匹配到 " + normalizedType + "：" + chosen.get("name"),
-                    Map.of("entityType", normalizedType, "matchedCount", candidates.size(),
-                            "exactMatch", exactMatchKeys.size() == 1, "item", chosen, "candidates", candidates));
+            List<Map<String, Object>> orderedItems = new ArrayList<>(candidates.size());
+            orderedItems.add(chosen);
+            for (Map<String, Object> c : candidates) {
+                if (c != chosen) {
+                    orderedItems.add(c);
+                }
+            }
+            Map<String, Object> okData = new LinkedHashMap<>();
+            okData.put("entityType", normalizedType);
+            okData.put("mode", "SEARCH");
+            okData.put("matchedCount", effectiveTotal);
+            okData.put("exactMatch", exactMatchKeys.size() == 1);
+            okData.put("items", orderedItems);
+            okData.put("total", effectiveTotal);
+            okData.put("pageNo", page);
+            okData.put("pageSize", size);
+            return McpToolResult.ok("已匹配到 " + normalizedType + "：" + chosen.get("name"), okData);
         }
-        return McpToolResult.ambiguous(
-                "检索到 " + candidates.size() + " 个匹配的 " + normalizedType + "，请确认具体对象",
-                candidates);
+        Map<String, Object> ambiguousData = new LinkedHashMap<>();
+        ambiguousData.put("entityType", normalizedType);
+        ambiguousData.put("mode", "SEARCH");
+        ambiguousData.put("total", effectiveTotal);
+        ambiguousData.put("pageNo", page);
+        ambiguousData.put("pageSize", size);
+        return McpToolResult.builder()
+                .status(McpToolResult.STATUS_AMBIGUOUS)
+                .summary("检索到 " + candidates.size() + " 个匹配的 " + normalizedType + "，请确认具体对象")
+                .candidates(candidates)
+                .data(ambiguousData)
+                .build();
     }
 
-    @Tool(name = "erp_upsert_master_data",
-            description = "新增或更新非财务主数据（仅支持 WORKER/TEAM/SUPPLIER/CATALOG/MACHINE），动态校验对应模块 create/update 权限，禁止操作财务主数据。")
-    @McpAudit(toolName = "erp_upsert_master_data", module = "MASTER", actionType = "WRITE", bizType = "MASTER_DATA")
     public McpToolResult erpUpsertMasterData(
-            @ToolParam(description = "主数据类型：WORKER / TEAM / SUPPLIER / CATALOG / MACHINE") String entityType,
-            @ToolParam(description = "名称") String name,
-            @ToolParam(required = false, description = "编码（可选；多数主数据由后端自动生成）") String code,
-            @ToolParam(required = false, description = "扩展属性 JSON 字符串，如 {\"id\":100,\"mobile\":\"138...\",\"supplierId\":15,\"unit\":\"kg\"}") String extraJson,
-            @ToolParam(required = false, description = "可选幂等键") String idempotencyKey) {
+            String entityType,
+            String name,
+            String code,
+            String extraJson,
+            String idempotencyKey) {
         Optional<McpToolResult> cached = McpToolSupport.getCached(idempotencyService, "erp_upsert_master_data", idempotencyKey);
         if (cached.isPresent()) {
             return cached.get();
@@ -332,9 +382,14 @@ public class MemoryAndMasterTool {
                 reqVO.setMobile(McpToolSupport.toStr(extra.get("mobile")));
                 reqVO.setWorkTypeId(McpToolSupport.toLong(extra.get("workTypeId")));
                 reqVO.setDefaultDailyWage(McpToolSupport.toBigDecimal(extra.get("defaultDailyWage")));
+                reqVO.setBankName(McpToolSupport.toStr(extra.get("bankName")));
+                reqVO.setBankAccount(McpToolSupport.toStr(extra.get("bankAccount")));
+                reqVO.setBankAccountName(McpToolSupport.toStr(extra.get("bankAccountName")));
                 reqVO.setTaxType(McpToolSupport.toStr(extra.get("taxType")));
                 reqVO.setEntryDate(McpToolSupport.parseDate(McpToolSupport.toStr(extra.get("entryDate")), null));
-                reqVO.setStatus(McpToolSupport.toInteger(extra.get("status")));
+                reqVO.setLeaveDate(McpToolSupport.parseDate(McpToolSupport.toStr(extra.get("leaveDate")), null));
+                Integer requestedStatus = McpToolSupport.toInteger(extra.get("status"));
+                reqVO.setStatus(isUpdate ? requestedStatus : (requestedStatus != null ? requestedStatus : WorkerStatusEnum.DISABLED.getStatus()));
                 reqVO.setRemark(McpToolSupport.toStr(extra.get("remark")));
                 if (!isUpdate && StrUtil.isBlank(reqVO.getIdCard())) {
                     return McpToolResult.validationError("新增工人档案必须提供身份证号 idCard");
@@ -356,7 +411,8 @@ public class MemoryAndMasterTool {
                 reqVO.setProjectId(McpToolSupport.toLong(extra.get("projectId")));
                 reqVO.setWorkTypeId(McpToolSupport.toLong(extra.get("workTypeId")));
                 reqVO.setLeaderWorkerId(McpToolSupport.toLong(extra.get("leaderWorkerId")));
-                reqVO.setStatus(McpToolSupport.toInteger(extra.get("status")));
+                Integer requestedStatus = McpToolSupport.toInteger(extra.get("status"));
+                reqVO.setStatus(isUpdate ? requestedStatus : (requestedStatus != null ? requestedStatus : WorkerStatusEnum.DISABLED.getStatus()));
                 reqVO.setRemark(McpToolSupport.toStr(extra.get("remark")));
                 if (reqVO.getProjectId() != null) {
                     McpAuditContext.setProjectId(reqVO.getProjectId());
@@ -372,30 +428,26 @@ public class MemoryAndMasterTool {
                 detail = vo != null ? vo : Map.of("id", resultId, "name", trimmedName);
             }
             case "SUPPLIER" -> {
+                ErpSupplierSaveReqVO reqVO = new ErpSupplierSaveReqVO();
+                reqVO.setId(existingId);
+                reqVO.setName(trimmedName);
+                reqVO.setSupplierType(McpToolSupport.toStr(extra.get("supplierType")));
+                reqVO.setContact(McpToolSupport.toStr(extra.get("contact")));
+                reqVO.setMobile(McpToolSupport.toStr(extra.get("mobile")));
+                reqVO.setTelephone(McpToolSupport.toStr(extra.get("telephone")));
+                reqVO.setTaxNo(McpToolSupport.toStr(extra.get("taxNo")));
+                reqVO.setTaxPercent(McpToolSupport.toBigDecimal(extra.get("taxPercent")));
+                Integer requestedStatus = McpToolSupport.toInteger(extra.get("status"));
+                reqVO.setStatus(isUpdate
+                        ? (requestedStatus != null ? requestedStatus : CommonStatusEnum.ENABLE.getStatus())
+                        : (requestedStatus != null ? requestedStatus : CommonStatusEnum.DISABLE.getStatus()));
+                reqVO.setSort(extra.get("sort") != null ? McpToolSupport.toInteger(extra.get("sort")) : 0);
+                reqVO.setRemark(McpToolSupport.toStr(extra.get("remark")));
                 if (isUpdate) {
-                    ErpSupplierSaveReqVO reqVO = new ErpSupplierSaveReqVO();
-                    reqVO.setId(existingId);
-                    reqVO.setName(trimmedName);
-                    reqVO.setSupplierType(McpToolSupport.toStr(extra.get("supplierType")));
-                    reqVO.setContact(McpToolSupport.toStr(extra.get("contact")));
-                    reqVO.setMobile(McpToolSupport.toStr(extra.get("mobile")));
-                    reqVO.setTelephone(McpToolSupport.toStr(extra.get("telephone")));
-                    reqVO.setTaxNo(McpToolSupport.toStr(extra.get("taxNo")));
-                    reqVO.setTaxPercent(McpToolSupport.toBigDecimal(extra.get("taxPercent")));
-                    reqVO.setStatus(extra.get("status") != null ? McpToolSupport.toInteger(extra.get("status"))
-                            : CommonStatusEnum.ENABLE.getStatus());
-                    reqVO.setSort(extra.get("sort") != null ? McpToolSupport.toInteger(extra.get("sort")) : 0);
-                    reqVO.setRemark(McpToolSupport.toStr(extra.get("remark")));
                     supplierService.updateSupplier(reqVO);
                     resultId = existingId;
                 } else {
-                    ErpSupplierQuickCreateReqVO reqVO = new ErpSupplierQuickCreateReqVO();
-                    reqVO.setName(trimmedName);
-                    reqVO.setSupplierType(McpToolSupport.toStr(extra.get("supplierType")));
-                    reqVO.setContact(McpToolSupport.toStr(extra.get("contact")));
-                    reqVO.setMobile(McpToolSupport.toStr(extra.get("mobile")));
-                    reqVO.setTaxPercent(McpToolSupport.toBigDecimal(extra.get("taxPercent")));
-                    resultId = supplierService.quickCreateSupplier(reqVO);
+                    resultId = supplierService.createSupplier(reqVO);
                 }
                 ErpSupplierDO supplier = supplierService.getSupplier(resultId);
                 detail = supplier != null ? supplier : Map.of("id", resultId, "name", trimmedName);
@@ -411,7 +463,10 @@ public class MemoryAndMasterTool {
                 reqVO.setRefUnitPrice(McpToolSupport.toBigDecimal(extra.get("refUnitPrice")));
                 reqVO.setDefaultInvoiceType(McpToolSupport.toStr(extra.get("defaultInvoiceType")));
                 reqVO.setDefaultTaxPercent(McpToolSupport.toBigDecimal(extra.get("defaultTaxPercent")));
-                reqVO.setStatus(extra.get("status") != null ? McpToolSupport.toInteger(extra.get("status")) : 0);
+                Integer requestedStatus = McpToolSupport.toInteger(extra.get("status"));
+                reqVO.setStatus(isUpdate
+                        ? requestedStatus
+                        : (requestedStatus != null ? requestedStatus : CommonStatusEnum.DISABLE.getStatus()));
                 reqVO.setRemark(McpToolSupport.toStr(extra.get("remark")));
                 if (reqVO.getSupplierId() == null || StrUtil.isBlank(reqVO.getUnit())) {
                     return McpToolResult.validationError("采购物料目录必须提供 supplierId 和 unit");
@@ -438,7 +493,10 @@ public class MemoryAndMasterTool {
                 reqVO.setDefaultDailyRate(McpToolSupport.toBigDecimal(extra.get("defaultDailyRate")));
                 reqVO.setFuelIncluded(McpToolSupport.toBoolean(extra.get("fuelIncluded")));
                 reqVO.setRepairIncluded(McpToolSupport.toBoolean(extra.get("repairIncluded")));
-                reqVO.setStatus(McpToolSupport.toInteger(extra.get("status")));
+                Integer requestedStatus = McpToolSupport.toInteger(extra.get("status"));
+                reqVO.setStatus(isUpdate
+                        ? requestedStatus
+                        : (requestedStatus != null ? requestedStatus : MachineStatusEnum.DISABLE.getStatus()));
                 reqVO.setRemark(McpToolSupport.toStr(extra.get("remark")));
                 if (isUpdate) {
                     machineService.updateMachine(reqVO);
@@ -511,35 +569,81 @@ public class MemoryAndMasterTool {
         }
     }
 
-    private List<Map<String, Object>> queryDbCandidates(String entityType, String kw, Long projectId) {
+    private record DbQueryResult(List<Map<String, Object>> items, long total) {
+    }
+
+    private DbQueryResult queryDbCandidates(String entityType,
+                                            String kw,
+                                            Map<String, Object> filters,
+                                            Long projectId,
+                                            int pageNo,
+                                            int pageSize) {
         List<Map<String, Object>> list = new ArrayList<>();
+        long total = 0L;
+        Integer statusFilter = McpToolSupport.toInteger(filters.get("status"));
         switch (entityType) {
             case "PROJECT" -> {
                 ProjectPageReqVO req = new ProjectPageReqVO();
                 req.setName(StrUtil.blankToDefault(kw, null));
-                req.setPageNo(1);
-                req.setPageSize(20);
+                req.setStatus(statusFilter);
+                req.setPageNo(pageNo);
+                req.setPageSize(pageSize);
                 PageResult<ProjectRespVO> page = projectService.getProjectPage(req);
-                if (page != null && CollUtil.isNotEmpty(page.getList())) {
-                    for (ProjectRespVO p : page.getList()) {
-                        list.add(candidateMap("PROJECT", p.getId(), p.getNo(), p.getName(),
-                                Map.of("status", p.getStatus(), "location", StrUtil.nullToEmpty(p.getLocation()))));
+                if (page != null) {
+                    total = page.getTotal() != null ? page.getTotal() : 0L;
+                    if (CollUtil.isNotEmpty(page.getList())) {
+                        for (ProjectRespVO p : page.getList()) {
+                            Map<String, Object> extra = new LinkedHashMap<>();
+                            extra.put("status", p.getStatus());
+                            extra.put("location", StrUtil.nullToEmpty(p.getLocation()));
+                            list.add(candidateMap("PROJECT", p.getId(), p.getNo(), p.getName(), extra));
+                        }
+                    }
+                }
+            }
+            case "WORK_TYPE" -> {
+                WorkTypePageReqVO req = new WorkTypePageReqVO();
+                req.setName(StrUtil.blankToDefault(kw, null));
+                req.setStatus(statusFilter);
+                req.setPageNo(pageNo);
+                req.setPageSize(pageSize);
+                PageResult<WorkTypeRespVO> page = workTypeService.getWorkTypePage(req);
+                if (page != null) {
+                    total = page.getTotal() != null ? page.getTotal() : 0L;
+                    if (CollUtil.isNotEmpty(page.getList())) {
+                        for (WorkTypeRespVO wt : page.getList()) {
+                            Map<String, Object> extra = new LinkedHashMap<>();
+                            extra.put("status", wt.getStatus());
+                            extra.put("defaultDailyWage", wt.getDefaultDailyWage());
+                            extra.put("sort", wt.getSort());
+                            extra.put("remark", StrUtil.nullToEmpty(wt.getRemark()));
+                            list.add(candidateMap("WORK_TYPE", wt.getId(), wt.getCode(), wt.getName(), extra));
+                        }
                     }
                 }
             }
             case "WORKER" -> {
                 WorkerPageReqVO req = new WorkerPageReqVO();
                 req.setName(StrUtil.blankToDefault(kw, null));
-                req.setPageNo(1);
-                req.setPageSize(20);
+                req.setStatus(statusFilter);
+                req.setWorkTypeId(McpToolSupport.toLong(filters.get("workTypeId")));
+                req.setMobile(StrUtil.trimToNull(McpToolSupport.toStr(filters.get("mobile"))));
+                req.setNo(StrUtil.trimToNull(McpToolSupport.toStr(filters.get("no"))));
+                req.setPageNo(pageNo);
+                req.setPageSize(pageSize);
                 PageResult<WorkerRespVO> page = workerService.getWorkerPage(req);
-                if (page != null && CollUtil.isNotEmpty(page.getList())) {
-                    for (WorkerRespVO w : page.getList()) {
-                        Map<String, Object> extra = new LinkedHashMap<>();
-                        extra.put("workTypeName", StrUtil.nullToEmpty(w.getWorkTypeName()));
-                        extra.put("effectiveDailyWage", w.getEffectiveDailyWage());
-                        extra.put("status", w.getStatus());
-                        list.add(candidateMap("WORKER", w.getId(), w.getNo(), w.getName(), extra));
+                if (page != null) {
+                    total = page.getTotal() != null ? page.getTotal() : 0L;
+                    if (CollUtil.isNotEmpty(page.getList())) {
+                        for (WorkerRespVO w : page.getList()) {
+                            Map<String, Object> extra = new LinkedHashMap<>();
+                            extra.put("workTypeId", w.getWorkTypeId());
+                            extra.put("workTypeName", StrUtil.nullToEmpty(w.getWorkTypeName()));
+                            extra.put("effectiveDailyWage", w.getEffectiveDailyWage());
+                            extra.put("mobile", StrUtil.nullToEmpty(w.getMobile()));
+                            extra.put("status", w.getStatus());
+                            list.add(candidateMap("WORKER", w.getId(), w.getNo(), w.getName(), extra));
+                        }
                     }
                 }
             }
@@ -547,47 +651,74 @@ public class MemoryAndMasterTool {
                 TeamPageReqVO req = new TeamPageReqVO();
                 req.setName(StrUtil.blankToDefault(kw, null));
                 req.setProjectId(projectId);
-                req.setPageNo(1);
-                req.setPageSize(20);
+                req.setStatus(statusFilter);
+                req.setWorkTypeId(McpToolSupport.toLong(filters.get("workTypeId")));
+                req.setPageNo(pageNo);
+                req.setPageSize(pageSize);
                 PageResult<TeamRespVO> page = teamService.getTeamPage(req);
-                if (page != null && CollUtil.isNotEmpty(page.getList())) {
-                    for (TeamRespVO t : page.getList()) {
-                        list.add(candidateMap("TEAM", t.getId(), t.getNo(), t.getName(),
-                                Map.of("projectId", t.getProjectId() != null ? t.getProjectId() : 0L,
-                                        "workTypeName", StrUtil.nullToEmpty(t.getWorkTypeName()))));
+                if (page != null) {
+                    total = page.getTotal() != null ? page.getTotal() : 0L;
+                    if (CollUtil.isNotEmpty(page.getList())) {
+                        for (TeamRespVO t : page.getList()) {
+                            Map<String, Object> extra = new LinkedHashMap<>();
+                            extra.put("projectId", t.getProjectId() != null ? t.getProjectId() : 0L);
+                            extra.put("workTypeId", t.getWorkTypeId());
+                            extra.put("workTypeName", StrUtil.nullToEmpty(t.getWorkTypeName()));
+                            extra.put("status", t.getStatus());
+                            list.add(candidateMap("TEAM", t.getId(), t.getNo(), t.getName(), extra));
+                        }
                     }
                 }
             }
             case "SUPPLIER" -> {
                 ErpSupplierPageReqVO req = new ErpSupplierPageReqVO();
                 req.setName(StrUtil.blankToDefault(kw, null));
-                req.setPageNo(1);
-                req.setPageSize(20);
+                req.setSupplierType(StrUtil.trimToNull(McpToolSupport.toStr(filters.get("supplierType"))));
+                req.setPageNo(pageNo);
+                req.setPageSize(pageSize);
                 PageResult<ErpSupplierDO> page = supplierService.getSupplierPage(req);
-                if (page != null && CollUtil.isNotEmpty(page.getList())) {
-                    for (ErpSupplierDO s : page.getList()) {
-                        list.add(candidateMap("SUPPLIER", s.getId(), "", s.getName(),
-                                Map.of("supplierType", StrUtil.nullToEmpty(s.getSupplierType()),
-                                        "contact", StrUtil.nullToEmpty(s.getContact()),
-                                        "mobile", StrUtil.nullToEmpty(s.getMobile()))));
+                if (page != null) {
+                    total = page.getTotal() != null ? page.getTotal() : 0L;
+                    if (CollUtil.isNotEmpty(page.getList())) {
+                        for (ErpSupplierDO s : page.getList()) {
+                            if (statusFilter != null && !Objects.equals(statusFilter, s.getStatus())) {
+                                continue;
+                            }
+                            Map<String, Object> extra = new LinkedHashMap<>();
+                            extra.put("supplierType", StrUtil.nullToEmpty(s.getSupplierType()));
+                            extra.put("contact", StrUtil.nullToEmpty(s.getContact()));
+                            extra.put("mobile", StrUtil.nullToEmpty(s.getMobile()));
+                            extra.put("status", s.getStatus());
+                            list.add(candidateMap("SUPPLIER", s.getId(), "", s.getName(), extra));
+                        }
+                        if (statusFilter != null) {
+                            total = list.size();
+                        }
                     }
                 }
             }
             case "CATALOG" -> {
                 ErpPurchaseCatalogPageReqVO req = new ErpPurchaseCatalogPageReqVO();
                 req.setName(StrUtil.blankToDefault(kw, null));
-                req.setStatus(0);
-                req.setPageNo(1);
-                req.setPageSize(20);
+                req.setStatus(statusFilter);
+                req.setSupplierId(McpToolSupport.toLong(filters.get("supplierId")));
+                req.setCategory(StrUtil.trimToNull(McpToolSupport.toStr(filters.get("category"))));
+                req.setPageNo(pageNo);
+                req.setPageSize(pageSize);
                 PageResult<ErpPurchaseCatalogDO> page = purchaseCatalogService.getPurchaseCatalogPage(req);
-                if (page != null && CollUtil.isNotEmpty(page.getList())) {
-                    for (ErpPurchaseCatalogDO c : page.getList()) {
-                        Map<String, Object> extra = new LinkedHashMap<>();
-                        extra.put("spec", StrUtil.nullToEmpty(c.getSpec()));
-                        extra.put("unit", StrUtil.nullToEmpty(c.getUnit()));
-                        extra.put("supplierId", c.getSupplierId());
-                        extra.put("refUnitPrice", c.getRefUnitPrice());
-                        list.add(candidateMap("CATALOG", c.getId(), c.getCode(), c.getName(), extra));
+                if (page != null) {
+                    total = page.getTotal() != null ? page.getTotal() : 0L;
+                    if (CollUtil.isNotEmpty(page.getList())) {
+                        for (ErpPurchaseCatalogDO c : page.getList()) {
+                            Map<String, Object> extra = new LinkedHashMap<>();
+                            extra.put("spec", StrUtil.nullToEmpty(c.getSpec()));
+                            extra.put("unit", StrUtil.nullToEmpty(c.getUnit()));
+                            extra.put("category", StrUtil.nullToEmpty(c.getCategory()));
+                            extra.put("supplierId", c.getSupplierId());
+                            extra.put("refUnitPrice", c.getRefUnitPrice());
+                            extra.put("status", c.getStatus());
+                            list.add(candidateMap("CATALOG", c.getId(), c.getCode(), c.getName(), extra));
+                        }
                     }
                 }
             }
@@ -596,7 +727,10 @@ public class MemoryAndMasterTool {
                     List<PricingItemSimpleRespVO> items = pricingItemService.getPricingItemSimpleList(
                             projectId, null, null, null, StrUtil.blankToDefault(kw, null));
                     if (CollUtil.isNotEmpty(items)) {
-                        for (PricingItemSimpleRespVO item : items) {
+                        total = items.size();
+                        int fromIdx = Math.min((pageNo - 1) * pageSize, items.size());
+                        int toIdx = Math.min(fromIdx + pageSize, items.size());
+                        for (PricingItemSimpleRespVO item : items.subList(fromIdx, toIdx)) {
                             Map<String, Object> extra = new LinkedHashMap<>();
                             extra.put("unit", StrUtil.nullToEmpty(item.getUnit()));
                             extra.put("unitPrice", item.getUnitPrice());
@@ -607,17 +741,20 @@ public class MemoryAndMasterTool {
                 } else {
                     PricingItemPageReqVO req = new PricingItemPageReqVO();
                     req.setKeyword(StrUtil.blankToDefault(kw, null));
-                    req.setStatus(0);
-                    req.setPageNo(1);
-                    req.setPageSize(20);
+                    req.setStatus(statusFilter);
+                    req.setPageNo(pageNo);
+                    req.setPageSize(pageSize);
                     PageResult<PricingItemRespVO> page = pricingItemService.getPricingItemPage(req);
-                    if (page != null && CollUtil.isNotEmpty(page.getList())) {
-                        for (PricingItemRespVO item : page.getList()) {
-                            Map<String, Object> extra = new LinkedHashMap<>();
-                            extra.put("projectId", item.getProjectId());
-                            extra.put("unit", StrUtil.nullToEmpty(item.getUnit()));
-                            extra.put("unitPrice", item.getUnitPrice());
-                            list.add(candidateMap("PRICING_ITEM", item.getId(), item.getCode(), item.getName(), extra));
+                    if (page != null) {
+                        total = page.getTotal() != null ? page.getTotal() : 0L;
+                        if (CollUtil.isNotEmpty(page.getList())) {
+                            for (PricingItemRespVO item : page.getList()) {
+                                Map<String, Object> extra = new LinkedHashMap<>();
+                                extra.put("projectId", item.getProjectId());
+                                extra.put("unit", StrUtil.nullToEmpty(item.getUnit()));
+                                extra.put("unitPrice", item.getUnitPrice());
+                                list.add(candidateMap("PRICING_ITEM", item.getId(), item.getCode(), item.getName(), extra));
+                            }
                         }
                     }
                 }
@@ -635,42 +772,56 @@ public class MemoryAndMasterTool {
                 }
                 ErpWarehousePageReqVO req = new ErpWarehousePageReqVO();
                 req.setName(StrUtil.blankToDefault(kw, null));
-                req.setStatus(CommonStatusEnum.ENABLE.getStatus());
-                req.setPageNo(1);
-                req.setPageSize(20);
+                req.setStatus(statusFilter);
+                req.setPageNo(pageNo);
+                req.setPageSize(pageSize);
                 PageResult<ErpWarehouseDO> page = warehouseService.getWarehousePage(req);
-                if (page != null && CollUtil.isNotEmpty(page.getList())) {
-                    for (ErpWarehouseDO w : page.getList()) {
-                        if (projectWarehouseIds != null && !projectWarehouseIds.contains(w.getId())) {
-                            continue;
+                if (page != null) {
+                    total = page.getTotal() != null ? page.getTotal() : 0L;
+                    if (CollUtil.isNotEmpty(page.getList())) {
+                        for (ErpWarehouseDO w : page.getList()) {
+                            if (projectWarehouseIds != null && !projectWarehouseIds.contains(w.getId())) {
+                                continue;
+                            }
+                            Map<String, Object> extra = new LinkedHashMap<>();
+                            extra.put("address", StrUtil.nullToEmpty(w.getAddress()));
+                            extra.put("defaultStatus", Boolean.TRUE.equals(w.getDefaultStatus()));
+                            extra.put("status", w.getStatus());
+                            list.add(candidateMap("WAREHOUSE", w.getId(), "", w.getName(), extra));
                         }
-                        list.add(candidateMap("WAREHOUSE", w.getId(), "", w.getName(),
-                                Map.of("address", StrUtil.nullToEmpty(w.getAddress()),
-                                        "defaultStatus", Boolean.TRUE.equals(w.getDefaultStatus()))));
+                        if (projectWarehouseIds != null) {
+                            total = list.size();
+                        }
                     }
                 }
             }
             case "MACHINE" -> {
                 MachinePageReqVO req = new MachinePageReqVO();
                 req.setName(StrUtil.blankToDefault(kw, null));
-                req.setStatus(0);
-                req.setPageNo(1);
-                req.setPageSize(20);
+                req.setStatus(statusFilter);
+                req.setOwnershipType(StrUtil.trimToNull(McpToolSupport.toStr(filters.get("ownershipType"))));
+                req.setSupplierId(McpToolSupport.toLong(filters.get("supplierId")));
+                req.setPageNo(pageNo);
+                req.setPageSize(pageSize);
                 PageResult<MachineRespVO> page = machineService.getMachinePage(req);
-                if (page != null && CollUtil.isNotEmpty(page.getList())) {
-                    for (MachineRespVO m : page.getList()) {
-                        Map<String, Object> extra = new LinkedHashMap<>();
-                        extra.put("model", StrUtil.nullToEmpty(m.getModel()));
-                        extra.put("ownershipType", StrUtil.nullToEmpty(m.getOwnershipType()));
-                        extra.put("defaultDailyRate", m.getDefaultDailyRate());
-                        list.add(candidateMap("MACHINE", m.getId(), m.getNo(), m.getName(), extra));
+                if (page != null) {
+                    total = page.getTotal() != null ? page.getTotal() : 0L;
+                    if (CollUtil.isNotEmpty(page.getList())) {
+                        for (MachineRespVO m : page.getList()) {
+                            Map<String, Object> extra = new LinkedHashMap<>();
+                            extra.put("model", StrUtil.nullToEmpty(m.getModel()));
+                            extra.put("ownershipType", StrUtil.nullToEmpty(m.getOwnershipType()));
+                            extra.put("defaultDailyRate", m.getDefaultDailyRate());
+                            extra.put("status", m.getStatus());
+                            list.add(candidateMap("MACHINE", m.getId(), m.getNo(), m.getName(), extra));
+                        }
                     }
                 }
             }
             default -> {
             }
         }
-        return list;
+        return new DbQueryResult(list, total);
     }
 
     private Map<String, Object> candidateMap(String entityType, Long id, String code, String name,

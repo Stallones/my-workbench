@@ -16,22 +16,22 @@ import java.util.Optional;
 /**
  * MCP 业务工具共享辅助方法
  */
-final class McpToolSupport {
+public final class McpToolSupport {
 
     private McpToolSupport() {
     }
 
-    static void requirePermission(SecurityFrameworkService securityFrameworkService, String permission) {
+    public static void requirePermission(SecurityFrameworkService securityFrameworkService, String permission) {
         if (securityFrameworkService == null || !securityFrameworkService.hasPermission(permission)) {
             throw new AccessDeniedException("缺少操作权限：" + permission);
         }
     }
 
-    static boolean hasPermission(SecurityFrameworkService securityFrameworkService, String permission) {
+    public static boolean hasPermission(SecurityFrameworkService securityFrameworkService, String permission) {
         return securityFrameworkService != null && securityFrameworkService.hasPermission(permission);
     }
 
-    static Optional<McpToolResult> getCached(McpIdempotencyService idempotencyService,
+    public static Optional<McpToolResult> getCached(McpIdempotencyService idempotencyService,
                                              String toolName, String idempotencyKey) {
         if (idempotencyService == null || StrUtil.isBlank(idempotencyKey)) {
             return Optional.empty();
@@ -46,7 +46,7 @@ final class McpToolSupport {
         return cached;
     }
 
-    static McpToolResult cacheAndReturn(McpIdempotencyService idempotencyService,
+    public static McpToolResult cacheAndReturn(McpIdempotencyService idempotencyService,
                                         String toolName, String idempotencyKey, McpToolResult result) {
         if (idempotencyService != null && StrUtil.isNotBlank(idempotencyKey) && result != null
                 && (McpToolResult.STATUS_OK.equals(result.getStatus())
@@ -56,7 +56,7 @@ final class McpToolSupport {
         return result;
     }
 
-    static LocalDate parseDate(String raw, LocalDate defaultValue) {
+    public static LocalDate parseDate(String raw, LocalDate defaultValue) {
         if (StrUtil.isBlank(raw)) {
             return defaultValue;
         }
@@ -67,7 +67,7 @@ final class McpToolSupport {
         }
     }
 
-    static LocalDateTime parseDateTime(String raw, LocalDateTime defaultValue) {
+    public static LocalDateTime parseDateTime(String raw, LocalDateTime defaultValue) {
         if (StrUtil.isBlank(raw)) {
             return defaultValue;
         }
@@ -82,7 +82,7 @@ final class McpToolSupport {
         }
     }
 
-    static BigDecimal toBigDecimal(Object value) {
+    public static BigDecimal toBigDecimal(Object value) {
         if (value == null) {
             return null;
         }
@@ -96,7 +96,7 @@ final class McpToolSupport {
         return StrUtil.isBlank(s) ? null : new BigDecimal(s);
     }
 
-    static Long toLong(Object value) {
+    public static Long toLong(Object value) {
         if (value == null) {
             return null;
         }
@@ -107,7 +107,7 @@ final class McpToolSupport {
         return StrUtil.isBlank(s) ? null : Long.parseLong(s);
     }
 
-    static Integer toInteger(Object value) {
+    public static Integer toInteger(Object value) {
         if (value == null) {
             return null;
         }
@@ -118,7 +118,7 @@ final class McpToolSupport {
         return StrUtil.isBlank(s) ? null : Integer.parseInt(s);
     }
 
-    static Boolean toBoolean(Object value) {
+    public static Boolean toBoolean(Object value) {
         if (value == null) {
             return null;
         }
@@ -129,7 +129,7 @@ final class McpToolSupport {
         return StrUtil.isBlank(s) ? null : Boolean.parseBoolean(s);
     }
 
-    static String toStr(Object value) {
+    public static String toStr(Object value) {
         return value == null ? null : value.toString();
     }
 
