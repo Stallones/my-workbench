@@ -5,12 +5,21 @@ import type { ErpAiApi } from '#/api/erp/ai';
 export const MODEL_PROVIDER_OPTIONS: Array<{
   color: string;
   label: string;
-  value: string;
+  value: ErpAiApi.ModelProvider;
 }> = [
   { label: 'OpenAI 兼容接口', value: 'OPENAI_COMPAT', color: 'blue' },
-  { label: 'Google Gemini', value: 'GEMINI', color: 'geekblue' },
-  { label: 'Anthropic Claude', value: 'ANTHROPIC', color: 'purple' },
-  { label: '本地 Ollama', value: 'OLLAMA', color: 'cyan' },
+  { label: 'DeepSeek', value: 'DEEPSEEK', color: 'geekblue' },
+];
+
+export const REASONING_EFFORT_OPTIONS: Array<{
+  color: string;
+  label: string;
+  value: ErpAiApi.ReasoningEffort;
+}> = [
+  { label: '关闭', value: 'NONE', color: 'default' },
+  { label: '低 (low)', value: 'LOW', color: 'cyan' },
+  { label: '中 (medium)', value: 'MEDIUM', color: 'blue' },
+  { label: '高 (high)', value: 'HIGH', color: 'purple' },
 ];
 
 export const MODEL_STATUS_OPTIONS: Array<{
@@ -39,6 +48,33 @@ export function getProviderMeta(provider?: string) {
       color: 'default',
     }
   );
+}
+
+export function getReasoningEffortMeta(effort?: string) {
+  const normalized = (effort || 'NONE').toUpperCase();
+  return (
+    REASONING_EFFORT_OPTIONS.find((item) => item.value === normalized) ?? {
+      label: '关闭',
+      value: 'NONE',
+      color: 'default',
+    }
+  );
+}
+
+export function formatContextWindow(tokens?: number): string {
+  if (!tokens || tokens <= 0) {
+    return '32K';
+  }
+  if (tokens >= 1_000_000 && tokens % 1024 !== 0) {
+    return `${(tokens / 1_000_000).toFixed(1)}M`;
+  }
+  if (tokens >= 1_048_576 && tokens % 1_048_576 === 0) {
+    return `${tokens / 1_048_576}M`;
+  }
+  if (tokens >= 1024) {
+    return `${Math.round(tokens / 1024)}K`;
+  }
+  return String(tokens);
 }
 
 export function getStatusMeta(status?: number) {
@@ -119,7 +155,21 @@ export function useGridColumns(): VxeTableGridOptions<ErpAiApi.ModelConfig>['col
     {
       field: 'modelId',
       title: 'Model ID',
-      minWidth: 140,
+      minWidth: 150,
+    },
+    {
+      field: 'contextWindow',
+      title: '上下文',
+      width: 96,
+      align: 'center',
+      slots: { default: 'contextWindow' },
+    },
+    {
+      field: 'reasoningEffort',
+      title: '思考强度',
+      width: 110,
+      align: 'center',
+      slots: { default: 'reasoningEffort' },
     },
     {
       field: 'baseUrl',
@@ -158,108 +208,6 @@ export function useGridColumns(): VxeTableGridOptions<ErpAiApi.ModelConfig>['col
       width: 240,
       fixed: 'right',
       slots: { default: 'actions' },
-    },
-  ];
-}
-
-/** 新增/编辑表单 Schema（精简版：单默认模型同时服务文本与图片） */
-export function useFormSchema(): VbenFormSchema[] {
-  return [
-    {
-      component: 'Input',
-      fieldName: 'id',
-      dependencies: {
-        triggerFields: [''],
-        show: () => false,
-      },
-    },
-    {
-      fieldName: 'name',
-      label: '配置名称',
-      component: 'Input',
-      rules: 'required',
-      componentProps: {
-        maxlength: 100,
-        placeholder: '如：Fake 测试网关 / 阿里云千问多模态',
-      },
-    },
-    {
-      fieldName: 'provider',
-      label: '供应商',
-      component: 'Select',
-      rules: 'required',
-      defaultValue: 'OPENAI_COMPAT',
-      componentProps: {
-        options: MODEL_PROVIDER_OPTIONS.map(({ label, value }) => ({
-          label,
-          value,
-        })),
-        placeholder: '请选择供应商',
-      },
-    },
-    {
-      fieldName: 'modelId',
-      label: 'Model ID',
-      component: 'Input',
-      rules: 'required',
-      formItemClass: 'col-span-2',
-      componentProps: {
-        maxlength: 128,
-        placeholder: '如：fake-vision-v1 / qwen-vl-max / gemini-2.5-flash',
-      },
-    },
-    {
-      fieldName: 'baseUrl',
-      label: 'Base URL',
-      component: 'Input',
-      rules: 'required',
-      formItemClass: 'col-span-2',
-      componentProps: {
-        maxlength: 512,
-        placeholder:
-          '如：http://127.0.0.1:18080/v1 或 https://dashscope.aliyuncs.com/compatible-mode/v1',
-      },
-    },
-    {
-      fieldName: 'apiKey',
-      label: 'API Key',
-      component: 'InputPassword',
-      formItemClass: 'col-span-2',
-      help: '编辑时留空或保持脱敏串则维持原加密密钥不变；本地 Ollama 可留空',
-      componentProps: {
-        autocomplete: 'new-password',
-        placeholder: '请输入 API Key（AES-256-GCM 加密存储）',
-      },
-    },
-    {
-      fieldName: 'status',
-      label: '状态',
-      component: 'RadioGroup',
-      defaultValue: 0,
-      componentProps: {
-        options: MODEL_STATUS_OPTIONS.map(({ label, value }) => ({
-          label,
-          value,
-        })),
-      },
-    },
-    {
-      fieldName: 'isDefault',
-      label: '设为默认模型',
-      component: 'Switch',
-      defaultValue: true,
-      help: '全局默认模型同时接管文本对话与图片识图，采用系统默认参数',
-    },
-    {
-      fieldName: 'remark',
-      label: '备注',
-      component: 'Textarea',
-      formItemClass: 'col-span-2',
-      componentProps: {
-        maxlength: 500,
-        rows: 3,
-        placeholder: '请输入备注说明',
-      },
     },
   ];
 }

@@ -445,6 +445,10 @@ const headerSlots = computed(() => {
       <LayoutContentSpinner />
     </template>
 
+    <template v-if="$slots['content-aside']" #content-aside>
+      <slot name="content-aside"></slot>
+    </template>
+
     <!-- 页脚 -->
     <template v-if="preferences.footer.enable" #footer>
       <LayoutFooter>

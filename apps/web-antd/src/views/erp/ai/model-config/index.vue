@@ -17,7 +17,9 @@ import {
 import { $t } from '#/locales';
 
 import {
+  formatContextWindow,
   getProviderMeta,
+  getReasoningEffortMeta,
   getStatusMeta,
   getTestStatusMeta,
   useGridColumns,
@@ -158,6 +160,20 @@ const [Grid, gridApi] = useVbenVxeGrid({
       <template #provider="{ row }">
         <Tag :color="getProviderMeta(row.provider).color">
           {{ getProviderMeta(row.provider).label }}
+        </Tag>
+      </template>
+
+      <template #contextWindow="{ row }">
+        <Tooltip :title="`${row.contextWindow ?? 32768} tokens`">
+          <Tag color="default">
+            {{ formatContextWindow(row.contextWindow) }}
+          </Tag>
+        </Tooltip>
+      </template>
+
+      <template #reasoningEffort="{ row }">
+        <Tag :color="getReasoningEffortMeta(row.reasoningEffort).color">
+          {{ getReasoningEffortMeta(row.reasoningEffort).label }}
         </Tag>
       </template>
 

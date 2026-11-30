@@ -3,12 +3,11 @@ import type { PageParam, PageResult } from '@vben/request';
 import { requestClient } from '#/api/request';
 
 export namespace ErpAiApi {
-  /** AI 模型供应商 */
-  export type ModelProvider =
-    | 'ANTHROPIC'
-    | 'GEMINI'
-    | 'OLLAMA'
-    | 'OPENAI_COMPAT';
+  /** AI 模型供应商（仅保留 OpenAI 兼容与 DeepSeek） */
+  export type ModelProvider = 'DEEPSEEK' | 'OPENAI_COMPAT';
+
+  /** 思考强度 */
+  export type ReasoningEffort = 'HIGH' | 'LOW' | 'MEDIUM' | 'NONE';
 
   /** AI 模型用途 */
   export type ModelPurpose =
@@ -37,6 +36,8 @@ export namespace ErpAiApi {
     baseUrl: string;
     apiKeyMasked?: string;
     modelId: string;
+    contextWindow?: number;
+    reasoningEffort?: ReasoningEffort;
     temperature?: number;
     timeoutSeconds?: number;
     maxRetries?: number;
@@ -59,12 +60,31 @@ export namespace ErpAiApi {
     baseUrl: string;
     apiKey?: string;
     modelId: string;
+    contextWindow?: number;
+    reasoningEffort?: ReasoningEffort;
     temperature?: number;
     timeoutSeconds?: number;
     maxRetries?: number;
     isDefault?: boolean;
     status?: number;
     remark?: string;
+  }
+
+  /** 远程 /models 拉取到的单个模型及规格推断 */
+  export interface RemoteModelOption {
+    modelId: string;
+    ownedBy?: string;
+    contextWindow: number;
+    supportsThinking: boolean;
+    recommendedReasoningEffort: ReasoningEffort;
+    metadataSource: 'INFERRED' | 'REMOTE';
+  }
+
+  /** 从 Base URL 拉取可用模型响应 */
+  export interface ModelFetchResult {
+    resolvedModelsUrl: string;
+    total: number;
+    models: RemoteModelOption[];
   }
 
   /** AI 模型连通性测试结果 */
@@ -328,6 +348,19 @@ export function testModelConnection(id: number) {
     '/erp/ai/model-config/test',
     undefined,
     { params: { id } },
+  );
+}
+
+/** 从供应商 Base URL 自动拉取模型列表与规格 */
+export function fetchRemoteModels(data: {
+  apiKey?: string;
+  baseUrl: string;
+  id?: number;
+  provider?: ErpAiApi.ModelProvider;
+}) {
+  return requestClient.post<ErpAiApi.ModelFetchResult>(
+    '/erp/ai/model-config/fetch-models',
+    data,
   );
 }
 

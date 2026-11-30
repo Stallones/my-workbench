@@ -48,14 +48,9 @@ const [HelpModal, helpModalApi] = useVbenModal({
 });
 const { isDark } = usePreferences();
 
-const enableAiPlayground =
-  import.meta.env.DEV &&
-  import.meta.env.VITE_APP_AI_PLAYGROUND_ENABLE !== 'false';
-const AiPlaygroundFloat = enableAiPlayground
-  ? defineAsyncComponent(
-      () => import('#/components/erp-ai-playground/ai-playground-float.vue'),
-    )
-  : null;
+const AiAssistantDock = defineAsyncComponent(
+  () => import('#/components/erp-ai-assistant/ai-assistant-dock.vue'),
+);
 
 const menus = computed(() => [
   {
@@ -274,10 +269,12 @@ watch(
         <LoginForm />
       </AuthenticationLoginExpiredModal>
     </template>
+    <template #content-aside>
+      <AiAssistantDock />
+    </template>
     <template #lock-screen>
       <LockScreen :avatar @to-login="handleLogout" />
     </template>
   </BasicLayout>
   <HelpModal />
-  <AiPlaygroundFloat v-if="enableAiPlayground && AiPlaygroundFloat" />
 </template>

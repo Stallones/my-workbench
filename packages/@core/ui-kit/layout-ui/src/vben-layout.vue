@@ -697,42 +697,49 @@ const layoutStaticHeaderTarget = `#${idLayoutStaticHeader}`;
       </Teleport>
 
       <div
-        :id="idLayoutScroll"
-        ref="contentRef"
-        data-layout-region="scroll"
+        data-layout-region="content-workspace"
         :style="layoutScrollStyle"
-        class="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto bg-background-deep"
+        class="relative flex min-h-0 flex-1 flex-row overflow-hidden bg-background-deep"
       >
-        <div :id="idLayoutStaticHeader" class="contents"></div>
-
-        <LayoutContent
-          :id="idMainContent"
-          :content-compact="contentCompact"
-          :content-compact-width="contentCompactWidth"
-          :padding="contentPadding"
-          :padding-bottom="contentPaddingBottom"
-          :padding-left="contentPaddingLeft"
-          :padding-right="contentPaddingRight"
-          :padding-top="contentPaddingTop"
-          :style="contentStyle"
+        <div
+          :id="idLayoutScroll"
+          ref="contentRef"
+          data-layout-region="scroll"
+          class="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto bg-background-deep"
         >
-          <slot name="content"></slot>
+          <div :id="idLayoutStaticHeader" class="contents"></div>
 
-          <template #overlay>
-            <slot name="content-overlay"></slot>
-          </template>
-        </LayoutContent>
+          <LayoutContent
+            :id="idMainContent"
+            :content-compact="contentCompact"
+            :content-compact-width="contentCompactWidth"
+            :padding="contentPadding"
+            :padding-bottom="contentPaddingBottom"
+            :padding-left="contentPaddingLeft"
+            :padding-right="contentPaddingRight"
+            :padding-top="contentPaddingTop"
+            :style="contentStyle"
+          >
+            <slot name="content"></slot>
 
-        <LayoutFooter
-          v-if="footerEnable"
-          :fixed="footerFixed"
-          :height="footerHeight"
-          :show="!isFullContent"
-          :width="footerWidth"
-          :z-index="zIndex"
-        >
-          <slot name="footer"></slot>
-        </LayoutFooter>
+            <template #overlay>
+              <slot name="content-overlay"></slot>
+            </template>
+          </LayoutContent>
+
+          <LayoutFooter
+            v-if="footerEnable"
+            :fixed="footerFixed"
+            :height="footerHeight"
+            :show="!isFullContent"
+            :width="footerWidth"
+            :z-index="zIndex"
+          >
+            <slot name="footer"></slot>
+          </LayoutFooter>
+        </div>
+
+        <slot name="content-aside"></slot>
       </div>
     </div>
     <slot name="extra"></slot>

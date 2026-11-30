@@ -152,7 +152,7 @@ export function useGridFormSchema(): VbenFormSchema[] {
       component: 'Input',
       componentProps: {
         allowClear: true,
-        placeholder: '如 erp_submit_daily_checkin',
+        placeholder: '如 erp_schema / erp_query / erp_write',
       },
     },
     {

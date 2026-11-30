@@ -85,10 +85,10 @@ const WRITE_IMAGE_PRESETS: VoucherPreset[] = [
     lines: [
       '镀锌铁丝 DN12：100kg × ¥12.50 = ¥1250',
       '膨胀螺栓 M12：20盒 × ¥30.00 = ¥600',
-      '合计：¥1850.00（两阶段确认入库）',
+      '合计：¥1850.00（待审核入库 status=10）',
     ],
-    prompt: '录入送货单并准备采购入库',
-    tip: '自动生成 purchase_ok.png 建采购单+待入库单，支持一键确认入库',
+    prompt: '录入送货单并生成待入库单',
+    tip: '自动生成 purchase_ok.png 核算建采购单+待入库单(status=10)，页面审核入库',
     accentColor: '#52c41a',
   },
   {
@@ -333,27 +333,6 @@ function resolveConfirmAction(
   if (!needConfirm) {
     return undefined;
   }
-  const raw =
-    needConfirm.rawResult && typeof needConfirm.rawResult === 'object'
-      ? (needConfirm.rawResult as Record<string, any>)
-      : {};
-  const token =
-    (typeof raw.confirmToken === 'string' && raw.confirmToken) ||
-    (typeof raw.data?.batchToken === 'string' && raw.data.batchToken) ||
-    '';
-
-  if (needConfirm.toolName === 'erp_prepare_purchase_and_in') {
-    return {
-      label: '一键确认入库',
-      replyText: token ? `确认入库 confirmToken=${token}` : '确认入库',
-    };
-  }
-  if (needConfirm.toolName === 'erp_batch_preview') {
-    return {
-      label: '一键确认批量提交',
-      replyText: token ? `确认提交 batchToken=${token}` : '确认提交',
-    };
-  }
   return { label: '一键回复确认', replyText: '确认' };
 }
 
@@ -586,7 +565,9 @@ defineExpose({
               机械台班
             </Button>
           </Tooltip>
-          <Tooltip title="批量新建工人（预检 -> 一键确认提交）">
+          <Tooltip
+            title="批量新建工人（直接停用态入库，可在工人档案页确认启用）"
+          >
             <Button
               size="small"
               type="primary"
@@ -637,7 +618,7 @@ defineExpose({
         <div class="flex flex-wrap gap-1">
           <Tooltip
             v-for="cmd in (menuInfo?.commands || []).filter(
-              (c) => !['0', '7', '8'].includes(c.code),
+              (c) => !['0', '7', '8', '10', '11'].includes(c.code),
             )"
             :key="cmd.code"
             :title="cmd.description"
@@ -668,7 +649,7 @@ defineExpose({
       <Empty
         v-if="chatMessages.length === 0"
         :image="Empty.PRESENTED_IMAGE_SIMPLE"
-        description="点上方「写入链路测试」可一键生成凭证图并落库；也可发送数字 0~11 或自己上传固定名图片"
+        description="点上方「写入链路测试」可一键生成凭证图并落库；也可发送数字 0~12 或自己上传固定名图片"
         class="my-8"
       />
 
