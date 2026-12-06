@@ -1,0 +1,190 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.iocoder.yudao.module.erp.dal.mysql.statistics.ErpOverviewMapper">
+
+    <select id="selectProjectCountByStatus"
+            resultType="cn.iocoder.yudao.module.erp.dal.mysql.statistics.ErpOverviewMapper$KeyCountDTO">
+        SELECT CAST(status AS VARCHAR) AS biz_key, COUNT(*) AS count
+        FROM erp_project
+        WHERE deleted = 0
+        GROUP BY status
+    </select>
+
+    <select id="selectActiveWorkerCount" resultType="java.lang.Long">
+        SELECT COUNT(*)
+        FROM erp_worker
+        WHERE deleted = 0
+          AND status = 0
+    </select>
+
+    <select id="selectTodayAttendance" resultType="java.lang.Integer">
+        SELECT COUNT(DISTINCT i.worker_id)
+        FROM erp_work_log_item i
+                 JOIN erp_work_log l ON l.id = i.log_id AND l.deleted = 0
+        WHERE i.deleted = 0
+          AND l.work_date = #{today}
+          AND l.status IN (5, 10)
+          AND COALESCE(i.attendance_type, '') &lt;&gt; 'LEAVE'
+        <if test="projectId != null">
+            AND l.project_id = #{projectId}
+        </if>
+    </select>
+
+    <select id="selectAttendanceTrend"
+            resultType="cn.iocoder.yudao.module.erp.dal.mysql.statistics.ErpOverviewMapper$DateCountDTO">
+        SELECT l.work_date AS biz_date, COUNT(DISTINCT i.worker_id) AS headcount
+        FROM erp_work_log_item i
+                 JOIN erp_work_log l ON l.id = i.log_id AND l.deleted = 0
+        WHERE i.deleted = 0
+          AND l.work_date BETWEEN #{startDate} AND #{endDate}
+          AND l.status IN (5, 10)
+          AND COALESCE(i.attendance_type, '') &lt;&gt; 'LEAVE'
+        <if test="projectId != null">
+            AND l.project_id = #{projectId}
+        </if>
+        GROUP BY l.work_date
+        ORDER BY l.work_date ASC
+    </select>
+
+    <select id="selectMonthPurchaseInSummary"
+            resultType="cn.iocoder.yudao.module.erp.dal.mysql.statistics.ErpOverviewMapper$PurchaseSummaryDTO">
+        SELECT COUNT(*) AS count, COALESCE(SUM(total_price), 0) AS total_amount
+        FROM erp_purchase_in
+        WHERE deleted = 0
+          AND status = 20
+          AND in_time &gt;= #{monthStart}
+          AND in_time &lt; #{nextMonthStart}
+        <if test="projectId != null">
+            AND project_id = #{projectId}
+        </if>
+    </select>
+
+    <select id="selectMonthShiftDays" resultType="java.math.BigDecimal">
+        SELECT COALESCE(SUM(shift_days), 0)
+        FROM erp_machine_shift
+        WHERE deleted = 0
+          AND status = 10
+          AND work_date &gt;= #{monthStart}
+          AND work_date &lt; #{nextMonthStart}
+        <if test="projectId != null">
+            AND project_id = #{projectId}
+        </if>
+    </select>
+
+    <select id="selectMonthDailyMeasureAmount" resultType="java.math.BigDecimal">
+        SELECT COALESCE(SUM(total_amount), 0)
+        FROM erp_eng_daily_measure
+        WHERE deleted = 0
+          AND status = 10
+          AND measure_date &gt;= #{monthStart}
+          AND measure_date &lt; #{nextMonthStart}
+        <if test="projectId != null">
+            AND project_id = #{projectId}
+        </if>
+    </select>
+
+    <select id="selectTodoCounts"
+            resultType="cn.iocoder.yudao.module.erp.dal.mysql.statistics.ErpOverviewMapper$KeyCountDTO">
+        SELECT 'WORK_LOG_PENDING' AS biz_key, COUNT(*) AS count
+        FROM erp_work_log
+        WHERE deleted = 0 AND status = 5
+        <if test="projectId != null">AND project_id = #{projectId}</if>
+        UNION ALL
+        SELECT 'PURCHASE_ORDER_UNAUDITED' AS biz_key, COUNT(*) AS count
+        FROM erp_purchase_order
+        WHERE deleted = 0 AND status = 10
+        <if test="projectId != null">AND project_id = #{projectId}</if>
+        UNION ALL
+        SELECT 'PURCHASE_IN_UNAUDITED' AS biz_key, COUNT(*) AS count
+        FROM erp_purchase_in
+        WHERE deleted = 0 AND status = 10
+        <if test="projectId != null">AND project_id = #{projectId}</if>
+        UNION ALL
+        SELECT 'PURCHASE_RETURN_UNAUDITED' AS biz_key, COUNT(*) AS count
+        FROM erp_purchase_return
+        WHERE deleted = 0 AND status = 10
+        <if test="projectId != null">AND project_id = #{projectId}</if>
+        UNION ALL
+        SELECT 'OWNER_SUPPLIED_IN_UNAUDITED' AS biz_key, COUNT(*) AS count
+        FROM erp_stock_in
+        WHERE deleted = 0 AND scene = 'OWNER_SUPPLIED' AND status = 10
+        <if test="projectId != null">AND project_id = #{projectId}</if>
+        UNION ALL
+        SELECT 'OWNER_RETURN_UNAUDITED' AS biz_key, COUNT(*) AS count
+        FROM erp_stock_out
+        WHERE deleted = 0 AND scene = 'OWNER_RETURN' AND status = 10
+        <if test="projectId != null">AND project_id = #{projectId}</if>
+        UNION ALL
+        SELECT 'DAILY_MEASURE_DRAFT' AS biz_key, COUNT(*) AS count
+        FROM erp_eng_daily_measure
+        WHERE deleted = 0 AND status = 0
+        <if test="projectId != null">AND project_id = #{projectId}</if>
+        UNION ALL
+        SELECT 'CHANGE_ORDER_DRAFT' AS biz_key, COUNT(*) AS count
+        FROM erp_eng_change_order
+        WHERE deleted = 0 AND status = 0
+        <if test="projectId != null">AND project_id = #{projectId}</if>
+        UNION ALL
+        SELECT 'MEASUREMENT_PENDING' AS biz_key, COUNT(*) AS count
+        FROM erp_fin_measurement
+        WHERE deleted = 0 AND status IN (0, 10)
+        <if test="projectId != null">AND project_id = #{projectId}</if>
+        UNION ALL
+        SELECT 'MACHINE_SHIFT_DRAFT' AS biz_key, COUNT(*) AS count
+        FROM erp_machine_shift
+        WHERE deleted = 0 AND status = 0
+        <if test="projectId != null">AND project_id = #{projectId}</if>
+        UNION ALL
+        SELECT 'WORKER_DISABLED' AS biz_key, COUNT(*) AS count
+        FROM erp_worker
+        WHERE deleted = 0 AND status = 20
+    </select>
+
+    <select id="selectActiveProjects"
+            resultType="cn.iocoder.yudao.module.erp.dal.mysql.statistics.ErpOverviewMapper$ProjectRowDTO">
+        SELECT p.id,
+               p.name,
+               p.status,
+               p.start_date,
+               (SELECT COUNT(DISTINCT i.worker_id)
+                FROM erp_work_log_item i
+                         JOIN erp_work_log l ON l.id = i.log_id AND l.deleted = 0
+                WHERE i.deleted = 0
+                  AND l.project_id = p.id
+                  AND l.work_date = #{today}
+                  AND l.status IN (5, 10)
+                  AND COALESCE(i.attendance_type, '') &lt;&gt; 'LEAVE') AS today_attendance,
+               (SELECT COALESCE(SUM(m.total_amount), 0)
+                FROM erp_eng_daily_measure m
+                WHERE m.deleted = 0
+                  AND m.project_id = p.id
+                  AND m.status = 10
+                  AND m.measure_date &gt;= #{monthStart}
+                  AND m.measure_date &lt; #{nextMonthStart}) AS month_daily_measure_amount,
+               (
+                   (SELECT COUNT(*) FROM erp_work_log WHERE deleted = 0 AND project_id = p.id AND status = 5) +
+                   (SELECT COUNT(*) FROM erp_purchase_order WHERE deleted = 0 AND project_id = p.id AND status = 10) +
+                   (SELECT COUNT(*) FROM erp_purchase_in WHERE deleted = 0 AND project_id = p.id AND status = 10) +
+                   (SELECT COUNT(*) FROM erp_eng_daily_measure WHERE deleted = 0 AND project_id = p.id AND status = 0) +
+                   (SELECT COUNT(*) FROM erp_eng_change_order WHERE deleted = 0 AND project_id = p.id AND status = 0) +
+                   (SELECT COUNT(*) FROM erp_machine_shift WHERE deleted = 0 AND project_id = p.id AND status = 0)
+               ) AS pending_count
+        FROM erp_project p
+        WHERE p.deleted = 0
+          AND p.status IN (0, 10)
+        ORDER BY p.status DESC, p.id ASC
+    </select>
+
+    <select id="selectStockItemCounts"
+            resultType="cn.iocoder.yudao.module.erp.dal.mysql.statistics.ErpOverviewMapper$KeyCountDTO">
+        SELECT owner_type AS biz_key, COUNT(*) AS count
+        FROM erp_stock
+        WHERE deleted = 0
+          AND count &gt; 0
+        <if test="projectId != null">
+            AND project_id = #{projectId}
+        </if>
+        GROUP BY owner_type
+    </select>
+
+</mapper>
