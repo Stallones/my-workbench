@@ -1,0 +1,596 @@
+import type { VbenFormSchema } from '#/adapter/form';
+import type { VxeTableGridOptions } from '#/adapter/vxe-table';
+
+import { DICT_TYPE } from '@vben/constants';
+import { getDictOptions } from '@vben/hooks';
+import { erpPriceInputFormatter } from '@vben/utils';
+
+import { z } from '#/adapter/form';
+import { getProjectSimpleList } from '#/api/erp/construction/project';
+import { getAccountSimpleList } from '#/api/erp/finance/account';
+import { getSupplierSimpleList } from '#/api/erp/purchase/supplier';
+import { getWarehouseSimpleList } from '#/api/erp/stock/warehouse';
+import { getRangePickerDefaultProps } from '#/utils';
+
+/** 表单类型 */
+export type FormType = 'create' | 'detail' | 'edit';
+
+/** 表单的配置项 */
+export function useFormSchema(formType: FormType): VbenFormSchema[] {
+  const disabled = formType === 'detail';
+  return [
+    {
+      fieldName: 'id',
+      component: 'Input',
+      dependencies: {
+        triggerFields: [''],
+        show: () => false,
+      },
+    },
+    {
+      fieldName: 'no',
+      label: '退货单号',
+      component: 'Input',
+      componentProps: {
+        placeholder: '系统自动生成',
+        disabled: true,
+      },
+    },
+    {
+      fieldName: 'returnTime',
+      label: '退货时间',
+      component: 'DatePicker',
+      componentProps: {
+        disabled,
+        placeholder: '选择退货时间',
+        showTime: true,
+        format: 'YYYY-MM-DD HH:mm:ss',
+        valueFormat: 'x',
+      },
+      rules: 'required',
+    },
+    {
+      fieldName: 'orderNo',
+      label: '原采购入库单',
+      component: 'Input',
+      formItemClass: 'col-span-1',
+      rules: 'required',
+      componentProps: {
+        placeholder: '请选择原采购入库单',
+        disabled,
+      },
+    },
+    {
+      fieldName: 'supplierId',
+      label: '供应商',
+      component: 'ApiSelect',
+      componentProps: {
+        disabled: true,
+        placeholder: '请选择供应商',
+        allowClear: true,
+        showSearch: true,
+        api: getSupplierSimpleList,
+        labelField: 'name',
+        valueField: 'id',
+      },
+      rules: 'required',
+    },
+    {
+      fieldName: 'projectId',
+      label: '项目',
+      component: 'ApiSelect',
+      componentProps: {
+        disabled: true,
+        placeholder: '请选择项目',
+        allowClear: true,
+        showSearch: true,
+        api: getProjectSimpleList,
+        labelField: 'name',
+        valueField: 'id',
+      },
+      rules: 'required',
+    },
+    {
+      fieldName: 'warehouseId',
+      label: '现场仓',
+      component: 'ApiSelect',
+      componentProps: {
+        disabled: true,
+        placeholder: '请选择现场仓',
+        allowClear: true,
+        showSearch: true,
+        api: getWarehouseSimpleList,
+        labelField: 'name',
+        valueField: 'id',
+      },
+      rules: 'required',
+    },
+    {
+      fieldName: 'arrivalDate',
+      label: '到场日',
+      component: 'DatePicker',
+      componentProps: {
+        disabled: true,
+        placeholder: '到场日',
+        format: 'YYYY-MM-DD',
+        valueFormat: 'YYYY-MM-DD',
+      },
+    },
+    {
+      fieldName: 'truckNo',
+      label: '车号',
+      component: 'Input',
+      componentProps: {
+        disabled: true,
+        placeholder: '车号',
+      },
+    },
+    {
+      fieldName: 'remark',
+      label: '备注',
+      component: 'Textarea',
+      componentProps: {
+        placeholder: '请输入备注',
+        autoSize: { minRows: 1, maxRows: 1 },
+        disabled,
+      },
+      formItemClass: 'col-span-2',
+    },
+    {
+      fieldName: 'fileUrl',
+      label: '附件',
+      component: 'FileUpload',
+      componentProps: {
+        maxNumber: 1,
+        maxSize: 10,
+        accept: [
+          'pdf',
+          'doc',
+          'docx',
+          'xls',
+          'xlsx',
+          'txt',
+          'jpg',
+          'jpeg',
+          'png',
+        ],
+        showDescription: !disabled,
+        disabled,
+      },
+      formItemClass: 'col-span-3',
+    },
+    {
+      fieldName: 'items',
+      label: '退货材料清单',
+      component: 'Input',
+      formItemClass: 'col-span-3',
+    },
+    {
+      fieldName: 'discountPercent',
+      label: '优惠率(%)',
+      component: 'InputNumber',
+      componentProps: {
+        class: '!w-full',
+        disabled,
+        placeholder: '请输入优惠率',
+        min: 0,
+        max: 100,
+        precision: 2,
+      },
+      rules: z.number().min(0).optional(),
+    },
+    {
+      fieldName: 'discountPrice',
+      label: '退款优惠',
+      component: 'InputNumber',
+      componentProps: {
+        class: '!w-full',
+        placeholder: '退款优惠',
+        precision: 2,
+        formatter: erpPriceInputFormatter,
+        disabled: true,
+      },
+    },
+    {
+      fieldName: 'discountedPrice',
+      label: '优惠后金额',
+      component: 'InputNumber',
+      componentProps: {
+        class: '!w-full',
+        placeholder: '优惠后金额',
+        precision: 2,
+        formatter: erpPriceInputFormatter,
+        disabled: true,
+      },
+      dependencies: {
+        triggerFields: ['totalPrice', 'otherPrice'],
+        componentProps: (values, actions) => {
+          const totalPrice = values.totalPrice || 0;
+          const otherPrice = values.otherPrice || 0;
+
+          void actions.setFieldValue(
+            'discountedPrice',
+            totalPrice - otherPrice,
+          );
+          return {};
+        },
+      },
+    },
+    {
+      fieldName: 'otherPrice',
+      label: '其他费用',
+      component: 'InputNumber',
+      componentProps: {
+        class: '!w-full',
+        disabled,
+        placeholder: '请输入其他费用',
+        precision: 2,
+        formatter: erpPriceInputFormatter,
+      },
+    },
+    {
+      fieldName: 'accountId',
+      label: '结算账户',
+      component: 'ApiSelect',
+      componentProps: {
+        disabled,
+        placeholder: '请选择结算账户',
+        allowClear: true,
+        showSearch: true,
+        api: getAccountSimpleList,
+        labelField: 'name',
+        valueField: 'id',
+      },
+    },
+    {
+      fieldName: 'totalPrice',
+      label: '应退金额',
+      component: 'InputNumber',
+      componentProps: {
+        class: '!w-full',
+        precision: 2,
+        min: 0,
+        disabled: true,
+      },
+      rules: z.number().min(0).optional(),
+    },
+  ];
+}
+
+/** 表单的明细表格列 */
+export function useFormItemColumns(
+  formData?: any[],
+  disabled?: boolean,
+): VxeTableGridOptions['columns'] {
+  return [
+    { type: 'seq', title: '序号', minWidth: 50, fixed: 'left' },
+    {
+      field: 'boqItemId',
+      title: '材料名称',
+      minWidth: 220,
+      slots: { default: 'boqItemId' },
+    },
+    {
+      field: 'itemCode',
+      title: '材料编码',
+      minWidth: 120,
+    },
+    {
+      field: 'spec',
+      title: '规格型号',
+      minWidth: 130,
+      showOverflow: 'tooltip',
+    },
+    {
+      field: 'unit',
+      title: '单位',
+      minWidth: 80,
+    },
+    {
+      field: 'remark',
+      title: '备注',
+      minWidth: 150,
+      slots: { default: 'remark' },
+    },
+    {
+      field: 'inCount',
+      title: '原入库数量',
+      formatter: 'formatAmount3',
+      minWidth: 120,
+      fixed: 'right',
+      visible: formData && formData[0]?.inCount !== undefined,
+    },
+    {
+      field: 'returnCount',
+      title: '已退数量',
+      formatter: 'formatAmount3',
+      minWidth: 120,
+      fixed: 'right',
+      visible: formData && formData[0]?.returnCount !== undefined,
+    },
+    {
+      field: 'count',
+      title: '退货数量',
+      minWidth: 120,
+      fixed: 'right',
+      slots: { default: 'count' },
+    },
+    {
+      field: 'purchasePrice',
+      title: '采购单价',
+      fixed: 'right',
+      minWidth: 120,
+      slots: { default: 'purchasePrice' },
+    },
+    {
+      field: 'totalProductPrice',
+      fixed: 'right',
+      title: '材料金额',
+      minWidth: 120,
+      formatter: 'formatAmount2',
+    },
+    {
+      fixed: 'right',
+      field: 'taxPercent',
+      title: '税率(%)',
+      minWidth: 105,
+      slots: { default: 'taxPercent' },
+    },
+    {
+      fixed: 'right',
+      field: 'taxPrice',
+      title: '税额',
+      minWidth: 120,
+      formatter: 'formatAmount2',
+    },
+    {
+      field: 'totalPrice',
+      fixed: 'right',
+      title: '含税金额',
+      minWidth: 120,
+      formatter: 'formatAmount2',
+    },
+    {
+      title: '操作',
+      width: 50,
+      fixed: 'right',
+      slots: { default: 'actions' },
+      visible: !disabled,
+    },
+  ];
+}
+
+/** 列表的搜索表单 */
+export function useGridFormSchema(): VbenFormSchema[] {
+  return [
+    {
+      fieldName: 'projectId',
+      label: '项目',
+      component: 'ApiSelect',
+      componentProps: {
+        placeholder: '请选择项目',
+        allowClear: true,
+        showSearch: true,
+        api: getProjectSimpleList,
+        labelField: 'name',
+        valueField: 'id',
+      },
+    },
+    {
+      fieldName: 'supplierId',
+      label: '供应商',
+      component: 'ApiSelect',
+      componentProps: {
+        placeholder: '请选择供应商',
+        allowClear: true,
+        showSearch: true,
+        api: getSupplierSimpleList,
+        labelField: 'name',
+        valueField: 'id',
+      },
+    },
+    {
+      fieldName: 'status',
+      label: '审批状态',
+      component: 'Select',
+      componentProps: {
+        options: getDictOptions(DICT_TYPE.ERP_AUDIT_STATUS, 'number'),
+        placeholder: '请选择审批状态',
+        allowClear: true,
+      },
+    },
+    {
+      fieldName: 'returnTime',
+      label: '退货时间',
+      component: 'RangePicker',
+      componentProps: {
+        ...getRangePickerDefaultProps(),
+        allowClear: true,
+      },
+    },
+    {
+      fieldName: 'no',
+      label: '退货单号',
+      component: 'Input',
+      componentProps: {
+        placeholder: '请输入退货单号',
+        allowClear: true,
+      },
+    },
+    {
+      fieldName: 'refundStatus',
+      label: '退款状态',
+      component: 'Select',
+      componentProps: {
+        options: [
+          { label: '未退款', value: 0 },
+          { label: '部分退款', value: 1 },
+          { label: '全部退款', value: 2 },
+        ],
+        placeholder: '请选择退款状态',
+        allowClear: true,
+      },
+    },
+  ];
+}
+
+/** 列表的字段 */
+export function useGridColumns(): VxeTableGridOptions['columns'] {
+  return [
+    {
+      type: 'checkbox',
+      width: 50,
+      fixed: 'left',
+    },
+    {
+      field: 'no',
+      title: '退货单号',
+      width: 200,
+      fixed: 'left',
+      slots: { default: 'no' },
+    },
+    {
+      field: 'itemNames',
+      title: '材料信息',
+      showOverflow: 'tooltip',
+      minWidth: 160,
+    },
+    {
+      field: 'supplierName',
+      title: '供应商',
+      minWidth: 120,
+    },
+    {
+      field: 'returnTime',
+      title: '退货时间',
+      width: 160,
+      formatter: 'formatDate',
+    },
+    {
+      field: 'creatorName',
+      title: '创建人',
+      minWidth: 120,
+    },
+    {
+      field: 'totalCount',
+      title: '总数量',
+      formatter: 'formatAmount3',
+      minWidth: 120,
+    },
+    {
+      field: 'totalPrice',
+      title: '应退金额',
+      formatter: 'formatAmount2',
+      minWidth: 120,
+    },
+    {
+      field: 'refundPrice',
+      title: '已退金额',
+      formatter: 'formatAmount2',
+      minWidth: 120,
+    },
+    {
+      field: 'status',
+      title: '审批状态',
+      minWidth: 120,
+      cellRender: {
+        name: 'CellDict',
+        props: { type: DICT_TYPE.ERP_AUDIT_STATUS },
+      },
+    },
+    {
+      title: '操作',
+      width: 260,
+      fixed: 'right',
+      slots: { default: 'actions' },
+    },
+  ];
+}
+
+/** 列表的搜索表单（采购入库单选择器） */
+export function useInGridFormSchema(): VbenFormSchema[] {
+  return [
+    {
+      fieldName: 'no',
+      label: '入库单号',
+      component: 'Input',
+      componentProps: {
+        placeholder: '请输入入库单号',
+        allowClear: true,
+      },
+    },
+    {
+      fieldName: 'projectId',
+      label: '项目',
+      component: 'ApiSelect',
+      componentProps: {
+        placeholder: '请选择项目',
+        allowClear: true,
+        showSearch: true,
+        api: getProjectSimpleList,
+        labelField: 'name',
+        valueField: 'id',
+      },
+    },
+    {
+      fieldName: 'inTime',
+      label: '入库时间',
+      component: 'RangePicker',
+      componentProps: {
+        ...getRangePickerDefaultProps(),
+        allowClear: true,
+      },
+    },
+  ];
+}
+
+/** 列表的字段（采购入库单选择器） */
+export function useInGridColumns(): VxeTableGridOptions['columns'] {
+  return [
+    {
+      type: 'radio',
+      width: 50,
+      fixed: 'left',
+    },
+    {
+      field: 'no',
+      title: '入库单号',
+      width: 200,
+      fixed: 'left',
+    },
+    {
+      field: 'itemNames',
+      title: '材料信息',
+      showOverflow: 'tooltip',
+      minWidth: 160,
+    },
+    {
+      field: 'supplierName',
+      title: '供应商',
+      minWidth: 120,
+    },
+    {
+      field: 'inTime',
+      title: '入库时间',
+      width: 160,
+      formatter: 'formatDate',
+    },
+    {
+      field: 'creatorName',
+      title: '创建人',
+      minWidth: 120,
+    },
+    {
+      field: 'totalCount',
+      title: '总数量',
+      formatter: 'formatAmount3',
+      minWidth: 120,
+    },
+    {
+      field: 'totalPrice',
+      title: '含税金额',
+      formatter: 'formatAmount2',
+      minWidth: 120,
+    },
+  ];
+}
