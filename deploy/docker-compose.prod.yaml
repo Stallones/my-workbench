@@ -1,0 +1,94 @@
+name: prod-workbench
+
+networks:
+  prod-net:
+    external: true
+  prod-workbench-internal:
+    name: prod-workbench-internal
+    driver: bridge
+    internal: true
+    ipam:
+      driver: default
+      config:
+        - subnet: 172.29.10.0/24
+          gateway: 172.29.10.1
+
+services:
+  workbench-redis:
+    image: redis:7
+    container_name: prod-workbench-redis
+    pull_policy: missing
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD}"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+    volumes:
+      - prod-workbench-redis-data:/data
+    networks:
+      - prod-workbench-internal
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+  workbench-backend:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+    image: prod-workbench-backend:latest
+    container_name: prod-workbench-backend
+    pull_policy: missing
+    environment:
+      DB_HOST: prod-postgres
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-my_workbench}
+      DB_USERNAME: ${DB_USERNAME:?set DB_USERNAME}
+      DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+      REDIS_HOST: workbench-redis
+      REDIS_PORT: 6379
+      REDIS_DATABASE: ${REDIS_DATABASE:-0}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+      AI_CRYPTO_KEY: ${AI_CRYPTO_KEY:?set AI_CRYPTO_KEY}
+      ERP_MCP_API_KEY: ${ERP_MCP_API_KEY:-}
+      YUDAO_CAPTCHA_ENABLE: ${YUDAO_CAPTCHA_ENABLE:-false}
+      JAVA_OPTS: ${JAVA_OPTS:--Xms256m -Xmx768m -XX:+UseG1GC -Djava.security.egd=file:/dev/./urandom}
+    volumes:
+      - prod-workbench-data:/data
+      - prod-workbench-logs:/logs
+    networks:
+      - prod-net
+      - prod-workbench-internal
+    depends_on:
+      workbench-redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/48080 && printf 'GET /admin-api/system/auth/get-permission-info HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 && grep -q '\"code\":401' <&3"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 45s
+    restart: unless-stopped
+
+  workbench-frontend:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.frontend
+    image: prod-workbench-frontend:latest
+    container_name: prod-workbench-frontend
+    pull_policy: missing
+    networks:
+      - prod-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/healthz >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+
+volumes:
+  prod-workbench-redis-data:
+  prod-workbench-data:
+  prod-workbench-logs:

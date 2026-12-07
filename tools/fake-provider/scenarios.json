@@ -1,0 +1,259 @@
+{
+  "reimburse_ok": {
+    "kind": "vision_reimburse",
+    "description": "正常餐饮报销截图（MEAL, 328.50元）",
+    "vision": {
+      "expenseDate": "2026-11-27",
+      "amount": 328.50,
+      "expenseCategory": "MEAL",
+      "summary": "镇江项目班组加班工作餐",
+      "merchantName": "老味道餐馆",
+      "paymentChannel": "微信支付",
+      "remark": "6人加班餐"
+    },
+    "gateway": {
+      "projectId": 2,
+      "claimantName": "张伟"
+    }
+  },
+  "reimburse_fuel": {
+    "kind": "vision_reimburse",
+    "description": "正常机械加油报销截图（FUEL, 650.00元）",
+    "vision": {
+      "expenseDate": "2026-11-27",
+      "amount": 650.00,
+      "expenseCategory": "FUEL",
+      "summary": "挖机柴油加注",
+      "merchantName": "中国石化加油站",
+      "paymentChannel": "微信支付",
+      "remark": "车牌苏L88661"
+    },
+    "gateway": {
+      "projectId": 2,
+      "claimantName": "王强"
+    }
+  },
+  "reimburse_warn": {
+    "kind": "vision_reimburse",
+    "description": "触发3条后端告警的报销截图（日期斜杠格式、负金额、未知分类DINNER）",
+    "vision": {
+      "expenseDate": "2026/11/27",
+      "amount": -10,
+      "expenseCategory": "DINNER",
+      "summary": "异常测试报销",
+      "merchantName": "无名小店",
+      "paymentChannel": "支付宝",
+      "remark": null
+    }
+  },
+  "reimburse_mismatch": {
+    "kind": "gateway_reimburse_mismatch",
+    "description": "网关工具链金额交叉核对场景（口述500.00 vs 截图ocrAmount 328.50）",
+    "vision": {
+      "expenseDate": "2026-11-27",
+      "amount": 328.50,
+      "expenseCategory": "MEAL",
+      "summary": "镇江项目班组加班工作餐",
+      "merchantName": "老味道餐馆",
+      "paymentChannel": "微信支付",
+      "remark": "截图实付328.50"
+    },
+    "gateway": {
+      "projectId": 2,
+      "claimantName": "张伟",
+      "expenseCategory": "MEAL",
+      "statedAmount": 500.00,
+      "ocrAmount": 328.50,
+      "summary": "镇江项目班组加班工作餐（金额核对测试）"
+    }
+  },
+  "purchase_ok": {
+    "kind": "vision_purchase",
+    "description": "正常2行采购送货单（匹配本地供应商 材料供应商1，合计1850.00元）",
+    "vision": {
+      "supplierName": "材料供应商1",
+      "orderDate": "2026-11-27",
+      "truckNo": "苏L66889",
+      "invoiceType": "NONE",
+      "declaredTotal": 1850.00,
+      "remark": "镇江项目现场送货",
+      "items": [
+        {
+          "itemName": "镀锌铁丝 DN12",
+          "spec": "DN12",
+          "unit": "kg",
+          "count": 100,
+          "purchasePrice": 12.50,
+          "taxPercent": 0,
+          "lineTotal": 1250.00,
+          "remark": null
+        },
+        {
+          "itemName": "膨胀螺栓 M12",
+          "spec": "M12*100",
+          "unit": "盒",
+          "count": 20,
+          "purchasePrice": 30.00,
+          "taxPercent": 0,
+          "lineTotal": 600.00,
+          "remark": null
+        }
+      ]
+    },
+    "gateway": {
+      "projectId": 2,
+      "supplierId": 2
+    }
+  },
+  "purchase_tax": {
+    "kind": "vision_purchase",
+    "description": "13%专票采购单（匹配 材料供应商1，未税1000+税130=1130.00元）",
+    "vision": {
+      "supplierName": "材料供应商1",
+      "orderDate": "2026-11-27",
+      "truckNo": "苏L88888",
+      "invoiceType": "SPECIAL",
+      "declaredTotal": 1130.00,
+      "remark": "含13%专票",
+      "items": [
+        {
+          "itemName": "镀锌钢管 DN50",
+          "spec": "DN50",
+          "unit": "根",
+          "count": 10,
+          "purchasePrice": 100.00,
+          "taxPercent": 13,
+          "lineTotal": 1130.00,
+          "remark": "含运费"
+        }
+      ]
+    },
+    "gateway": {
+      "projectId": 2,
+      "supplierId": 2
+    }
+  },
+  "purchase_diff": {
+    "kind": "vision_purchase",
+    "description": "算术偏差采购单（第1行小计1200!=1250 且 declaredTotal=2000!=1850，触发核算警告/拦截）",
+    "vision": {
+      "supplierName": "材料供应商1",
+      "orderDate": "2026-11-27",
+      "truckNo": "苏L12345",
+      "invoiceType": "NONE",
+      "declaredTotal": 2000.00,
+      "remark": "金额偏差测试",
+      "items": [
+        {
+          "itemName": "镀锌铁丝 DN12",
+          "spec": "DN12",
+          "unit": "kg",
+          "count": 100,
+          "purchasePrice": 12.50,
+          "taxPercent": 0,
+          "lineTotal": 1200.00,
+          "remark": "故意与1250.00不符"
+        },
+        {
+          "itemName": "膨胀螺栓 M12",
+          "spec": "M12*100",
+          "unit": "盒",
+          "count": 20,
+          "purchasePrice": 30.00,
+          "taxPercent": 0,
+          "lineTotal": 600.00,
+          "remark": null
+        }
+      ]
+    },
+    "gateway": {
+      "projectId": 2,
+      "supplierId": 2
+    }
+  },
+  "purchase_unknown_supplier": {
+    "kind": "vision_purchase",
+    "description": "未匹配供应商采购单（测试不存在建材商行 -> 触发未匹配供应商警告）",
+    "vision": {
+      "supplierName": "测试不存在建材商行",
+      "orderDate": "2026-11-27",
+      "truckNo": null,
+      "invoiceType": "NONE",
+      "declaredTotal": 360.00,
+      "remark": "新供应商待人工确认",
+      "items": [
+        {
+          "itemName": "普通水泥 42.5",
+          "spec": "42.5R",
+          "unit": "袋",
+          "count": 12,
+          "purchasePrice": 30.00,
+          "taxPercent": 0,
+          "lineTotal": 360.00,
+          "remark": null
+        }
+      ]
+    }
+  },
+  "checkin_daily": {
+    "kind": "gateway_checkin",
+    "description": "每日打卡原图直传流程（严禁视觉识图，直接挂接 WORK_LOG 原图）",
+    "gateway": {
+      "projectId": 2,
+      "weather": "晴",
+      "remark": "fake-provider 日常打卡"
+    }
+  },
+  "checkin_laowang": {
+    "kind": "gateway_checkin_memory",
+    "description": "别名消歧与项目记忆沉淀流程（读记忆 -> 查老王 -> 追问确认 -> 打卡 -> 写记忆）",
+    "gateway": {
+      "projectId": 2,
+      "alias": "老王",
+      "absentNames": ["张伟"],
+      "overtimeHours": 3,
+      "overtimeMultiplier": 1.5,
+      "fallbackWorkerId": "2",
+      "fallbackWorkerName": "王强"
+    }
+  },
+  "change_order": {
+    "kind": "gateway_change_order",
+    "description": "现场签证草稿与现场照片入库（调用 erp_create_change_order_draft）",
+    "gateway": {
+      "projectId": 2,
+      "title": "沟槽临时抽水与支护签证",
+      "workContent": "镇江项目东侧管道沟槽临时抽水与支护签证",
+      "workerCount": 2,
+      "workHours": 8,
+      "hourlyRate": 60,
+      "totalAmount": 960,
+      "reason": "现场突发积水应急处置"
+    }
+  },
+  "error_bad_json": {
+    "kind": "fault",
+    "description": "故障注入：返回非 JSON 文本以验证 AI_VISION_EXTRACT_FAILED 拦截",
+    "fault": {
+      "mode": "bad_json",
+      "text": "抱歉，图片模糊无法识别有效字段"
+    }
+  },
+  "error_500": {
+    "kind": "fault",
+    "description": "故障注入：返回 HTTP 500 服务端错误以验证重试与失败告警",
+    "fault": {
+      "mode": "http_error",
+      "statusCode": 500,
+      "message": "simulated provider 500 error"
+    }
+  },
+  "error_timeout": {
+    "kind": "fault",
+    "description": "故障注入：延迟响应（默认 3 秒，可通过 FAKE_PROVIDER_TIMEOUT_DELAY 调整）以验证超时设置",
+    "fault": {
+      "mode": "timeout",
+      "delaySeconds": 3.0
+    }
+  }
+}

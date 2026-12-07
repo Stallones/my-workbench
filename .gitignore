@@ -1,0 +1,19 @@
+# Local runtime & reference directories
+/.local/
+/_ref/
+
+# Python / tools
+__pycache__/
+*.py[cod]
+.venv/
+
+# Local secrets & env overrides
+.env.local
+.env.*.local
+
+# OS / IDE / Logs
+.DS_Store
+Thumbs.db
+*.log
+.idea/
+.vscode/
