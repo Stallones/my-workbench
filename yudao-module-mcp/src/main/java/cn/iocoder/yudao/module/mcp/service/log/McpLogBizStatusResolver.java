@@ -38,19 +38,16 @@ public class McpLogBizStatusResolver {
             Map.entry("WORK_LOG", new BizTableSpec("erp_work_log", Map.of(
                     0, new StatusMeta("草稿", "default"),
                     5, new StatusMeta("待确认", "warning"),
-                    10, new StatusMeta("已确认", "success"),
-                    20, new StatusMeta("已结算", "cyan")
+                    10, new StatusMeta("已确认", "success")
             ))),
             Map.entry("REIMBURSE", new BizTableSpec("erp_fin_reimburse", Map.of(
                     0, new StatusMeta("待审批", "processing"),
                     10, new StatusMeta("已审批待付", "warning"),
-                    20, new StatusMeta("已报销", "success"),
-                    40, new StatusMeta("已作废", "default")
+                    20, new StatusMeta("已付款", "success")
             ))),
             Map.entry("MACHINE_SHIFT", new BizTableSpec("erp_machine_shift", Map.of(
                     0, new StatusMeta("草稿", "default"),
-                    10, new StatusMeta("已确认", "success"),
-                    20, new StatusMeta("已结算", "cyan")
+                    10, new StatusMeta("已确认", "success")
             ))),
             Map.entry("CHANGE_ORDER", new BizTableSpec("erp_eng_change_order", Map.of(
                     0, new StatusMeta("草稿", "default"),

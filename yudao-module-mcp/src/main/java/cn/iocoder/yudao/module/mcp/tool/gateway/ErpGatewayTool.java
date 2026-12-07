@@ -556,13 +556,14 @@ public class ErpGatewayTool {
                     effectiveProjectId,
                     McpToolSupport.toStr(row.get("expenseDate")),
                     McpToolSupport.toStr(row.get("claimantName")),
-                    McpToolSupport.toStr(row.get("claimantType")),
+                    null,
                     McpToolSupport.toLong(row.get("claimantId")),
                     McpToolSupport.toStr(row.get("expenseCategory")),
                     McpToolSupport.toBigDecimal(row.get("amount")),
                     McpToolSupport.toBigDecimal(row.get("ocrAmount")),
                     McpToolSupport.toStr(row.get("summary")),
-                    McpToolSupport.toStr(row.get("originalPayChannel")),
+                    null,
+                    McpToolSupport.toBoolean(row.get("payWithSalary")),
                     toStringList(row.get("receiptImagePaths")),
                     McpToolSupport.toBoolean(row.get("confirmAmountMismatch")),
                     McpToolSupport.toStr(row.get("remark")),
@@ -572,6 +573,9 @@ public class ErpGatewayTool {
                     McpToolSupport.toLong(row.get("supplierId")),
                     McpToolSupport.toLong(row.get("warehouseId")),
                     McpToolSupport.toStr(row.get("orderTime")),
+                    McpToolSupport.toStr(row.get("arrivalDate")),
+                    McpToolSupport.toStr(row.get("truckNo")),
+                    McpToolSupport.toStr(row.get("invoiceType")),
                     convertList(row.get("items"), new TypeReference<List<PurchaseAndStockTool.PurchaseLineItem>>() {}),
                     McpToolSupport.toBigDecimal(row.get("declaredTotal")),
                     toStringList(row.get("listImagePaths")),
@@ -736,6 +740,23 @@ public class ErpGatewayTool {
                 }
                 if (StrUtil.isBlank(McpToolSupport.toStr(row.get("claimantName"))) && McpToolSupport.toLong(row.get("claimantId")) == null) {
                     errors.add("claimantName 与 claimantId 不能同时为空");
+                }
+                Long effectiveProjectId = McpToolSupport.toLong(row.get("projectId"));
+                if (effectiveProjectId == null) {
+                    effectiveProjectId = defaultProjectId;
+                }
+                if (Boolean.TRUE.equals(McpToolSupport.toBoolean(row.get("payWithSalary"))) && effectiveProjectId == null) {
+                    errors.add("随工资发放（payWithSalary=true）时必须指定项目编号 projectId");
+                }
+            }
+            case "MACHINE" -> {
+                String ownershipType = StrUtil.blankToDefault(McpToolSupport.toStr(row.get("ownershipType")), "LEASED")
+                        .trim().toUpperCase(Locale.ROOT);
+                Long supId = McpToolSupport.toLong(row.get("supplierId"));
+                if ("LEASED".equals(ownershipType) && supId == null) {
+                    errors.add("外租机械（ownershipType=LEASED）必须提供出租供应商 supplierId");
+                } else if ("OWNED".equals(ownershipType) && supId != null) {
+                    errors.add("自有机械（ownershipType=OWNED）不允许指定供应商 supplierId");
                 }
             }
             case "MACHINE_SHIFT" -> {

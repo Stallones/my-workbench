@@ -87,6 +87,24 @@ public class PurchaseAndStockTool {
             List<String> listImagePaths,
             String remark,
             String idempotencyKey) {
+        return erpPreparePurchaseAndIn(projectId, supplierId, warehouseId, orderTime, null, null, null,
+                items, declaredTotal, listImagePaths, remark, idempotencyKey);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public McpToolResult erpPreparePurchaseAndIn(
+            Long projectId,
+            Long supplierId,
+            Long warehouseId,
+            String orderTime,
+            String arrivalDate,
+            String truckNo,
+            String invoiceType,
+            List<PurchaseLineItem> items,
+            BigDecimal declaredTotal,
+            List<String> listImagePaths,
+            String remark,
+            String idempotencyKey) {
         Optional<McpToolResult> cached = McpToolSupport.getCached(idempotencyService, "erp_prepare_purchase_and_in", idempotencyKey);
         if (cached.isPresent()) {
             return cached.get();
@@ -107,6 +125,15 @@ public class PurchaseAndStockTool {
             return McpToolResult.validationError("未指定现场仓编号 warehouseId 且项目下无默认现场仓");
         }
         LocalDateTime parsedOrderTime = McpToolSupport.parseDateTime(orderTime, LocalDateTime.now());
+        java.time.LocalDate parsedArrivalDate = McpToolSupport.parseDate(arrivalDate, null);
+        String normalizedTruckNo = StrUtil.trimToNull(truckNo);
+        String normalizedInvoiceType = null;
+        if (StrUtil.isNotBlank(invoiceType)) {
+            normalizedInvoiceType = invoiceType.trim().toUpperCase(Locale.ROOT);
+            if (!ErpInvoiceTypeEnum.isValid(normalizedInvoiceType)) {
+                return McpToolResult.validationError("不支持的发票类型：" + invoiceType + "（支持：NONE / NORMAL / SPECIAL）");
+            }
+        }
 
         // 1. 服务端 BigDecimal 强制逐行核算，与 ErpPurchaseOrderServiceImpl 口径完全一致
         BigDecimal totalProductPrice = BigDecimal.ZERO;
@@ -211,6 +238,10 @@ public class PurchaseAndStockTool {
                 listImagePaths, DocumentBizTypeConstants.PURCHASE_IN);
         String mainFileUrl = CollUtil.isNotEmpty(ingestedImages) ? ingestedImages.get(0).getFileUrl() : null;
 
+        String resolvedInvoiceType = normalizedInvoiceType != null
+                ? normalizedInvoiceType
+                : (hasTax ? ErpInvoiceTypeEnum.NORMAL.getType() : ErpInvoiceTypeEnum.NONE.getType());
+
         // 3. 创建采购订单 -> 审批订单(20) -> 确保存在待入库单(10)
         ErpPurchaseOrderSaveReqVO orderReq = new ErpPurchaseOrderSaveReqVO();
         orderReq.setProjectId(projectId);
@@ -218,8 +249,10 @@ public class PurchaseAndStockTool {
         orderReq.setWarehouseId(resolvedWarehouseId);
         orderReq.setSupplierId(supplierId);
         orderReq.setOrderTime(parsedOrderTime);
+        orderReq.setArrivalDate(parsedArrivalDate);
+        orderReq.setTruckNo(normalizedTruckNo);
         orderReq.setDiscountPercent(BigDecimal.ZERO);
-        orderReq.setInvoiceType(hasTax ? ErpInvoiceTypeEnum.NORMAL.getType() : ErpInvoiceTypeEnum.NONE.getType());
+        orderReq.setInvoiceType(resolvedInvoiceType);
         orderReq.setDefaultTaxPercent(BigDecimal.ZERO);
         orderReq.setFileUrl(mainFileUrl);
         orderReq.setRemark(StrUtil.trimToNull(remark));
@@ -230,7 +263,7 @@ public class PurchaseAndStockTool {
 
         // 兼容真实服务（approve 自动生成 1:1 草稿）与 Mock 测试（手动调 createPurchaseIn）
         Long purchaseInId = ensureDraftPurchaseIn(orderId, projectId, resolvedWarehouseId,
-                parsedOrderTime, mainFileUrl, remark, orderReq.getInvoiceType());
+                parsedOrderTime, parsedArrivalDate, normalizedTruckNo, mainFileUrl, remark, resolvedInvoiceType);
 
         // 4. 全图同步写入 erp_fin_attachment(bizType="PURCHASE_IN")
         if (CollUtil.isNotEmpty(ingestedImages) && finAttachmentMapper != null) {
@@ -470,8 +503,8 @@ public class PurchaseAndStockTool {
     }
 
     private Long ensureDraftPurchaseIn(Long orderId, Long projectId, Long warehouseId,
-                                       LocalDateTime inTime, String mainFileUrl,
-                                       String remark, String invoiceType) {
+                                       LocalDateTime inTime, java.time.LocalDate arrivalDate, String truckNo,
+                                       String mainFileUrl, String remark, String invoiceType) {
         if (purchaseInMapper != null) {
             List<ErpPurchaseInDO> existingIns = purchaseInMapper.selectListByOrderId(orderId);
             if (CollUtil.isNotEmpty(existingIns)) {
@@ -490,6 +523,8 @@ public class PurchaseAndStockTool {
         inReq.setContractId(order != null && order.getContractId() != null ? order.getContractId() : 0L);
         inReq.setWarehouseId(order != null && order.getWarehouseId() != null ? order.getWarehouseId() : warehouseId);
         inReq.setInTime(inTime);
+        inReq.setArrivalDate(arrivalDate);
+        inReq.setTruckNo(truckNo);
         inReq.setOrderId(orderId);
         inReq.setDiscountPercent(order != null && order.getDiscountPercent() != null ? order.getDiscountPercent() : BigDecimal.ZERO);
         inReq.setInvoiceType(order != null && StrUtil.isNotBlank(order.getInvoiceType()) ? order.getInvoiceType() : invoiceType);

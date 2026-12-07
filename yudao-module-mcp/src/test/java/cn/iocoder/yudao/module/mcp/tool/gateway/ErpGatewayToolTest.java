@@ -558,4 +558,67 @@ class ErpGatewayToolTest {
         verify(workerService, never()).createWorker(any());
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void write_enforcesSyncedWhitelistForReimburseWorkLogMachineAndSupportsBatchReimburse() {
+        // 1. REIMBURSE 传入已下线字段 originalPayChannel / claimantType -> 被白名单拦截
+        McpToolResult retiredPayChannel = gatewayTool.erpWrite(
+                "REIMBURSE", "CREATE", 2L,
+                McpIsoJsonSupport.toJsonNode("{\"expenseDate\":\"2026-12-05\",\"claimantName\":\"张三\",\"expenseCategory\":\"MEAL\",\"amount\":328.5,\"summary\":\"加班工作餐\",\"originalPayChannel\":\"WECHAT\"}"),
+                null);
+        assertThat(retiredPayChannel.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
+        assertThat(retiredPayChannel.getSummary()).contains("originalPayChannel");
+
+        McpToolResult retiredClaimantType = gatewayTool.erpWrite(
+                "REIMBURSE", "CREATE", 2L,
+                McpIsoJsonSupport.toJsonNode("{\"expenseDate\":\"2026-12-05\",\"claimantName\":\"张三\",\"claimantType\":\"WORKER\",\"expenseCategory\":\"MEAL\",\"amount\":100,\"summary\":\"加班餐\"}"),
+                null);
+        assertThat(retiredClaimantType.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
+        assertThat(retiredClaimantType.getSummary()).contains("claimantType");
+
+        // 2. WORK_LOG 传入已移除的 attendanceType=OVERTIME -> 被白名单拦截
+        McpToolResult badAttendance = gatewayTool.erpWrite(
+                "WORK_LOG", "CREATE", 2L,
+                McpIsoJsonSupport.toJsonNode("{\"overrides\":[{\"workerName\":\"张三\",\"attendanceType\":\"OVERTIME\",\"overtimeHours\":3}]}"),
+                null);
+        assertThat(badAttendance.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
+        assertThat(badAttendance.getSummary()).contains("OVERTIME");
+
+        // 3. MACHINE 外租缺 supplierId 在 VALIDATE 预校验被拦截
+        McpToolResult badMachineDryRun = gatewayTool.erpWrite(
+                "MACHINE", "VALIDATE", null,
+                McpIsoJsonSupport.toJsonNode("{\"name\":\"200型挖掘机\",\"ownershipType\":\"LEASED\",\"defaultDailyRate\":1200}"),
+                null);
+        assertThat(badMachineDryRun.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
+        assertThat(badMachineDryRun.getSummary()).contains("supplierId");
+
+        // 4. 无支付渠道、无报销人类型的批量报销清单直接写入成功（status=0 待审批）
+        when(workerService.getWorkerPage(any())).thenReturn(new PageResult<>(Collections.emptyList(), 0L));
+        when(reimburseService.createReimburse(any())).thenReturn(501L, 502L, 503L);
+        when(reimburseService.getReimburse(anyLong())).thenAnswer(inv -> {
+            Long id = inv.getArgument(0);
+            cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseRespVO vo =
+                    new cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseRespVO();
+            vo.setId(id);
+            vo.setNo("BX" + id);
+            vo.setStatus(0);
+            return vo;
+        });
+
+        String batchReimburseJson = """
+                [
+                  {"expenseDate":"2026-12-05","claimantName":"张三","expenseCategory":"MEAL","amount":328.5,"summary":"加班工作餐"},
+                  {"expenseDate":"2026-12-04","claimantName":"李四","expenseCategory":"FUEL","amount":800,"summary":"工地皮卡加油"},
+                  {"expenseDate":"2026-12-03","claimantName":"王五","expenseCategory":"PURCHASE_ADVANCE","amount":1250,"summary":"垫付水泥款"}
+                ]
+                """;
+        McpToolResult batchRes = gatewayTool.erpWrite("REIMBURSE", "CREATE", 2L, McpIsoJsonSupport.toJsonNode(batchReimburseJson), null);
+        assertThat(batchRes.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
+        Map<String, Object> batchData = (Map<String, Object>) batchRes.getData();
+        assertThat(batchData.get("successCount")).isEqualTo(3);
+        assertThat(batchData.get("failedCount")).isEqualTo(0);
+        assertThat((List<Long>) batchData.get("createdIds")).containsExactly(501L, 502L, 503L);
+        verify(reimburseService, times(3)).createReimburse(any());
+    }
+
 }

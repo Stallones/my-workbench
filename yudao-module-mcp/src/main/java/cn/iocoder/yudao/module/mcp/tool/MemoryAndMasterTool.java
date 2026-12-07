@@ -435,12 +435,25 @@ public class MemoryAndMasterTool {
                 reqVO.setContact(McpToolSupport.toStr(extra.get("contact")));
                 reqVO.setMobile(McpToolSupport.toStr(extra.get("mobile")));
                 reqVO.setTelephone(McpToolSupport.toStr(extra.get("telephone")));
+                reqVO.setEmail(McpToolSupport.toStr(extra.get("email")));
                 reqVO.setTaxNo(McpToolSupport.toStr(extra.get("taxNo")));
                 reqVO.setTaxPercent(McpToolSupport.toBigDecimal(extra.get("taxPercent")));
+                reqVO.setBankName(McpToolSupport.toStr(extra.get("bankName")));
+                reqVO.setBankAccount(McpToolSupport.toStr(extra.get("bankAccount")));
+                reqVO.setBankAddress(McpToolSupport.toStr(extra.get("bankAddress")));
                 Integer requestedStatus = McpToolSupport.toInteger(extra.get("status"));
-                reqVO.setStatus(isUpdate
-                        ? (requestedStatus != null ? requestedStatus : CommonStatusEnum.ENABLE.getStatus())
-                        : (requestedStatus != null ? requestedStatus : CommonStatusEnum.DISABLE.getStatus()));
+                if (isUpdate) {
+                    Integer resolvedStatus = requestedStatus;
+                    if (resolvedStatus == null) {
+                        ErpSupplierDO existing = supplierService.getSupplier(existingId);
+                        resolvedStatus = existing != null && existing.getStatus() != null
+                                ? existing.getStatus()
+                                : CommonStatusEnum.DISABLE.getStatus();
+                    }
+                    reqVO.setStatus(resolvedStatus);
+                } else {
+                    reqVO.setStatus(requestedStatus != null ? requestedStatus : CommonStatusEnum.DISABLE.getStatus());
+                }
                 reqVO.setSort(extra.get("sort") != null ? McpToolSupport.toInteger(extra.get("sort")) : 0);
                 reqVO.setRemark(McpToolSupport.toStr(extra.get("remark")));
                 if (isUpdate) {

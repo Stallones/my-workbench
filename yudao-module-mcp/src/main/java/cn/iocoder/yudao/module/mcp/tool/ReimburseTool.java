@@ -30,6 +30,15 @@ import java.util.*;
 @RequiredArgsConstructor
 public class ReimburseTool {
 
+    private static final Set<String> ACTIVE_PRESET_CATEGORIES = Set.of(
+            ExpenseCategoryEnum.MEAL.getCategory(),
+            ExpenseCategoryEnum.HOTEL.getCategory(),
+            ExpenseCategoryEnum.PURCHASE_ADVANCE.getCategory(),
+            ExpenseCategoryEnum.REPAIR.getCategory(),
+            ExpenseCategoryEnum.FUEL.getCategory(),
+            ExpenseCategoryEnum.TRAVEL.getCategory(),
+            ExpenseCategoryEnum.OTHER.getCategory());
+
     private final ErpFinReimburseService reimburseService;
     private final ErpWorkerService workerService;
     private final McpMediaIngestService mediaIngestService;
@@ -46,6 +55,27 @@ public class ReimburseTool {
             BigDecimal ocrAmount,
             String summary,
             String originalPayChannel,
+            List<String> receiptImagePaths,
+            Boolean confirmAmountMismatch,
+            String remark,
+            String idempotencyKey) {
+        return erpCreateReimburseDraft(projectId, expenseDate, claimantName, claimantType, claimantId,
+                expenseCategory, amount, ocrAmount, summary, originalPayChannel, null,
+                receiptImagePaths, confirmAmountMismatch, remark, idempotencyKey);
+    }
+
+    public McpToolResult erpCreateReimburseDraft(
+            Long projectId,
+            String expenseDate,
+            String claimantName,
+            String claimantType,
+            Long claimantId,
+            String expenseCategory,
+            BigDecimal amount,
+            BigDecimal ocrAmount,
+            String summary,
+            String originalPayChannel,
+            Boolean payWithSalary,
             List<String> receiptImagePaths,
             Boolean confirmAmountMismatch,
             String remark,
@@ -71,8 +101,9 @@ public class ReimburseTool {
         String normalizedCategory = StrUtil.isBlank(expenseCategory)
                 ? ExpenseCategoryEnum.OTHER.getCategory()
                 : expenseCategory.trim().toUpperCase(Locale.ROOT);
-        if (!ExpenseCategoryEnum.isValid(normalizedCategory)) {
-            return McpToolResult.validationError("不支持的费用类别：" + expenseCategory);
+        if (!ACTIVE_PRESET_CATEGORIES.contains(normalizedCategory)) {
+            return McpToolResult.validationError(
+                    "不支持的费用类别：" + expenseCategory + "（当前仅支持 V57 预设 7 类：MEAL 吃饭 / HOTEL 住宿 / PURCHASE_ADVANCE 采购 / REPAIR 机械 / FUEL 加油 / TRAVEL 路费 / OTHER 其他）");
         }
 
         String normalizedChannel = null;
@@ -106,8 +137,19 @@ public class ReimburseTool {
             }
         }
 
-        // 2. 自动解析报销人类型与默认字段（兼容 V52 快捷报销）
+        // 2. 自动解析报销人类型与随工资发放校验
         ResolvedClaimant claimant = resolveClaimant(claimantType, claimantId, claimantName);
+        boolean salaryFlag = Boolean.TRUE.equals(payWithSalary);
+        if (salaryFlag) {
+            if (projectId == null) {
+                return McpToolResult.validationError("随工资发放（payWithSalary=true）时必须指定项目编号 projectId");
+            }
+            if (!ReimburseApplicantTypeEnum.WORKER.getType().equals(claimant.claimantType())
+                    || claimant.claimantId() == null) {
+                return McpToolResult.validationError("随工资发放（payWithSalary=true）仅支持已关联系统的工人档案，当前报销人「"
+                        + StrUtil.blankToDefault(claimant.claimantName(), "") + "」未匹配到系统工人");
+            }
+        }
 
         // 3. 安全入库支付截图并同时回填 proofImages 与 attachments
         List<McpMediaIngestService.IngestedMedia> ingested = mediaIngestService.ingestBatch(
@@ -139,7 +181,8 @@ public class ReimburseTool {
         reqVO.setSummary(summary.trim());
         reqVO.setAmount(amount);
         reqVO.setExpenseDate(expDate);
-        reqVO.setReimburseDate(LocalDate.now());
+        reqVO.setReimburseDate(expDate);
+        reqVO.setPayWithSalary(salaryFlag);
         reqVO.setOriginalPayChannel(normalizedChannel);
         reqVO.setProofImages(proofImages);
         reqVO.setAttachments(attachments);
@@ -157,10 +200,12 @@ public class ReimburseTool {
         data.put("reimburseNo", reimburseNo);
         data.put("status", created != null ? created.getStatus() : 0);
         data.put("projectId", projectId);
+        data.put("expenseDate", expDate.toString());
         data.put("claimantName", claimant.claimantName());
         data.put("amount", amount);
         data.put("ocrAmount", ocrAmount);
         data.put("expenseCategory", normalizedCategory);
+        data.put("payWithSalary", salaryFlag);
         data.put("proofImages", proofImages != null ? proofImages : Collections.emptyList());
 
         McpToolResult result = McpToolResult.ok(

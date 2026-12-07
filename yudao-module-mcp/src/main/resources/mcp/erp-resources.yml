@@ -119,15 +119,14 @@ resources:
     writeFields:
       - { name: id, type: long, updateOnly: true, requiredMode: UPDATE_ONLY, desc: "工人ID（仅 UPDATE 时传）" }
       - { name: name, type: string, required: true, requiredMode: REQUIRED, desc: "工人姓名" }
-      - { name: code, type: string, desc: "可选编码" }
-      - { name: idCard, type: string, requiredMode: CREATE_REQUIRED, desc: "身份证号（CREATE 时必填，UPDATE 时可选）" }
+      - { name: idCard, type: string, requiredMode: CREATE_REQUIRED, desc: "身份证号（CREATE 必填且唯一；UPDATE 留空表示不修改）" }
       - { name: mobile, type: string, desc: "手机号" }
       - { name: workTypeId, type: long, desc: "工种ID（先查 WORK_TYPE）" }
-      - { name: defaultDailyWage, type: decimal, desc: "默认日工价" }
+      - { name: defaultDailyWage, type: decimal, desc: "默认日工价（元/天；留空或 0 回退工种默认日工价）" }
       - { name: bankName, type: string, desc: "开户行" }
       - { name: bankAccount, type: string, desc: "银行卡号" }
       - { name: bankAccountName, type: string, desc: "银行户名" }
-      - { name: taxType, type: string, desc: "计税方式" }
+      - { name: taxType, type: string, enumValues: ["NONE", "SALARY", "LABOR"], desc: "扣税方式（默认 NONE）：NONE 不扣税 / SALARY 工资薪金 / LABOR 劳务报酬" }
       - { name: entryDate, type: string, desc: "进场日期 yyyy-MM-dd" }
       - { name: leaveDate, type: string, desc: "退场日期 yyyy-MM-dd" }
       - { name: remark, type: string, desc: "备注" }
@@ -158,7 +157,6 @@ resources:
     writeFields:
       - { name: id, type: long, updateOnly: true, requiredMode: UPDATE_ONLY, desc: "班组ID（仅 UPDATE 时传）" }
       - { name: name, type: string, required: true, requiredMode: REQUIRED, desc: "班组名称" }
-      - { name: code, type: string, desc: "可选编码" }
       - { name: projectId, type: long, desc: "归属项目ID" }
       - { name: workTypeId, type: long, desc: "工种ID" }
       - { name: leaderWorkerId, type: long, desc: "班组长工人ID" }
@@ -190,13 +188,16 @@ resources:
     writeFields:
       - { name: id, type: long, updateOnly: true, requiredMode: UPDATE_ONLY, desc: "供应商ID（仅 UPDATE 时传）" }
       - { name: name, type: string, required: true, requiredMode: REQUIRED, desc: "供应商名称" }
-      - { name: code, type: string, desc: "可选编码" }
-      - { name: supplierType, type: string, desc: "供应商类型" }
+      - { name: supplierType, type: string, enumValues: ["MATERIAL", "MACHINE", "BOTH"], desc: "供应商类型（默认 BOTH）：MATERIAL 材料商 / MACHINE 机械租赁商 / BOTH 综合" }
       - { name: contact, type: string, desc: "联系人" }
       - { name: mobile, type: string, desc: "手机号" }
       - { name: telephone, type: string, desc: "座机" }
+      - { name: email, type: string, desc: "电子邮箱" }
       - { name: taxNo, type: string, desc: "税号" }
       - { name: taxPercent, type: decimal, desc: "默认税率(0~100)" }
+      - { name: bankName, type: string, desc: "开户行" }
+      - { name: bankAccount, type: string, desc: "开户账号" }
+      - { name: bankAddress, type: string, desc: "开户地址" }
       - { name: remark, type: string, desc: "备注" }
     writeExample: '{"name":"顺达建材商行","contact":"李经理","mobile":"13900001111","taxPercent":13}'
 
@@ -221,18 +222,17 @@ resources:
       - { name: keyword, type: string, desc: "材料名称或记忆别名" }
       - { name: status, type: integer, enumValues: ["0", "1"], desc: "状态：0 启用 / 1 停用" }
       - { name: supplierId, type: long, desc: "供应商ID" }
-      - { name: category, type: string, desc: "材料分类" }
+      - { name: category, type: string, enumValues: ["PIPE_FITTING", "VALVE_FLANGE", "WELDING_CONSUMABLE", "FASTENER_GASKET", "ANTICORROSION_INSULATION", "ELECTRIC_INSTRUMENT", "HARDWARE_PPE", "OTHER"], desc: "材料分类（默认 OTHER）：PIPE_FITTING 管材管件 / VALVE_FLANGE 阀门法兰 / WELDING_CONSUMABLE 焊材耗材 / FASTENER_GASKET 紧固件垫片 / ANTICORROSION_INSULATION 防腐保温 / ELECTRIC_INSTRUMENT 电气仪表 / HARDWARE_PPE 五金劳保 / OTHER 其他" }
       - { name: mode, type: string, enumValues: ["LIST", "SEARCH"], desc: "查询模式：空关键字默认 LIST" }
     writeFields:
       - { name: id, type: long, updateOnly: true, requiredMode: UPDATE_ONLY, desc: "目录ID（仅 UPDATE 时传）" }
       - { name: name, type: string, required: true, requiredMode: REQUIRED, desc: "材料名称" }
-      - { name: code, type: string, desc: "可选编码" }
       - { name: supplierId, type: long, required: true, requiredMode: REQUIRED, desc: "供应商ID" }
       - { name: unit, type: string, required: true, requiredMode: REQUIRED, desc: "计量单位" }
-      - { name: category, type: string, desc: "材料分类" }
+      - { name: category, type: string, enumValues: ["PIPE_FITTING", "VALVE_FLANGE", "WELDING_CONSUMABLE", "FASTENER_GASKET", "ANTICORROSION_INSULATION", "ELECTRIC_INSTRUMENT", "HARDWARE_PPE", "OTHER"], desc: "材料分类（默认 OTHER）：PIPE_FITTING 管材管件 / VALVE_FLANGE 阀门法兰 / WELDING_CONSUMABLE 焊材耗材 / FASTENER_GASKET 紧固件垫片 / ANTICORROSION_INSULATION 防腐保温 / ELECTRIC_INSTRUMENT 电气仪表 / HARDWARE_PPE 五金劳保 / OTHER 其他" }
       - { name: spec, type: string, desc: "规格型号" }
-      - { name: refUnitPrice, type: decimal, desc: "参考单价" }
-      - { name: defaultInvoiceType, type: string, enumValues: ["NONE", "NORMAL", "SPECIAL"], desc: "默认票种 NONE/NORMAL/SPECIAL" }
+      - { name: refUnitPrice, type: decimal, desc: "参考未税单价（元）" }
+      - { name: defaultInvoiceType, type: string, enumValues: ["NONE", "NORMAL", "SPECIAL"], desc: "默认票种（默认 NONE）：NONE 无票/收据 / NORMAL 增值税普票 / SPECIAL 增值税专票" }
       - { name: defaultTaxPercent, type: decimal, desc: "默认税率(0~100)" }
       - { name: remark, type: string, desc: "备注" }
     writeExample: '{"name":"镀锌铁丝","supplierId":2,"unit":"kg","spec":"DN12","refUnitPrice":12.5}'
@@ -254,6 +254,7 @@ resources:
       "1": "停用"
     rules:
       - status 不在可写字段白名单内，新建由服务端强制设为停用(1)
+      - ownershipType=LEASED(外租)时必须提供启用供应商 supplierId；OWNED(自有)时禁止传 supplierId 且日租/含油/含修自动置零/否；计费单位固定为 DAY
     readFilters:
       - { name: keyword, type: string, desc: "机械名称关键字" }
       - { name: status, type: integer, enumValues: ["0", "1"], desc: "状态：0 启用 / 1 停用" }
@@ -263,17 +264,15 @@ resources:
     writeFields:
       - { name: id, type: long, updateOnly: true, requiredMode: UPDATE_ONLY, desc: "机械ID（仅 UPDATE 时传）" }
       - { name: name, type: string, required: true, requiredMode: REQUIRED, desc: "机械名称" }
-      - { name: code, type: string, desc: "可选编码" }
       - { name: model, type: string, desc: "规格型号" }
       - { name: plateOrSerial, type: string, desc: "车牌号/机身编号" }
-      - { name: ownershipType, type: string, enumValues: ["LEASED", "OWNED"], desc: "归属类型：LEASED 租赁 / OWNED 自有" }
-      - { name: supplierId, type: long, desc: "租赁供应商ID" }
-      - { name: billingUnit, type: string, enumValues: ["DAY", "HOUR", "MONTH"], desc: "计价单位，默认 DAY" }
-      - { name: defaultDailyRate, type: decimal, desc: "默认日租单价" }
-      - { name: fuelIncluded, type: boolean, desc: "是否含油费" }
-      - { name: repairIncluded, type: boolean, desc: "是否含维修费" }
+      - { name: ownershipType, type: string, enumValues: ["LEASED", "OWNED"], desc: "归属类型：LEASED 外租 / OWNED 自有" }
+      - { name: supplierId, type: long, requiredMode: CONDITIONAL, desc: "出租供应商ID（ownershipType=LEASED 时必填；OWNED 时禁止传入）" }
+      - { name: defaultDailyRate, type: decimal, desc: "默认日租单价（元/天，仅外租机械生效，自有机械强制置 0）" }
+      - { name: fuelIncluded, type: boolean, desc: "是否含油费（仅外租机械生效，自有机械固定 false）" }
+      - { name: repairIncluded, type: boolean, desc: "是否含维修费（仅外租机械生效，自有机械固定 false）" }
       - { name: remark, type: string, desc: "备注" }
-    writeExample: '{"name":"200型挖掘机","model":"PC200-8","ownershipType":"LEASED","defaultDailyRate":1200}'
+    writeExample: '{"name":"200型挖掘机","model":"PC200-8","ownershipType":"LEASED","supplierId":2,"defaultDailyRate":1200}'
 
   - code: CHECKIN_CANDIDATE
     label: 每日打卡候选人
@@ -304,13 +303,12 @@ resources:
       "0": "草稿"
       "5": "待确认"
       "10": "已确认"
-      "20": "已作废"
     rules:
       - 严禁对打卡合照调用视觉模型算人头，仅通过 photoPaths 原图直传挂载为 WORK_LOG 附件
       - 未在 absentNames 的候选工人默认按全天出勤(FULL)提交
       - 人名出现 0 命中或 >1 命中将返回 AMBIGUOUS，必须向用户确认后重试
     readFilters:
-      - { name: status, type: integer, enumValues: ["0", "5", "10", "20"], desc: "状态：0 草稿 / 5 待确认 / 10 已确认 / 20 已作废" }
+      - { name: status, type: integer, enumValues: ["0", "5", "10"], desc: "状态：0 草稿 / 5 待确认 / 10 已确认" }
       - { name: startDate, type: string, desc: "开始日期 yyyy-MM-dd" }
       - { name: endDate, type: string, desc: "结束日期 yyyy-MM-dd" }
       - { name: workerId, type: long, desc: "工人编号（传入则返回该工人考勤明细）" }
@@ -325,7 +323,7 @@ resources:
     itemFields:
       - { name: workerId, type: long, desc: "工人ID" }
       - { name: workerName, type: string, desc: "工人姓名或别名" }
-      - { name: attendanceType, type: string, enumValues: ["FULL", "HALF", "LEAVE", "OVERTIME"], desc: "出勤类型" }
+      - { name: attendanceType, type: string, enumValues: ["FULL", "HALF", "LEAVE"], desc: "出勤类型：FULL 全天(9h) / HALF 半天(4.5h) / LEAVE 请假(0h)；加班请保持 FULL/HALF 并填写 overtimeHours" }
       - { name: normalHours, type: decimal, desc: "正常工时" }
       - { name: overtimeHours, type: decimal, desc: "加班工时" }
       - { name: overtimeMultiplier, type: decimal, desc: "加班倍率" }
@@ -346,33 +344,34 @@ resources:
     defaultStatusHint: 待审批状态(status=0)，由人工在报销页面审批付款
     statusEnum:
       "0": "待审批"
-      "10": "已审待付"
-      "20": "已报销"
-      "40": "已作废"
+      "10": "已审批待付"
+      "20": "已付款"
     rules:
       - 传了 ocrAmount 且与 amount 不一致时，若未传 confirmAmountMismatch=true，将返回 NEED_CONFIRM 拦截
       - status 不在可写字段内，AI 无权审批或标记已付款
+      - 当前报销单已移除支付渠道与报销人类型字段；向用户收集单条或批量报销清单时，仅需：报销人姓名(claimantName)、消费日期(expenseDate，默认今天)、费用类别(expenseCategory，预设7类)、金额(amount)、摘要/事由(summary)，以及可选的随工资发放(payWithSalary)与备注(remark)
+      - 支付截图/票据(receiptImagePaths)建草稿时可选，但在报销页面人工审批前必须上传凭证图片
+      - payWithSalary=true(随工资发放)仅在报销人匹配为系统工人且指定 projectId 时允许
     readFilters:
       - { name: claimantName, type: string, desc: "报销人姓名（模糊）" }
-      - { name: status, type: integer, enumValues: ["0", "10", "20", "40"], desc: "0待审批 / 10已审待付 / 20已报销 / 40已作废" }
-      - { name: expenseCategory, type: string, desc: "费用类别" }
+      - { name: status, type: integer, enumValues: ["0", "10", "20"], desc: "0 待审批 / 10 已审批待付 / 20 已付款" }
+      - { name: expenseCategory, type: string, enumValues: ["MEAL", "HOTEL", "PURCHASE_ADVANCE", "REPAIR", "FUEL", "TRAVEL", "OTHER"], desc: "费用类别（V57 预设7类）：MEAL 吃饭 / HOTEL 住宿 / PURCHASE_ADVANCE 采购 / REPAIR 机械 / FUEL 加油 / TRAVEL 路费 / OTHER 其他" }
       - { name: startDate, type: string, desc: "消费开始日期 yyyy-MM-dd" }
       - { name: endDate, type: string, desc: "消费结束日期 yyyy-MM-dd" }
     writeFields:
       - { name: projectId, type: long, desc: "项目ID（为空表示公司公共费用）" }
       - { name: expenseDate, type: string, desc: "实际消费日期 yyyy-MM-dd，留空默认今天" }
-      - { name: claimantName, type: string, requiredMode: CONDITIONAL, desc: "报销人姓名（未传 claimantId 时必填）" }
-      - { name: claimantType, type: string, enumValues: ["WORKER", "TEAM", "EMPLOYEE", "OTHER"], desc: "报销人类型" }
-      - { name: claimantId, type: long, desc: "报销人ID" }
-      - { name: expenseCategory, type: string, desc: "费用类别 FUEL/PURCHASE_ADVANCE/WORKER_TRAVEL/MEAL/REPAIR/OFFICE/OTHER 等" }
+      - { name: claimantName, type: string, required: true, requiredMode: REQUIRED, desc: "报销人姓名（必填；若与系统工人姓名精确匹配则自动关联为工人，否则按其他人员记账）" }
+      - { name: claimantId, type: long, desc: "可选，已知系统工人ID时传入以精确关联工人" }
+      - { name: expenseCategory, type: string, enumValues: ["MEAL", "HOTEL", "PURCHASE_ADVANCE", "REPAIR", "FUEL", "TRAVEL", "OTHER"], desc: "费用类别（预设7类，默认 OTHER）：MEAL 吃饭 / HOTEL 住宿 / PURCHASE_ADVANCE 采购 / REPAIR 机械 / FUEL 加油 / TRAVEL 路费 / OTHER 其他" }
       - { name: amount, type: decimal, required: true, requiredMode: REQUIRED, desc: "报销金额（元，必须大于 0）" }
       - { name: ocrAmount, type: decimal, desc: "截图识别金额（用于与 amount 交叉核对）" }
       - { name: summary, type: string, required: true, requiredMode: REQUIRED, desc: "摘要/事由" }
-      - { name: originalPayChannel, type: string, enumValues: ["WECHAT", "ALIPAY", "PERSONAL_CARD", "CASH"], desc: "原私下支付渠道" }
+      - { name: payWithSalary, type: boolean, desc: "是否随工资发放（默认 false；仅报销人为系统工人且指定了 projectId 时可设为 true）" }
       - { name: receiptImagePaths, type: "array<string>", desc: "支付截图/票据本地路径列表" }
       - { name: confirmAmountMismatch, type: boolean, desc: "金额不一致时用户确认仍按 amount 提交" }
       - { name: remark, type: string, desc: "备注" }
-    writeExample: '{"projectId":2,"claimantName":"张三","expenseCategory":"MEAL","amount":328.5,"ocrAmount":328.5,"summary":"加班工作餐","originalPayChannel":"WECHAT"}'
+    writeExample: '{"projectId":2,"expenseDate":"2026-12-05","claimantName":"张三","expenseCategory":"MEAL","amount":328.5,"summary":"加班工作餐"}'
 
   - code: STOCK
     label: 项目现场仓库存
@@ -410,6 +409,7 @@ resources:
       - { name: keyword, type: string, desc: "采购订单号关键字" }
       - { name: status, type: integer, enumValues: ["10", "20"], desc: "审核状态：10 未审核 / 20 已审核" }
       - { name: supplierId, type: long, desc: "供应商ID" }
+      - { name: warehouseId, type: long, desc: "现场仓ID" }
       - { name: inStatus, type: integer, enumValues: ["0", "1", "2"], desc: "入库状态：0 无 / 1 部分 / 2 全部" }
       - { name: startDate, type: string, desc: "采购开始日期 yyyy-MM-dd" }
       - { name: endDate, type: string, desc: "采购结束日期 yyyy-MM-dd" }
@@ -435,6 +435,7 @@ resources:
       - { name: keyword, type: string, desc: "采购入库单号关键字" }
       - { name: status, type: integer, enumValues: ["10", "20"], desc: "入库状态：10 待审核入库 / 20 已审核入库" }
       - { name: supplierId, type: long, desc: "供应商ID" }
+      - { name: warehouseId, type: long, desc: "现场仓ID" }
       - { name: paymentStatus, type: integer, enumValues: ["0", "1", "2"], desc: "付款状态：0 未付 / 1 部分 / 2 已付" }
       - { name: startDate, type: string, desc: "入库开始日期 yyyy-MM-dd" }
       - { name: endDate, type: string, desc: "入库结束日期 yyyy-MM-dd" }
@@ -443,18 +444,21 @@ resources:
       - { name: supplierId, type: long, required: true, requiredMode: REQUIRED, desc: "供应商编号" }
       - { name: warehouseId, type: long, desc: "现场仓编号（留空取项目默认仓）" }
       - { name: orderTime, type: string, desc: "采购时间 yyyy-MM-ddTHH:mm:ss 或 yyyy-MM-dd" }
+      - { name: arrivalDate, type: string, desc: "到场验收日 yyyy-MM-dd" }
+      - { name: truckNo, type: string, desc: "送货车牌号" }
+      - { name: invoiceType, type: string, enumValues: ["NONE", "NORMAL", "SPECIAL"], desc: "发票类型（NONE/NORMAL/SPECIAL，默认按税率自动推导）" }
       - { name: items, type: "array<object>", required: true, requiredMode: REQUIRED, desc: "采购明细行列表（详见子字段）" }
       - { name: declaredTotal, type: decimal, desc: "清单宣称总额（偏差超 0.01 元拒绝）" }
       - { name: listImagePaths, type: "array<string>", desc: "送货单/清单本地图片路径列表" }
       - { name: remark, type: string, desc: "备注" }
     itemFields:
       - { name: catalogId, type: long, desc: "物料目录ID" }
-      - { name: category, type: string, desc: "材料分类" }
+      - { name: category, type: string, enumValues: ["PIPE_FITTING", "VALVE_FLANGE", "WELDING_CONSUMABLE", "FASTENER_GASKET", "ANTICORROSION_INSULATION", "ELECTRIC_INSTRUMENT", "HARDWARE_PPE", "OTHER"], desc: "材料分类（默认 OTHER）：PIPE_FITTING 管材管件 / VALVE_FLANGE 阀门法兰 / WELDING_CONSUMABLE 焊材耗材 / FASTENER_GASKET 紧固件垫片 / ANTICORROSION_INSULATION 防腐保温 / ELECTRIC_INSTRUMENT 电气仪表 / HARDWARE_PPE 五金劳保 / OTHER 其他" }
       - { name: itemName, type: string, requiredMode: CONDITIONAL, desc: "材料名称（未传 catalogId 时必填）" }
       - { name: spec, type: string, desc: "规格" }
       - { name: unit, type: string, requiredMode: CONDITIONAL, desc: "单位（未传 catalogId 时必填）" }
       - { name: count, type: decimal, required: true, requiredMode: REQUIRED, desc: "采购数量（必须大于 0）" }
-      - { name: purchasePrice, type: decimal, desc: "采购单价" }
+      - { name: purchasePrice, type: decimal, desc: "采购未税单价（元）" }
       - { name: productPrice, type: decimal, desc: "不含税单价（兼容别名）" }
       - { name: taxPercent, type: decimal, desc: "税率(0~100)" }
       - { name: declaredLineTotal, type: decimal, desc: "行宣称含税小计（偏差超 0.01 元拒绝）" }
@@ -537,8 +541,8 @@ resources:
     statusEnum:
       "0": "草稿"
       "10": "已确认"
-      "40": "已作废"
     rules:
+      - 仅启用状态的外租机械(ownershipType=LEASED, status=0)可登记台班；人工确认后直接计入项目成本并进入应付台账
       - 同机同日库内+本次累计台班 > 1.0 天时，必须传 overtimeConfirmed=true 且填写 overtimeReason
       - 缺省 dailyRate 自动读取机械档案默认日租单价
     writeFields:
@@ -568,7 +572,6 @@ resources:
     statusEnum:
       "0": "草稿"
       "10": "已确认"
-      "20": "已作废"
     rules:
       - NEW_INSTALL（装新）仅支持 PRICING 计价清单模式；DEMOLITION（拆除）支持 PRICING 或 CUSTOM
     writeFields:
@@ -586,10 +589,14 @@ resources:
       - { name: category, type: string, desc: "自定义项分类" }
       - { name: itemCode, type: string, desc: "自定义项编码" }
       - { name: itemName, type: string, requiredMode: CONDITIONAL, desc: "自定义项名称（CUSTOM 必填）" }
+      - { name: material, type: string, desc: "材质（非标拆除选填）" }
+      - { name: materialGrade, type: string, desc: "牌号（非标拆除选填）" }
+      - { name: connMethod, type: string, desc: "连接方式（非标拆除选填）" }
+      - { name: dn, type: string, desc: "DN口径（非标拆除选填）" }
       - { name: spec, type: string, desc: "规格" }
       - { name: unit, type: string, requiredMode: CONDITIONAL, desc: "单位（CUSTOM 必填）" }
       - { name: quantity, type: decimal, required: true, requiredMode: REQUIRED, desc: "计量工程量（必须大于 0）" }
-      - { name: priceFactor, type: decimal, desc: "价格系数" }
+      - { name: priceFactor, type: decimal, desc: "计价系数（装新固定 1；清单拆除默认 0.5）" }
       - { name: unitPrice, type: decimal, requiredMode: CONDITIONAL, desc: "自定义单价（CUSTOM 必填）" }
       - { name: remark, type: string, desc: "行备注" }
     writeExample: '{"projectId":2,"items":[{"workCategory":"NEW_INSTALL","sourceMode":"PRICING","pricingKeyword":"管道安装","quantity":15}]}'
@@ -607,18 +614,17 @@ resources:
     statusEnum:
       "0": "草稿"
       "10": "已确认"
-      "40": "已作废"
     writeFields:
       - { name: projectId, type: long, desc: "项目编号（缺省取顶层 projectId）" }
       - { name: contractId, type: long, desc: "业主合同ID（留空自动解析）" }
       - { name: occurDate, type: string, desc: "发生/签证日期 yyyy-MM-dd，留空默认今天" }
-      - { name: changeType, type: string, desc: "变更类型，默认 SITE_VISA" }
+      - { name: changeType, type: string, enumValues: ["SITE_VISA", "OWNER_CHANGE", "DESIGN_CHANGE"], desc: "变更类型（默认 SITE_VISA）：SITE_VISA 每日现场签证 / OWNER_CHANGE 甲方变更 / DESIGN_CHANGE 设计变更" }
       - { name: title, type: string, desc: "签证主题（留空自动截取工作内容前 60 字）" }
       - { name: workContent, type: string, required: true, requiredMode: REQUIRED, desc: "工作内容（必填）" }
       - { name: workerCount, type: decimal, desc: "工人数" }
       - { name: workHours, type: decimal, desc: "总工时（小时）" }
       - { name: hourlyRate, type: decimal, desc: "工时单价" }
-      - { name: totalAmount, type: decimal, desc: "签证总金额（元）" }
+      - { name: totalAmount, type: decimal, desc: "签证总金额（元，可选；留空为 0 于月度计量审定定价）" }
       - { name: reason, type: string, desc: "变更/签证原因及依据" }
       - { name: sitePhotoPaths, type: "array<string>", desc: "现场签证照片本地路径列表" }
       - { name: remark, type: string, desc: "备注" }
@@ -672,12 +678,11 @@ resources:
       "0": "待收款"
       "10": "部分收款"
       "20": "已收清"
-      "40": "已作废"
     rules:
       - 财务只读资源，禁止任何收款/开票写入操作
       - 响应同时返回全量筛选汇总 totalUnreceivedAmount 与当前页小计 pageUnreceivedReceivableAmount
     readFilters:
-      - { name: status, type: integer, enumValues: ["0", "10", "20", "40"], desc: "应收状态：0 待收款 / 10 部分收款 / 20 已收清 / 40 已作废" }
+      - { name: status, type: integer, enumValues: ["0", "10", "20"], desc: "应收状态：0 待收款 / 10 部分收款 / 20 已收清" }
       - { name: sourceType, type: string, enumValues: ["MEASUREMENT", "SETTLEMENT", "RETAINAGE", "ADVANCE", "OPENING", "OTHER"], desc: "应收来源类型" }
       - { name: customerId, type: long, desc: "客户（甲方）ID" }
       - { name: startDate, type: string, desc: "到期开始日期 yyyy-MM-dd" }

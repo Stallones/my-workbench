@@ -161,4 +161,58 @@ class ReimburseToolTest {
         verify(idempotencyService).cacheResult(eq("erp_create_reimburse_draft"), eq("idem-reimburse-1"), eq(result));
     }
 
+    @Test
+    void createReimburseDraft_rejectsRetiredCategoryAndValidatesPayWithSalary() {
+        // 1. V57 已停用旧费用分类（如 WORKER_TRAVEL / OFFICE）应直接拦截
+        McpToolResult retiredCat = reimburseTool.erpCreateReimburseDraft(
+                1024L, "2026-12-05", "张三", null, null,
+                "WORKER_TRAVEL", new BigDecimal("100.00"), null, "车费",
+                null, null, null, false, null, null);
+        assertThat(retiredCat.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
+        assertThat(retiredCat.getSummary()).contains("预设 7 类");
+        verify(reimburseService, never()).createReimburse(any());
+
+        // 2. payWithSalary=true 但缺少 projectId -> 拦截
+        McpToolResult missingProject = reimburseTool.erpCreateReimburseDraft(
+                null, "2026-12-05", "张三", null, null,
+                "MEAL", new BigDecimal("100.00"), null, "加班餐",
+                null, true, null, false, null, null);
+        assertThat(missingProject.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
+        assertThat(missingProject.getSummary()).contains("projectId");
+
+        // 3. payWithSalary=true 且报销人为未匹配工人的自由姓名 -> 拦截
+        when(workerService.getWorkerPage(any())).thenReturn(new PageResult<>(Collections.emptyList(), 0L));
+        McpToolResult nonWorker = reimburseTool.erpCreateReimburseDraft(
+                1024L, "2026-12-05", "外部司机", null, null,
+                "TRAVEL", new BigDecimal("120.00"), null, "过路费",
+                null, true, null, false, null, null);
+        assertThat(nonWorker.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
+        assertThat(nonWorker.getSummary()).contains("未匹配到系统工人");
+
+        // 4. payWithSalary=true 且精确匹配系统工人 -> 成功建单并透传 payWithSalary=true 及 reimburseDate=expenseDate
+        cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worker.WorkerRespVO matchedWorker =
+                new cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worker.WorkerRespVO();
+        matchedWorker.setId(88L);
+        matchedWorker.setName("张三");
+        when(workerService.getWorkerPage(any())).thenReturn(new PageResult<>(List.of(matchedWorker), 1L));
+        when(reimburseService.createReimburse(any())).thenReturn(902L);
+        ReimburseRespVO created = new ReimburseRespVO();
+        created.setId(902L);
+        created.setNo("BX20261205001");
+        created.setStatus(0);
+        when(reimburseService.getReimburse(902L)).thenReturn(created);
+
+        McpToolResult okSalary = reimburseTool.erpCreateReimburseDraft(
+                1024L, "2026-12-05", "张三", null, null,
+                "TRAVEL", new BigDecimal("120.00"), null, "返程车费",
+                null, true, null, false, null, null);
+        assertThat(okSalary.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
+        ArgumentCaptor<ReimburseSaveReqVO> captor = ArgumentCaptor.forClass(ReimburseSaveReqVO.class);
+        verify(reimburseService).createReimburse(captor.capture());
+        assertThat(captor.getValue().getPayWithSalary()).isTrue();
+        assertThat(captor.getValue().getClaimantType()).isEqualTo("WORKER");
+        assertThat(captor.getValue().getClaimantId()).isEqualTo(88L);
+        assertThat(captor.getValue().getReimburseDate()).isEqualTo(java.time.LocalDate.of(2026, 12, 5));
+    }
+
 }

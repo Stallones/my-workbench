@@ -93,6 +93,10 @@ public class MachineAndEngineeringTool {
         private String category;
         private String itemCode;
         private String itemName;
+        private String material;
+        private String materialGrade;
+        private String connMethod;
+        private String dn;
         private String spec;
         private String unit;
         private BigDecimal quantity;
@@ -360,6 +364,10 @@ public class MachineAndEngineeringTool {
             itemVO.setCategory(StrUtil.trimToNull(line.getCategory()));
             itemVO.setItemCode(StrUtil.trimToNull(line.getItemCode()));
             itemVO.setItemName(StrUtil.trimToNull(line.getItemName()));
+            itemVO.setMaterial(StrUtil.trimToNull(line.getMaterial()));
+            itemVO.setMaterialGrade(StrUtil.trimToNull(line.getMaterialGrade()));
+            itemVO.setConnMethod(StrUtil.trimToNull(line.getConnMethod()));
+            itemVO.setDn(StrUtil.trimToNull(line.getDn()));
             itemVO.setSpec(StrUtil.trimToNull(line.getSpec()));
             itemVO.setUnit(StrUtil.trimToNull(line.getUnit()));
             itemVO.setQuantity(line.getQuantity());
