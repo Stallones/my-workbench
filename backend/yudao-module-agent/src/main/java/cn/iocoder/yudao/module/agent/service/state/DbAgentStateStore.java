@@ -1,0 +1,326 @@
+package cn.iocoder.yudao.module.agent.service.state;
+
+import cn.hutool.core.util.StrUtil;
+import cn.iocoder.yudao.module.agent.dal.dataobject.session.ErpAgentSessionDO;
+import cn.iocoder.yudao.module.agent.dal.mysql.session.ErpAgentSessionMapper;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.agentscope.core.state.AgentState;
+import io.agentscope.core.state.AgentStateStore;
+import io.agentscope.core.state.State;
+import io.agentscope.core.util.JsonCodec;
+import io.agentscope.core.util.JsonUtils;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
+
+import java.time.LocalDateTime;
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
+
+/**
+ * 基于 PostgreSQL {@code erp_agent_session.state_json} 的 AgentScope {@link AgentStateStore} 实现
+ *
+ * <p>复用 AgentScope 官方 {@link JsonUtils#getJsonCodec()} 进行 {@link State} 多态序列化与反序列化，
+ * 并同步更新 {@code summary_text} 与 {@code message_count} 供管理端列表快速展示。
+ */
+@Component
+@Slf4j
+@RequiredArgsConstructor
+public class DbAgentStateStore implements AgentStateStore {
+
+    private static final String NODE_ENTRIES = "entries";
+    private static final String NODE_LISTS = "lists";
+
+    private final ErpAgentSessionMapper sessionMapper;
+    private final ObjectMapper objectMapper;
+
+    private final ConcurrentHashMap<String, ReentrantLock> sessionLocks = new ConcurrentHashMap<>();
+
+    @Override
+    public void save(String userId, String sessionId, String key, State state) {
+        if (StrUtil.isBlank(sessionId) || StrUtil.isBlank(key) || state == null) {
+            return;
+        }
+        ReentrantLock lock = lockFor(sessionId);
+        lock.lock();
+        try {
+            ErpAgentSessionDO session = findOrInitSession(userId, sessionId);
+            ObjectNode root = parseStateRoot(session.getStateJson());
+            ObjectNode entries = ensureObjectChild(root, NODE_ENTRIES);
+
+            JsonNode valueNode = toStateJsonNode(state);
+            entries.set(key, valueNode);
+
+            applyAgentStateSummaryIfNeeded(session, state);
+            session.setStateJson(root.toString());
+            session.setLastActiveTime(LocalDateTime.now());
+            session.setVersion(safeIncrementVersion(session.getVersion()));
+            persistSession(session);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    @Override
+    public void save(String userId, String sessionId, String key, List<? extends State> states) {
+        if (StrUtil.isBlank(sessionId) || StrUtil.isBlank(key) || states == null) {
+            return;
+        }
+        ReentrantLock lock = lockFor(sessionId);
+        lock.lock();
+        try {
+            ErpAgentSessionDO session = findOrInitSession(userId, sessionId);
+            ObjectNode root = parseStateRoot(session.getStateJson());
+            ObjectNode lists = ensureObjectChild(root, NODE_LISTS);
+
+            ArrayNode arrayNode = objectMapper.createArrayNode();
+            for (State item : states) {
+                if (item != null) {
+                    arrayNode.add(toStateJsonNode(item));
+                }
+            }
+            lists.set(key, arrayNode);
+
+            session.setStateJson(root.toString());
+            session.setLastActiveTime(LocalDateTime.now());
+            session.setVersion(safeIncrementVersion(session.getVersion()));
+            persistSession(session);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    @Override
+    public <T extends State> Optional<T> get(String userId, String sessionId, String key, Class<T> type) {
+        if (StrUtil.isBlank(sessionId) || StrUtil.isBlank(key) || type == null) {
+            return Optional.empty();
+        }
+        ReentrantLock lock = lockFor(sessionId);
+        lock.lock();
+        try {
+            ErpAgentSessionDO session = sessionMapper.selectBySessionKey(sessionId);
+            if (session == null || !matchesUser(session, userId)) {
+                return Optional.empty();
+            }
+            ObjectNode root = parseStateRoot(session.getStateJson());
+            JsonNode entries = root.path(NODE_ENTRIES);
+            JsonNode entry = entries.get(key);
+            if (entry == null || entry.isNull() || entry.isMissingNode()) {
+                return Optional.empty();
+            }
+            T parsed = fromStateJsonNode(entry, type);
+            return Optional.ofNullable(parsed);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    @Override
+    public <T extends State> List<T> getList(String userId, String sessionId, String key, Class<T> type) {
+        if (StrUtil.isBlank(sessionId) || StrUtil.isBlank(key) || type == null) {
+            return Collections.emptyList();
+        }
+        ReentrantLock lock = lockFor(sessionId);
+        lock.lock();
+        try {
+            ErpAgentSessionDO session = sessionMapper.selectBySessionKey(sessionId);
+            if (session == null || !matchesUser(session, userId)) {
+                return Collections.emptyList();
+            }
+            ObjectNode root = parseStateRoot(session.getStateJson());
+            JsonNode arr = root.path(NODE_LISTS).get(key);
+            if (arr == null || !arr.isArray() || arr.isEmpty()) {
+                return Collections.emptyList();
+            }
+            List<T> result = new ArrayList<>(arr.size());
+            for (JsonNode item : arr) {
+                if (item != null && !item.isNull()) {
+                    T parsed = fromStateJsonNode(item, type);
+                    if (parsed != null) {
+                        result.add(parsed);
+                    }
+                }
+            }
+            return result;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    @Override
+    public boolean exists(String userId, String sessionId) {
+        if (StrUtil.isBlank(sessionId)) {
+            return false;
+        }
+        ErpAgentSessionDO session = sessionMapper.selectBySessionKey(sessionId);
+        return session != null && matchesUser(session, userId);
+    }
+
+    @Override
+    public void delete(String userId, String sessionId) {
+        if (StrUtil.isBlank(sessionId)) {
+            return;
+        }
+        ReentrantLock lock = lockFor(sessionId);
+        lock.lock();
+        try {
+            ErpAgentSessionDO session = sessionMapper.selectBySessionKey(sessionId);
+            if (session != null && matchesUser(session, userId)) {
+                sessionMapper.deleteById(session.getId());
+            }
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    @Override
+    public void delete(String userId, String sessionId, String key) {
+        if (StrUtil.isBlank(sessionId) || StrUtil.isBlank(key)) {
+            return;
+        }
+        ReentrantLock lock = lockFor(sessionId);
+        lock.lock();
+        try {
+            ErpAgentSessionDO session = sessionMapper.selectBySessionKey(sessionId);
+            if (session == null || !matchesUser(session, userId)) {
+                return;
+            }
+            ObjectNode root = parseStateRoot(session.getStateJson());
+            if (root.path(NODE_ENTRIES).isObject()) {
+                ((ObjectNode) root.get(NODE_ENTRIES)).remove(key);
+            }
+            if (root.path(NODE_LISTS).isObject()) {
+                ((ObjectNode) root.get(NODE_LISTS)).remove(key);
+            }
+            session.setStateJson(root.toString());
+            session.setVersion(safeIncrementVersion(session.getVersion()));
+            sessionMapper.updateById(session);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    @Override
+    public Set<String> listSessionIds(String userId) {
+        Long uid = parseUserId(userId);
+        if (uid == null) {
+            return Collections.emptySet();
+        }
+        List<ErpAgentSessionDO> list = sessionMapper.selectListByUserId(uid, 200);
+        Set<String> ids = new LinkedHashSet<>(list.size());
+        for (ErpAgentSessionDO item : list) {
+            if (StrUtil.isNotBlank(item.getSessionKey())) {
+                ids.add(item.getSessionKey());
+            }
+        }
+        return ids;
+    }
+
+    private ReentrantLock lockFor(String sessionId) {
+        return sessionLocks.computeIfAbsent(sessionId, k -> new ReentrantLock());
+    }
+
+    private ErpAgentSessionDO findOrInitSession(String userId, String sessionId) {
+        ErpAgentSessionDO existing = sessionMapper.selectBySessionKey(sessionId);
+        if (existing != null) {
+            return existing;
+        }
+        Long parsedUid = parseUserId(userId);
+        return ErpAgentSessionDO.builder()
+                .sessionKey(sessionId)
+                .userId(parsedUid != null ? parsedUid : 0L)
+                .title("新对话")
+                .stateJson("{}")
+                .summaryText("")
+                .messageCount(0)
+                .version(0L)
+                .lastActiveTime(LocalDateTime.now())
+                .build();
+    }
+
+    private void persistSession(ErpAgentSessionDO session) {
+        if (session.getId() == null) {
+            sessionMapper.insert(session);
+        } else {
+            sessionMapper.updateById(session);
+        }
+    }
+
+    private void applyAgentStateSummaryIfNeeded(ErpAgentSessionDO session, State state) {
+        if (state instanceof AgentState agentState) {
+            session.setSummaryText(StrUtil.nullToEmpty(agentState.getSummary()));
+            session.setMessageCount(agentState.getContext() != null ? agentState.getContext().size() : 0);
+        }
+    }
+
+    private ObjectNode parseStateRoot(String stateJson) {
+        if (StrUtil.isBlank(stateJson)) {
+            return objectMapper.createObjectNode();
+        }
+        try {
+            JsonNode tree = objectMapper.readTree(stateJson);
+            return tree instanceof ObjectNode obj ? obj : objectMapper.createObjectNode();
+        } catch (Exception ex) {
+            log.warn("[DbAgentStateStore] state_json 解析异常，重建空状态: {}", ex.getMessage());
+            return objectMapper.createObjectNode();
+        }
+    }
+
+    private ObjectNode ensureObjectChild(ObjectNode parent, String fieldName) {
+        JsonNode child = parent.get(fieldName);
+        if (child instanceof ObjectNode obj) {
+            return obj;
+        }
+        ObjectNode created = objectMapper.createObjectNode();
+        parent.set(fieldName, created);
+        return created;
+    }
+
+    private JsonNode toStateJsonNode(State state) {
+        try {
+            JsonCodec codec = JsonUtils.getJsonCodec();
+            String json = codec.toJson(state);
+            return objectMapper.readTree(json);
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to serialize AgentState entry: " + ex.getMessage(), ex);
+        }
+    }
+
+    private <T extends State> T fromStateJsonNode(JsonNode node, Class<T> type) {
+        try {
+            String raw = objectMapper.writeValueAsString(node);
+            return JsonUtils.getJsonCodec().fromJson(raw, type);
+        } catch (Exception ex) {
+            log.warn("[DbAgentStateStore] 反序列化状态失败 type={}: {}", type.getSimpleName(), ex.getMessage());
+            return null;
+        }
+    }
+
+    private boolean matchesUser(ErpAgentSessionDO session, String userId) {
+        if (StrUtil.isBlank(userId)) {
+            return true;
+        }
+        Long parsedUid = parseUserId(userId);
+        return parsedUid == null || Objects.equals(parsedUid, session.getUserId());
+    }
+
+    private Long parseUserId(String userId) {
+        if (StrUtil.isBlank(userId)) {
+            return null;
+        }
+        try {
+            return Long.parseLong(userId.trim());
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    private long safeIncrementVersion(Long current) {
+        return current != null ? current + 1L : 1L;
+    }
+
+}

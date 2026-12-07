@@ -1,0 +1,67 @@
+package cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance;
+
+import cn.iocoder.yudao.framework.mybatis.core.dataobject.BaseDO;
+import com.baomidou.mybatisplus.annotation.KeySequence;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import lombok.*;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+
+/**
+ * erp 账户转账 DO
+ *
+ * status: 10 已生效 / 40 已作废；保存即生效，作废后不再进入总账。
+ */
+@TableName("erp_fin_account_transfer")
+@KeySequence("erp_fin_account_transfer_seq") // 用于 Oracle、PostgreSQL、Kingbase、DB2、H2 数据库的主键自增。如果是 MySQL 等数据库，可不写。
+@Data
+@EqualsAndHashCode(callSuper = true)
+@ToString(callSuper = true)
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+public class ErpFinAccountTransferDO extends BaseDO {
+
+    /**
+     * 转账编号
+     */
+    @TableId
+    private Long id;
+    /**
+     * 转账单号，格式 ZZ + yyyyMMdd + 6 位自增
+     */
+    private String no;
+    /**
+     * 转出账户编号
+     *
+     * 关联 {@link cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpAccountDO#getId()}
+     */
+    private Long fromAccountId;
+    /**
+     * 转入账户编号
+     *
+     * 关联 {@link cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpAccountDO#getId()}
+     */
+    private Long toAccountId;
+    /**
+     * 转账日期
+     */
+    private LocalDate transferDate;
+    /**
+     * 转账金额，单位：元
+     */
+    private BigDecimal amount;
+    /**
+     * 状态
+     *
+     * 10 已生效 / 40 已作废
+     */
+    private Integer status;
+    /**
+     * 备注
+     */
+    private String remark;
+
+}

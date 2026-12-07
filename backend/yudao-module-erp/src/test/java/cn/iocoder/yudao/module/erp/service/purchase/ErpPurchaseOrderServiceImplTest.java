@@ -1,0 +1,374 @@
+package cn.iocoder.yudao.module.erp.service.purchase;
+
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectWarehouseDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpBoqItemMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
+import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.order.ErpPurchaseOrderItemSaveReqVO;
+import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.order.ErpPurchaseOrderSaveReqVO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseCatalogDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseOrderDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseOrderItemDO;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseOrderItemMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseOrderMapper;
+import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
+import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
+import cn.iocoder.yudao.module.erp.enums.purchase.ErpInvoiceTypeEnum;
+import cn.iocoder.yudao.module.erp.service.finance.ErpAccountService;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.PURCHASE_ORDER_PROCESS_FAIL_IN_APPROVED;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * {@link ErpPurchaseOrderServiceImpl} 主子表与采购清单联动单元测试。
+ */
+@ExtendWith(MockitoExtension.class)
+class ErpPurchaseOrderServiceImplTest {
+
+    static {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""),
+                ErpPurchaseOrderDO.class);
+    }
+
+    private static final Long ORDER_ID = 500L;
+    private static final Long PROJECT_ID = 7L;
+    private static final Long WAREHOUSE_ID = 3L;
+    private static final Long SUPPLIER_ID = 1L;
+
+    @Mock
+    private ErpPurchaseOrderMapper purchaseOrderMapper;
+    @Mock
+    private ErpPurchaseOrderItemMapper purchaseOrderItemMapper;
+    @Mock
+    private ErpPurchaseInMapper purchaseInMapper;
+    @Mock
+    private ErpNoRedisDAO noRedisDAO;
+    @Mock
+    private ErpSupplierService supplierService;
+    @Mock
+    private ErpAccountService accountService;
+    @Mock
+    private ErpBoqItemService boqItemService;
+    @Mock
+    private ErpBoqItemMapper boqItemMapper;
+    @Mock
+    private ErpProjectWarehouseMapper projectWarehouseMapper;
+    @Mock
+    private ErpPurchaseCatalogService purchaseCatalogService;
+    @Mock
+    private ErpPurchaseInService purchaseInService;
+
+    @InjectMocks
+    private ErpPurchaseOrderServiceImpl purchaseOrderService;
+
+    @Test
+    void create_emptyItems_allowedWithZeroTotals() {
+        when(noRedisDAO.generate(ErpNoRedisDAO.PURCHASE_ORDER_NO_PREFIX)).thenReturn("CGDD0001");
+        when(projectWarehouseMapper.selectByProjectIdAndWarehouseId(PROJECT_ID, WAREHOUSE_ID))
+                .thenReturn(new ErpProjectWarehouseDO());
+        when(purchaseOrderMapper.insert(any(ErpPurchaseOrderDO.class))).thenAnswer(invocation -> {
+            ErpPurchaseOrderDO order = invocation.getArgument(0);
+            order.setId(ORDER_ID);
+            return 1;
+        });
+
+        Long id = purchaseOrderService.createPurchaseOrder(buildOrderReqVO());
+
+        assertThat(id).isEqualTo(ORDER_ID);
+        ArgumentCaptor<ErpPurchaseOrderDO> captor = ArgumentCaptor.forClass(ErpPurchaseOrderDO.class);
+        verify(purchaseOrderMapper).insert(captor.capture());
+        ErpPurchaseOrderDO order = captor.getValue();
+        assertThat(order.getStatus()).isEqualTo(ErpAuditStatus.PROCESS.getStatus());
+        assertThat(order.getContractId()).isZero();
+        assertThat(order.getInvoiceType()).isEqualTo(ErpInvoiceTypeEnum.SPECIAL.getType());
+        assertThat(order.getDefaultTaxPercent()).isEqualByComparingTo("13");
+        assertThat(order.getTotalCount()).isEqualByComparingTo("0");
+        assertThat(order.getTotalPrice()).isEqualByComparingTo("0");
+        verify(purchaseOrderItemMapper, never()).insertBatch(anyList());
+    }
+
+    @Test
+    void approve_emptyItems_rejected() {
+        when(purchaseOrderMapper.selectByIdForUpdate(ORDER_ID)).thenReturn(buildOrder(10, "CGDD0001"));
+        when(purchaseOrderItemMapper.selectListByOrderId(ORDER_ID)).thenReturn(List.of());
+
+        assertThatThrownBy(() -> purchaseOrderService.updatePurchaseOrderStatus(ORDER_ID,
+                ErpAuditStatus.APPROVE.getStatus()))
+                .isInstanceOf(ServiceException.class);
+        verify(purchaseOrderMapper, never()).updateByIdAndStatus(any(), any(), any());
+    }
+
+    @Test
+    void createItem_manualMode_upsertsCatalogAndProjectMaterial() {
+        ErpPurchaseOrderDO order = buildOrder(10, "CGDD0001");
+        when(purchaseOrderMapper.selectByIdForUpdate(ORDER_ID)).thenReturn(order);
+        AtomicReference<ErpPurchaseOrderItemDO> inserted = new AtomicReference<>();
+        when(purchaseOrderItemMapper.selectListByOrderId(ORDER_ID)).thenAnswer(invocation ->
+                inserted.get() == null ? List.of() : List.of(inserted.get()));
+        when(purchaseCatalogService.upsertForPurchaseOrder(eq(SUPPLIER_ID), eq("PIPE_FITTING"),
+                eq("焊条"), eq("J422"), eq("kg"), eq(new BigDecimal("5.50")),
+                eq(ErpInvoiceTypeEnum.SPECIAL.getType()), eq(new BigDecimal("13"))))
+                .thenReturn(new ErpPurchaseCatalogDO().setId(55L).setCode("CGQD0001")
+                        .setName("焊条").setSpec("J422").setUnit("kg"));
+        when(purchaseOrderItemMapper.insert(any(ErpPurchaseOrderItemDO.class))).thenAnswer(invocation -> {
+            ErpPurchaseOrderItemDO item = invocation.getArgument(0);
+            item.setId(900L);
+            inserted.set(item);
+            return 1;
+        });
+        when(purchaseOrderMapper.selectById(ORDER_ID)).thenReturn(order);
+
+        ErpPurchaseOrderItemSaveReqVO reqVO = new ErpPurchaseOrderItemSaveReqVO()
+                .setOrderId(ORDER_ID)
+                .setCategory("PIPE_FITTING")
+                .setItemName(" 焊条 ")
+                .setSpec("J422")
+                .setUnit(" kg ")
+                .setPurchasePrice(new BigDecimal("5.50"))
+                .setCount(new BigDecimal("10"));
+
+        Long itemId = purchaseOrderService.createPurchaseOrderItem(reqVO);
+
+        assertThat(itemId).isEqualTo(900L);
+        ErpPurchaseOrderItemDO item = inserted.get();
+        assertThat(item).isNotNull();
+        assertThat(item.getBoqItemId()).isNull();
+        assertThat(item.getCatalogId()).isEqualTo(55L);
+        assertThat(item.getCategory()).isEqualTo("PIPE_FITTING");
+        assertThat(item.getItemName()).isEqualTo("焊条");
+        assertThat(item.getSpec()).isEqualTo("J422");
+        assertThat(item.getUnit()).isEqualTo("kg");
+        assertThat(item.getPurchasePrice()).isEqualByComparingTo("5.50");
+        assertThat(item.getTaxPercent()).isEqualByComparingTo("13");
+        assertThat(item.getTotalPrice()).isEqualByComparingTo("55.00");
+        assertThat(item.getTaxPrice()).isEqualByComparingTo("7.15");
+        ArgumentCaptor<ErpPurchaseOrderDO> orderCaptor = ArgumentCaptor.forClass(ErpPurchaseOrderDO.class);
+        verify(purchaseOrderMapper).updateById(orderCaptor.capture());
+        assertThat(orderCaptor.getValue().getTotalProductPrice()).isEqualByComparingTo("55.00");
+        assertThat(orderCaptor.getValue().getTotalTaxPrice()).isEqualByComparingTo("7.15");
+        assertThat(orderCaptor.getValue().getTotalPrice()).isEqualByComparingTo("62.15");
+    }
+
+    @Test
+    void updateHeader_withItemsAndChangedProject_rejected() {
+        ErpPurchaseOrderDO order = buildOrder(10, "CGDD0001");
+        when(purchaseOrderMapper.selectByIdForUpdate(ORDER_ID)).thenReturn(order);
+        when(purchaseOrderItemMapper.selectListByOrderId(ORDER_ID))
+                .thenReturn(List.of(new ErpPurchaseOrderItemDO().setId(1L)));
+
+        ErpPurchaseOrderSaveReqVO reqVO = buildOrderReqVO();
+        reqVO.setId(ORDER_ID);
+        reqVO.setProjectId(8L);
+
+        assertThatThrownBy(() -> purchaseOrderService.updatePurchaseOrder(reqVO))
+                .isInstanceOf(ServiceException.class);
+        verify(purchaseOrderMapper, never()).updateById((ErpPurchaseOrderDO) any());
+    }
+
+    @Test
+    void approve_items_writeBackCatalogAccumulation() {
+        ErpPurchaseOrderDO order = buildOrder(10, "CGDD0001");
+        ErpPurchaseOrderItemDO item = new ErpPurchaseOrderItemDO().setId(1L)
+                .setCatalogId(55L).setPurchasePrice(new BigDecimal("5.50"))
+                .setTaxPercent(new BigDecimal("13")).setCount(new BigDecimal("10"))
+                .setTotalPrice(new BigDecimal("55.00")).setTaxPrice(new BigDecimal("7.15"));
+        when(purchaseOrderMapper.selectByIdForUpdate(ORDER_ID)).thenReturn(order);
+        when(purchaseOrderItemMapper.selectListByOrderId(ORDER_ID)).thenReturn(List.of(item));
+        when(purchaseOrderMapper.updateByIdAndStatus(eq(ORDER_ID),
+                eq(ErpAuditStatus.PROCESS.getStatus()), any())).thenReturn(1);
+
+        purchaseOrderService.updatePurchaseOrderStatus(ORDER_ID, ErpAuditStatus.APPROVE.getStatus());
+
+        verify(purchaseCatalogService).applyOrderApproveWriteBack(55L,
+                new BigDecimal("5.50"), ErpInvoiceTypeEnum.SPECIAL.getType(),
+                new BigDecimal("13"), new BigDecimal("10"), new BigDecimal("62.15"),
+                LocalDate.of(2026, 11, 21));
+        verify(purchaseInService).createDraftFromApprovedOrder(order, List.of(item));
+    }
+
+    @Test
+    void reverse_items_rollbackCatalogAccumulation() {
+        ErpPurchaseOrderDO order = buildOrder(20, "CGDD0001");
+        ErpPurchaseOrderItemDO item = new ErpPurchaseOrderItemDO().setId(1L)
+                .setCatalogId(55L).setCount(new BigDecimal("10"))
+                .setTotalPrice(new BigDecimal("55.00")).setTaxPrice(new BigDecimal("7.15"));
+        when(purchaseOrderMapper.selectByIdForUpdate(ORDER_ID)).thenReturn(order);
+        when(purchaseOrderItemMapper.selectListByOrderId(ORDER_ID)).thenReturn(List.of(item));
+        when(purchaseOrderMapper.updateByIdAndStatus(eq(ORDER_ID),
+                eq(ErpAuditStatus.APPROVE.getStatus()), any())).thenReturn(1);
+
+        purchaseOrderService.updatePurchaseOrderStatus(ORDER_ID, ErpAuditStatus.PROCESS.getStatus());
+
+        verify(purchaseInService).deleteDraftByOrderIdOnOrderUnapprove(ORDER_ID);
+        verify(purchaseCatalogService).rollbackOrderApproveWriteBack(55L,
+                new BigDecimal("10"), new BigDecimal("62.15"));
+        verify(purchaseCatalogService, never()).applyOrderApproveWriteBack(any(), any(), any(),
+                any(), any(), any(), any());
+    }
+
+    @Test
+    void reverse_approvedPurchaseInExists_rejected() {
+        ErpPurchaseOrderDO order = buildOrder(20, "CGDD0001");
+        when(purchaseOrderMapper.selectByIdForUpdate(ORDER_ID)).thenReturn(order);
+        when(purchaseOrderItemMapper.selectListByOrderId(ORDER_ID)).thenReturn(List.of());
+        doThrow(ServiceExceptionUtil.exception(PURCHASE_ORDER_PROCESS_FAIL_IN_APPROVED, "CGRK0001"))
+                .when(purchaseInService).deleteDraftByOrderIdOnOrderUnapprove(ORDER_ID);
+
+        assertThatThrownBy(() -> purchaseOrderService.updatePurchaseOrderStatus(
+                ORDER_ID, ErpAuditStatus.PROCESS.getStatus()))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PURCHASE_ORDER_PROCESS_FAIL_IN_APPROVED.getCode());
+        verify(purchaseOrderMapper, never()).updateByIdAndStatus(any(), any(), any());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void updateOrder_withItems_allowsHeaderChangeAndReplacesItems() {
+        ErpPurchaseOrderDO order = buildOrder(10, "CGDD0001");
+        when(purchaseOrderMapper.selectByIdForUpdate(ORDER_ID)).thenReturn(order);
+        when(projectWarehouseMapper.selectByProjectIdAndWarehouseId(8L, 4L))
+                .thenReturn(new ErpProjectWarehouseDO());
+        ErpPurchaseCatalogDO catalog = new ErpPurchaseCatalogDO().setId(77L).setSupplierId(2L)
+                .setCode("0101").setName("焊接钢管").setSpec("DN50").setUnit("m")
+                .setRefUnitPrice(new BigDecimal("20.00")).setStatus(0);
+        when(purchaseCatalogService.validatePurchaseCatalogUsable(77L)).thenReturn(catalog);
+
+        ErpPurchaseOrderSaveReqVO reqVO = buildOrderReqVO();
+        reqVO.setId(ORDER_ID);
+        reqVO.setProjectId(8L);
+        reqVO.setWarehouseId(4L);
+        reqVO.setSupplierId(2L);
+        ErpPurchaseOrderSaveReqVO.Item reqItem = new ErpPurchaseOrderSaveReqVO.Item();
+        reqItem.setCatalogId(77L);
+        reqItem.setCount(new BigDecimal("5"));
+        reqItem.setPurchasePrice(new BigDecimal("20.00"));
+        reqVO.setItems(List.of(reqItem));
+
+        purchaseOrderService.updatePurchaseOrder(reqVO);
+
+        verify(purchaseOrderItemMapper).deleteByOrderId(ORDER_ID);
+        ArgumentCaptor<List<ErpPurchaseOrderItemDO>> itemsCaptor = ArgumentCaptor.forClass(List.class);
+        verify(purchaseOrderItemMapper).insertBatch(itemsCaptor.capture());
+        assertThat(itemsCaptor.getValue()).hasSize(1);
+        assertThat(itemsCaptor.getValue().get(0).getOrderId()).isEqualTo(ORDER_ID);
+        assertThat(itemsCaptor.getValue().get(0).getCatalogId()).isEqualTo(77L);
+        ArgumentCaptor<ErpPurchaseOrderDO> orderCaptor = ArgumentCaptor.forClass(ErpPurchaseOrderDO.class);
+        verify(purchaseOrderMapper).update(orderCaptor.capture(), any(LambdaUpdateWrapper.class));
+        assertThat(orderCaptor.getValue().getProjectId()).isEqualTo(8L);
+        assertThat(orderCaptor.getValue().getSupplierId()).isEqualTo(2L);
+        assertThat(orderCaptor.getValue().getTotalProductPrice()).isEqualByComparingTo("100.00");
+        assertThat(orderCaptor.getValue().getTotalTaxPrice()).isEqualByComparingTo("13.00");
+        assertThat(orderCaptor.getValue().getTotalPrice()).isEqualByComparingTo("113.00");
+    }
+
+    @Test
+    void createItem_longBoqSpec_clampedTo128() {
+        ErpPurchaseOrderDO order = buildOrder(10, "CGDD0001");
+        String longSpec = "S".repeat(200);
+        when(purchaseOrderMapper.selectByIdForUpdate(ORDER_ID)).thenReturn(order);
+        when(purchaseOrderItemMapper.selectListByOrderId(ORDER_ID)).thenReturn(List.of());
+        when(purchaseCatalogService.upsertForPurchaseOrder(eq(SUPPLIER_ID), eq("OTHER"),
+                eq("焊接钢管"), eq("S".repeat(128)), eq("m"), eq(new BigDecimal("10.00")),
+                eq(ErpInvoiceTypeEnum.SPECIAL.getType()), eq(new BigDecimal("13"))))
+                .thenReturn(new ErpPurchaseCatalogDO().setId(55L).setCode("CGQD0055")
+                        .setName("焊接钢管").setSpec("S".repeat(128)).setUnit("m"));
+        when(purchaseOrderMapper.selectById(ORDER_ID)).thenReturn(order);
+
+        ErpPurchaseOrderItemSaveReqVO reqVO = new ErpPurchaseOrderItemSaveReqVO()
+                .setOrderId(ORDER_ID)
+                .setItemName("焊接钢管")
+                .setSpec(longSpec)
+                .setUnit("m")
+                .setPurchasePrice(new BigDecimal("10.00"))
+                .setCount(new BigDecimal("2"));
+        purchaseOrderService.createPurchaseOrderItem(reqVO);
+
+        ArgumentCaptor<ErpPurchaseOrderItemDO> captor = ArgumentCaptor.forClass(ErpPurchaseOrderItemDO.class);
+        verify(purchaseOrderItemMapper).insert(captor.capture());
+        assertThat(captor.getValue().getSpec()).hasSize(128).isEqualTo("S".repeat(128));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void updatePurchaseOrder_nullableFieldsCleared() {
+        ErpPurchaseOrderDO order = buildOrder(10, "CGDD0001");
+        when(purchaseOrderMapper.selectByIdForUpdate(ORDER_ID)).thenReturn(order);
+        when(purchaseOrderItemMapper.selectListByOrderId(ORDER_ID)).thenReturn(List.of());
+        when(projectWarehouseMapper.selectByProjectIdAndWarehouseId(PROJECT_ID, WAREHOUSE_ID))
+                .thenReturn(new ErpProjectWarehouseDO());
+
+        ErpPurchaseOrderSaveReqVO reqVO = buildOrderReqVO();
+        reqVO.setId(ORDER_ID);
+        reqVO.setAccountId(null);
+        reqVO.setFileUrl(null);
+        reqVO.setRemark(null);
+
+        purchaseOrderService.updatePurchaseOrder(reqVO);
+
+        ArgumentCaptor<LambdaUpdateWrapper<ErpPurchaseOrderDO>> wrapperCaptor =
+                ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(purchaseOrderMapper).update(any(ErpPurchaseOrderDO.class), wrapperCaptor.capture());
+        assertThat(wrapperCaptor.getValue().getSqlSet())
+                .contains("account_id", "file_url", "remark");
+    }
+
+    // ==================== helper ====================
+
+    private static ErpPurchaseOrderDO buildOrder(Integer status, String no) {
+        return ErpPurchaseOrderDO.builder()
+                .id(ORDER_ID)
+                .no(no)
+                .status(status)
+                .projectId(PROJECT_ID)
+                .contractId(0L)
+                .warehouseId(WAREHOUSE_ID)
+                .supplierId(SUPPLIER_ID)
+                .orderTime(LocalDateTime.of(2026, 11, 21, 9, 0))
+                .invoiceType(ErpInvoiceTypeEnum.SPECIAL.getType())
+                .defaultTaxPercent(new BigDecimal("13"))
+                .inCount(BigDecimal.ZERO)
+                .returnCount(BigDecimal.ZERO)
+                .build();
+    }
+
+    private static ErpPurchaseOrderSaveReqVO buildOrderReqVO() {
+        ErpPurchaseOrderSaveReqVO reqVO = new ErpPurchaseOrderSaveReqVO();
+        reqVO.setProjectId(PROJECT_ID);
+        reqVO.setWarehouseId(WAREHOUSE_ID);
+        reqVO.setSupplierId(SUPPLIER_ID);
+        reqVO.setOrderTime(LocalDateTime.of(2026, 11, 21, 9, 0));
+        reqVO.setInvoiceType(ErpInvoiceTypeEnum.SPECIAL.getType());
+        reqVO.setDefaultTaxPercent(new BigDecimal("13"));
+        return reqVO;
+    }
+
+}
