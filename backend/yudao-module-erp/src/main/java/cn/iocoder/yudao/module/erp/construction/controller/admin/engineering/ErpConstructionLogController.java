@@ -4,6 +4,7 @@ import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.constructionlog.ConstructionLogDefaultsRespVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.constructionlog.ConstructionLogInboundCandidateRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.constructionlog.ConstructionLogMaterialPullRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.constructionlog.ConstructionLogPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.constructionlog.ConstructionLogRespVO;
@@ -34,6 +35,7 @@ import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.util.List;
 
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 
@@ -49,7 +51,7 @@ public class ErpConstructionLogController {
     private ErpConstructionLogPdfService constructionLogPdfService;
 
     @GetMapping("/defaults")
-    @Operation(summary = "获得新建施工日志默认值（版号、工程名称、施工单位及当日/累计甲供入库）")
+    @Operation(summary = "获得新建施工日志默认值（沿用本项目最近一篇日志内容与材料汇总）")
     @PreAuthorize("@ss.hasAnyPermissions('erp:construction-log:query','erp:construction-log:create','erp:construction-log:update')")
     public CommonResult<ConstructionLogDefaultsRespVO> getConstructionLogDefaults(
             @RequestParam("projectId") Long projectId,
@@ -64,6 +66,19 @@ public class ErpConstructionLogController {
             @RequestParam("projectId") Long projectId,
             @RequestParam(value = "logDate", required = false) @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate logDate) {
         return success(constructionLogService.pullMaterials(projectId, logDate));
+    }
+
+    @GetMapping("/inbound-candidates")
+    @Operation(summary = "查询施工日志合并入库材料候选项（甲供入库 + 采购入库）")
+    @PreAuthorize("@ss.hasAnyPermissions('erp:construction-log:query','erp:construction-log:create','erp:construction-log:update')")
+    public CommonResult<List<ConstructionLogInboundCandidateRespVO>> getInboundMaterialCandidates(
+            @RequestParam("projectId") Long projectId,
+            @RequestParam(value = "logDate", required = false) @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate logDate,
+            @RequestParam(value = "sourceBillType", required = false) String sourceBillType,
+            @RequestParam(value = "dailyOnly", required = false) Boolean dailyOnly,
+            @RequestParam(value = "keyword", required = false) String keyword) {
+        return success(constructionLogService.getInboundMaterialCandidates(
+                projectId, logDate, sourceBillType, dailyOnly, keyword));
     }
 
     @PostMapping("/create")
@@ -110,18 +125,36 @@ public class ErpConstructionLogController {
     @Operation(summary = "导出施工日志 PDF（无水印双页模版）")
     @Parameter(name = "id", description = "施工日志编号", required = true, example = "1")
     @PreAuthorize("@ss.hasAnyPermissions('erp:construction-log:export','erp:construction-log:query')")
-    public void exportConstructionLogPdf(@RequestParam("id") Long id, HttpServletResponse response) throws IOException {
+    public void exportConstructionLogPdf(
+            @RequestParam("id") Long id,
+            @RequestParam(value = "inline", required = false, defaultValue = "false") Boolean inline,
+            HttpServletResponse response) throws IOException {
         ConstructionLogRespVO data = constructionLogService.getConstructionLog(id);
+        writePdfResponse(data, Boolean.TRUE.equals(inline), response);
+    }
+
+    @PostMapping("/preview-pdf")
+    @Operation(summary = "实时渲染未保存施工日志草稿 PDF（用于编辑页右侧真实 PDF 预览）")
+    @PreAuthorize("@ss.hasAnyPermissions('erp:construction-log:query','erp:construction-log:create','erp:construction-log:update','erp:construction-log:export')")
+    public void previewConstructionLogPdf(
+            @RequestBody(required = false) ConstructionLogSaveReqVO reqVO,
+            HttpServletResponse response) throws IOException {
+        ConstructionLogRespVO data = constructionLogService.buildPreviewVO(reqVO);
+        writePdfResponse(data, true, response);
+    }
+
+    private void writePdfResponse(ConstructionLogRespVO data, boolean inline, HttpServletResponse response) throws IOException {
         byte[] pdfBytes = constructionLogPdfService.renderPdf(data);
 
         String logNo = StrUtil.blankToDefault(data.getLogNo(), "HFL-WX-2026-001").replaceAll("[\\\\/:*?\"<>|]", "_");
         String logDate = data.getLogDate() != null ? data.getLogDate().toString() : "unknown";
         String filename = "施工日志_" + logNo + "_" + logDate + ".pdf";
         String encodedFilename = URLEncoder.encode(filename, StandardCharsets.UTF_8).replace("+", "%20");
+        String disposition = inline ? "inline" : "attachment";
 
         response.setContentType(MediaType.APPLICATION_PDF_VALUE);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        response.setHeader(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + encodedFilename);
+        response.setHeader(HttpHeaders.CONTENT_DISPOSITION, disposition + "; filename*=UTF-8''" + encodedFilename);
         response.setContentLength(pdfBytes.length);
         response.getOutputStream().write(pdfBytes);
         response.getOutputStream().flush();

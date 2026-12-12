@@ -8,7 +8,9 @@ import org.junit.jupiter.api.Test;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -40,6 +42,8 @@ class ErpConstructionLogPdfServiceTest {
         mat2.setQualityCertStatus("有");
         mat2.setArrivalDateText("2025.8.18 型号已变更");
         mat2.setStrikethrough(true);
+        mat2.setRemark("待更换");
+        mat2.setExtraFields(Map.of("ownerCode", "EQ-P1003", "spec", "Q=50m3/h"));
 
         ConstructionLogRespVO vo = new ConstructionLogRespVO();
         vo.setId(1L);
@@ -61,6 +65,7 @@ class ErpConstructionLogPdfServiceTest {
         vo.setCoordinationIssues("协调车间行车配合吊装");
         vo.setMaterials(List.of(mat1, mat2));
 
+        // 1. 历史默认列（null -> 位号 + 质量证明文件，共 7 列）
         byte[] pdfBytes = pdfService.renderPdf(vo);
 
         assertThat(pdfBytes).isNotNull();
@@ -68,6 +73,20 @@ class ErpConstructionLogPdfServiceTest {
         assertThat(new String(pdfBytes, 0, 5, StandardCharsets.US_ASCII)).isEqualTo("%PDF-");
 
         try (PdfReader reader = new PdfReader(pdfBytes)) {
+            assertThat(reader.getNumberOfPages()).isEqualTo(2);
+        }
+
+        // 2. 最小列模式（空列表 -> 仅 5 个固定核心列，验证字体缓存及动态列渲染）
+        vo.setMaterialOptionalColumns(Collections.emptyList());
+        byte[] minimalBytes = pdfService.renderPdf(vo);
+        try (PdfReader reader = new PdfReader(minimalBytes)) {
+            assertThat(reader.getNumberOfPages()).isEqualTo(2);
+        }
+
+        // 3. 全可选列模式（5 个可选列全开 -> 共 10 列）
+        vo.setMaterialOptionalColumns(List.of("positionNo", "ownerCode", "spec", "qualityCertStatus", "remark"));
+        byte[] fullBytes = pdfService.renderPdf(vo);
+        try (PdfReader reader = new PdfReader(fullBytes)) {
             assertThat(reader.getNumberOfPages()).isEqualTo(2);
         }
     }

@@ -80,4 +80,7 @@ public class ConstructionLogRespVO {
     @Schema(description = "材料构配件设备到货情况汇总快照")
     private List<ConstructionLogMaterialRespVO> materials;
 
+    @Schema(description = "第 2 页材料汇总表启用的可选列编码")
+    private List<String> materialOptionalColumns;
+
 }

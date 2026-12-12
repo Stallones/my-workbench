@@ -4,6 +4,7 @@ import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.constructionlog.ConstructionLogMaterialRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.constructionlog.ConstructionLogRespVO;
+import cn.iocoder.yudao.module.erp.construction.enums.ConstructionLogMaterialColumnEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ConstructionLogWeatherEnum;
 import com.lowagie.text.Document;
 import com.lowagie.text.Element;
@@ -50,6 +51,9 @@ public class ErpConstructionLogPdfService {
 
     @Value("${erp.construction-log.pdf-font-path:}")
     private String configuredFontPath;
+
+    /** 缓存已命中可用的中文字体候选路径，避免实时预览重复扫描磁盘 */
+    private volatile String cachedFontCandidate;
 
     public byte[] renderPdf(ConstructionLogRespVO data) {
         if (data == null) {
@@ -188,13 +192,17 @@ public class ErpConstructionLogPdfService {
         title.setSpacingAfter(8f);
         document.add(title);
 
-        PdfPTable table = new PdfPTable(new float[]{7f, 25f, 15f, 8f, 9f, 13f, 23f});
+        List<Page2Col> colSpecs = buildPage2Columns(data.getMaterialOptionalColumns());
+        float[] widths = new float[colSpecs.size()];
+        for (int i = 0; i < colSpecs.size(); i++) {
+            widths[i] = colSpecs.get(i).weight();
+        }
+        PdfPTable table = new PdfPTable(widths);
         table.setWidthPercentage(100);
         table.setHeaderRows(1);
 
-        String[] headers = {"序号", "名称", "位号", "单位", "数量", "质量证明文件", "进场日期"};
-        for (String h : headers) {
-            PdfPCell cell = new PdfPCell(new Phrase(h, headerFont));
+        for (Page2Col col : colSpecs) {
+            PdfPCell cell = new PdfPCell(new Phrase(col.title(), headerFont));
             cell.setHorizontalAlignment(Element.ALIGN_CENTER);
             cell.setVerticalAlignment(Element.ALIGN_MIDDLE);
             cell.setMinimumHeight(24f);
@@ -206,8 +214,8 @@ public class ErpConstructionLogPdfService {
 
         List<ConstructionLogMaterialRespVO> materials = data.getMaterials();
         if (CollUtil.isEmpty(materials)) {
-            PdfPCell emptyCell = new PdfPCell(new Phrase("暂无甲供材料到货记录", cellFont));
-            emptyCell.setColspan(7);
+            PdfPCell emptyCell = new PdfPCell(new Phrase("暂无材料到货记录", cellFont));
+            emptyCell.setColspan(colSpecs.size());
             emptyCell.setHorizontalAlignment(Element.ALIGN_CENTER);
             emptyCell.setVerticalAlignment(Element.ALIGN_MIDDLE);
             emptyCell.setMinimumHeight(32f);
@@ -219,21 +227,63 @@ public class ErpConstructionLogPdfService {
             for (int i = 0; i < materials.size(); i++) {
                 ConstructionLogMaterialRespVO item = materials.get(i);
                 boolean strike = Boolean.TRUE.equals(item.getStrikethrough());
-                String seq = String.valueOf(item.getSortOrder() != null ? item.getSortOrder() : (i + 1));
-                String cert = StrUtil.nullToEmpty(item.getQualityCertStatus());
                 Font rowFont = strike ? redCellFont : cellFont;
-                Font certFont = (strike || "有".equals(cert.trim())) ? redCellFont : cellFont;
+                String seq = String.valueOf(i + 1);
 
-                addMaterialCell(table, seq, rowFont, strike, Element.ALIGN_CENTER);
-                addMaterialCell(table, StrUtil.nullToEmpty(item.getMaterialName()), rowFont, strike, Element.ALIGN_CENTER);
-                addMaterialCell(table, StrUtil.nullToEmpty(item.getPositionNo()), rowFont, strike, Element.ALIGN_CENTER);
-                addMaterialCell(table, StrUtil.nullToEmpty(item.getUnit()), rowFont, strike, Element.ALIGN_CENTER);
-                addMaterialCell(table, formatQuantity(item.getQuantity()), rowFont, strike, Element.ALIGN_CENTER);
-                addMaterialCell(table, cert, certFont, strike, Element.ALIGN_CENTER);
-                addMaterialCell(table, StrUtil.nullToEmpty(item.getArrivalDateText()), rowFont, strike, Element.ALIGN_CENTER);
+                for (Page2Col col : colSpecs) {
+                    if (col.optional() != null) {
+                        ConstructionLogMaterialColumnEnum opt = col.optional();
+                        String val = opt.extractValue(item);
+                        Font cellSpecificFont = (opt == ConstructionLogMaterialColumnEnum.QUALITY_CERT_STATUS
+                                && (strike || "有".equals(val.trim())))
+                                ? redCellFont
+                                : rowFont;
+                        addMaterialCell(table, val, cellSpecificFont, strike, Element.ALIGN_CENTER);
+                    } else {
+                        String val = switch (col.fixedKey()) {
+                            case "seq" -> seq;
+                            case "name" -> StrUtil.nullToEmpty(item.getMaterialName());
+                            case "unit" -> StrUtil.nullToEmpty(item.getUnit());
+                            case "qty" -> formatQuantity(item.getQuantity());
+                            case "date" -> StrUtil.nullToEmpty(item.getArrivalDateText());
+                            default -> "";
+                        };
+                        addMaterialCell(table, val, rowFont, strike, Element.ALIGN_CENTER);
+                    }
+                }
             }
         }
         document.add(table);
+    }
+
+    private record Page2Col(String fixedKey, String title, float weight, ConstructionLogMaterialColumnEnum optional) {
+    }
+
+    private static List<Page2Col> buildPage2Columns(List<String> optionalColumnCodes) {
+        List<ConstructionLogMaterialColumnEnum> enabled =
+                ConstructionLogMaterialColumnEnum.resolveEnabledColumns(optionalColumnCodes);
+        List<Page2Col> cols = new java.util.ArrayList<>();
+        cols.add(new Page2Col("seq", "序号", 7f, null));
+        cols.add(new Page2Col("name", "名称", 24f, null));
+        for (ConstructionLogMaterialColumnEnum opt : enabled) {
+            if (opt.getPlacement() == ConstructionLogMaterialColumnEnum.Placement.AFTER_NAME) {
+                cols.add(new Page2Col(opt.getCode(), opt.getLabel(), opt.getPdfWeight(), opt));
+            }
+        }
+        cols.add(new Page2Col("unit", "单位", 8f, null));
+        cols.add(new Page2Col("qty", "数量", 9f, null));
+        for (ConstructionLogMaterialColumnEnum opt : enabled) {
+            if (opt.getPlacement() == ConstructionLogMaterialColumnEnum.Placement.AFTER_QUANTITY) {
+                cols.add(new Page2Col(opt.getCode(), opt.getLabel(), opt.getPdfWeight(), opt));
+            }
+        }
+        cols.add(new Page2Col("date", "进场日期", 20f, null));
+        for (ConstructionLogMaterialColumnEnum opt : enabled) {
+            if (opt.getPlacement() == ConstructionLogMaterialColumnEnum.Placement.AFTER_DATE) {
+                cols.add(new Page2Col(opt.getCode(), opt.getLabel(), opt.getPdfWeight(), opt));
+            }
+        }
+        return cols;
     }
 
     private Phrase buildWeatherPhrase(PdfWriter writer, ConstructionLogRespVO data, Font font) throws Exception {
@@ -352,6 +402,15 @@ public class ErpConstructionLogPdfService {
     }
 
     private BaseFont loadCjkBaseFont() throws Exception {
+        String cached = this.cachedFontCandidate;
+        if (StrUtil.isNotBlank(cached)) {
+            try {
+                return BaseFont.createFont(cached, BaseFont.IDENTITY_H, BaseFont.EMBEDDED);
+            } catch (Exception ex) {
+                log.warn("[loadCjkBaseFont][缓存字体({})加载失败，回退重扫]", cached, ex);
+                this.cachedFontCandidate = null;
+            }
+        }
         List<String> candidates = new java.util.ArrayList<>();
         if (StrUtil.isNotBlank(configuredFontPath)) {
             candidates.add(configuredFontPath.trim());
@@ -375,7 +434,9 @@ public class ErpConstructionLogPdfService {
             File f = new File(filePath);
             if (f.exists() && f.isFile()) {
                 try {
-                    return BaseFont.createFont(candidate, BaseFont.IDENTITY_H, BaseFont.EMBEDDED);
+                    BaseFont font = BaseFont.createFont(candidate, BaseFont.IDENTITY_H, BaseFont.EMBEDDED);
+                    this.cachedFontCandidate = candidate;
+                    return font;
                 } catch (Exception ex) {
                     log.warn("[loadCjkBaseFont][加载字体({})失败，继续尝试下一候选]", candidate, ex);
                 }

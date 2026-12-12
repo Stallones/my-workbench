@@ -2,6 +2,10 @@
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionLogApi } from '#/api/erp/construction/construction-log';
 
+import { computed, onActivated, onMounted, ref } from 'vue';
+import { useRouter } from 'vue-router';
+
+import { useAccess } from '@vben/access';
 import { Page, useVbenDrawer } from '@vben/common-ui';
 import { downloadFileFromBlob } from '@vben/utils';
 
@@ -23,15 +27,16 @@ import {
   useGridColumns,
   useGridFormSchema,
 } from './data';
-import FormDrawerComp from './modules/form-drawer.vue';
 import PreviewDrawerComp from './modules/preview-drawer.vue';
 
 defineOptions({ name: 'ErpConstructionLog' });
 
-const [FormDrawer, formDrawerApi] = useVbenDrawer({
-  connectedComponent: FormDrawerComp,
-  destroyOnClose: true,
-});
+const router = useRouter();
+const { hasAccessByCodes } = useAccess();
+const canEdit = computed(() =>
+  hasAccessByCodes(['erp:construction-log:update']),
+);
+const hasMounted = ref(false);
 
 const [PreviewDrawer, previewDrawerApi] = useVbenDrawer({
   connectedComponent: PreviewDrawerComp,
@@ -42,20 +47,34 @@ function handleRefresh() {
   void gridApi.query();
 }
 
+onMounted(() => {
+  hasMounted.value = true;
+});
+
+onActivated(() => {
+  if (hasMounted.value) {
+    handleRefresh();
+  }
+});
+
+/** 新增（独立隐藏菜单整页） */
 function handleCreate() {
-  formDrawerApi.setData({ mode: 'create' }).open();
+  void router.push('/erp/engineering/construction-log-form');
 }
 
+/** 编辑（独立隐藏菜单整页） */
 function handleEdit(row: ErpConstructionLogApi.ConstructionLog) {
-  formDrawerApi.setData({ mode: 'edit', record: row }).open();
+  if (!row.id) {
+    return;
+  }
+  void router.push({
+    path: '/erp/engineering/construction-log-form',
+    query: { id: String(row.id) },
+  });
 }
 
 function handlePreview(row: ErpConstructionLogApi.ConstructionLog) {
   previewDrawerApi.setData({ id: row.id, record: row }).open();
-}
-
-function handlePreviewById(id: number) {
-  previewDrawerApi.setData({ id }).open();
 }
 
 async function handleExportPdf(row: ErpConstructionLogApi.ConstructionLog) {
@@ -140,7 +159,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
 
 <template>
   <Page auto-content-height>
-    <FormDrawer @success="handleRefresh" @preview="handlePreviewById" />
     <PreviewDrawer @edit="handleEdit" />
     <Grid table-title="施工日志">
       <template #toolbar-tools>
@@ -158,13 +176,16 @@ const [Grid, gridApi] = useVbenVxeGrid({
       </template>
       <template #logNo="{ row }">
         <Button
+          v-if="canEdit"
           class="!px-0"
           size="small"
           type="link"
-          @click.stop="handlePreview(row)"
+          title="点击编辑施工日志"
+          @click.stop="handleEdit(row)"
         >
           {{ row.logNo || 'HFL-WX-2026-001' }}
         </Button>
+        <span v-else>{{ row.logNo || 'HFL-WX-2026-001' }}</span>
       </template>
       <template #logDate="{ row }">
         {{ toDateString(row.logDate) || '-' }}
@@ -178,25 +199,11 @@ const [Grid, gridApi] = useVbenVxeGrid({
         <TableAction
           :actions="[
             {
-              label: '导出预览',
-              type: 'link',
-              icon: ACTION_ICON.VIEW,
-              auth: ['erp:construction-log:query'],
-              onClick: handlePreview.bind(null, row),
-            },
-            {
               label: '导出 PDF',
               type: 'link',
               icon: ACTION_ICON.DOWNLOAD,
               auth: ['erp:construction-log:export', 'erp:construction-log:query'],
               onClick: handleExportPdf.bind(null, row),
-            },
-            {
-              label: $t('common.edit'),
-              type: 'link',
-              icon: ACTION_ICON.EDIT,
-              auth: ['erp:construction-log:update'],
-              onClick: handleEdit.bind(null, row),
             },
             {
               label: $t('common.delete'),

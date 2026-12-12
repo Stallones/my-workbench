@@ -57,6 +57,7 @@ services:
     volumes:
       - prod-workbench-data:/data
       - prod-workbench-logs:/logs
+      - /mnt/c/Windows/Fonts:/mnt/c/Windows/Fonts:ro
     networks:
       - prod-net
       - prod-workbench-internal

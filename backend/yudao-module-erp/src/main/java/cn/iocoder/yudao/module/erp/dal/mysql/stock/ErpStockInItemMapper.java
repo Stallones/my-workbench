@@ -91,7 +91,7 @@ public interface ErpStockInItemMapper extends BaseMapperX<ErpStockInItemDO> {
      * 查询截至指定日期（含当日）的甲供入库到货明细，用于施工日志汇总与当日到货快照
      */
     @Select("SELECT h.id AS stock_in_id, h.no AS stock_in_no, h.arrival_date AS arrival_date, h.in_time AS in_time, "
-            + "i.id AS stock_in_item_id, i.item_name AS item_name, i.spec AS spec, i.unit AS unit, i.count AS count, "
+            + "i.id AS stock_in_item_id, i.item_code AS item_code, i.item_name AS item_name, i.spec AS spec, i.unit AS unit, i.count AS count, "
             + "i.position_no AS position_no, i.quality_cert_status AS quality_cert_status, "
             + "i.strikethrough AS strikethrough, i.change_note AS change_note, i.remark AS remark "
             + "FROM erp_stock_in_item i "
@@ -112,6 +112,7 @@ public interface ErpStockInItemMapper extends BaseMapperX<ErpStockInItemDO> {
         private LocalDate arrivalDate;
         private LocalDateTime inTime;
         private Long stockInItemId;
+        private String itemCode;
         private String itemName;
         private String spec;
         private String unit;

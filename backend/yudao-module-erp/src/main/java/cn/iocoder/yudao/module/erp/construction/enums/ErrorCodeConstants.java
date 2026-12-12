@@ -643,5 +643,6 @@ public interface ErrorCodeConstants {
     ErrorCode CONSTRUCTION_LOG_NOT_EXISTS = new ErrorCode(1_031_116_000, "施工日志不存在");
     ErrorCode CONSTRUCTION_LOG_WEATHER_INVALID = new ErrorCode(1_031_116_001, "施工日志天气类型({})不合法，仅支持 SUNNY/CLOUDY/RAINY/SNOWY");
     ErrorCode CONSTRUCTION_LOG_PDF_EXPORT_FAIL = new ErrorCode(1_031_116_002, "施工日志 PDF 导出失败：{}");
+    ErrorCode CONSTRUCTION_LOG_MATERIAL_FIELD_REQUIRED = new ErrorCode(1_031_116_003, "第 {} 行材料明细缺少必填项：{}");
 
 }

@@ -32,7 +32,11 @@ public class ErpConstructionLogMaterialDO extends BaseDO {
      */
     private Integer sortOrder;
     /**
-     * 来源甲供入库单编号（手工行可空）
+     * 来源单据类型（MANUAL / OWNER_SUPPLIED_IN / PURCHASE_IN）
+     */
+    private String sourceBillType;
+    /**
+     * 来源入库单编号（手工行可空）
      */
     private Long sourceStockInId;
     /**
@@ -75,5 +79,9 @@ public class ErpConstructionLogMaterialDO extends BaseDO {
      * 备注
      */
     private String remark;
+    /**
+     * 可扩展可选列 JSON（如 ownerCode / spec）
+     */
+    private String extraFields;
 
 }

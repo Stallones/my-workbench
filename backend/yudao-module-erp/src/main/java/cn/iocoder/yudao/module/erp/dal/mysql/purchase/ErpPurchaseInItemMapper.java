@@ -4,9 +4,14 @@ import cn.hutool.core.collection.CollUtil;
 import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInItemDO;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import lombok.Data;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
@@ -61,4 +66,36 @@ public interface ErpPurchaseInItemMapper extends BaseMapperX<ErpPurchaseInItemDO
     default long selectCountByCatalogId(Long catalogId) {
         return selectCount(ErpPurchaseInItemDO::getCatalogId, catalogId);
     }
+
+    /**
+     * 查询截至指定日期（含当日）的采购入库到货明细，用于施工日志材料勾选导入
+     */
+    @Select("SELECT h.id AS purchase_in_id, h.no AS purchase_in_no, h.arrival_date AS arrival_date, h.in_time AS in_time, "
+            + "i.id AS purchase_in_item_id, i.item_code AS item_code, i.item_name AS item_name, i.spec AS spec, i.unit AS unit, "
+            + "i.count AS count, i.remark AS remark "
+            + "FROM erp_purchase_in_items i "
+            + "INNER JOIN erp_purchase_in h ON h.id = i.in_id "
+            + "WHERE i.deleted = 0 AND h.deleted = 0 "
+            + "  AND h.status IN (10, 20) "
+            + "  AND h.project_id = #{projectId} "
+            + "  AND COALESCE(h.arrival_date, CAST(h.in_time AS date)) <= #{logDate} "
+            + "ORDER BY COALESCE(h.arrival_date, CAST(h.in_time AS date)) DESC, h.id DESC, i.id ASC")
+    List<PurchaseArrivalItem> selectPurchaseArrivalItemsUpToDate(@Param("projectId") Long projectId,
+                                                                 @Param("logDate") LocalDate logDate);
+
+    @Data
+    class PurchaseArrivalItem {
+        private Long purchaseInId;
+        private String purchaseInNo;
+        private LocalDate arrivalDate;
+        private LocalDateTime inTime;
+        private Long purchaseInItemId;
+        private String itemCode;
+        private String itemName;
+        private String spec;
+        private String unit;
+        private BigDecimal count;
+        private String remark;
+    }
+
 }

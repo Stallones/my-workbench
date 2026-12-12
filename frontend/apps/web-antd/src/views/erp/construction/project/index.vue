@@ -8,7 +8,7 @@ import { useAccess } from '@vben/access';
 import { confirm, Page, useVbenModal } from '@vben/common-ui';
 import { downloadFileFromBlobPart } from '@vben/utils';
 
-import { Button, message } from 'ant-design-vue';
+import { Button, message, Tabs } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -22,6 +22,7 @@ import { invalidateDefaultProjectCache } from '#/views/erp/construction/shared/u
 import { useResizablePane } from '#/views/erp/construction/shared/use-resizable-pane';
 
 import { useGridColumns, useGridFormSchema } from './data';
+import BoqSubTable from './modules/boq-sub-table.vue';
 import ContractSubTable from './modules/contract-sub-table.vue';
 import Form from './modules/form.vue';
 import ProjectDetail from './modules/project-detail.vue';
@@ -30,6 +31,7 @@ import ProjectDetail from './modules/project-detail.vue';
 defineOptions({ name: 'ErpConstructionProject' });
 
 const selectedProject = ref<ErpConstructionProjectApi.Project>();
+const activeSubTab = ref<'boq' | 'contracts'>('contracts');
 
 /** 主表高度（可拖拽调整），默认约占可视区 45% */
 const {
@@ -264,10 +266,56 @@ const [Grid, gridApi] = useVbenVxeGrid({
         ></span>
       </div>
 
-      <!-- 子表：项目合同 -->
+      <!-- 子表：项目合同 / 合同清单 -->
       <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <ContractSubTable :project-id="selectedProject?.id" />
+        <Tabs
+          v-model:active-key="activeSubTab"
+          class="project-sub-tabs flex h-full min-h-0 flex-col"
+        >
+          <Tabs.TabPane key="contracts" tab="项目合同">
+            <ContractSubTable :project-id="selectedProject?.id" />
+          </Tabs.TabPane>
+          <Tabs.TabPane
+            v-if="hasAccessByCodes(['erp:boq:query'])"
+            key="boq"
+            tab="合同清单"
+          >
+            <BoqSubTable :project-id="selectedProject?.id" />
+          </Tabs.TabPane>
+        </Tabs>
       </div>
     </div>
   </Page>
 </template>
+
+<style scoped>
+.project-sub-tabs :deep(.ant-tabs-nav) {
+  margin-bottom: 8px;
+}
+
+.project-sub-tabs :deep(.ant-tabs-content-holder) {
+  display: flex;
+  flex: 1 1 0%;
+  min-height: 0;
+}
+
+.project-sub-tabs :deep(.ant-tabs-content) {
+  display: flex;
+  flex: 1 1 0%;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.project-sub-tabs :deep(.ant-tabs-tabpane) {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.project-sub-tabs :deep(.ant-tabs-tabpane-hidden) {
+  display: none;
+}
+</style>

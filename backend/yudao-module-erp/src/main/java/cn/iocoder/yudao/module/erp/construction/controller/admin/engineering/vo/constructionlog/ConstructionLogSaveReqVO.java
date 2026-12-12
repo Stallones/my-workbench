@@ -71,8 +71,11 @@ public class ConstructionLogSaveReqVO {
     @Schema(description = "备注")
     private String remark;
 
-    @Schema(description = "第 2 页材料构配件设备到货情况汇总快照（为空时自动从截至日志日期的甲供入库生成）")
+    @Schema(description = "第 2 页材料构配件设备到货情况汇总快照")
     @Valid
     private List<ConstructionLogMaterialSaveReqVO> materials;
+
+    @Schema(description = "第 2 页材料汇总表启用的可选列编码（null=默认兼容，空数组=不启用任何可选列）")
+    private List<String> materialOptionalColumns;
 
 }

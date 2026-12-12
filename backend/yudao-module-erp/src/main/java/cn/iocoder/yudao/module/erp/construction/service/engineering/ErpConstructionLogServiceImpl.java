@@ -2,9 +2,11 @@ package cn.iocoder.yudao.module.erp.construction.service.engineering;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
+import cn.hutool.json.JSONObject;
+import cn.hutool.json.JSONUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
-import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.constructionlog.ConstructionLogDefaultsRespVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.constructionlog.ConstructionLogInboundCandidateRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.constructionlog.ConstructionLogMaterialPullRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.constructionlog.ConstructionLogMaterialRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.constructionlog.ConstructionLogMaterialSaveReqVO;
@@ -16,9 +18,11 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpCo
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpConstructionLogMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpConstructionLogMaterialMapper;
+import cn.iocoder.yudao.module.erp.construction.enums.ConstructionLogMaterialColumnEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ConstructionLogSourceTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ConstructionLogWeatherEnum;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockInItemMapper;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
@@ -30,8 +34,11 @@ import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -39,6 +46,7 @@ import java.util.stream.Collectors;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertMap;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertSet;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.CONSTRUCTION_LOG_MATERIAL_FIELD_REQUIRED;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.CONSTRUCTION_LOG_NOT_EXISTS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.CONSTRUCTION_LOG_WEATHER_INVALID;
 
@@ -51,6 +59,9 @@ public class ErpConstructionLogServiceImpl implements ErpConstructionLogService 
 
     public static final String DEFAULT_LOG_NO = "HFL-WX-2026-001";
     public static final String DEFAULT_CONSTRUCTION_UNIT = "湖北万兴建安有限公司";
+    public static final String SOURCE_BILL_MANUAL = "MANUAL";
+    public static final String SOURCE_BILL_OWNER_SUPPLIED_IN = "OWNER_SUPPLIED_IN";
+    public static final String SOURCE_BILL_PURCHASE_IN = "PURCHASE_IN";
     private static final DateTimeFormatter MATERIAL_DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy.M.d");
 
     @Resource
@@ -61,11 +72,12 @@ public class ErpConstructionLogServiceImpl implements ErpConstructionLogService 
     private ErpProjectService projectService;
     @Resource
     private ErpStockInItemMapper stockInItemMapper;
+    @Resource
+    private ErpPurchaseInItemMapper purchaseInItemMapper;
 
     @Override
     public ConstructionLogDefaultsRespVO getDefaults(Long projectId, LocalDate logDate) {
         ErpProjectDO project = projectService.validateProjectExists(projectId);
-        LocalDate effectiveDate = logDate != null ? logDate : LocalDate.now();
         ErpConstructionLogDO latest = constructionLogMapper.selectLatestByProjectId(projectId);
 
         ConstructionLogDefaultsRespVO resp = new ConstructionLogDefaultsRespVO();
@@ -76,9 +88,48 @@ public class ErpConstructionLogServiceImpl implements ErpConstructionLogService 
         resp.setConstructionUnit(latest != null && StrUtil.isNotBlank(latest.getConstructionUnit())
                 ? latest.getConstructionUnit().trim() : DEFAULT_CONSTRUCTION_UNIT);
 
-        ConstructionLogMaterialPullRespVO pulled = buildPulledMaterials(projectId, effectiveDate);
-        resp.setDailyArrivalText(pulled.getDailyArrivalText());
-        resp.setMaterials(pulled.getMaterials());
+        // 新建日志默认沿用上一篇日志内容、材料汇总快照与可选列配置（将旧的"当日"标记重置为累计），不再强拉覆盖
+        resp.setDailyArrivalText("/");
+        if (latest != null && latest.getId() != null) {
+            resp.setLatestLogDate(latest.getLogDate());
+            resp.setWorkerCount(latest.getWorkerCount());
+            resp.setManagerCount(latest.getManagerCount());
+            resp.setMachineryDesc(StrUtil.nullToEmpty(latest.getMachineryDesc()));
+            resp.setWeatherTypes(StrUtil.isNotBlank(latest.getWeatherTypes())
+                    ? StrUtil.splitTrim(latest.getWeatherTypes(), ',')
+                    : Collections.emptyList());
+            resp.setTempMin(StrUtil.nullToEmpty(latest.getTempMin()));
+            resp.setTempMax(StrUtil.nullToEmpty(latest.getTempMax()));
+            resp.setOverallProgress(StrUtil.nullToEmpty(latest.getOverallProgress()));
+            resp.setTodayWorkSummary(StrUtil.nullToEmpty(latest.getTodayWorkSummary()));
+            resp.setTomorrowWorkPlan(StrUtil.nullToEmpty(latest.getTomorrowWorkPlan()));
+            resp.setCoordinationIssues(StrUtil.nullToEmpty(latest.getCoordinationIssues()));
+            resp.setRemark(StrUtil.nullToEmpty(latest.getRemark()));
+            resp.setMaterialOptionalColumns(parseMaterialOptionalColumns(latest.getMaterialOptionalColumns()));
+            List<ErpConstructionLogMaterialDO> prevMaterials = constructionLogMaterialMapper.selectListByLogId(latest.getId());
+            List<ConstructionLogMaterialRespVO> inherited = new ArrayList<>(prevMaterials.size());
+            for (int i = 0; i < prevMaterials.size(); i++) {
+                ErpConstructionLogMaterialDO item = prevMaterials.get(i);
+                ConstructionLogMaterialRespVO vo = toMaterialRespVO(item, i + 1);
+                vo.setId(null);
+                vo.setLogId(null);
+                vo.setIsDailyArrival(false);
+                inherited.add(vo);
+            }
+            resp.setMaterials(inherited);
+        } else {
+            resp.setMachineryDesc("");
+            resp.setWeatherTypes(Collections.emptyList());
+            resp.setTempMin("");
+            resp.setTempMax("");
+            resp.setOverallProgress("");
+            resp.setTodayWorkSummary("");
+            resp.setTomorrowWorkPlan("");
+            resp.setCoordinationIssues("");
+            resp.setRemark("");
+            resp.setMaterialOptionalColumns(Collections.emptyList());
+            resp.setMaterials(Collections.emptyList());
+        }
         return resp;
     }
 
@@ -90,16 +141,190 @@ public class ErpConstructionLogServiceImpl implements ErpConstructionLogService 
     }
 
     @Override
+    public List<ConstructionLogInboundCandidateRespVO> getInboundMaterialCandidates(
+            Long projectId, LocalDate logDate, String sourceBillType, Boolean dailyOnly, String keyword) {
+        projectService.validateProjectExists(projectId);
+        LocalDate effectiveDate = logDate != null ? logDate : LocalDate.now();
+        String typeFilter = StrUtil.trimToEmpty(sourceBillType).toUpperCase(Locale.ROOT);
+        boolean includeOwnerSupplied = StrUtil.isBlank(typeFilter) || SOURCE_BILL_OWNER_SUPPLIED_IN.equals(typeFilter);
+        boolean includePurchaseIn = StrUtil.isBlank(typeFilter) || SOURCE_BILL_PURCHASE_IN.equals(typeFilter);
+
+        List<ConstructionLogInboundCandidateRespVO> candidates = new ArrayList<>();
+        if (includeOwnerSupplied) {
+            List<ErpStockInItemMapper.OwnerSuppliedArrivalItem> ownerItems =
+                    stockInItemMapper.selectOwnerSuppliedArrivalItemsUpToDate(projectId, effectiveDate);
+            if (CollUtil.isNotEmpty(ownerItems)) {
+                for (ErpStockInItemMapper.OwnerSuppliedArrivalItem raw : ownerItems) {
+                    LocalDate itemDate = raw.getArrivalDate() != null
+                            ? raw.getArrivalDate()
+                            : (raw.getInTime() != null ? raw.getInTime().toLocalDate() : null);
+                    boolean isDaily = itemDate != null && itemDate.equals(effectiveDate);
+                    String dateStr = itemDate != null ? itemDate.format(MATERIAL_DATE_FORMATTER) : "";
+                    String changeNote = StrUtil.trimToEmpty(raw.getChangeNote());
+                    String arrivalDateText = StrUtil.isNotBlank(changeNote)
+                            ? (StrUtil.isNotBlank(dateStr) ? dateStr + " " + changeNote : changeNote)
+                            : dateStr;
+
+                    ConstructionLogInboundCandidateRespVO vo = new ConstructionLogInboundCandidateRespVO();
+                    vo.setSourceBillType(SOURCE_BILL_OWNER_SUPPLIED_IN);
+                    vo.setSourceBillId(raw.getStockInId());
+                    vo.setSourceBillItemId(raw.getStockInItemId());
+                    vo.setBillNo(StrUtil.nullToEmpty(raw.getStockInNo()));
+                    vo.setArrivalDate(itemDate);
+                    vo.setArrivalDateText(arrivalDateText);
+                    vo.setIsDailyArrival(isDaily);
+                    vo.setMaterialName(StrUtil.nullToEmpty(raw.getItemName()));
+                    vo.setOwnerCode(StrUtil.nullToEmpty(raw.getItemCode()));
+                    vo.setSpec(StrUtil.nullToEmpty(raw.getSpec()));
+                    vo.setPositionNo(StrUtil.nullToEmpty(raw.getPositionNo()));
+                    vo.setUnit(StrUtil.nullToEmpty(raw.getUnit()));
+                    vo.setQuantity(raw.getCount());
+                    vo.setQualityCertStatus(StrUtil.nullToEmpty(raw.getQualityCertStatus()));
+                    vo.setStrikethrough(Boolean.TRUE.equals(raw.getStrikethrough()));
+                    vo.setRemark(StrUtil.nullToEmpty(raw.getRemark()));
+                    candidates.add(vo);
+                }
+            }
+        }
+
+        if (includePurchaseIn) {
+            List<ErpPurchaseInItemMapper.PurchaseArrivalItem> purchaseItems =
+                    purchaseInItemMapper.selectPurchaseArrivalItemsUpToDate(projectId, effectiveDate);
+            if (CollUtil.isNotEmpty(purchaseItems)) {
+                for (ErpPurchaseInItemMapper.PurchaseArrivalItem raw : purchaseItems) {
+                    LocalDate itemDate = raw.getArrivalDate() != null
+                            ? raw.getArrivalDate()
+                            : (raw.getInTime() != null ? raw.getInTime().toLocalDate() : null);
+                    boolean isDaily = itemDate != null && itemDate.equals(effectiveDate);
+                    String dateStr = itemDate != null ? itemDate.format(MATERIAL_DATE_FORMATTER) : "";
+
+                    ConstructionLogInboundCandidateRespVO vo = new ConstructionLogInboundCandidateRespVO();
+                    vo.setSourceBillType(SOURCE_BILL_PURCHASE_IN);
+                    vo.setSourceBillId(raw.getPurchaseInId());
+                    vo.setSourceBillItemId(raw.getPurchaseInItemId());
+                    vo.setBillNo(StrUtil.nullToEmpty(raw.getPurchaseInNo()));
+                    vo.setArrivalDate(itemDate);
+                    vo.setArrivalDateText(dateStr);
+                    vo.setIsDailyArrival(isDaily);
+                    vo.setMaterialName(StrUtil.nullToEmpty(raw.getItemName()));
+                    vo.setOwnerCode(StrUtil.nullToEmpty(raw.getItemCode()));
+                    vo.setSpec(StrUtil.nullToEmpty(raw.getSpec()));
+                    vo.setPositionNo("");
+                    vo.setUnit(StrUtil.nullToEmpty(raw.getUnit()));
+                    vo.setQuantity(raw.getCount());
+                    vo.setQualityCertStatus("");
+                    vo.setStrikethrough(false);
+                    vo.setRemark(StrUtil.nullToEmpty(raw.getRemark()));
+                    candidates.add(vo);
+                }
+            }
+        }
+
+        String kw = StrUtil.trimToNull(keyword);
+        String kwLower = kw != null ? kw.toLowerCase(Locale.ROOT) : null;
+        return candidates.stream()
+                .filter(item -> !Boolean.TRUE.equals(dailyOnly) || Boolean.TRUE.equals(item.getIsDailyArrival()))
+                .filter(item -> kwLower == null || matchesCandidateKeyword(item, kwLower))
+                .sorted(Comparator
+                        .comparing((ConstructionLogInboundCandidateRespVO c) -> Boolean.TRUE.equals(c.getIsDailyArrival())).reversed()
+                        .thenComparing(ConstructionLogInboundCandidateRespVO::getArrivalDate,
+                                Comparator.nullsLast(Comparator.reverseOrder()))
+                        .thenComparing(ConstructionLogInboundCandidateRespVO::getSourceBillType,
+                                Comparator.nullsLast(String::compareTo))
+                        .thenComparing(ConstructionLogInboundCandidateRespVO::getSourceBillId,
+                                Comparator.nullsLast(Comparator.reverseOrder()))
+                        .thenComparing(ConstructionLogInboundCandidateRespVO::getSourceBillItemId,
+                                Comparator.nullsLast(Long::compareTo)))
+                .toList();
+    }
+
+    @Override
+    public ConstructionLogRespVO buildPreviewVO(ConstructionLogSaveReqVO reqVO) {
+        ConstructionLogRespVO resp = new ConstructionLogRespVO();
+        if (reqVO == null) {
+            resp.setLogNo(DEFAULT_LOG_NO);
+            resp.setLogDate(LocalDate.now());
+            resp.setConstructionUnit(DEFAULT_CONSTRUCTION_UNIT);
+            resp.setDailyArrivalText("/");
+            resp.setWeatherTypes(Collections.emptyList());
+            resp.setMaterials(Collections.emptyList());
+            return resp;
+        }
+        resp.setId(reqVO.getId());
+        resp.setProjectId(reqVO.getProjectId());
+        resp.setLogNo(StrUtil.blankToDefault(StrUtil.trim(reqVO.getLogNo()), DEFAULT_LOG_NO));
+        resp.setLogDate(reqVO.getLogDate() != null ? reqVO.getLogDate() : LocalDate.now());
+        resp.setEngineeringName(StrUtil.nullToEmpty(reqVO.getEngineeringName()));
+        resp.setConstructionUnit(StrUtil.blankToDefault(StrUtil.trim(reqVO.getConstructionUnit()), DEFAULT_CONSTRUCTION_UNIT));
+        resp.setWorkerCount(reqVO.getWorkerCount());
+        resp.setManagerCount(reqVO.getManagerCount());
+        resp.setMachineryDesc(StrUtil.nullToEmpty(reqVO.getMachineryDesc()));
+        resp.setTempMin(StrUtil.trimToEmpty(reqVO.getTempMin()));
+        resp.setTempMax(StrUtil.trimToEmpty(reqVO.getTempMax()));
+        resp.setDailyArrivalText(StrUtil.blankToDefault(StrUtil.trim(reqVO.getDailyArrivalText()), "/"));
+        resp.setOverallProgress(StrUtil.nullToEmpty(reqVO.getOverallProgress()));
+        resp.setTodayWorkSummary(StrUtil.nullToEmpty(reqVO.getTodayWorkSummary()));
+        resp.setTomorrowWorkPlan(StrUtil.nullToEmpty(reqVO.getTomorrowWorkPlan()));
+        resp.setCoordinationIssues(StrUtil.nullToEmpty(reqVO.getCoordinationIssues()));
+        resp.setRemark(StrUtil.nullToEmpty(reqVO.getRemark()));
+        resp.setMaterialOptionalColumns(reqVO.getMaterialOptionalColumns());
+
+        Set<String> weatherCodes = new LinkedHashSet<>();
+        if (CollUtil.isNotEmpty(reqVO.getWeatherTypes())) {
+            for (String raw : reqVO.getWeatherTypes()) {
+                ConstructionLogWeatherEnum weatherEnum = ConstructionLogWeatherEnum.of(raw);
+                if (weatherEnum != null) {
+                    weatherCodes.add(weatherEnum.getCode());
+                }
+            }
+        }
+        resp.setWeatherTypes(new ArrayList<>(weatherCodes));
+
+        List<ConstructionLogMaterialSaveReqVO> reqMaterials = reqVO.getMaterials();
+        if (CollUtil.isEmpty(reqMaterials)) {
+            resp.setMaterials(Collections.emptyList());
+        } else {
+            List<ConstructionLogMaterialRespVO> matVOs = new ArrayList<>(reqMaterials.size());
+            for (int i = 0; i < reqMaterials.size(); i++) {
+                ConstructionLogMaterialSaveReqVO m = reqMaterials.get(i);
+                ConstructionLogMaterialRespVO matVO = new ConstructionLogMaterialRespVO();
+                matVO.setSortOrder(i + 1);
+                matVO.setSourceBillType(normalizeSourceBillType(
+                        m.getSourceBillType(), m.getSourceStockInId(), m.getSourceStockInItemId()));
+                matVO.setSourceStockInId(m.getSourceStockInId());
+                matVO.setSourceStockInItemId(m.getSourceStockInItemId());
+                matVO.setMaterialName(StrUtil.nullToEmpty(m.getMaterialName()));
+                matVO.setPositionNo(StrUtil.nullToEmpty(m.getPositionNo()));
+                matVO.setUnit(StrUtil.nullToEmpty(m.getUnit()));
+                matVO.setQuantity(m.getQuantity());
+                matVO.setQualityCertStatus(StrUtil.nullToEmpty(m.getQualityCertStatus()));
+                matVO.setArrivalDateText(StrUtil.nullToEmpty(m.getArrivalDateText()));
+                matVO.setIsDailyArrival(Boolean.TRUE.equals(m.getIsDailyArrival()));
+                matVO.setStrikethrough(Boolean.TRUE.equals(m.getStrikethrough()));
+                matVO.setRemark(StrUtil.nullToEmpty(m.getRemark()));
+                matVO.setExtraFields(copyExtraFields(m.getExtraFields()));
+                matVOs.add(matVO);
+            }
+            resp.setMaterials(matVOs);
+        }
+        return resp;
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public Long createConstructionLog(ConstructionLogSaveReqVO createReqVO) {
         ErpProjectDO project = projectService.validateProjectExists(createReqVO.getProjectId());
         String weatherJoined = normalizeAndValidateWeather(createReqVO.getWeatherTypes());
+        if (createReqVO.getMaterials() != null) {
+            validateMaterialsForSave(createReqVO.getMaterials());
+        }
         LocalDate logDate = createReqVO.getLogDate() != null ? createReqVO.getLogDate() : LocalDate.now();
 
         ErpConstructionLogDO latest = null;
         if (StrUtil.isBlank(createReqVO.getLogNo())
                 || StrUtil.isBlank(createReqVO.getEngineeringName())
-                || StrUtil.isBlank(createReqVO.getConstructionUnit())) {
+                || StrUtil.isBlank(createReqVO.getConstructionUnit())
+                || createReqVO.getMaterialOptionalColumns() == null) {
             latest = constructionLogMapper.selectLatestByProjectId(createReqVO.getProjectId());
         }
 
@@ -109,6 +334,9 @@ public class ErpConstructionLogServiceImpl implements ErpConstructionLogService 
                 latest != null ? latest.getEngineeringName() : null, StrUtil.nullToEmpty(project.getName()));
         String constructionUnit = resolveWithFallback(createReqVO.getConstructionUnit(),
                 latest != null ? latest.getConstructionUnit() : null, DEFAULT_CONSTRUCTION_UNIT);
+        String materialOptionalColumns = createReqVO.getMaterialOptionalColumns() != null
+                ? serializeMaterialOptionalColumns(createReqVO.getMaterialOptionalColumns())
+                : (latest != null ? latest.getMaterialOptionalColumns() : null);
 
         ConstructionLogMaterialPullRespVO pulled = null;
         if (createReqVO.getMaterials() == null || createReqVO.getDailyArrivalText() == null) {
@@ -146,6 +374,7 @@ public class ErpConstructionLogServiceImpl implements ErpConstructionLogService 
                 .tomorrowWorkPlan(StrUtil.nullToEmpty(createReqVO.getTomorrowWorkPlan()))
                 .coordinationIssues(StrUtil.nullToEmpty(createReqVO.getCoordinationIssues()))
                 .sourceType(sourceType)
+                .materialOptionalColumns(materialOptionalColumns)
                 .remark(StrUtil.nullToEmpty(createReqVO.getRemark()))
                 .build();
         constructionLogMapper.insert(logDO);
@@ -165,6 +394,9 @@ public class ErpConstructionLogServiceImpl implements ErpConstructionLogService 
         ErpConstructionLogDO existing = validateLogExists(updateReqVO.getId());
         ErpProjectDO project = projectService.validateProjectExists(updateReqVO.getProjectId());
         String weatherJoined = normalizeAndValidateWeather(updateReqVO.getWeatherTypes());
+        if (updateReqVO.getMaterials() != null) {
+            validateMaterialsForSave(updateReqVO.getMaterials());
+        }
         LocalDate logDate = updateReqVO.getLogDate() != null ? updateReqVO.getLogDate() : existing.getLogDate();
 
         String logNo = StrUtil.isNotBlank(updateReqVO.getLogNo())
@@ -214,6 +446,9 @@ public class ErpConstructionLogServiceImpl implements ErpConstructionLogService 
                 .coordinationIssues(updateReqVO.getCoordinationIssues() != null
                         ? updateReqVO.getCoordinationIssues() : existing.getCoordinationIssues())
                 .sourceType(sourceType)
+                .materialOptionalColumns(updateReqVO.getMaterialOptionalColumns() != null
+                        ? serializeMaterialOptionalColumns(updateReqVO.getMaterialOptionalColumns())
+                        : existing.getMaterialOptionalColumns())
                 .remark(updateReqVO.getRemark() != null ? updateReqVO.getRemark() : existing.getRemark())
                 .build();
         constructionLogMapper.updateById(updateObj);
@@ -245,7 +480,11 @@ public class ErpConstructionLogServiceImpl implements ErpConstructionLogService 
         }
         List<ErpConstructionLogMaterialDO> materials = constructionLogMaterialMapper.selectListByLogId(id);
         respVO.setMaterialCount(materials.size());
-        respVO.setMaterials(BeanUtils.toBean(materials, ConstructionLogMaterialRespVO.class));
+        List<ConstructionLogMaterialRespVO> materialVOs = new ArrayList<>(materials.size());
+        for (int i = 0; i < materials.size(); i++) {
+            materialVOs.add(toMaterialRespVO(materials.get(i), i + 1));
+        }
+        respVO.setMaterials(materialVOs);
         return respVO;
     }
 
@@ -297,6 +536,7 @@ public class ErpConstructionLogServiceImpl implements ErpConstructionLogService 
 
                 ConstructionLogMaterialRespVO vo = new ConstructionLogMaterialRespVO();
                 vo.setSortOrder(seq++);
+                vo.setSourceBillType(SOURCE_BILL_OWNER_SUPPLIED_IN);
                 vo.setSourceStockInId(raw.getStockInId());
                 vo.setSourceStockInItemId(raw.getStockInItemId());
                 vo.setMaterialName(StrUtil.nullToEmpty(raw.getItemName()));
@@ -357,18 +597,21 @@ public class ErpConstructionLogServiceImpl implements ErpConstructionLogService 
             ConstructionLogMaterialSaveReqVO req = reqs.get(i);
             list.add(ErpConstructionLogMaterialDO.builder()
                     .logId(logId)
-                    .sortOrder(req.getSortOrder() != null ? req.getSortOrder() : i + 1)
+                    .sortOrder(i + 1)
+                    .sourceBillType(normalizeSourceBillType(
+                            req.getSourceBillType(), req.getSourceStockInId(), req.getSourceStockInItemId()))
                     .sourceStockInId(req.getSourceStockInId())
                     .sourceStockInItemId(req.getSourceStockInItemId())
-                    .materialName(StrUtil.nullToEmpty(req.getMaterialName()))
-                    .positionNo(StrUtil.nullToEmpty(req.getPositionNo()))
-                    .unit(StrUtil.nullToEmpty(req.getUnit()))
+                    .materialName(StrUtil.trimToEmpty(req.getMaterialName()))
+                    .positionNo(StrUtil.trimToEmpty(req.getPositionNo()))
+                    .unit(StrUtil.trimToEmpty(req.getUnit()))
                     .quantity(req.getQuantity())
-                    .qualityCertStatus(StrUtil.nullToEmpty(req.getQualityCertStatus()))
-                    .arrivalDateText(StrUtil.nullToEmpty(req.getArrivalDateText()))
+                    .qualityCertStatus(StrUtil.trimToEmpty(req.getQualityCertStatus()))
+                    .arrivalDateText(StrUtil.trimToEmpty(req.getArrivalDateText()))
                     .isDailyArrival(Boolean.TRUE.equals(req.getIsDailyArrival()))
                     .strikethrough(Boolean.TRUE.equals(req.getStrikethrough()))
-                    .remark(StrUtil.nullToEmpty(req.getRemark()))
+                    .remark(StrUtil.trimToEmpty(req.getRemark()))
+                    .extraFields(serializeExtraFields(req.getExtraFields()))
                     .build());
         }
         return list;
@@ -384,7 +627,9 @@ public class ErpConstructionLogServiceImpl implements ErpConstructionLogService 
             ConstructionLogMaterialRespVO item = pulled.get(i);
             list.add(ErpConstructionLogMaterialDO.builder()
                     .logId(logId)
-                    .sortOrder(item.getSortOrder() != null ? item.getSortOrder() : i + 1)
+                    .sortOrder(i + 1)
+                    .sourceBillType(normalizeSourceBillType(
+                            item.getSourceBillType(), item.getSourceStockInId(), item.getSourceStockInItemId()))
                     .sourceStockInId(item.getSourceStockInId())
                     .sourceStockInItemId(item.getSourceStockInItemId())
                     .materialName(StrUtil.nullToEmpty(item.getMaterialName()))
@@ -396,6 +641,7 @@ public class ErpConstructionLogServiceImpl implements ErpConstructionLogService 
                     .isDailyArrival(Boolean.TRUE.equals(item.getIsDailyArrival()))
                     .strikethrough(Boolean.TRUE.equals(item.getStrikethrough()))
                     .remark(StrUtil.nullToEmpty(item.getRemark()))
+                    .extraFields(serializeExtraFields(item.getExtraFields()))
                     .build());
         }
         return list;
@@ -430,6 +676,142 @@ public class ErpConstructionLogServiceImpl implements ErpConstructionLogService 
         return String.join(",", codes);
     }
 
+    private static String normalizeSourceBillType(String sourceBillType,
+                                                  Long sourceStockInId,
+                                                  Long sourceStockInItemId) {
+        String upper = StrUtil.trimToEmpty(sourceBillType).toUpperCase(Locale.ROOT);
+        if (SOURCE_BILL_OWNER_SUPPLIED_IN.equals(upper)
+                || SOURCE_BILL_PURCHASE_IN.equals(upper)
+                || SOURCE_BILL_MANUAL.equals(upper)) {
+            return upper;
+        }
+        if (sourceStockInId != null || sourceStockInItemId != null) {
+            return SOURCE_BILL_OWNER_SUPPLIED_IN;
+        }
+        return SOURCE_BILL_MANUAL;
+    }
+
+    private static boolean matchesCandidateKeyword(ConstructionLogInboundCandidateRespVO item, String kwLower) {
+        return containsIgnoreCase(item.getBillNo(), kwLower)
+                || containsIgnoreCase(item.getMaterialName(), kwLower)
+                || containsIgnoreCase(item.getOwnerCode(), kwLower)
+                || containsIgnoreCase(item.getSpec(), kwLower)
+                || containsIgnoreCase(item.getPositionNo(), kwLower)
+                || containsIgnoreCase(item.getRemark(), kwLower);
+    }
+
+    private void validateMaterialsForSave(List<ConstructionLogMaterialSaveReqVO> materials) {
+        if (CollUtil.isEmpty(materials)) {
+            return;
+        }
+        for (int i = 0; i < materials.size(); i++) {
+            ConstructionLogMaterialSaveReqVO row = materials.get(i);
+            List<String> missing = new ArrayList<>();
+            if (row == null || StrUtil.isBlank(row.getMaterialName())) {
+                missing.add("名称");
+            }
+            if (row == null || StrUtil.isBlank(row.getUnit())) {
+                missing.add("单位");
+            }
+            if (row == null || row.getQuantity() == null || row.getQuantity().compareTo(BigDecimal.ZERO) < 0) {
+                missing.add("数量");
+            }
+            if (row == null || StrUtil.isBlank(row.getArrivalDateText())) {
+                missing.add("进场日期");
+            }
+            if (!missing.isEmpty()) {
+                throw exception(CONSTRUCTION_LOG_MATERIAL_FIELD_REQUIRED, i + 1, String.join("、", missing));
+            }
+        }
+    }
+
+    private ConstructionLogMaterialRespVO toMaterialRespVO(ErpConstructionLogMaterialDO item, int seqOrder) {
+        ConstructionLogMaterialRespVO vo = new ConstructionLogMaterialRespVO();
+        vo.setId(item.getId());
+        vo.setLogId(item.getLogId());
+        vo.setSortOrder(seqOrder);
+        vo.setSourceBillType(normalizeSourceBillType(
+                item.getSourceBillType(), item.getSourceStockInId(), item.getSourceStockInItemId()));
+        vo.setSourceStockInId(item.getSourceStockInId());
+        vo.setSourceStockInItemId(item.getSourceStockInItemId());
+        vo.setMaterialName(item.getMaterialName());
+        vo.setPositionNo(item.getPositionNo());
+        vo.setUnit(item.getUnit());
+        vo.setQuantity(item.getQuantity());
+        vo.setQualityCertStatus(item.getQualityCertStatus());
+        vo.setArrivalDateText(item.getArrivalDateText());
+        vo.setIsDailyArrival(item.getIsDailyArrival());
+        vo.setStrikethrough(item.getStrikethrough());
+        vo.setRemark(item.getRemark());
+        vo.setExtraFields(parseExtraFields(item.getExtraFields()));
+        return vo;
+    }
+
+    private static List<String> parseMaterialOptionalColumns(String raw) {
+        if (raw == null) {
+            return ConstructionLogMaterialColumnEnum.DEFAULT_LEGACY_CODES;
+        }
+        if (StrUtil.isBlank(raw)) {
+            return Collections.emptyList();
+        }
+        List<ConstructionLogMaterialColumnEnum> resolved = ConstructionLogMaterialColumnEnum
+                .resolveEnabledColumns(StrUtil.splitTrim(raw, ','));
+        return resolved.stream().map(ConstructionLogMaterialColumnEnum::getCode).toList();
+    }
+
+    private static String serializeMaterialOptionalColumns(List<String> columns) {
+        if (columns == null) {
+            return null;
+        }
+        List<ConstructionLogMaterialColumnEnum> resolved = ConstructionLogMaterialColumnEnum.resolveEnabledColumns(columns);
+        if (resolved.isEmpty()) {
+            return "";
+        }
+        return resolved.stream()
+                .map(ConstructionLogMaterialColumnEnum::getCode)
+                .collect(Collectors.joining(","));
+    }
+
+    private static Map<String, String> parseExtraFields(String json) {
+        if (StrUtil.isBlank(json)) {
+            return Collections.emptyMap();
+        }
+        try {
+            JSONObject obj = JSONUtil.parseObj(json);
+            Map<String, String> map = new LinkedHashMap<>();
+            for (Map.Entry<String, Object> entry : obj.entrySet()) {
+                if (StrUtil.isNotBlank(entry.getKey()) && entry.getValue() != null) {
+                    map.put(entry.getKey().trim(), String.valueOf(entry.getValue()));
+                }
+            }
+            return map;
+        } catch (Exception ex) {
+            return Collections.emptyMap();
+        }
+    }
+
+    private static Map<String, String> copyExtraFields(Map<String, String> source) {
+        if (CollUtil.isEmpty(source)) {
+            return Collections.emptyMap();
+        }
+        Map<String, String> copy = new LinkedHashMap<>();
+        for (Map.Entry<String, String> entry : source.entrySet()) {
+            if (StrUtil.isNotBlank(entry.getKey()) && entry.getValue() != null) {
+                copy.put(entry.getKey().trim(), entry.getValue().trim());
+            }
+        }
+        return copy;
+    }
+
+    private static String serializeExtraFields(Map<String, String> map) {
+        Map<String, String> cleaned = copyExtraFields(map);
+        return cleaned.isEmpty() ? "{}" : JSONUtil.toJsonStr(cleaned);
+    }
+
+    private static boolean containsIgnoreCase(String value, String kwLower) {
+        return StrUtil.isNotBlank(value) && value.toLowerCase(Locale.ROOT).contains(kwLower);
+    }
+
     private static String resolveWithFallback(String explicitVal, String latestVal, String fallbackVal) {
         if (StrUtil.isNotBlank(explicitVal)) {
             return explicitVal.trim();
@@ -441,12 +823,32 @@ public class ErpConstructionLogServiceImpl implements ErpConstructionLogService 
     }
 
     private static ConstructionLogRespVO toRespVO(ErpConstructionLogDO logDO) {
-        ConstructionLogRespVO vo = BeanUtils.toBean(logDO, ConstructionLogRespVO.class);
+        ConstructionLogRespVO vo = new ConstructionLogRespVO();
+        vo.setId(logDO.getId());
+        vo.setProjectId(logDO.getProjectId());
+        vo.setLogNo(logDO.getLogNo());
+        vo.setLogDate(logDO.getLogDate());
+        vo.setEngineeringName(logDO.getEngineeringName());
+        vo.setConstructionUnit(logDO.getConstructionUnit());
+        vo.setWorkerCount(logDO.getWorkerCount());
+        vo.setManagerCount(logDO.getManagerCount());
+        vo.setMachineryDesc(logDO.getMachineryDesc());
         if (StrUtil.isNotBlank(logDO.getWeatherTypes())) {
             vo.setWeatherTypes(StrUtil.splitTrim(logDO.getWeatherTypes(), ','));
         } else {
             vo.setWeatherTypes(Collections.emptyList());
         }
+        vo.setTempMin(logDO.getTempMin());
+        vo.setTempMax(logDO.getTempMax());
+        vo.setDailyArrivalText(logDO.getDailyArrivalText());
+        vo.setOverallProgress(logDO.getOverallProgress());
+        vo.setTodayWorkSummary(logDO.getTodayWorkSummary());
+        vo.setTomorrowWorkPlan(logDO.getTomorrowWorkPlan());
+        vo.setCoordinationIssues(logDO.getCoordinationIssues());
+        vo.setSourceType(logDO.getSourceType());
+        vo.setRemark(logDO.getRemark());
+        vo.setCreateTime(logDO.getCreateTime());
+        vo.setMaterialOptionalColumns(parseMaterialOptionalColumns(logDO.getMaterialOptionalColumns()));
         return vo;
     }
 

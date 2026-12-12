@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 import java.math.BigDecimal;
+import java.util.Map;
 
 @Schema(description = "管理后台 - 施工日志材料汇总快照 Response VO")
 @Data
@@ -18,10 +19,13 @@ public class ConstructionLogMaterialRespVO {
     @Schema(description = "汇总表序号")
     private Integer sortOrder;
 
-    @Schema(description = "来源甲供入库单编号")
+    @Schema(description = "来源单据类型：MANUAL / OWNER_SUPPLIED_IN / PURCHASE_IN")
+    private String sourceBillType;
+
+    @Schema(description = "来源入库单编号")
     private Long sourceStockInId;
 
-    @Schema(description = "来源甲供入库明细编号")
+    @Schema(description = "来源入库明细编号")
     private Long sourceStockInItemId;
 
     @Schema(description = "名称")
@@ -50,5 +54,8 @@ public class ConstructionLogMaterialRespVO {
 
     @Schema(description = "备注")
     private String remark;
+
+    @Schema(description = "可扩展可选列键值对（如 ownerCode、spec）")
+    private Map<String, String> extraFields;
 
 }

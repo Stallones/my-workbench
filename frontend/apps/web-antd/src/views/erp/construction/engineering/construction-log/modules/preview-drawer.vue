@@ -1,4 +1,6 @@
 <script lang="ts" setup>
+import type { TableColumnsType } from 'ant-design-vue';
+
 import type { ErpConstructionLogApi } from '#/api/erp/construction/construction-log';
 
 import { computed, ref } from 'vue';
@@ -7,7 +9,15 @@ import { useAccess } from '@vben/access';
 import { useVbenDrawer } from '@vben/common-ui';
 import { downloadFileFromBlob } from '@vben/utils';
 
-import { Button, message, Spin, Tag } from 'ant-design-vue';
+import {
+  Button,
+  Descriptions,
+  message,
+  Segmented,
+  Spin,
+  Table,
+  Tag,
+} from 'ant-design-vue';
 import dayjs from 'dayjs';
 
 import {
@@ -17,10 +27,16 @@ import {
 
 import {
   formatQuantityDisplay,
+  formatWeatherSummary,
   getErrorMessage,
+  getMaterialSourceTag,
+  getOptionalColumnValue,
   getSourceTypeTag,
-  WEATHER_OPTIONS,
+  OPTIONAL_MATERIAL_COLUMN_MAP,
+  resolveEnabledOptionalColumns,
+  toDateString,
 } from '../data';
+import PaperPreview from './paper-preview.vue';
 
 const emit = defineEmits<{
   edit: [record: ErpConstructionLogApi.ConstructionLog];
@@ -41,37 +57,127 @@ const loading = ref(false);
 const exporting = ref(false);
 const detail = ref<ErpConstructionLogApi.ConstructionLog>();
 
+const viewMode = ref<'paper' | 'standard'>('standard');
+
+let detailSeq = 0;
+
+const viewModeOptions = [
+  { label: '标准展示', value: 'standard' },
+  { label: 'PDF 排版预览', value: 'paper' },
+];
+
 const drawerTitle = computed(() => {
   if (!detail.value) {
-    return '施工日志导出预览';
+    return '施工日志详情';
   }
-  return `施工日志导出预览 · ${detail.value.logNo || 'HFL-WX-2026-001'}`;
+  return `施工日志详情 · ${detail.value.logNo || 'HFL-WX-2026-001'}`;
 });
 
-const formattedCnDate = computed(() => {
-  if (!detail.value?.logDate) {
-    return '';
+const formattedCreateTime = computed(() => {
+  if (!detail.value?.createTime) {
+    return '-';
   }
-  const d = dayjs(detail.value.logDate);
-  return d.isValid() ? d.format('YYYY年MM月DD日') : detail.value.logDate;
+  const d = dayjs(detail.value.createTime);
+  return d.isValid()
+    ? d.format('YYYY-MM-DD HH:mm:ss')
+    : String(detail.value.createTime);
 });
-
-const weatherSet = computed(
-  () => new Set(detail.value?.weatherTypes || []),
-);
 
 const materials = computed(() => detail.value?.materials || []);
 
+const enabledOptionalCols = computed(() =>
+  resolveEnabledOptionalColumns(detail.value?.materialOptionalColumns),
+);
+
+const materialColumns = computed<
+  TableColumnsType<ErpConstructionLogApi.ConstructionLogMaterial>
+>(() => {
+  const cols: TableColumnsType<ErpConstructionLogApi.ConstructionLogMaterial> = [
+    { title: '序号', key: 'sortOrder', width: 56, align: 'center' },
+    { title: '来源', key: 'sourceBillType', width: 68, align: 'center' },
+    { title: '名称', key: 'materialName', width: 165 },
+  ];
+
+  for (const opt of enabledOptionalCols.value) {
+    if (opt.placement === 'afterName') {
+      cols.push({
+        title: opt.label,
+        key: `opt:${opt.key}`,
+        width: opt.detailWidth,
+        align: 'center',
+      });
+    }
+  }
+
+  cols.push(
+    { title: '单位', dataIndex: 'unit', width: 68, align: 'center' },
+    { title: '数量', key: 'quantity', width: 85, align: 'right' },
+  );
+
+  for (const opt of enabledOptionalCols.value) {
+    if (opt.placement === 'afterQuantity') {
+      cols.push({
+        title: opt.label,
+        key: `opt:${opt.key}`,
+        width: opt.detailWidth,
+        align: 'center',
+      });
+    }
+  }
+
+  cols.push({
+    title: '进场日期',
+    dataIndex: 'arrivalDateText',
+    width: 130,
+    align: 'center',
+  });
+
+  for (const opt of enabledOptionalCols.value) {
+    if (opt.placement === 'afterDate') {
+      cols.push({
+        title: opt.label,
+        key: `opt:${opt.key}`,
+        width: opt.detailWidth,
+        align: 'center',
+      });
+    }
+  }
+
+  cols.push({ title: '当日', key: 'isDailyArrival', width: 68, align: 'center' });
+  return cols;
+});
+
+const materialTableScrollX = computed(() =>
+  materialColumns.value.reduce((sum, col) => sum + Number(col.width || 100), 0),
+);
+
+function resolveOptionalColumnByKey(columnKey: unknown) {
+  const rawKey = String(columnKey || '');
+  if (!rawKey.startsWith('opt:')) {
+    return undefined;
+  }
+  return OPTIONAL_MATERIAL_COLUMN_MAP.get(rawKey.slice(4));
+}
+
+function handleViewModeChange(val: string | number) {
+  viewMode.value = val === 'paper' ? 'paper' : 'standard';
+}
+
 const [Drawer, drawerApi] = useVbenDrawer({
   appendToMain: true,
-  class: 'w-[900px]! max-w-[92vw]!',
+  class: 'w-[920px]! max-w-[92vw]!',
   closeOnClickModal: true,
   contentClass: 'flex flex-col overflow-hidden p-0',
   async onOpenChange(isOpen: boolean) {
     if (!isOpen) {
+      detailSeq += 1;
       detail.value = undefined;
+      viewMode.value = 'standard';
       return;
     }
+    const seq = ++detailSeq;
+    viewMode.value = 'standard';
+
     const data = drawerApi.getData() as {
       id?: number;
       record?: ErpConstructionLogApi.ConstructionLog;
@@ -83,11 +189,19 @@ const [Drawer, drawerApi] = useVbenDrawer({
     }
     loading.value = true;
     try {
-      detail.value = await getConstructionLog(id);
+      const res = await getConstructionLog(id);
+      if (seq !== detailSeq) {
+        return;
+      }
+      detail.value = res;
     } catch (error: unknown) {
-      message.error(getErrorMessage(error, '加载施工日志详情失败'));
+      if (seq === detailSeq) {
+        message.error(getErrorMessage(error, '加载施工日志详情失败'));
+      }
     } finally {
-      loading.value = false;
+      if (seq === detailSeq) {
+        loading.value = false;
+      }
     }
   },
 });
@@ -103,7 +217,7 @@ async function handleExportPdf() {
       /[\\/:*?"<>|]/g,
       '_',
     );
-    const dateStr = detail.value.logDate || 'unknown';
+    const dateStr = toDateString(detail.value.logDate) || 'unknown';
     downloadFileFromBlob({
       source: blob,
       fileName: `施工日志_${safeNo}_${dateStr}.pdf`,
@@ -131,9 +245,15 @@ function handleOpenEdit() {
     <div class="flex h-full min-h-0 flex-col bg-muted/40">
       <!-- 顶部工具条 -->
       <div
-        class="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-4 py-2.5"
+        class="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border bg-card px-4 py-2.5"
       >
-        <div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <div class="flex flex-wrap items-center gap-2.5">
+          <Segmented
+            :value="viewMode"
+            :options="viewModeOptions"
+            size="small"
+            @change="handleViewModeChange"
+          />
           <Tag
             v-if="detail"
             :color="getSourceTypeTag(detail.sourceType).color"
@@ -141,11 +261,11 @@ function handleOpenEdit() {
           >
             {{ getSourceTypeTag(detail.sourceType).label }}
           </Tag>
-          <span>项目：{{ detail?.projectName || '-' }}</span>
-          <span>｜</span>
-          <span>汇总材料：{{ materials.length }} 项</span>
-          <span class="text-green-600">｜ 无水印甲方标准双页模版</span>
+          <span class="text-xs text-muted-foreground">
+            汇总材料：{{ materials.length }} 项
+          </span>
         </div>
+
         <div class="flex shrink-0 items-center gap-2">
           <Button
             v-if="canEdit && detail?.id"
@@ -166,250 +286,213 @@ function handleOpenEdit() {
         </div>
       </div>
 
-      <!-- 纸张预览滚动区 -->
-      <div class="min-h-0 flex-1 overflow-y-auto p-5">
-        <Spin :spinning="loading">
-          <div v-if="detail" class="mx-auto flex max-w-[740px] flex-col gap-6">
-            <!-- 第 1 页：施工日志主表 -->
-            <div class="paper-sheet">
-              <div class="mb-3 text-center text-[22px] font-bold tracking-widest">
-                施工日志
+      <!-- 主内容区 -->
+      <div class="min-h-0 flex-1 overflow-y-auto p-4">
+        <Spin :spinning="loading" wrapper-class-name="h-full">
+          <template v-if="detail">
+            <!-- 视图 1：标准菜单展示 -->
+            <div v-if="viewMode === 'standard'" class="flex flex-col gap-3">
+              <div class="rounded-md border border-border bg-card p-3">
+                <Descriptions
+                  bordered
+                  size="small"
+                  :column="2"
+                  :label-style="{ width: '130px' }"
+                >
+                  <Descriptions.Item label="编号 / 版号">
+                    {{ detail.logNo || 'HFL-WX-2026-001' }}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="日志日期">
+                    {{ toDateString(detail.logDate) || '-' }}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="所属项目">
+                    {{ detail.projectName || '-' }}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="填报来源">
+                    <Tag
+                      :color="getSourceTypeTag(detail.sourceType).color"
+                      class="mr-0!"
+                    >
+                      {{ getSourceTypeTag(detail.sourceType).label }}
+                    </Tag>
+                  </Descriptions.Item>
+                  <Descriptions.Item label="工程名称" :span="2">
+                    {{ detail.engineeringName || '-' }}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="施工单位" :span="2">
+                    {{ detail.constructionUnit || '-' }}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="施工 / 管理人员">
+                    {{ detail.workerCount ?? '-' }} 人 /
+                    {{ detail.managerCount ?? '-' }} 人
+                  </Descriptions.Item>
+                  <Descriptions.Item label="天气与气温">
+                    {{ formatWeatherSummary(detail) }}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="施工机械" :span="2">
+                    <span class="whitespace-pre-wrap">{{
+                      detail.machineryDesc || '-'
+                    }}</span>
+                  </Descriptions.Item>
+                  <Descriptions.Item label="创建时间" :span="2">
+                    {{ formattedCreateTime }}
+                  </Descriptions.Item>
+                </Descriptions>
               </div>
 
-              <div class="mb-1.5 flex items-center justify-between text-[12.5px]">
-                <span>编号：{{ detail.logNo || 'HFL-WX-2026-001' }}</span>
-                <span>日期：{{ formattedCnDate }}</span>
-              </div>
-
-              <table class="log-table w-full border-collapse text-[12.5px]">
-                <colgroup>
-                  <col style="width: 18%" />
-                  <col style="width: 34%" />
-                  <col style="width: 16%" />
-                  <col style="width: 32%" />
-                </colgroup>
-                <tbody>
-                  <tr>
-                    <td class="label-cell">工程名称</td>
-                    <td colspan="3" class="value-cell text-center">
-                      {{ detail.engineeringName || '' }}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td class="label-cell">施工单位</td>
-                    <td colspan="3" class="value-cell text-center">
-                      {{ detail.constructionUnit || '' }}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td class="label-cell">施工人员</td>
-                    <td class="value-cell text-center">
-                      {{
-                        detail.workerCount !== undefined &&
-                        detail.workerCount !== null
-                          ? `${detail.workerCount}人`
-                          : ''
-                      }}
-                    </td>
-                    <td class="label-cell">管理人员</td>
-                    <td class="value-cell text-center">
-                      {{
-                        detail.managerCount !== undefined &&
-                        detail.managerCount !== null
-                          ? `${detail.managerCount}人`
-                          : ''
-                      }}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td class="label-cell">施工机械</td>
-                    <td
-                      colspan="3"
-                      class="value-cell whitespace-pre-wrap"
-                      :class="
-                        (detail.machineryDesc || '').includes('\n')
-                          ? 'text-left'
-                          : 'text-center'
-                      "
-                    >
-                      {{ detail.machineryDesc || '' }}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td class="label-cell">天气</td>
-                    <td colspan="3" class="value-cell">
-                      <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-                        <span
-                          v-for="w in WEATHER_OPTIONS"
-                          :key="w.value"
-                          class="inline-flex items-center gap-1"
-                        >
-                          <span
-                            class="inline-flex size-3.5 items-center justify-center border border-black text-[10px] leading-none"
-                          >
-                            {{ weatherSet.has(w.value) ? '✓' : '' }}
-                          </span>
-                          <span>{{ w.label }}</span>
-                        </span>
-                        <span class="ml-2">
-                          气温：
-                          <span class="temp-blank">{{
-                            detail.tempMin?.trim() || ''
-                          }}</span>
-                          ℃至
-                          <span class="temp-blank">{{
-                            detail.tempMax?.trim() || ''
-                          }}</span>
-                          ℃
-                        </span>
-                      </div>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td class="label-cell h-[78px]">
-                      当日到货
-                      <br />
-                      材料设备
-                    </td>
-                    <td
-                      colspan="3"
-                      class="value-cell h-[78px] whitespace-pre-wrap"
-                      :class="
-                        (detail.dailyArrivalText || '/').trim() === '/'
-                          ? 'text-center align-middle'
-                          : 'text-left align-top'
-                      "
-                    >
-                      {{ detail.dailyArrivalText?.trim() || '/' }}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td class="label-cell h-[78px]">总体进度</td>
-                    <td
-                      colspan="3"
-                      class="value-cell h-[78px] whitespace-pre-wrap align-top"
-                    >
-                      {{ detail.overallProgress || '' }}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td class="label-cell h-[132px]">
-                      今日工作
-                      <br />
-                      完成情况
-                    </td>
-                    <td
-                      colspan="3"
-                      class="value-cell h-[132px] whitespace-pre-wrap align-top"
-                    >
-                      {{ detail.todayWorkSummary || '' }}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td class="label-cell h-[112px]">
-                      明日
-                      <br />
-                      工作计划
-                    </td>
-                    <td
-                      colspan="3"
-                      class="value-cell h-[112px] whitespace-pre-wrap align-top"
-                    >
-                      {{ detail.tomorrowWorkPlan || '' }}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td class="label-cell h-[100px] text-[#d93025]">
-                      现场需协调
-                      <br />
-                      解决事项及
-                      <br />
-                      紧前工作
-                    </td>
-                    <td
-                      colspan="3"
-                      class="value-cell h-[100px] whitespace-pre-wrap align-top"
-                    >
-                      {{ detail.coordinationIssues || '' }}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-
-            <!-- 第 2 页：材料构配件设备到货情况汇总表 -->
-            <div class="paper-sheet">
-              <div class="mb-2.5 text-center text-[15px] font-bold">
-                材料构配件设备到货情况汇总表
-              </div>
-
-              <table class="log-table w-full border-collapse text-[12px]">
-                <colgroup>
-                  <col style="width: 7%" />
-                  <col style="width: 25%" />
-                  <col style="width: 15%" />
-                  <col style="width: 8%" />
-                  <col style="width: 9%" />
-                  <col style="width: 13%" />
-                  <col style="width: 23%" />
-                </colgroup>
-                <thead>
-                  <tr>
-                    <th class="mat-th">序号</th>
-                    <th class="mat-th">名称</th>
-                    <th class="mat-th">位号</th>
-                    <th class="mat-th">单位</th>
-                    <th class="mat-th">数量</th>
-                    <th class="mat-th">质量证明文件</th>
-                    <th class="mat-th">进场日期</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-if="materials.length === 0">
-                    <td colspan="7" class="mat-td py-5 text-center text-gray-500">
-                      暂无甲供材料到货记录
-                    </td>
-                  </tr>
-                  <tr
-                    v-for="(item, idx) in materials"
-                    :key="item.id ?? idx"
-                    :class="
-                      item.strikethrough ? 'text-[#d93025] line-through' : ''
-                    "
+              <!-- 施工内容与协调事项 -->
+              <div
+                class="flex flex-col gap-2.5 rounded-md border border-border bg-card p-3"
+              >
+                <div class="flex flex-col gap-1">
+                  <span class="text-xs font-semibold text-muted-foreground">
+                    当日到货材料设备（第 1 页摘要）
+                  </span>
+                  <div
+                    class="rounded border border-border/70 bg-muted/20 px-3 py-2 text-sm whitespace-pre-wrap"
                   >
-                    <td class="mat-td text-center">
-                      {{ item.sortOrder ?? idx + 1 }}
-                    </td>
-                    <td class="mat-td text-center">
-                      {{ item.materialName || '' }}
-                    </td>
-                    <td class="mat-td text-center">
-                      {{ item.positionNo || '' }}
-                    </td>
-                    <td class="mat-td text-center">
-                      {{ item.unit || '' }}
-                    </td>
-                    <td class="mat-td text-center">
-                      {{ formatQuantityDisplay(item.quantity) }}
-                    </td>
-                    <td
-                      class="mat-td text-center"
-                      :class="
-                        !item.strikethrough && item.qualityCertStatus === '有'
-                          ? 'text-[#d93025]'
-                          : ''
-                      "
-                    >
-                      {{ item.qualityCertStatus || '' }}
-                    </td>
-                    <td class="mat-td text-center">
-                      {{ item.arrivalDateText || '' }}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+                    {{ detail.dailyArrivalText?.trim() || '/' }}
+                  </div>
+                </div>
+
+                <div class="flex flex-col gap-1">
+                  <span class="text-xs font-semibold text-muted-foreground">
+                    总体进度
+                  </span>
+                  <div
+                    class="rounded border border-border/70 bg-muted/20 px-3 py-2 text-sm whitespace-pre-wrap"
+                  >
+                    {{ detail.overallProgress?.trim() || '-' }}
+                  </div>
+                </div>
+
+                <div class="flex flex-col gap-1">
+                  <span class="text-xs font-semibold text-muted-foreground">
+                    今日工作完成情况
+                  </span>
+                  <div
+                    class="rounded border border-border/70 bg-muted/20 px-3 py-2 text-sm whitespace-pre-wrap"
+                  >
+                    {{ detail.todayWorkSummary?.trim() || '-' }}
+                  </div>
+                </div>
+
+                <div class="flex flex-col gap-1">
+                  <span class="text-xs font-semibold text-muted-foreground">
+                    明日工作计划
+                  </span>
+                  <div
+                    class="rounded border border-border/70 bg-muted/20 px-3 py-2 text-sm whitespace-pre-wrap"
+                  >
+                    {{ detail.tomorrowWorkPlan?.trim() || '-' }}
+                  </div>
+                </div>
+
+                <div class="flex flex-col gap-1">
+                  <span class="text-xs font-semibold text-red-600">
+                    现场需协调解决事项及紧前工作
+                  </span>
+                  <div
+                    class="rounded border border-border/70 bg-muted/20 px-3 py-2 text-sm whitespace-pre-wrap"
+                  >
+                    {{ detail.coordinationIssues?.trim() || '-' }}
+                  </div>
+                </div>
+              </div>
+
+              <!-- 第 2 页材料汇总快照 -->
+              <div
+                class="flex flex-col gap-2 rounded-md border border-border bg-card p-3"
+              >
+                <div class="text-xs font-semibold">
+                  材料构配件设备到货情况汇总快照（{{ materials.length }} 项）
+                </div>
+                <Table
+                  size="small"
+                  bordered
+                  :columns="materialColumns"
+                  :data-source="materials"
+                  :row-key="(_r, idx) => idx ?? 0"
+                  :pagination="false"
+                  :scroll="{ x: materialTableScrollX }"
+                >
+                  <template #bodyCell="{ column, record, index }">
+                    <template v-if="column.key === 'sortOrder'">
+                      <span>{{ index + 1 }}</span>
+                    </template>
+                    <template v-else-if="column.key === 'sourceBillType'">
+                      <Tag
+                        :color="
+                          getMaterialSourceTag(record.sourceBillType).color
+                        "
+                        class="mr-0!"
+                      >
+                        {{ getMaterialSourceTag(record.sourceBillType).label }}
+                      </Tag>
+                    </template>
+                    <template v-else-if="column.key === 'materialName'">
+                      <span
+                        :class="
+                          record.strikethrough
+                            ? 'text-red-600 line-through'
+                            : ''
+                        "
+                      >
+                        {{ record.materialName || '-' }}
+                      </span>
+                    </template>
+                    <template v-else-if="column.key === 'quantity'">
+                      <span>{{
+                        formatQuantityDisplay(record.quantity) || '-'
+                      }}</span>
+                    </template>
+                    <template v-else-if="resolveOptionalColumnByKey(column.key)">
+                      <span
+                        :class="
+                          !record.strikethrough &&
+                          resolveOptionalColumnByKey(column.key)
+                            ?.redWhenValue &&
+                          getOptionalColumnValue(
+                            record,
+                            resolveOptionalColumnByKey(column.key)!,
+                          ) ===
+                            resolveOptionalColumnByKey(column.key)?.redWhenValue
+                            ? 'font-medium text-red-600'
+                            : record.strikethrough
+                              ? 'text-red-600 line-through'
+                              : ''
+                        "
+                      >
+                        {{
+                          getOptionalColumnValue(
+                            record,
+                            resolveOptionalColumnByKey(column.key)!,
+                          ) || '-'
+                        }}
+                      </span>
+                    </template>
+                    <template v-else-if="column.key === 'isDailyArrival'">
+                      <Tag
+                        v-if="record.isDailyArrival"
+                        color="success"
+                        class="mr-0!"
+                      >
+                        当日
+                      </Tag>
+                      <span v-else class="text-xs text-muted-foreground">
+                        累计
+                      </span>
+                    </template>
+                  </template>
+                </Table>
+              </div>
             </div>
-          </div>
+
+            <!-- 视图 2：动态双页纸张排版（与编辑页右侧一致） -->
+            <div v-else class="py-1">
+              <PaperPreview :log="detail" />
+            </div>
+          </template>
         </Spin>
       </div>
     </div>
@@ -423,50 +506,9 @@ function handleOpenEdit() {
 </template>
 
 <style scoped>
-.paper-sheet {
-  padding: 36px 40px;
-  font-family: SimSun, 'Songti SC', 'Noto Serif CJK SC', serif;
-  color: #111;
-  background: #fff;
-  border: 1px solid #d9d9d9;
-  box-shadow: 0 2px 10px rgb(0 0 0 / 8%);
-}
-
-.log-table td,
-.log-table th {
-  border: 1px solid #3c3c3c;
-}
-
-.label-cell {
-  padding: 6px 8px;
-  line-height: 1.45;
-  text-align: center;
-  vertical-align: middle;
-}
-
-.value-cell {
-  padding: 7px 10px;
-  line-height: 1.5;
-}
-
-.temp-blank {
-  display: inline-block;
-  min-width: 34px;
-  padding: 0 4px;
-  text-align: center;
-  border-bottom: 1px solid #111;
-}
-
-.mat-th {
-  padding: 5px 4px;
-  font-weight: 700;
-  text-align: center;
-  vertical-align: middle;
-}
-
-.mat-td {
-  padding: 4px 5px;
-  line-height: 1.35;
-  vertical-align: middle;
+:deep(.ant-spin-nested-loading),
+:deep(.ant-spin-container) {
+  height: 100%;
+  min-height: 0;
 }
 </style>

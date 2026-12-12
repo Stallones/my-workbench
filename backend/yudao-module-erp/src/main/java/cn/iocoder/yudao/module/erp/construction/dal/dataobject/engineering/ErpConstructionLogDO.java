@@ -92,6 +92,10 @@ public class ErpConstructionLogDO extends BaseDO {
      */
     private String sourceType;
     /**
+     * 第 2 页材料汇总表启用的可选列编码（逗号分隔；NULL 兼容历史默认；空串表示无可选列）
+     */
+    private String materialOptionalColumns;
+    /**
      * 备注
      */
     private String remark;
