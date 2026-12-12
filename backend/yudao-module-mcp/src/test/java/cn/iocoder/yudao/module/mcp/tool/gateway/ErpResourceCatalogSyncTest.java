@@ -112,6 +112,17 @@ class ErpResourceCatalogSyncTest {
         assertThat(catalog.get("DAILY_MEASURE").getStatusEnum()).containsOnlyKeys("0", "10");
         assertThat(catalog.get("CHANGE_ORDER").getStatusEnum()).containsOnlyKeys("0", "10");
         assertThat(catalog.get("RECEIVABLE").getStatusEnum()).containsOnlyKeys("0", "10", "20");
+
+        // 5. 施工日志资源注册及天气枚举一致
+        ErpResourceSpec constructionLog = catalog.get("CONSTRUCTION_LOG");
+        assertThat(constructionLog).isNotNull();
+        assertThat(constructionLog.isReadable()).isTrue();
+        assertThat(constructionLog.isWritable()).isTrue();
+        assertThat(constructionLog.getWriteActions()).containsExactly("CREATE", "UPDATE");
+        ErpResourceSpec.FieldSpec weatherField = constructionLog.getWriteFields().stream()
+                .filter(f -> "weatherTypes".equals(f.getName()))
+                .findFirst().orElseThrow();
+        assertThat(weatherField.getEnumValues()).containsExactlyInAnyOrder("SUNNY", "CLOUDY", "RAINY", "SNOWY");
     }
 
     @Test

@@ -495,6 +495,10 @@ resources:
       - { name: pricingItemId, type: long, desc: "计价清单项ID" }
       - { name: pricingKeyword, type: string, requiredMode: CONDITIONAL, desc: "清单关键字或别名（未传 pricingItemId 时必填）" }
       - { name: count, type: decimal, required: true, requiredMode: REQUIRED, desc: "入库数量（必须大于 0）" }
+      - { name: positionNo, type: string, desc: "位号（如 T1001、V1001A/B）" }
+      - { name: qualityCertStatus, type: string, desc: "质量证明文件状态（有 / 无 / 未开箱 / /）" }
+      - { name: strikethrough, type: boolean, desc: "到货汇总表是否标红加删除线（如型号已变更）" }
+      - { name: changeNote, type: string, desc: "进场日期后缀变更说明（如 型号已变更）" }
       - { name: remark, type: string, desc: "行备注" }
     writeExample: '{"projectId":2,"truckNo":"苏A88888","items":[{"pricingKeyword":"PE100管","count":50}]}'
 
@@ -629,6 +633,48 @@ resources:
       - { name: sitePhotoPaths, type: "array<string>", desc: "现场签证照片本地路径列表" }
       - { name: remark, type: string, desc: "备注" }
     writeExample: '{"projectId":2,"title":"沟槽临时抽水签证","workContent":"东侧沟槽临时抽水与支护","workerCount":2,"workHours":8,"hourlyRate":60,"totalAmount":960}'
+
+  - code: CONSTRUCTION_LOG
+    label: 施工日志
+    module: ENG
+    summary: 分页查询施工日志；AI 代填创建或修改施工日志（自动拉取当日及累计甲供入库材料快照，支持页面预览与导出双页 PDF 上交甲方）
+    readable: true
+    writable: true
+    financialReadOnly: false
+    readPermissions: [erp:construction-log:query]
+    writeActions: [CREATE, UPDATE]
+    createPermissions: [erp:construction-log:create]
+    updatePermissions: [erp:construction-log:update]
+    defaultStatusHint: 已保存施工日志（可在施工日志页面预览并导出双页 PDF 上交甲方）
+    rules:
+      - logNo 为版号，未传时自动沿用项目默认版号（首次为 HFL-WX-2026-001）
+      - dailyArrivalText 及附表材料汇总未传时自动从当日及累计甲供入库拉取并固化快照（无当日到货时摘要为 /）
+      - weatherTypes 支持多选：SUNNY 晴 / CLOUDY 阴 / RAINY 雨 / SNOWY 雪
+    readFilters:
+      - { name: startDate, type: string, desc: "开始日期 yyyy-MM-dd" }
+      - { name: endDate, type: string, desc: "结束日期 yyyy-MM-dd" }
+      - { name: logNo, type: string, desc: "编号/版号关键字" }
+      - { name: keyword, type: string, desc: "工程名称/工作内容/协调事项关键字" }
+    writeFields:
+      - { name: id, type: long, updateOnly: true, requiredMode: UPDATE_ONLY, desc: "施工日志ID（仅 UPDATE 时传）" }
+      - { name: projectId, type: long, desc: "项目编号（缺省取顶层 projectId）" }
+      - { name: logDate, type: string, desc: "日志日期 yyyy-MM-dd，留空默认今天" }
+      - { name: logNo, type: string, desc: "编号/版号（留空沿用项目默认版号 HFL-WX-2026-001）" }
+      - { name: engineeringName, type: string, desc: "工程名称（留空沿用项目历史或项目名称）" }
+      - { name: constructionUnit, type: string, desc: "施工单位（留空沿用历史或默认 湖北万兴建安有限公司）" }
+      - { name: workerCount, type: integer, desc: "施工人员人数" }
+      - { name: managerCount, type: integer, desc: "管理人员人数" }
+      - { name: machineryDesc, type: string, desc: "施工机械" }
+      - { name: weatherTypes, type: "array<string>", enumValues: ["SUNNY", "CLOUDY", "RAINY", "SNOWY"], desc: "天气多选：SUNNY 晴 / CLOUDY 阴 / RAINY 雨 / SNOWY 雪" }
+      - { name: tempMin, type: string, desc: "最低气温（℃）" }
+      - { name: tempMax, type: string, desc: "最高气温（℃）" }
+      - { name: dailyArrivalText, type: string, desc: "当日到货材料设备摘要（留空自动从当日甲供入库生成）" }
+      - { name: overallProgress, type: string, desc: "总体进度" }
+      - { name: todayWorkSummary, type: string, desc: "今日工作完成情况" }
+      - { name: tomorrowWorkPlan, type: string, desc: "明日工作计划" }
+      - { name: coordinationIssues, type: string, desc: "现场需协调解决事项及紧前工作" }
+      - { name: remark, type: string, desc: "备注" }
+    writeExample: '{"projectId":2,"logDate":"2026-12-09","workerCount":12,"managerCount":3,"weatherTypes":["SUNNY","CLOUDY"],"tempMin":"18","tempMax":"24","todayWorkSummary":"1. 钢梁预制主立柱切割43，已完成底板安装10","tomorrowWorkPlan":"1. 安装底板10","coordinationIssues":"协调车间行车配合吊装"}'
 
   - code: FINANCE_OVERVIEW
     label: 项目财务成本毛利概览

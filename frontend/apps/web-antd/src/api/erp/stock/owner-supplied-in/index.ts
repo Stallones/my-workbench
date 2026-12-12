@@ -43,6 +43,10 @@ export namespace ErpOwnerSuppliedInApi {
     groupName?: string; // 表内分组
     category?: string;
     count: number;
+    positionNo?: string;
+    qualityCertStatus?: string;
+    strikethrough?: boolean;
+    changeNote?: string;
     remark?: string;
   }
 
@@ -92,10 +96,14 @@ export namespace ErpOwnerSuppliedInApi {
     fileUrl?: string;
     remark?: string;
     items: Array<{
+      changeNote?: string;
       count: number;
       id?: number;
+      positionNo?: string;
       pricingItemId: number;
+      qualityCertStatus?: string;
       remark?: string;
+      strikethrough?: boolean;
     }>;
   }
 }

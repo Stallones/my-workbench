@@ -8,6 +8,8 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 
@@ -83,6 +85,42 @@ public interface ErpStockInItemMapper extends BaseMapperX<ErpStockInItemDO> {
     class BoqCountStat {
         private Long boqItemId;
         private BigDecimal totalCount;
+    }
+
+    /**
+     * 查询截至指定日期（含当日）的甲供入库到货明细，用于施工日志汇总与当日到货快照
+     */
+    @Select("SELECT h.id AS stock_in_id, h.no AS stock_in_no, h.arrival_date AS arrival_date, h.in_time AS in_time, "
+            + "i.id AS stock_in_item_id, i.item_name AS item_name, i.spec AS spec, i.unit AS unit, i.count AS count, "
+            + "i.position_no AS position_no, i.quality_cert_status AS quality_cert_status, "
+            + "i.strikethrough AS strikethrough, i.change_note AS change_note, i.remark AS remark "
+            + "FROM erp_stock_in_item i "
+            + "INNER JOIN erp_stock_in h ON h.id = i.in_id "
+            + "WHERE i.deleted = 0 AND h.deleted = 0 "
+            + "  AND h.scene = 'OWNER_SUPPLIED' "
+            + "  AND h.status IN (10, 20) "
+            + "  AND h.project_id = #{projectId} "
+            + "  AND COALESCE(h.arrival_date, CAST(h.in_time AS date)) <= #{logDate} "
+            + "ORDER BY COALESCE(h.arrival_date, CAST(h.in_time AS date)) ASC, h.id ASC, i.id ASC")
+    List<OwnerSuppliedArrivalItem> selectOwnerSuppliedArrivalItemsUpToDate(@Param("projectId") Long projectId,
+                                                                           @Param("logDate") LocalDate logDate);
+
+    @Data
+    class OwnerSuppliedArrivalItem {
+        private Long stockInId;
+        private String stockInNo;
+        private LocalDate arrivalDate;
+        private LocalDateTime inTime;
+        private Long stockInItemId;
+        private String itemName;
+        private String spec;
+        private String unit;
+        private BigDecimal count;
+        private String positionNo;
+        private String qualityCertStatus;
+        private Boolean strikethrough;
+        private String changeNote;
+        private String remark;
     }
 
 }

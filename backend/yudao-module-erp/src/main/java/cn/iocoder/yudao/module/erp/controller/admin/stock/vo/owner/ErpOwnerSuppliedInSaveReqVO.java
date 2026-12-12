@@ -69,6 +69,18 @@ public class ErpOwnerSuppliedInSaveReqVO {
         @DecimalMin(value = "0", inclusive = false, message = "数量必须大于 0")
         private BigDecimal count;
 
+        @Schema(description = "位号", example = "T1001")
+        private String positionNo;
+
+        @Schema(description = "质量证明文件状态（有 / 无 / 未开箱 / /）", example = "有")
+        private String qualityCertStatus;
+
+        @Schema(description = "到货汇总表是否标红加删除线", example = "false")
+        private Boolean strikethrough;
+
+        @Schema(description = "进场日期后缀变更说明", example = "型号已变更")
+        private String changeNote;
+
         @Schema(description = "备注")
         private String remark;
 

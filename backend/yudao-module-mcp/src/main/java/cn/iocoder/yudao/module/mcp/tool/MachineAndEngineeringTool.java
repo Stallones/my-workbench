@@ -2,9 +2,13 @@ package cn.iocoder.yudao.module.mcp.tool;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.changeorder.EngChangeOrderAttachmentSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.changeorder.EngChangeOrderRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.changeorder.EngChangeOrderSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.constructionlog.ConstructionLogPageReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.constructionlog.ConstructionLogRespVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.constructionlog.ConstructionLogSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.dailymeasure.EngDailyMeasureItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.dailymeasure.EngDailyMeasureRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.dailymeasure.EngDailyMeasureSaveReqVO;
@@ -19,6 +23,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWare
 import cn.iocoder.yudao.module.erp.construction.enums.ContractStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
+import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpConstructionLogService;
 import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngChangeOrderService;
 import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngDailyMeasureService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
@@ -62,6 +67,7 @@ public class MachineAndEngineeringTool {
     private final ErpAiMemoryService memoryService;
     private final McpMediaIngestService mediaIngestService;
     private final McpIdempotencyService idempotencyService;
+    private final ErpConstructionLogService constructionLogService;
 
     @Data
     @Builder
@@ -528,6 +534,191 @@ public class MachineAndEngineeringTool {
                 data,
                 warnings);
         return McpToolSupport.cacheAndReturn(idempotencyService, "erp_create_change_order_draft", idempotencyKey, result);
+    }
+
+    public McpToolResult erpQueryConstructionLogs(
+            Long projectId,
+            String startDate,
+            String endDate,
+            String logNo,
+            String keyword,
+            Integer pageNo,
+            Integer pageSize) {
+        if (projectId != null) {
+            McpAuditContext.setProjectId(projectId);
+        }
+        LocalDate start = McpToolSupport.parseDate(startDate, null);
+        LocalDate end = McpToolSupport.parseDate(endDate, null);
+        int page = pageNo != null && pageNo > 0 ? pageNo : 1;
+        int size = pageSize != null && pageSize > 0 ? Math.min(pageSize, 100) : 20;
+
+        ConstructionLogPageReqVO req = new ConstructionLogPageReqVO();
+        req.setProjectId(projectId);
+        req.setLogNo(StrUtil.trimToNull(logNo));
+        req.setKeyword(StrUtil.trimToNull(keyword));
+        if (start != null || end != null) {
+            req.setLogDate(new LocalDate[]{
+                    start != null ? start : LocalDate.of(2000, 1, 1),
+                    end != null ? end : LocalDate.of(2099, 12, 31)
+            });
+        }
+        req.setPageNo(page);
+        req.setPageSize(size);
+        PageResult<ConstructionLogRespVO> resultPage = constructionLogService.getConstructionLogPage(req);
+        long total = resultPage != null && resultPage.getTotal() != null ? resultPage.getTotal() : 0L;
+        List<ConstructionLogRespVO> items = resultPage != null && resultPage.getList() != null
+                ? resultPage.getList() : Collections.emptyList();
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("total", total);
+        data.put("pageNo", page);
+        data.put("pageSize", size);
+        data.put("items", items);
+        return McpToolResult.ok("查询到施工日志共 " + total + " 条（本页返回 " + items.size() + " 条）", data);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public McpToolResult erpCreateConstructionLog(
+            Long projectId,
+            String logDate,
+            String logNo,
+            String engineeringName,
+            String constructionUnit,
+            Integer workerCount,
+            Integer managerCount,
+            String machineryDesc,
+            List<String> weatherTypes,
+            String tempMin,
+            String tempMax,
+            String dailyArrivalText,
+            String overallProgress,
+            String todayWorkSummary,
+            String tomorrowWorkPlan,
+            String coordinationIssues,
+            String remark,
+            String idempotencyKey) {
+        Optional<McpToolResult> cached = McpToolSupport.getCached(
+                idempotencyService, "erp_create_construction_log", idempotencyKey);
+        if (cached.isPresent()) {
+            return cached.get();
+        }
+        if (projectId == null) {
+            return McpToolResult.validationError("项目编号 projectId 不能为空");
+        }
+        McpAuditContext.setProjectId(projectId);
+        LocalDate parsedDate = McpToolSupport.parseDate(logDate, LocalDate.now());
+
+        ConstructionLogSaveReqVO reqVO = new ConstructionLogSaveReqVO();
+        reqVO.setProjectId(projectId);
+        reqVO.setLogDate(parsedDate);
+        reqVO.setLogNo(StrUtil.trimToNull(logNo));
+        reqVO.setEngineeringName(StrUtil.trimToNull(engineeringName));
+        reqVO.setConstructionUnit(StrUtil.trimToNull(constructionUnit));
+        reqVO.setWorkerCount(workerCount);
+        reqVO.setManagerCount(managerCount);
+        reqVO.setMachineryDesc(machineryDesc);
+        reqVO.setWeatherTypes(weatherTypes);
+        reqVO.setTempMin(StrUtil.trimToNull(tempMin));
+        reqVO.setTempMax(StrUtil.trimToNull(tempMax));
+        reqVO.setDailyArrivalText(dailyArrivalText);
+        reqVO.setOverallProgress(overallProgress);
+        reqVO.setTodayWorkSummary(todayWorkSummary);
+        reqVO.setTomorrowWorkPlan(tomorrowWorkPlan);
+        reqVO.setCoordinationIssues(coordinationIssues);
+        reqVO.setSourceType("AI");
+        reqVO.setRemark(remark);
+
+        Long id = constructionLogService.createConstructionLog(reqVO);
+        ConstructionLogRespVO detail = constructionLogService.getConstructionLog(id);
+        return buildConstructionLogWriteResult("已保存施工日志", detail, idempotencyKey, "erp_create_construction_log");
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public McpToolResult erpUpdateConstructionLog(
+            Long id,
+            Long projectId,
+            String logDate,
+            String logNo,
+            String engineeringName,
+            String constructionUnit,
+            Integer workerCount,
+            Integer managerCount,
+            String machineryDesc,
+            List<String> weatherTypes,
+            String tempMin,
+            String tempMax,
+            String dailyArrivalText,
+            String overallProgress,
+            String todayWorkSummary,
+            String tomorrowWorkPlan,
+            String coordinationIssues,
+            String remark,
+            String idempotencyKey) {
+        if (id == null) {
+            return McpToolResult.validationError("修改施工日志必须传入 id");
+        }
+        ConstructionLogRespVO existing = constructionLogService.getConstructionLog(id);
+        Long resolvedProjectId = projectId != null ? projectId : existing.getProjectId();
+        McpAuditContext.setProjectId(resolvedProjectId);
+        LocalDate parsedDate = McpToolSupport.parseDate(logDate, existing.getLogDate());
+
+        ConstructionLogSaveReqVO reqVO = new ConstructionLogSaveReqVO();
+        reqVO.setId(id);
+        reqVO.setProjectId(resolvedProjectId);
+        reqVO.setLogDate(parsedDate);
+        reqVO.setLogNo(StrUtil.trimToNull(logNo));
+        reqVO.setEngineeringName(StrUtil.trimToNull(engineeringName));
+        reqVO.setConstructionUnit(StrUtil.trimToNull(constructionUnit));
+        reqVO.setWorkerCount(workerCount != null ? workerCount : existing.getWorkerCount());
+        reqVO.setManagerCount(managerCount != null ? managerCount : existing.getManagerCount());
+        reqVO.setMachineryDesc(machineryDesc);
+        reqVO.setWeatherTypes(weatherTypes != null ? weatherTypes : existing.getWeatherTypes());
+        reqVO.setTempMin(tempMin);
+        reqVO.setTempMax(tempMax);
+        reqVO.setDailyArrivalText(dailyArrivalText);
+        reqVO.setOverallProgress(overallProgress);
+        reqVO.setTodayWorkSummary(todayWorkSummary);
+        reqVO.setTomorrowWorkPlan(tomorrowWorkPlan);
+        reqVO.setCoordinationIssues(coordinationIssues);
+        reqVO.setRemark(remark);
+
+        constructionLogService.updateConstructionLog(reqVO);
+        ConstructionLogRespVO detail = constructionLogService.getConstructionLog(id);
+        return buildConstructionLogWriteResult("已更新施工日志", detail, idempotencyKey, "erp_update_construction_log");
+    }
+
+    private McpToolResult buildConstructionLogWriteResult(String prefix,
+                                                        ConstructionLogRespVO detail,
+                                                        String idempotencyKey,
+                                                        String toolKey) {
+        Long id = detail.getId();
+        String logNo = StrUtil.blankToDefault(detail.getLogNo(), "#" + id);
+        McpAuditContext.setBizRef("CONSTRUCTION_LOG", id, logNo);
+        McpToolResult.BizRef bizRef = new McpToolResult.BizRef("CONSTRUCTION_LOG", id, logNo);
+
+        int materialCount = detail.getMaterialCount() != null
+                ? detail.getMaterialCount()
+                : (detail.getMaterials() != null ? detail.getMaterials().size() : 0);
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("constructionLogId", id);
+        data.put("id", id);
+        data.put("projectId", detail.getProjectId());
+        data.put("logNo", detail.getLogNo());
+        data.put("logDate", detail.getLogDate() != null ? detail.getLogDate().toString() : null);
+        data.put("engineeringName", detail.getEngineeringName());
+        data.put("constructionUnit", detail.getConstructionUnit());
+        data.put("dailyArrivalText", detail.getDailyArrivalText());
+        data.put("materialCount", materialCount);
+        data.put("sourceType", detail.getSourceType());
+        data.put("pdfUrl", "/admin-api/erp/construction-log/export-pdf?id=" + id);
+
+        McpToolResult result = McpToolResult.ok(
+                String.format("%s %s（日期 %s，汇总材料 %d 项，可在施工日志页面预览并导出 PDF）",
+                        prefix, logNo, detail.getLogDate(), materialCount),
+                bizRef,
+                data);
+        return McpToolSupport.cacheAndReturn(idempotencyService, toolKey, idempotencyKey, result);
     }
 
     private ContractResolveResult resolveOwnerContractId(Long projectId, Long requestedContractId) {

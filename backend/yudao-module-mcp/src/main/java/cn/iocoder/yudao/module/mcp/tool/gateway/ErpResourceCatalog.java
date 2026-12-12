@@ -466,7 +466,19 @@ public class ErpResourceCatalog {
     }
 
     private boolean matchesEnum(List<String> enumValues, Object rawVal) {
-        String text = String.valueOf(rawVal).trim();
+        if (rawVal instanceof Collection<?> col) {
+            for (Object item : col) {
+                if (item == null || !matchesSingleEnum(enumValues, item)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return matchesSingleEnum(enumValues, rawVal);
+    }
+
+    private boolean matchesSingleEnum(List<String> enumValues, Object item) {
+        String text = String.valueOf(item).trim();
         for (String allowed : enumValues) {
             if (allowed != null && allowed.equalsIgnoreCase(text)) {
                 return true;

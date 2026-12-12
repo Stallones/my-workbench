@@ -232,6 +232,11 @@ public class ErpOwnerSuppliedInServiceImpl implements ErpOwnerSuppliedInService 
             item.setSpec(ErpPricingItemService.buildSnapshotSpec(pricingItem));
             item.setMaterial(StrUtil.nullToEmpty(pricingItem.getMaterial()));
             item.setCategory(StrUtil.nullToEmpty(pricingItem.getCategory()));
+            item.setPositionNo(StrUtil.trimToEmpty(reqItem.getPositionNo()));
+            item.setQualityCertStatus(StrUtil.trimToEmpty(reqItem.getQualityCertStatus()));
+            item.setStrikethrough(Boolean.TRUE.equals(reqItem.getStrikethrough()));
+            item.setChangeNote(StrUtil.trimToEmpty(reqItem.getChangeNote()));
+            item.setRemark(StrUtil.nullToEmpty(reqItem.getRemark()));
             result.add(item);
         }
         return result;

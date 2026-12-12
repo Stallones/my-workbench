@@ -63,6 +63,10 @@ public class OwnerSuppliedTool {
         private Long pricingItemId;
         private String pricingKeyword;
         private BigDecimal count;
+        private String positionNo;
+        private String qualityCertStatus;
+        private Boolean strikethrough;
+        private String changeNote;
         private String remark;
     }
 
@@ -135,6 +139,10 @@ public class OwnerSuppliedTool {
             ErpOwnerSuppliedInSaveReqVO.Item item = new ErpOwnerSuppliedInSaveReqVO.Item();
             item.setPricingItemId(resolvedPricingId);
             item.setCount(line.getCount());
+            item.setPositionNo(StrUtil.trimToNull(line.getPositionNo()));
+            item.setQualityCertStatus(StrUtil.trimToNull(line.getQualityCertStatus()));
+            item.setStrikethrough(line.getStrikethrough());
+            item.setChangeNote(StrUtil.trimToNull(line.getChangeNote()));
             item.setRemark(StrUtil.trimToNull(line.getRemark()));
             reqItems.add(item);
             totalCount = totalCount.add(line.getCount());

@@ -23,6 +23,9 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineShif
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.WorkerStatusEnum;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.constructionlog.ConstructionLogRespVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.constructionlog.ConstructionLogSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpConstructionLogService;
 import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngChangeOrderService;
 import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngDailyMeasureService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinReceivableService;
@@ -159,6 +162,8 @@ class ErpGatewayToolTest {
     private ErpPayableQueryService payableQueryService;
     @Mock
     private ErpFinReceivableService receivableService;
+    @Mock
+    private ErpConstructionLogService constructionLogService;
 
     private ErpResourceCatalog catalog;
     private ErpGatewayTool gatewayTool;
@@ -184,7 +189,7 @@ class ErpGatewayToolTest {
         MachineAndEngineeringTool machineAndEngineeringTool = new MachineAndEngineeringTool(
                 machineShiftService, machineShiftMapper, machineService, dailyMeasureService,
                 changeOrderService, pricingItemService, contractMapper, projectWarehouseMapper,
-                memoryService, mediaIngestService, idempotencyService);
+                memoryService, mediaIngestService, idempotencyService, constructionLogService);
         FinanceQueryTool financeQueryTool = new FinanceQueryTool(
                 projectProfitReportService, projectCostService, payableQueryService, receivableService);
 
@@ -619,6 +624,42 @@ class ErpGatewayToolTest {
         assertThat(batchData.get("failedCount")).isEqualTo(0);
         assertThat((List<Long>) batchData.get("createdIds")).containsExactly(501L, 502L, 503L);
         verify(reimburseService, times(3)).createReimburse(any());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void constructionLog_supportsAiWriteAndQueryViaGateway() {
+        when(constructionLogService.createConstructionLog(any())).thenReturn(777L);
+        ConstructionLogRespVO saved = new ConstructionLogRespVO();
+        saved.setId(777L);
+        saved.setProjectId(2L);
+        saved.setLogNo("HFL-WX-2026-001");
+        saved.setLogDate(LocalDate.of(2026, 12, 9));
+        saved.setEngineeringName("亨峰隆 车间钢架平台");
+        saved.setConstructionUnit("湖北万兴建安有限公司");
+        saved.setDailyArrivalText("1. 阀门 3 台");
+        saved.setMaterialCount(1);
+        saved.setSourceType("AI");
+        when(constructionLogService.getConstructionLog(777L)).thenReturn(saved);
+
+        String writeJson = "{\"projectId\":2,\"logDate\":\"2026-12-09\",\"workerCount\":12,\"managerCount\":3,\"weatherTypes\":[\"SUNNY\",\"CLOUDY\"],\"tempMin\":\"18\",\"tempMax\":\"24\",\"todayWorkSummary\":\"主立柱切割完成\"}";
+        McpToolResult writeRes = gatewayTool.erpWrite("CONSTRUCTION_LOG", "CREATE", 2L, McpIsoJsonSupport.toJsonNode(writeJson), null);
+        assertThat(writeRes.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
+        Map<String, Object> writeData = (Map<String, Object>) writeRes.getData();
+        assertThat(writeData.get("constructionLogId")).isEqualTo(777L);
+        assertThat(writeData.get("pdfUrl")).isEqualTo("/admin-api/erp/construction-log/export-pdf?id=777");
+
+        ArgumentCaptor<ConstructionLogSaveReqVO> captor = ArgumentCaptor.forClass(ConstructionLogSaveReqVO.class);
+        verify(constructionLogService).createConstructionLog(captor.capture());
+        assertThat(captor.getValue().getSourceType()).isEqualTo("AI");
+        assertThat(captor.getValue().getWeatherTypes()).containsExactly("SUNNY", "CLOUDY");
+
+        when(constructionLogService.getConstructionLogPage(any()))
+                .thenReturn(new PageResult<>(List.of(saved), 1L));
+        McpToolResult queryRes = gatewayTool.erpQuery("CONSTRUCTION_LOG", 2L, McpIsoJsonSupport.toJsonNode("{\"logNo\":\"HFL\"}"), 1, 10);
+        assertThat(queryRes.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
+        Map<String, Object> queryData = (Map<String, Object>) queryRes.getData();
+        assertThat(queryData.get("total")).isEqualTo(1L);
     }
 
 }

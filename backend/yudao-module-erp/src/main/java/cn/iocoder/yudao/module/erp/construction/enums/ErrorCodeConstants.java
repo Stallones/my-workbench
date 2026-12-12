@@ -639,4 +639,9 @@ public interface ErrorCodeConstants {
     ErrorCode DAILY_MEASURE_STOCK_INSUFFICIENT = new ErrorCode(1_031_115_014, "甲供项({})可用库存不足（需要 {}，可用 {}）");
     ErrorCode DAILY_MEASURE_ITEM_DUPLICATE = new ErrorCode(1_031_115_015, "同一每日计量单下装新计价项({})重复");
 
+    // ========== 施工日志（1-031-116-000） ==========
+    ErrorCode CONSTRUCTION_LOG_NOT_EXISTS = new ErrorCode(1_031_116_000, "施工日志不存在");
+    ErrorCode CONSTRUCTION_LOG_WEATHER_INVALID = new ErrorCode(1_031_116_001, "施工日志天气类型({})不合法，仅支持 SUNNY/CLOUDY/RAINY/SNOWY");
+    ErrorCode CONSTRUCTION_LOG_PDF_EXPORT_FAIL = new ErrorCode(1_031_116_002, "施工日志 PDF 导出失败：{}");
+
 }

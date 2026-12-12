@@ -79,6 +79,22 @@ public class ErpStockInItemDO extends BaseDO {
     private String material;
     private String category;
     /**
+     * 位号（如 T1001、V1001A/B）
+     */
+    private String positionNo;
+    /**
+     * 质量证明文件状态（有 / 无 / 未开箱 / /）
+     */
+    private String qualityCertStatus;
+    /**
+     * 到货汇总表是否标红加删除线（如型号已变更）
+     */
+    private Boolean strikethrough;
+    /**
+     * 进场日期后缀变更说明（如 型号已变更）
+     */
+    private String changeNote;
+    /**
      * 备注
      */
     private String remark;

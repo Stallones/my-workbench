@@ -17,6 +17,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWare
 import cn.iocoder.yudao.module.erp.construction.enums.ContractStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
+import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpConstructionLogService;
 import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngChangeOrderService;
 import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngDailyMeasureService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
@@ -94,6 +95,8 @@ class MachineAndEngineeringToolTest {
     private FileMapper fileMapper;
     @Mock
     private McpIdempotencyService idempotencyService;
+    @Mock
+    private ErpConstructionLogService constructionLogService;
 
     private MachineAndEngineeringTool tool;
     private Path allowedMediaDir;
@@ -119,7 +122,8 @@ class MachineAndEngineeringToolTest {
                 projectWarehouseMapper,
                 memoryService,
                 mediaIngestService,
-                idempotencyService);
+                idempotencyService,
+                constructionLogService);
     }
 
     @AfterEach

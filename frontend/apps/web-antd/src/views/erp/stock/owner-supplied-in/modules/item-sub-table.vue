@@ -144,6 +144,24 @@ const columns: TableColumnsType<ErpOwnerSuppliedInApi.OwnerSuppliedInItem> = [
     align: 'right',
   },
   {
+    title: '位号',
+    dataIndex: 'positionNo',
+    key: 'positionNo',
+    width: 110,
+  },
+  {
+    title: '质量证明文件',
+    key: 'qualityCertStatus',
+    width: 110,
+    align: 'center',
+  },
+  {
+    title: '变更说明',
+    dataIndex: 'changeNote',
+    key: 'changeNote',
+    width: 130,
+  },
+  {
     title: '备注',
     dataIndex: 'remark',
     key: 'remark',
@@ -280,7 +298,32 @@ const columns: TableColumnsType<ErpOwnerSuppliedInApi.OwnerSuppliedInItem> = [
               {{ record.unit || '-' }}
             </template>
             <template v-else-if="column.key === 'count'">
-              {{ erpCountInputFormatter(record.count) }}
+              <span :class="record.strikethrough ? 'text-red-600 line-through' : ''">
+                {{ erpCountInputFormatter(record.count) }}
+              </span>
+            </template>
+            <template v-else-if="column.key === 'positionNo'">
+              <span :class="record.strikethrough ? 'text-red-600 line-through' : ''">
+                {{ record.positionNo || '-' }}
+              </span>
+            </template>
+            <template v-else-if="column.key === 'qualityCertStatus'">
+              <span
+                :class="
+                  record.strikethrough
+                    ? 'text-red-600 line-through'
+                    : record.qualityCertStatus === '有'
+                      ? 'font-medium text-red-600'
+                      : ''
+                "
+              >
+                {{ record.qualityCertStatus || '-' }}
+              </span>
+            </template>
+            <template v-else-if="column.key === 'changeNote'">
+              <span :class="record.strikethrough ? 'text-red-600' : ''">
+                {{ record.changeNote || '-' }}
+              </span>
             </template>
             <template v-else-if="column.key === 'remark'">
               {{ record.remark || '-' }}

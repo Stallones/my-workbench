@@ -145,6 +145,12 @@ const QUICK_ENTRIES = [
     title: '每日签证',
   },
   {
+    description: '填报施工日志并导出甲方标准双页 PDF',
+    path: '/erp/engineering/construction-log',
+    permission: 'erp:construction-log:query',
+    title: '施工日志',
+  },
+  {
     description: '维护项目基础信息与开完工状态',
     path: '/erp/project/list',
     permission: 'erp:project:query',

@@ -17,6 +17,7 @@ import { erpCountInputFormatter } from '@vben/utils';
 
 import {
   Button,
+  Checkbox,
   DatePicker,
   Empty,
   Input,
@@ -109,6 +110,13 @@ const contractOptions = ref<SelectOptionItem[]>([]);
 const warehouseOptions = ref<SelectOptionItem[]>([]);
 const customerOptions = ref<SelectOptionItem[]>([]);
 const allWarehouses = ref<ErpWarehouseApi.Warehouse[]>([]);
+
+const QUALITY_CERT_OPTIONS = [
+  { label: '有', value: '有' },
+  { label: '无', value: '无' },
+  { label: '未开箱', value: '未开箱' },
+  { label: '/', value: '/' },
+];
 
 let rowKeySeed = 0;
 let projectDepSeq = 0;
@@ -327,6 +335,10 @@ function handlePickerAdd(pickedItems: OwnerPickerItem[]) {
       category: picked.category,
       unit: picked.unit,
       count: 1,
+      positionNo: '',
+      qualityCertStatus: '',
+      strikethrough: false,
+      changeNote: '',
       remark: undefined,
     });
   }
@@ -385,6 +397,10 @@ function buildSavePayload(): ErpOwnerSuppliedInApi.OwnerSuppliedInSaveReq {
       id: formType.value === 'create' ? undefined : item.id,
       pricingItemId: item.pricingItemId,
       count,
+      positionNo: item.positionNo?.trim() || undefined,
+      qualityCertStatus: item.qualityCertStatus?.trim() || undefined,
+      strikethrough: Boolean(item.strikethrough),
+      changeNote: item.changeNote?.trim() || undefined,
       remark: item.remark?.trim() || undefined,
     };
   });
@@ -718,6 +734,34 @@ async function handleSubmit(auditAfterSave: boolean) {
                     allow-clear
                     placeholder="行备注"
                     class="w-44 shrink-0"
+                  />
+                </div>
+
+                <div class="mt-1.5 flex flex-wrap items-center gap-2 border-t border-dashed border-border/70 pt-1.5">
+                  <Input
+                    v-model:value="item.positionNo"
+                    size="small"
+                    allow-clear
+                    placeholder="位号（如 T1001）"
+                    class="w-28"
+                  />
+                  <Select
+                    v-model:value="item.qualityCertStatus"
+                    :options="QUALITY_CERT_OPTIONS"
+                    size="small"
+                    allow-clear
+                    placeholder="质量证明文件"
+                    class="w-28"
+                  />
+                  <Checkbox v-model:checked="item.strikethrough" class="text-xs">
+                    型号变更删除线
+                  </Checkbox>
+                  <Input
+                    v-model:value="item.changeNote"
+                    size="small"
+                    allow-clear
+                    placeholder="变更说明（如 型号已变更）"
+                    class="min-w-[140px] flex-1"
                   />
                 </div>
               </div>

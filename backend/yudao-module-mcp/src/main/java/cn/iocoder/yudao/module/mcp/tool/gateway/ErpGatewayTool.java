@@ -160,7 +160,7 @@ public class ErpGatewayTool {
             description = "统一只读查询 ERP 业务数据、主数据（空过滤默认 LIST 分页浏览；带关键字按别名消歧）、工种字典 WORK_TYPE、每日打卡候选人与财务只读台账。所有列表统一返回 data.items/total/pageNo/pageSize，日期统一 yyyy-MM-dd。")
     @McpAudit(toolName = "erp_query", module = "GENERAL", actionType = "READ", bizType = "QUERY")
     public McpToolResult erpQuery(
-            @ToolParam(description = "资源名称，如 MEMORY/PROJECT/WORKER/TEAM/WORK_TYPE/SUPPLIER/CATALOG/MACHINE/CHECKIN_CANDIDATE/WORK_LOG/REIMBURSE/STOCK/PURCHASE_ORDER/PURCHASE_IN/FINANCE_OVERVIEW/PAYABLE/RECEIVABLE")
+            @ToolParam(description = "资源名称，如 MEMORY/PROJECT/WORKER/TEAM/WORK_TYPE/SUPPLIER/CATALOG/MACHINE/CHECKIN_CANDIDATE/WORK_LOG/REIMBURSE/STOCK/PURCHASE_ORDER/PURCHASE_IN/CONSTRUCTION_LOG/FINANCE_OVERVIEW/PAYABLE/RECEIVABLE")
             String resource,
             @ToolParam(required = false, description = "项目编号（多项目按项目筛选）")
             Long projectId,
@@ -259,6 +259,14 @@ public class ErpGatewayTool {
                     "PURCHASE_IN",
                     pageNo,
                     pageSize);
+            case "CONSTRUCTION_LOG" -> machineAndEngineeringTool.erpQueryConstructionLogs(
+                    projectId,
+                    McpToolSupport.toStr(filters.get("startDate")),
+                    McpToolSupport.toStr(filters.get("endDate")),
+                    McpToolSupport.toStr(filters.get("logNo")),
+                    McpToolSupport.toStr(filters.get("keyword")),
+                    pageNo,
+                    pageSize);
             case "FINANCE_OVERVIEW" -> financeQueryTool.erpQueryProjectFinanceOverview(
                     projectId,
                     parseFieldsFilter(filters.get("fields")),
@@ -294,7 +302,7 @@ public class ErpGatewayTool {
             description = "统一写入 ERP 业务单据/草稿/停用态主数据与项目记忆（单条或 1~100 条数组，逐行独立直写无批次事务回滚；支持 action=VALIDATE 做 dry-run 预校验）。严禁任何财务写入、审批、作废与资金过账；调用前请先用 erp_schema 查询字段白名单。")
     @McpAudit(toolName = "erp_write", module = "GENERAL", actionType = "WRITE", bizType = "WRITE")
     public McpToolResult erpWrite(
-            @ToolParam(description = "资源名称，如 MEMORY/WORKER/TEAM/SUPPLIER/CATALOG/MACHINE/WORK_LOG/REIMBURSE/PURCHASE_IN/OWNER_SUPPLIED_IN/OWNER_RETURN/MACHINE_SHIFT/DAILY_MEASURE/CHANGE_ORDER")
+            @ToolParam(description = "资源名称，如 MEMORY/WORKER/TEAM/SUPPLIER/CATALOG/MACHINE/WORK_LOG/REIMBURSE/PURCHASE_IN/OWNER_SUPPLIED_IN/OWNER_RETURN/MACHINE_SHIFT/DAILY_MEASURE/CHANGE_ORDER/CONSTRUCTION_LOG")
             String resource,
             @ToolParam(required = false, description = "写动作：CREATE（默认）/ UPDATE / UPSERT / VALIDATE（dry-run 预校验不落库）")
             String action,
@@ -635,6 +643,46 @@ public class ErpGatewayTool {
                     toStringList(row.get("sitePhotoPaths")),
                     McpToolSupport.toStr(row.get("remark")),
                     idempotencyKey);
+            case "CONSTRUCTION_LOG" -> "UPDATE".equals(action)
+                    ? machineAndEngineeringTool.erpUpdateConstructionLog(
+                            McpToolSupport.toLong(row.get("id")),
+                            effectiveProjectId,
+                            McpToolSupport.toStr(row.get("logDate")),
+                            McpToolSupport.toStr(row.get("logNo")),
+                            McpToolSupport.toStr(row.get("engineeringName")),
+                            McpToolSupport.toStr(row.get("constructionUnit")),
+                            McpToolSupport.toInteger(row.get("workerCount")),
+                            McpToolSupport.toInteger(row.get("managerCount")),
+                            McpToolSupport.toStr(row.get("machineryDesc")),
+                            toStringList(row.get("weatherTypes")),
+                            McpToolSupport.toStr(row.get("tempMin")),
+                            McpToolSupport.toStr(row.get("tempMax")),
+                            McpToolSupport.toStr(row.get("dailyArrivalText")),
+                            McpToolSupport.toStr(row.get("overallProgress")),
+                            McpToolSupport.toStr(row.get("todayWorkSummary")),
+                            McpToolSupport.toStr(row.get("tomorrowWorkPlan")),
+                            McpToolSupport.toStr(row.get("coordinationIssues")),
+                            McpToolSupport.toStr(row.get("remark")),
+                            idempotencyKey)
+                    : machineAndEngineeringTool.erpCreateConstructionLog(
+                            effectiveProjectId,
+                            McpToolSupport.toStr(row.get("logDate")),
+                            McpToolSupport.toStr(row.get("logNo")),
+                            McpToolSupport.toStr(row.get("engineeringName")),
+                            McpToolSupport.toStr(row.get("constructionUnit")),
+                            McpToolSupport.toInteger(row.get("workerCount")),
+                            McpToolSupport.toInteger(row.get("managerCount")),
+                            McpToolSupport.toStr(row.get("machineryDesc")),
+                            toStringList(row.get("weatherTypes")),
+                            McpToolSupport.toStr(row.get("tempMin")),
+                            McpToolSupport.toStr(row.get("tempMax")),
+                            McpToolSupport.toStr(row.get("dailyArrivalText")),
+                            McpToolSupport.toStr(row.get("overallProgress")),
+                            McpToolSupport.toStr(row.get("todayWorkSummary")),
+                            McpToolSupport.toStr(row.get("tomorrowWorkPlan")),
+                            McpToolSupport.toStr(row.get("coordinationIssues")),
+                            McpToolSupport.toStr(row.get("remark")),
+                            idempotencyKey);
             default -> McpToolResult.validationError("未实现的写入资源：" + res);
         };
     }
@@ -717,7 +765,7 @@ public class ErpGatewayTool {
     private List<String> validateDryRunBusinessRules(String res, String rowAct, Long defaultProjectId, Map<String, Object> row) {
         List<String> errors = new ArrayList<>();
         try {
-            for (String dateKey : List.of("entryDate", "leaveDate", "workDate", "expenseDate", "arrivalDate", "measureDate", "occurDate")) {
+            for (String dateKey : List.of("entryDate", "leaveDate", "workDate", "expenseDate", "arrivalDate", "measureDate", "occurDate", "logDate")) {
                 if (row.get(dateKey) != null) {
                     McpToolSupport.parseDate(McpToolSupport.toStr(row.get(dateKey)), null);
                 }
@@ -831,6 +879,19 @@ public class ErpGatewayTool {
             case "WORK_LOG" -> {
                 if (defaultProjectId == null && McpToolSupport.toLong(row.get("projectId")) == null) {
                     errors.add("记工单需要提供 projectId");
+                }
+            }
+            case "CONSTRUCTION_LOG" -> {
+                if ("CREATE".equals(rowAct) && defaultProjectId == null && McpToolSupport.toLong(row.get("projectId")) == null) {
+                    errors.add("施工日志需要提供 projectId");
+                }
+                List<String> weatherTypes = toStringList(row.get("weatherTypes"));
+                if (CollUtil.isNotEmpty(weatherTypes)) {
+                    for (String w : weatherTypes) {
+                        if (cn.iocoder.yudao.module.erp.construction.enums.ConstructionLogWeatherEnum.of(w) == null) {
+                            errors.add("不合法的天气类型：" + w + "（仅支持 SUNNY/CLOUDY/RAINY/SNOWY）");
+                        }
+                    }
                 }
             }
             default -> {
