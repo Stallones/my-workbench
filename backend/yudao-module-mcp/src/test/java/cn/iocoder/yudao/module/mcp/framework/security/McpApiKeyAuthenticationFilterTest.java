@@ -9,6 +9,7 @@ import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
 import cn.iocoder.yudao.module.system.service.permission.PermissionService;
 import cn.iocoder.yudao.module.system.service.permission.RoleService;
 import cn.iocoder.yudao.module.system.service.user.AdminUserService;
+import jakarta.servlet.DispatcherType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -161,6 +162,30 @@ class McpApiKeyAuthenticationFilterTest {
         filter.doFilter(deniedReq, deniedResp, new MockFilterChain());
         assertThat(deniedResp.getStatus()).isEqualTo(403);
         assertThat(SecurityFrameworkUtils.getLoginUser()).isNull();
+    }
+
+    @Test
+    void asyncDispatch_stillAuthenticatesAndInjectsLoginUser() throws Exception {
+        AdminUserDO user = AdminUserDO.builder()
+                .id(31700L).username("ai-gateway").nickname("AI 网关")
+                .status(CommonStatusEnum.ENABLE.getStatus()).build();
+        when(adminUserService.getUserByUsername("ai-gateway")).thenReturn(user);
+        when(permissionService.getUserRoleIdListByUserIdFromCache(31700L)).thenReturn(Set.of(317L));
+        when(roleService.hasAnySuperAdmin(Set.of(317L))).thenReturn(false);
+
+        MockHttpServletRequest req = new MockHttpServletRequest("POST", "/mcp");
+        req.setDispatcherType(DispatcherType.ASYNC);
+        req.setRemoteAddr("127.0.0.1");
+        req.addHeader(HttpHeaders.AUTHORIZATION, "Bearer mcp-secret-key-2026");
+        MockHttpServletResponse resp = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+
+        filter.doFilter(req, resp, chain);
+
+        assertThat(resp.getStatus()).isEqualTo(200);
+        assertThat(SecurityFrameworkUtils.getLoginUser()).isNotNull();
+        assertThat(SecurityFrameworkUtils.getLoginUser().getId()).isEqualTo(31700L);
+        assertThat(chain.getRequest()).isSameAs(req);
     }
 
 }

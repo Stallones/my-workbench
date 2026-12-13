@@ -5,6 +5,7 @@ import cn.iocoder.yudao.module.mcp.framework.config.McpServerProperties;
 import cn.iocoder.yudao.module.system.service.permission.PermissionService;
 import cn.iocoder.yudao.module.system.service.permission.RoleService;
 import cn.iocoder.yudao.module.system.service.user.AdminUserService;
+import jakarta.servlet.DispatcherType;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
@@ -43,7 +44,9 @@ public class McpSecurityConfiguration {
                         .accessDeniedHandler((request, response, accessDeniedException) ->
                                 McpApiKeyAuthenticationFilter.writeError(
                                         response, HttpStatus.FORBIDDEN, GlobalErrorCodeConstants.FORBIDDEN)))
-                .authorizeHttpRequests(c -> c.anyRequest().authenticated())
+                .authorizeHttpRequests(c -> c
+                        .dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
+                        .anyRequest().authenticated())
                 .addFilterBefore(mcpAuthFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();
     }
