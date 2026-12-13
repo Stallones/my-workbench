@@ -51,6 +51,11 @@ public class McpApiKeyAuthenticationFilter extends OncePerRequestFilter {
     private final RoleService roleService;
 
     @Override
+    protected boolean shouldNotFilterAsyncDispatch() {
+        return false;
+    }
+
+    @Override
     @SuppressWarnings("NullableProblems")
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
