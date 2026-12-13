@@ -1286,4 +1286,93 @@ class ErpFinReimburseServiceImplTest {
         assertThat(normalized).endsWith(".png");
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void updateReimburse_quickModeNonNullFields_noDuplicateSqlSet() {
+        ErpFinReimburseDO draft = reimburseDraft(new BigDecimal("100"));
+        draft.setApplicantType("OTHER");
+        draft.setApplicantId(0L);
+        draft.setClaimantType("OTHER");
+        draft.setClaimantId(null);
+        draft.setClaimantName("swj");
+        when(reimburseMapper.selectById(REIMBURSE_ID)).thenReturn(draft);
+        when(reimburseMapper.update(any(ErpFinReimburseDO.class), any(LambdaUpdateWrapper.class)))
+                .thenReturn(1);
+        ErpWorkerDO worker = new ErpWorkerDO();
+        worker.setId(WORKER_ID);
+        worker.setName("史文俊");
+        when(workerService.validateWorkerExists(WORKER_ID)).thenReturn(worker);
+
+        ReimburseSaveReqVO reqVO = new ReimburseSaveReqVO();
+        reqVO.setId(REIMBURSE_ID);
+        reqVO.setProjectId(1L);
+        reqVO.setClaimantType("WORKER");
+        reqVO.setClaimantId(WORKER_ID);
+        reqVO.setClaimantName("史文俊");
+        reqVO.setApplicantType("WORKER");
+        reqVO.setApplicantId(WORKER_ID);
+        reqVO.setExpenseDate(REIMBURSE_DATE);
+        reqVO.setReimburseDate(REIMBURSE_DATE);
+        reqVO.setExpenseCategory("TRAVEL");
+        reqVO.setSummary("晚饭");
+        reqVO.setOriginalPayChannel("WECHAT");
+        reqVO.setAmount(new BigDecimal("100.00"));
+        reqVO.setProofImages(List.of("/admin-api/infra/file/36/get/20261213/a.jpg"));
+        reqVO.setRemark("备注");
+        reqVO.setPayWithSalary(false);
+
+        reimburseService.updateReimburse(reqVO);
+
+        ArgumentCaptor<ErpFinReimburseDO> entityCaptor = ArgumentCaptor.forClass(ErpFinReimburseDO.class);
+        ArgumentCaptor<LambdaUpdateWrapper<ErpFinReimburseDO>> wrapperCaptor =
+                ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(reimburseMapper).update(entityCaptor.capture(), wrapperCaptor.capture());
+
+        ErpFinReimburseDO updateObj = entityCaptor.getValue();
+        assertThat(updateObj.getClaimantType()).isEqualTo("WORKER");
+        assertThat(updateObj.getClaimantId()).isEqualTo(WORKER_ID);
+        assertThat(updateObj.getClaimantName()).isEqualTo("史文俊");
+        assertThat(updateObj.getSummary()).isEqualTo("晚饭");
+        assertThat(updateObj.getOriginalPayChannel()).isEqualTo("WECHAT");
+        assertThat(updateObj.getProofImages()).contains("/admin-api/infra/file/36/get/20261213/a.jpg");
+        assertThat(updateObj.getRemark()).isEqualTo("备注");
+        assertThat(wrapperCaptor.getValue().getSqlSet()).isNullOrEmpty();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void updateReimburse_clearNullableFields_setsNullOnlyForNullEntityFields() {
+        when(reimburseMapper.selectById(REIMBURSE_ID)).thenReturn(reimburseDraft(new BigDecimal("100")));
+        when(reimburseMapper.update(any(ErpFinReimburseDO.class), any(LambdaUpdateWrapper.class)))
+                .thenReturn(1);
+
+        ReimburseSaveReqVO reqVO = new ReimburseSaveReqVO();
+        reqVO.setId(REIMBURSE_ID);
+        reqVO.setProjectId(null);
+        reqVO.setClaimantType("OTHER");
+        reqVO.setClaimantId(null);
+        reqVO.setApplicantType("OTHER");
+        reqVO.setApplicantId(null);
+        reqVO.setClaimantName("swj");
+        reqVO.setExpenseDate(REIMBURSE_DATE);
+        reqVO.setReimburseDate(REIMBURSE_DATE);
+        reqVO.setExpenseCategory("TRAVEL");
+        reqVO.setSummary("晚饭");
+        reqVO.setOriginalPayChannel(null);
+        reqVO.setAmount(new BigDecimal("100.00"));
+        reqVO.setProofImages(List.of());
+        reqVO.setRemark(null);
+        reqVO.setPayWithSalary(false);
+
+        reimburseService.updateReimburse(reqVO);
+
+        ArgumentCaptor<LambdaUpdateWrapper<ErpFinReimburseDO>> wrapperCaptor =
+                ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(reimburseMapper).update(any(ErpFinReimburseDO.class), wrapperCaptor.capture());
+
+        String sqlSet = wrapperCaptor.getValue().getSqlSet();
+        assertThat(sqlSet).contains("project_id=", "claimant_id=", "original_pay_channel=", "remark=", "proof_images=");
+        assertThat(sqlSet).doesNotContain("summary=");
+    }
+
 }

@@ -225,12 +225,14 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         LambdaUpdateWrapper<ErpFinReimburseDO> updateWrapper = new LambdaUpdateWrapper<ErpFinReimburseDO>()
                 .eq(ErpFinReimburseDO::getId, updateReqVO.getId())
                 .eq(ErpFinReimburseDO::getStatus, ReimburseStatusEnum.DRAFT.getStatus())
-                // 可清空字段必须显式 set，MyBatis-Plus 默认 NOT_NULL 会跳过实体 null 字段
-                .set(ErpFinReimburseDO::getSummary, updateReqVO.getSummary())
-                .set(ErpFinReimburseDO::getOriginalPayChannel, updateReqVO.getOriginalPayChannel());
-        if (updateReqVO.getProofImages() != null) {
-            updateWrapper.set(ErpFinReimburseDO::getProofImages, updateObj.getProofImages());
-        }
+                // 可清空字段仅在实体对应字段为 null 时显式置 NULL，避免 PostgreSQL 报 multiple assignments to same column
+                .set(updateObj.getProjectId() == null, ErpFinReimburseDO::getProjectId, null)
+                .set(updateObj.getClaimantId() == null, ErpFinReimburseDO::getClaimantId, null)
+                .set(updateObj.getSummary() == null, ErpFinReimburseDO::getSummary, null)
+                .set(updateObj.getOriginalPayChannel() == null, ErpFinReimburseDO::getOriginalPayChannel, null)
+                .set(updateObj.getRemark() == null, ErpFinReimburseDO::getRemark, null)
+                .set(updateReqVO.getProofImages() != null && updateObj.getProofImages() == null,
+                        ErpFinReimburseDO::getProofImages, null);
         int updated = reimburseMapper.update(updateObj, updateWrapper);
         if (updated == 0) {
             throw exception(REIMBURSE_UPDATE_FAIL_NOT_DRAFT, updateReqVO.getId());
