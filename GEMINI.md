@@ -79,9 +79,9 @@
 4. **容器内访问宿主机 AI 网关**
    - `deploy/docker-compose.prod.yaml` 为 `workbench-backend` 配置了 `extra_hosts: ["host.docker.internal:host-gateway"]`，兼容标准 Linux Docker 与 Docker Desktop。
    - 应用内模型配置（`erp_ai_model_config`）若连接宿主机模型服务（如端口 `3425`），`base_url` 必须填 `http://host.docker.internal:3425/v1`（**不能填 `127.0.0.1`**）。
-5. **外部 `/mcp` 端点（如后续对外开放需单独调整）**
+5. **外部 `/mcp` 端点（Streamable HTTP）**
    - 站内 AI 助手与 AI 识图走 `/admin-api/**` 进程内调用，无需额外配置。
-   - 若未来从宿主机或外部客户端直连 `prod` 的 `/mcp` 接口，需同步确认 `prod-gateway` 的 `/mcp` 反代配置以及 `application-prod.yaml` 中 `yudao.mcp.allowed-client-ips`（当前仅放行 `127.0.0.1`/`::1`，且过滤器按连接层 `remoteAddr` 校验，不信任 `X-Forwarded-For`）。
+   - 宿主机/外部客户端通过 `prod-gateway`（`http://127.0.0.1:28080/mcp`）接入时，需在 `workbench.conf` 放行 `location /mcp`（`proxy_buffering off`），并在 `application-prod.yaml` 的 `yudao.mcp.allowed-client-ips` 中放行 `prod-net` 网段（`172.29.0.0/24`）；`McpApiKeyAuthenticationFilter` 仍按连接层 `remoteAddr` 校验（不信任 `X-Forwarded-For`）并校验 `Authorization: Bearer ${ERP_MCP_API_KEY}`。
 6. **MyBatis-Plus + PostgreSQL 禁止对 `entity` 非空字段重复 `.set(...)`**
    - 教训：`ErpFinReimburseServiceImpl.updateReimburse` 曾在构造非空 `updateObj` 后，又在 `LambdaUpdateWrapper` 中无条件调用 `.set(DO::getSummary, ...)` 等方法，导致生成 `UPDATE ... SET summary = ?, ..., summary = ?`。MySQL 宽松容忍，但 PostgreSQL 严格报错 `ERROR: multiple assignments to same column "summary"`。
    - 规范：使用 `mapper.update(entity, updateWrapper)` 时，仅可在 `entity` 对应字段为 `null` 时使用条件置空：`.set(entity.getX() == null, DO::getX, null)`，严禁对可能非空的实体字段无条件 `.set(...)`。
