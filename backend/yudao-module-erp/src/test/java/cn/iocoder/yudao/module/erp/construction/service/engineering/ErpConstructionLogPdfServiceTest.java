@@ -77,6 +77,7 @@ class ErpConstructionLogPdfServiceTest {
         }
 
         // 2. 最小列模式（空列表 -> 仅 5 个固定核心列，验证字体缓存及动态列渲染）
+        long startNs = System.nanoTime();
         vo.setMaterialOptionalColumns(Collections.emptyList());
         byte[] minimalBytes = pdfService.renderPdf(vo);
         try (PdfReader reader = new PdfReader(minimalBytes)) {
@@ -89,6 +90,8 @@ class ErpConstructionLogPdfServiceTest {
         try (PdfReader reader = new PdfReader(fullBytes)) {
             assertThat(reader.getNumberOfPages()).isEqualTo(2);
         }
+        long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
+        assertThat(elapsedMs).isLessThan(5000L);
     }
 
 }

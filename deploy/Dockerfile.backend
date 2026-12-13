@@ -2,9 +2,14 @@ FROM eclipse-temurin:17-jre
 
 ENV TZ=Asia/Shanghai \
     JAVA_OPTS="-Xms256m -Xmx768m -XX:+UseG1GC -Djava.security.egd=file:/dev/./urandom" \
+    ERP_CONSTRUCTION_LOG_PDF_FONT_PATH="/usr/share/fonts/truetype/arphic/uming.ttc,0" \
     ARGS=""
 
-RUN mkdir -p /app /data/ai-memory /data/ai-playground-media /logs
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends fonts-arphic-uming fonts-wqy-zenhei \
+    && rm -rf /var/lib/apt/lists/* \
+    && test -f /usr/share/fonts/truetype/arphic/uming.ttc \
+    && mkdir -p /app /data/ai-memory /data/ai-playground-media /logs
 
 WORKDIR /app
 

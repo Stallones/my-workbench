@@ -29,6 +29,7 @@ import java.awt.Color;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.math.BigDecimal;
+import java.nio.file.Files;
 import java.time.format.DateTimeFormatter;
 import java.util.Collections;
 import java.util.HashSet;
@@ -52,8 +53,8 @@ public class ErpConstructionLogPdfService {
     @Value("${erp.construction-log.pdf-font-path:}")
     private String configuredFontPath;
 
-    /** 缓存已命中可用的中文字体候选路径，避免实时预览重复扫描磁盘 */
-    private volatile String cachedFontCandidate;
+    /** 缓存已加载入内存的中文字体，避免每次渲染对字体文件做随机磁盘 I/O */
+    private volatile BaseFont cachedBaseFont;
 
     public byte[] renderPdf(ConstructionLogRespVO data) {
         if (data == null) {
@@ -402,47 +403,52 @@ public class ErpConstructionLogPdfService {
     }
 
     private BaseFont loadCjkBaseFont() throws Exception {
-        String cached = this.cachedFontCandidate;
-        if (StrUtil.isNotBlank(cached)) {
-            try {
-                return BaseFont.createFont(cached, BaseFont.IDENTITY_H, BaseFont.EMBEDDED);
-            } catch (Exception ex) {
-                log.warn("[loadCjkBaseFont][缓存字体({})加载失败，回退重扫]", cached, ex);
-                this.cachedFontCandidate = null;
+        BaseFont cached = this.cachedBaseFont;
+        if (cached != null) {
+            return cached;
+        }
+        synchronized (this) {
+            if (this.cachedBaseFont != null) {
+                return this.cachedBaseFont;
             }
-        }
-        List<String> candidates = new java.util.ArrayList<>();
-        if (StrUtil.isNotBlank(configuredFontPath)) {
-            candidates.add(configuredFontPath.trim());
-        }
-        Collections.addAll(candidates,
-                "/mnt/c/Windows/Fonts/simsun.ttc,0",
-                "C:/Windows/Fonts/simsun.ttc,0",
-                "/mnt/c/Windows/Fonts/simfang.ttf",
-                "C:/Windows/Fonts/simfang.ttf",
-                "/mnt/c/Windows/Fonts/simhei.ttf",
-                "C:/Windows/Fonts/simhei.ttf",
-                "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc,0",
-                "/usr/share/fonts/truetype/noto/NotoSerifCJK-Regular.ttc,0",
-                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc,0",
-                "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc,0",
-                "/usr/share/fonts/truetype/arphic/uming.ttc,0",
-                "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc,0"
-        );
-        for (String candidate : candidates) {
-            String filePath = candidate.contains(",") ? candidate.substring(0, candidate.indexOf(',')) : candidate;
-            File f = new File(filePath);
-            if (f.exists() && f.isFile()) {
-                try {
-                    BaseFont font = BaseFont.createFont(candidate, BaseFont.IDENTITY_H, BaseFont.EMBEDDED);
-                    this.cachedFontCandidate = candidate;
-                    return font;
-                } catch (Exception ex) {
-                    log.warn("[loadCjkBaseFont][加载字体({})失败，继续尝试下一候选]", candidate, ex);
+            List<String> candidates = new java.util.ArrayList<>();
+            if (StrUtil.isNotBlank(configuredFontPath)) {
+                candidates.add(configuredFontPath.trim());
+            }
+            Collections.addAll(candidates,
+                    "/mnt/c/Windows/Fonts/simsun.ttc,0",
+                    "C:/Windows/Fonts/simsun.ttc,0",
+                    "/mnt/c/Windows/Fonts/simfang.ttf",
+                    "C:/Windows/Fonts/simfang.ttf",
+                    "/mnt/c/Windows/Fonts/simhei.ttf",
+                    "C:/Windows/Fonts/simhei.ttf",
+                    "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc,0",
+                    "/usr/share/fonts/truetype/noto/NotoSerifCJK-Regular.ttc,0",
+                    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc,0",
+                    "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc,0",
+                    "/usr/share/fonts/truetype/arphic/uming.ttc,0",
+                    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc,0"
+            );
+            for (String candidate : candidates) {
+                String filePath = candidate.contains(",") ? candidate.substring(0, candidate.indexOf(',')) : candidate;
+                File f = new File(filePath);
+                if (f.exists() && f.isFile()) {
+                    try {
+                        // 一次性顺序读入内存，避免 OpenPDF 子集化时对跨挂载目录（如 /mnt/c）或大字体文件做大量随机 seek/read
+                        byte[] fontBytes = Files.readAllBytes(f.toPath());
+                        BaseFont font = BaseFont.createFont(
+                                candidate, BaseFont.IDENTITY_H, BaseFont.EMBEDDED, true, fontBytes, null);
+                        this.cachedBaseFont = font;
+                        log.info("[loadCjkBaseFont][已加载中文字体到内存缓存: {} ({} KB)]",
+                                candidate, fontBytes.length / 1024);
+                        return font;
+                    } catch (Exception ex) {
+                        log.warn("[loadCjkBaseFont][加载字体({})失败，继续尝试下一候选]", candidate, ex);
+                    }
                 }
             }
+            throw new IllegalStateException("未找到可用的中文字体文件（如 simsun.ttc / NotoSerifCJK / uming.ttc / wqy-zenhei）");
         }
-        throw new IllegalStateException("未找到可用的中文字体文件（如 simsun.ttc / NotoSerifCJK / wqy-zenhei）");
     }
 
 }
