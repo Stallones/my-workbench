@@ -79,6 +79,8 @@ import org.springframework.validation.annotation.Validated;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
@@ -105,6 +107,7 @@ import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.
 public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
 
     private static final int AMOUNT_SCALE = 6;
+    private static final int ATTACHMENT_FILE_NAME_MAX_LEN = 255;
 
     @Resource
     private ErpFinReimburseMapper reimburseMapper;
@@ -669,6 +672,7 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         // 2. 插入附件，bizType 固定 REIMBURSE
         ErpFinAttachmentDO attachment = BeanUtils.toBean(createReqVO, ErpFinAttachmentDO.class);
         attachment.setBizType(DocumentBizTypeConstants.REIMBURSE);
+        attachment.setFileName(normalizeAttachmentFileName(attachment.getFileName(), attachment.getFileUrl()));
         attachmentMapper.insert(attachment);
         return attachment.getId();
     }
@@ -1087,6 +1091,7 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
             ErpFinAttachmentDO attachment = BeanUtils.toBean(reqVO, ErpFinAttachmentDO.class);
             attachment.setBizId(reimburseId);
             attachment.setBizType(DocumentBizTypeConstants.REIMBURSE);
+            attachment.setFileName(normalizeAttachmentFileName(attachment.getFileName(), attachment.getFileUrl()));
             attachmentMapper.insert(attachment);
         }
     }
@@ -1410,11 +1415,66 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
                 }
                 ReimburseAttachmentSaveReqVO attachment = new ReimburseAttachmentSaveReqVO();
                 attachment.setFileUrl(url.trim());
-                attachment.setFileName(StrUtil.subAfter(url.trim(), '/', true));
+                attachment.setFileName(extractFileNameFromUrl(url));
                 result.add(attachment);
             }
         }
         return result;
+    }
+
+    static String extractFileNameFromUrl(String rawUrl) {
+        if (StrUtil.isBlank(rawUrl)) {
+            return "";
+        }
+        String pathPart = rawUrl.trim();
+        int queryIndex = pathPart.indexOf('?');
+        if (queryIndex >= 0) {
+            pathPart = pathPart.substring(0, queryIndex);
+        }
+        int fragmentIndex = pathPart.indexOf('#');
+        if (fragmentIndex >= 0) {
+            pathPart = pathPart.substring(0, fragmentIndex);
+        }
+        while (pathPart.endsWith("/") && pathPart.length() > 1) {
+            pathPart = pathPart.substring(0, pathPart.length() - 1);
+        }
+        String segment = StrUtil.contains(pathPart, '/')
+                ? StrUtil.subAfter(pathPart, '/', true)
+                : pathPart;
+        String decoded = safeUrlDecode(segment);
+        return truncateFileName(decoded, ATTACHMENT_FILE_NAME_MAX_LEN);
+    }
+
+    static String normalizeAttachmentFileName(String fileName, String fileUrl) {
+        String candidate = StrUtil.isNotBlank(fileName)
+                ? fileName.trim()
+                : extractFileNameFromUrl(fileUrl);
+        return truncateFileName(candidate, ATTACHMENT_FILE_NAME_MAX_LEN);
+    }
+
+    private static String safeUrlDecode(String segment) {
+        if (StrUtil.isBlank(segment)) {
+            return "";
+        }
+        try {
+            return URLDecoder.decode(segment.replace("+", "%2B"), StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException ignored) {
+            return segment;
+        }
+    }
+
+    private static String truncateFileName(String name, int maxLen) {
+        if (name == null || name.length() <= maxLen) {
+            return name;
+        }
+        int dotIndex = name.lastIndexOf('.');
+        if (dotIndex > 0) {
+            String ext = name.substring(dotIndex);
+            if (ext.length() <= 32 && maxLen > ext.length()) {
+                return name.substring(0, maxLen - ext.length()) + ext;
+            }
+        }
+        return name.substring(0, maxLen);
     }
 
     /**

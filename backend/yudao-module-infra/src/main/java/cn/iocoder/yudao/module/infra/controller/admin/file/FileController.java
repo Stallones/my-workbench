@@ -123,6 +123,7 @@ public class FileController {
         }
         FileDO file = fileService.getFileByConfigIdAndPath(configId, path);
         String filename = file != null && StrUtil.isNotEmpty(file.getName()) ? file.getName() : FileUtil.getName(path);
+        response.setHeader("Cache-Control", "private, max-age=86400");
         writeAttachment(response, filename, content);
     }
 

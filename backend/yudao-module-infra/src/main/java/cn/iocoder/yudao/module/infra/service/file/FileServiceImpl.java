@@ -23,6 +23,7 @@ import com.google.common.annotations.VisibleForTesting;
 import jakarta.annotation.Resource;
 import lombok.SneakyThrows;
 import org.apache.tika.mime.MimeTypes;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -99,6 +100,9 @@ public class FileServiceImpl implements FileService {
     @Resource
     private FileMapper fileMapper;
 
+    @Value("${yudao.file.private-s3-proxy-enabled:true}")
+    private boolean privateS3ProxyEnabled = true;
+
     @Override
     public PageResult<FileDO> getFilePage(FilePageReqVO pageReqVO) {
         return fileMapper.selectPage(pageReqVO);
@@ -140,6 +144,9 @@ public class FileServiceImpl implements FileService {
         FileClient client = fileConfigService.getMasterFileClient();
         Assert.notNull(client, "客户端(master) 不能为空");
         String url = client.upload(content, path, type);
+        if (shouldUsePrivateProxyUrl(client)) {
+            url = buildProxyFileUrl(client.getId(), path);
+        }
 
         // 3. 保存到数据库
         fileMapper.insert(new FileDO().setConfigId(client.getId())
@@ -200,9 +207,19 @@ public class FileServiceImpl implements FileService {
         // 2. 获取文件预签名地址
         FileClient fileClient = fileConfigService.getMasterFileClient();
         String uploadUrl = fileClient.presignPutUrl(path);
-        String visitUrl = fileClient.presignGetUrl(path, null);
+        String visitUrl = shouldUsePrivateProxyUrl(fileClient)
+                ? buildProxyFileUrl(fileClient.getId(), path)
+                : fileClient.presignGetUrl(path, null);
         return new FilePresignedUrlRespVO().setConfigId(fileClient.getId())
                 .setPath(path).setUploadUrl(uploadUrl).setUrl(visitUrl);
+    }
+
+    private boolean shouldUsePrivateProxyUrl(FileClient client) {
+        return privateS3ProxyEnabled && client != null && client.isPrivateS3Access();
+    }
+
+    private String buildProxyFileUrl(Long configId, String path) {
+        return StrUtil.format("/admin-api/infra/file/{}/get/{}", configId, HttpUtils.encodeUrlPath(path));
     }
 
     @Override

@@ -63,4 +63,11 @@ public interface FileClient {
         throw new UnsupportedOperationException("不支持的操作");
     }
 
+    /**
+     * 是否为私有 S3/MinIO 存储（需通过后端代理访问，避免落库短时预签名 URL）
+     */
+    default boolean isPrivateS3Access() {
+        return false;
+    }
+
 }

@@ -1,7 +1,7 @@
 FROM eclipse-temurin:17-jre
 
 ENV TZ=Asia/Shanghai \
-    JAVA_OPTS="-Xms256m -Xmx768m -XX:+UseG1GC -Djava.security.egd=file:/dev/./urandom" \
+    JAVA_OPTS="-Xms256m -Xmx768m -XX:+UseG1GC -Djava.awt.headless=true -Djava.security.egd=file:/dev/./urandom" \
     ERP_CONSTRUCTION_LOG_PDF_FONT_PATH="/usr/share/fonts/truetype/arphic/uming.ttc,0" \
     ARGS=""
 

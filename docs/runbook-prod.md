@@ -68,7 +68,7 @@ docker compose --env-file /home/marcus/project/my-workbench/.local/prod/workbenc
 # 1. 创建 my_workbench 库、svc_workbench 低权限账号、my-workbench 桶与受限 AK，并导入官方 PG 基线 SQL
 /home/marcus/project/my-workbench/deploy/scripts/prod-init-db.sh
 
-# 2. 写入/更新 infra_file_config 主配置（指向 prod-minio:9000 与 127.0.0.1:29000/my-workbench）
+# 2. 写入/更新 infra_file_config 主配置（容器内指向 prod-minio:9000，保持私有桶；对外访问统一走 /admin-api/infra/file/{id}/get/{path}）
 /home/marcus/project/my-workbench/deploy/scripts/prod-seed-minio-config.sh
 ```
 

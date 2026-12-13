@@ -53,7 +53,9 @@ services:
       AI_CRYPTO_KEY: ${AI_CRYPTO_KEY:?set AI_CRYPTO_KEY}
       ERP_MCP_API_KEY: ${ERP_MCP_API_KEY:-}
       YUDAO_CAPTCHA_ENABLE: ${YUDAO_CAPTCHA_ENABLE:-false}
-      JAVA_OPTS: ${JAVA_OPTS:--Xms256m -Xmx768m -XX:+UseG1GC -Djava.security.egd=file:/dev/./urandom}
+      JAVA_OPTS: ${JAVA_OPTS:--Xms256m -Xmx768m -XX:+UseG1GC -Djava.awt.headless=true -Djava.security.egd=file:/dev/./urandom}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - prod-workbench-data:/data
       - prod-workbench-logs:/logs

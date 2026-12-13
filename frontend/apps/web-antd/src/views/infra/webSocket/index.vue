@@ -27,9 +27,11 @@ import { getSimpleUserList } from '#/api/system/user';
 const accessStore = useAccessStore();
 const refreshToken = accessStore.refreshToken as string;
 
+const wsBaseUrl = import.meta.env.VITE_BASE_URL || window.location.origin;
+
 const server = ref(
-  `${`${import.meta.env.VITE_BASE_URL}/infra/ws`.replace(
-    'http',
+  `${`${wsBaseUrl}/infra/ws`.replace(
+    /^http/i,
     'ws',
   )}?token=${refreshToken}`, // 使用 refreshToken，而不使用 accessToken 方法的原因：WebSocket 无法方便的刷新访问令牌
 ); // WebSocket 服务地址

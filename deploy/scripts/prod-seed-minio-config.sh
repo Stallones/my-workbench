@@ -15,7 +15,7 @@ set -a
 source "${ENV_FILE}"
 set +a
 
-CONFIG_JSON="$(printf '{"@class":"cn.iocoder.yudao.module.infra.framework.file.core.client.s3.S3FileClientConfig","endpoint":"http://prod-minio:9000","domain":"http://127.0.0.1:29000/%s","bucket":"%s","accessKey":"%s","accessSecret":"%s","enablePathStyleAccess":true,"enablePublicAccess":false,"region":"us-east-1"}' \
+CONFIG_JSON="$(printf '{"@class":"cn.iocoder.yudao.module.infra.framework.file.core.client.s3.S3FileClientConfig","endpoint":"http://prod-minio:9000","domain":"http://prod-minio:9000/%s","bucket":"%s","accessKey":"%s","accessSecret":"%s","enablePathStyleAccess":true,"enablePublicAccess":false,"region":"us-east-1"}' \
   "${MINIO_BUCKET}" "${MINIO_BUCKET}" "${MINIO_ACCESS_KEY}" "${MINIO_SECRET_KEY}")"
 
 docker exec -i -e PGPASSWORD="${DB_PASSWORD}" prod-postgres \

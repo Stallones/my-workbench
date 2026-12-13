@@ -1266,4 +1266,24 @@ class ErpFinReimburseServiceImplTest {
                 .build();
     }
 
+    @Test
+    void testExtractFileNameFromUrl_presignedAndProxyChineseAndLongNames() {
+        String presignedUrl = "http://127.0.0.1:29000/my-workbench/ai-vision/reimburse/20261213/"
+                + "2fbe3eb2535a069d124895722f6ab681.jpg"
+                + "?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=20261213T015036Z"
+                + "&X-Amz-SignedHeaders=host&X-Amz-Credential=ak_workbench%2F20261213%2Fus-east-1%2Fs3%2Faws4_request"
+                + "&X-Amz-Expires=86400&X-Amz-Signature=2b90d9b86126a08783209e6fb11e355c5cb6337d2daaef73f6f8da2f9213019f";
+        assertThat(ErpFinReimburseServiceImpl.extractFileNameFromUrl(presignedUrl))
+                .isEqualTo("2fbe3eb2535a069d124895722f6ab681.jpg");
+
+        String proxyUrl = "/admin-api/infra/file/36/get/20261213/%E5%8F%91%E7%A5%A8.jpg";
+        assertThat(ErpFinReimburseServiceImpl.extractFileNameFromUrl(proxyUrl))
+                .isEqualTo("发票.jpg");
+
+        String longName = "a".repeat(300) + ".png";
+        String normalized = ErpFinReimburseServiceImpl.normalizeAttachmentFileName(longName, proxyUrl);
+        assertThat(normalized.length()).isEqualTo(255);
+        assertThat(normalized).endsWith(".png");
+    }
+
 }

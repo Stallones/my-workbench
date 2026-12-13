@@ -1,11 +1,24 @@
 package cn.iocoder.yudao.module.erp.construction.service.project;
 
 import cn.hutool.core.util.StrUtil;
+import cn.iocoder.yudao.framework.common.util.http.HttpUtils;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
+import cn.iocoder.yudao.module.infra.dal.dataobject.file.FileConfigDO;
+import cn.iocoder.yudao.module.infra.framework.file.core.client.FileClient;
+import cn.iocoder.yudao.module.infra.framework.file.core.client.s3.S3FileClientConfig;
+import cn.iocoder.yudao.module.infra.service.file.FileConfigService;
+import cn.iocoder.yudao.module.infra.service.file.FileService;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.rendering.ImageType;
+import org.apache.pdfbox.rendering.PDFRenderer;
 import org.springframework.stereotype.Service;
 
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -23,19 +36,17 @@ import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HexFormat;
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * 合同 PDF 附件预览：下载 PDF，按页渲染为 PNG 并缓存。
+ * 合同 PDF 附件预览：内部直读或下载 PDF，使用纯 Java Apache PDFBox 按页渲染为 PNG 并缓存。
  *
- * <p>使用本机 python + pypdfium2 + Pillow 渲染，避免浏览器直接打开 PDF 时触发下载。
+ * <p>不依赖宿主机 python/pypdfium2 等外部进程，确保 Docker 容器独立部署可用。
  */
 @Slf4j
 @Service
@@ -45,26 +56,10 @@ public class ErpContractPreviewService {
     private static final long MAX_PDF_BYTES = 300L * 1024 * 1024;
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(120);
-    private static final Duration PYTHON_TIMEOUT = Duration.ofSeconds(120);
     private static final double DEFAULT_PAGE_SCALE = 2.0;
-    private static final List<String> PYTHON_EXECUTABLES = List.of("python3", "python");
-
-    private static final String COUNT_PAGES_SCRIPT = """
-            import sys
-            import pypdfium2 as pdfium
-            doc = pdfium.PdfDocument(sys.argv[1])
-            print(len(doc))
-            doc.close()
-            """;
-    private static final String RENDER_PAGE_SCRIPT = """
-            import sys
-            import pypdfium2 as pdfium
-            doc = pdfium.PdfDocument(sys.argv[1])
-            page = doc[int(sys.argv[2]) - 1]
-            image = page.render(scale=float(sys.argv[3])).to_pil()
-            image.save(sys.argv[4], format='PNG', optimize=True)
-            doc.close()
-            """;
+    private static final float BASE_PDF_DPI = 72.0F;
+    private static final Pattern INTERNAL_PROXY_PATTERN = Pattern.compile(
+            "^(?:https?://[^/]+)?(?:/admin-api)?/infra/file/(\\d+)/get/(.+?)(?:[?#].*)?$");
 
     /** 按缓存目录加锁，避免同一合同并发下载、统计页数或渲染同一页 */
     private final Map<String, Object> cacheLocks = new ConcurrentHashMap<>();
@@ -75,6 +70,10 @@ public class ErpContractPreviewService {
 
     @Resource
     private ErpContractService contractService;
+    @Resource
+    private FileService fileService;
+    @Resource
+    private FileConfigService fileConfigService;
 
     /**
      * 获得合同附件 PDF 页数；无附件返回 0
@@ -147,12 +146,12 @@ public class ErpContractPreviewService {
                 log.warn("[getPageCount][缓存页数不可用，将重新计算：{}]", pagesFile, e);
             }
         }
-        PythonResult result = executePython(cacheDir, COUNT_PAGES_SCRIPT, source.toString());
+        long start = System.currentTimeMillis();
         int pages;
-        try {
-            pages = Integer.parseInt(result.output().trim());
-        } catch (NumberFormatException e) {
-            throw new IllegalStateException("解析 PDF 页数失败，Python 输出：" + result.output(), e);
+        try (PDDocument document = Loader.loadPDF(source.toFile())) {
+            pages = document.getNumberOfPages();
+        } catch (IOException e) {
+            throw new IllegalStateException("解析合同 PDF 页数失败：" + source, e);
         }
         if (pages < 0) {
             throw new IllegalStateException("解析 PDF 页数失败，页数为 " + pages);
@@ -163,7 +162,7 @@ public class ErpContractPreviewService {
             throw new IllegalStateException("写入 PDF 页数缓存失败：" + pagesFile, e);
         }
         log.info("[getPageCount][url({}) pages({}) 耗时 {}ms]", fileUrl, pages,
-                result.elapsedMillis());
+                System.currentTimeMillis() - start);
         return pages;
     }
 
@@ -183,11 +182,99 @@ public class ErpContractPreviewService {
     }
 
     private void downloadSourcePdf(String fileUrl, Path source) {
+        String trimmedUrl = fileUrl.trim();
+        if (tryDownloadFromInternalProxy(trimmedUrl, source)) {
+            return;
+        }
+        if (tryDownloadFromMasterBucketUrl(trimmedUrl, source)) {
+            return;
+        }
+        if (!StrUtil.startWithAnyIgnoreCase(trimmedUrl, "http://", "https://")) {
+            throw new IllegalStateException("合同附件不存在或地址不可读取：" + fileUrl);
+        }
+        downloadViaHttpClient(trimmedUrl, source);
+    }
+
+    private boolean tryDownloadFromInternalProxy(String fileUrl, Path source) {
+        if (fileService == null) {
+            return false;
+        }
+        Matcher matcher = INTERNAL_PROXY_PATTERN.matcher(fileUrl);
+        if (!matcher.matches()) {
+            return false;
+        }
+        Long configId = Long.parseLong(matcher.group(1));
+        String objectPath = HttpUtils.decodeUrlPath(matcher.group(2));
+        return readFromFileService(configId, objectPath, fileUrl, source, true);
+    }
+
+    /**
+     * 兼容历史存量 MinIO 绝对地址（如 http://127.0.0.1:29000/my-workbench/...）：
+     * 在容器内部通过 FileService 直连存储客户端读取，避免容器内访问宿主机环回端口或私有桶 403。
+     */
+    private boolean tryDownloadFromMasterBucketUrl(String fileUrl, Path source) {
+        if (fileService == null || fileConfigService == null
+                || !StrUtil.startWithAnyIgnoreCase(fileUrl, "http://", "https://")) {
+            return false;
+        }
+        try {
+            FileClient masterClient = fileConfigService.getMasterFileClient();
+            if (masterClient == null) {
+                return false;
+            }
+            FileConfigDO configDO = fileConfigService.getFileConfig(masterClient.getId());
+            if (configDO == null || !(configDO.getConfig() instanceof S3FileClientConfig s3Config)
+                    || StrUtil.isBlank(s3Config.getBucket())) {
+                return false;
+            }
+            String rawPath = URI.create(fileUrl).getRawPath();
+            if (StrUtil.isBlank(rawPath)) {
+                return false;
+            }
+            String normalizedPath = StrUtil.removePrefix(rawPath, "/");
+            String bucketPrefix = s3Config.getBucket() + "/";
+            if (!normalizedPath.startsWith(bucketPrefix)) {
+                return false;
+            }
+            String objectPath = HttpUtils.decodeUrlPath(normalizedPath.substring(bucketPrefix.length()));
+            return readFromFileService(masterClient.getId(), objectPath, fileUrl, source, false);
+        } catch (Exception e) {
+            log.warn("[tryDownloadFromMasterBucketUrl][内部直读失败，将降级 HTTP 下载：{}]", fileUrl, e);
+            return false;
+        }
+    }
+
+    private boolean readFromFileService(Long configId, String objectPath, String fileUrl,
+                                        Path source, boolean strict) {
+        try {
+            byte[] content = fileService.getFileContent(configId, objectPath);
+            if (content == null || content.length == 0) {
+                if (strict) {
+                    throw new IllegalStateException("合同附件不存在：" + fileUrl);
+                }
+                return false;
+            }
+            try (InputStream inputStream = new ByteArrayInputStream(content)) {
+                writeAndValidatePdf(inputStream, content.length, source);
+            }
+            return true;
+        } catch (IllegalStateException e) {
+            throw e;
+        } catch (Exception e) {
+            if (strict) {
+                throw new IllegalStateException("读取合同附件失败：" + fileUrl, e);
+            }
+            log.warn("[readFromFileService][configId({}) path({}) 读取失败：{}]",
+                    configId, objectPath, e.getMessage());
+            return false;
+        }
+    }
+
+    private void downloadViaHttpClient(String fileUrl, Path source) {
         HttpRequest request = HttpRequest.newBuilder(URI.create(fileUrl))
                 .timeout(REQUEST_TIMEOUT)
                 .GET()
                 .build();
-        Path temp = null;
         try {
             HttpResponse<InputStream> response = httpClient.send(request,
                     HttpResponse.BodyHandlers.ofInputStream());
@@ -196,43 +283,49 @@ public class ErpContractPreviewService {
                     throw new IllegalStateException("合同附件下载失败：HTTP " + response.statusCode());
                 }
                 long contentLength = response.headers().firstValueAsLong("Content-Length").orElse(-1L);
-                if (contentLength > MAX_PDF_BYTES) {
-                    throw new IllegalStateException("合同附件超过 300MB 限制");
-                }
-                temp = Files.createTempFile(source.getParent(), "source-", ".pdf.tmp");
-                byte[] header = new byte[5];
-                int headerRead = 0;
-                long total = 0;
-                byte[] buffer = new byte[64 * 1024];
-                try (OutputStream outputStream = Files.newOutputStream(temp,
-                        StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
-                        StandardOpenOption.WRITE)) {
-                    int length;
-                    while ((length = inputStream.read(buffer)) != -1) {
-                        if (headerRead < header.length) {
-                            int copyLength = Math.min(length, header.length - headerRead);
-                            System.arraycopy(buffer, 0, header, headerRead, copyLength);
-                            headerRead += copyLength;
-                        }
-                        total += length;
-                        if (total > MAX_PDF_BYTES) {
-                            throw new IllegalStateException("合同附件超过 300MB 限制");
-                        }
-                        outputStream.write(buffer, 0, length);
-                    }
-                }
-                if (headerRead < header.length
-                        || !new String(header, StandardCharsets.US_ASCII).startsWith("%PDF")) {
-                    throw new IllegalStateException("合同附件不是有效的 PDF 文件");
-                }
+                writeAndValidatePdf(inputStream, contentLength, source);
             }
-            Files.move(temp, source, StandardCopyOption.REPLACE_EXISTING);
-            temp = null;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("下载合同附件被中断：" + fileUrl, e);
         } catch (IOException e) {
             throw new IllegalStateException("下载合同附件失败：" + fileUrl, e);
+        }
+    }
+
+    private void writeAndValidatePdf(InputStream inputStream, long contentLength, Path source) throws IOException {
+        if (contentLength > MAX_PDF_BYTES) {
+            throw new IllegalStateException("合同附件超过 300MB 限制");
+        }
+        Path temp = Files.createTempFile(source.getParent(), "source-", ".pdf.tmp");
+        try {
+            byte[] header = new byte[5];
+            int headerRead = 0;
+            long total = 0;
+            byte[] buffer = new byte[64 * 1024];
+            try (OutputStream outputStream = Files.newOutputStream(temp,
+                    StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
+                    StandardOpenOption.WRITE)) {
+                int length;
+                while ((length = inputStream.read(buffer)) != -1) {
+                    if (headerRead < header.length) {
+                        int copyLength = Math.min(length, header.length - headerRead);
+                        System.arraycopy(buffer, 0, header, headerRead, copyLength);
+                        headerRead += copyLength;
+                    }
+                    total += length;
+                    if (total > MAX_PDF_BYTES) {
+                        throw new IllegalStateException("合同附件超过 300MB 限制");
+                    }
+                    outputStream.write(buffer, 0, length);
+                }
+            }
+            if (headerRead < header.length
+                    || !new String(header, StandardCharsets.US_ASCII).startsWith("%PDF")) {
+                throw new IllegalStateException("合同附件不是有效的 PDF 文件");
+            }
+            Files.move(temp, source, StandardCopyOption.REPLACE_EXISTING);
+            temp = null;
         } finally {
             if (temp != null) {
                 try {
@@ -255,96 +348,32 @@ public class ErpContractPreviewService {
             }
         }
         long start = System.currentTimeMillis();
-        try {
-            executePython(cacheDir, RENDER_PAGE_SCRIPT,
-                    cacheDir.resolve("source.pdf").toString(),
-                    String.valueOf(page), String.valueOf(scale), png.toString());
-        } catch (RuntimeException e) {
-            try {
-                Files.deleteIfExists(png);
-            } catch (IOException ignored) {
-                // 清理可能生成一半的图片
+        Path source = cacheDir.resolve("source.pdf");
+        Path tempPng = null;
+        try (PDDocument document = Loader.loadPDF(source.toFile())) {
+            PDFRenderer renderer = new PDFRenderer(document);
+            float dpi = (float) (BASE_PDF_DPI * scale);
+            BufferedImage image = renderer.renderImageWithDPI(page - 1, dpi, ImageType.RGB);
+            tempPng = Files.createTempFile(cacheDir, "page-" + page + "-", ".png.tmp");
+            if (!ImageIO.write(image, "PNG", tempPng.toFile())) {
+                throw new IllegalStateException("当前运行环境不支持 PNG 编码");
             }
-            throw e;
-        }
-        if (!Files.isRegularFile(png)) {
-            throw new IllegalStateException("渲染合同预览页失败，未生成文件：" + png);
-        }
-        try {
+            Files.move(tempPng, png, StandardCopyOption.REPLACE_EXISTING);
+            tempPng = null;
             byte[] content = Files.readAllBytes(png);
             log.info("[renderPage][page({}) scale({}) 耗时 {}ms]", page, scaleText,
                     System.currentTimeMillis() - start);
             return content;
         } catch (IOException e) {
-            throw new IllegalStateException("读取合同预览页失败：" + png, e);
-        }
-    }
-
-    private PythonResult executePython(Path cacheDir, String script, String... args) {
-        RuntimeException lastError = null;
-        for (String executable : PYTHON_EXECUTABLES) {
-            try {
-                return executePython(executable, cacheDir, script, args);
-            } catch (RuntimeException e) {
-                lastError = e;
-                log.warn("[executePython][{} 执行失败：{}]", executable, e.getMessage());
-            }
-        }
-        throw new IllegalStateException("执行 Python 失败："
-                + (lastError == null ? "未找到 python3/python" : lastError.getMessage()), lastError);
-    }
-
-    private PythonResult executePython(String executable, Path cacheDir, String script, String... args) {
-        long start = System.currentTimeMillis();
-        List<String> command = new ArrayList<>();
-        command.add(executable);
-        command.add("-c");
-        command.add(script);
-        command.addAll(Arrays.asList(args));
-        Process process = null;
-        Path logFile = null;
-        try {
-            logFile = Files.createTempFile(cacheDir, ".python-", ".log");
-            ProcessBuilder processBuilder = new ProcessBuilder(command);
-            processBuilder.redirectErrorStream(true);
-            processBuilder.redirectOutput(logFile.toFile());
-            process = processBuilder.start();
-            boolean finished = process.waitFor(PYTHON_TIMEOUT.toSeconds(), TimeUnit.SECONDS);
-            if (!finished) {
-                process.destroyForcibly();
-                process.waitFor(5, TimeUnit.SECONDS);
-                throw new IllegalStateException(executable + " 执行超时（120s）：" + readLog(logFile));
-            }
-            String output = readLog(logFile);
-            if (process.exitValue() != 0) {
-                throw new IllegalStateException(executable + " 执行失败（exit="
-                        + process.exitValue() + "）：" + output);
-            }
-            return new PythonResult(output, System.currentTimeMillis() - start);
-        } catch (IOException e) {
-            throw new IllegalStateException(executable + " 启动失败：" + e.getMessage(), e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            if (process != null) {
-                process.destroyForcibly();
-            }
-            throw new IllegalStateException(executable + " 执行被中断", e);
+            throw new IllegalStateException("渲染合同预览页失败：" + png, e);
         } finally {
-            if (logFile != null) {
+            if (tempPng != null) {
                 try {
-                    Files.deleteIfExists(logFile);
+                    Files.deleteIfExists(tempPng);
                 } catch (IOException ignored) {
-                    // 日志临时文件清理失败不影响主流程
+                    // 临时图片清理失败不影响主流程
                 }
             }
-        }
-    }
-
-    private String readLog(Path logFile) {
-        try {
-            return Files.readString(logFile, StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            return "";
         }
     }
 
@@ -360,9 +389,6 @@ public class ErpContractPreviewService {
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 算法不可用", e);
         }
-    }
-
-    private record PythonResult(String output, long elapsedMillis) {
     }
 
 }
