@@ -175,6 +175,7 @@ yudao:
       - 127.0.0.1
       - 0:0:0:0:0:0:0:1
       - "::1"
+      - 172.29.0.0/24 # prod-gateway 所在 Docker prod-net 网段
     allowed-media-dirs: []
     max-media-bytes: 20971520
     memory-dir: ${ERP_AI_MEMORY_DIR:/data/ai-memory}

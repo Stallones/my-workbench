@@ -137,6 +137,12 @@ public class McpApiKeyAuthenticationFilter extends OncePerRequestFilter {
             if (trimmed.equals(remoteIp)) {
                 return true;
             }
+            if (trimmed.contains("/")) {
+                if (remoteAddr != null && isInCidr(remoteAddr, trimmed)) {
+                    return true;
+                }
+                continue;
+            }
             if (remoteAddr != null) {
                 InetAddress allowedAddr = parseInetAddress(trimmed);
                 if (allowedAddr != null && remoteAddr.equals(allowedAddr)) {
@@ -145,6 +151,44 @@ public class McpApiKeyAuthenticationFilter extends OncePerRequestFilter {
             }
         }
         return false;
+    }
+
+    private boolean isInCidr(InetAddress remoteAddr, String cidr) {
+        int slashIdx = cidr.indexOf('/');
+        if (slashIdx <= 0 || slashIdx >= cidr.length() - 1 || cidr.indexOf('/', slashIdx + 1) >= 0) {
+            return false;
+        }
+        InetAddress networkAddr = parseInetAddress(cidr.substring(0, slashIdx));
+        if (networkAddr == null) {
+            return false;
+        }
+        byte[] remoteBytes = remoteAddr.getAddress();
+        byte[] networkBytes = networkAddr.getAddress();
+        if (remoteBytes.length != networkBytes.length) {
+            return false;
+        }
+        int prefixLen;
+        try {
+            prefixLen = Integer.parseInt(cidr.substring(slashIdx + 1).trim());
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
+        int maxPrefix = networkBytes.length * 8;
+        if (prefixLen < 0 || prefixLen > maxPrefix) {
+            return false;
+        }
+        int fullBytes = prefixLen / 8;
+        int remBits = prefixLen % 8;
+        for (int i = 0; i < fullBytes; i++) {
+            if (remoteBytes[i] != networkBytes[i]) {
+                return false;
+            }
+        }
+        if (remBits > 0) {
+            int mask = 0xFF << (8 - remBits);
+            return (remoteBytes[fullBytes] & mask) == (networkBytes[fullBytes] & mask);
+        }
+        return true;
     }
 
     private String normalizeIp(String ip) {

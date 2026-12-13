@@ -132,4 +132,35 @@ class McpApiKeyAuthenticationFilterTest {
         assertThat(chain.getRequest()).isSameAs(req);
     }
 
+    @Test
+    void cidrWhitelist_matchesGatewaySubnetAndRejectsOutsideSubnet() throws Exception {
+        properties.setAllowedClientIps(List.of("127.0.0.1", "172.29.0.0/24"));
+        AdminUserDO user = AdminUserDO.builder()
+                .id(31700L).username("ai-gateway").nickname("AI 网关")
+                .status(CommonStatusEnum.ENABLE.getStatus()).build();
+        when(adminUserService.getUserByUsername("ai-gateway")).thenReturn(user);
+        when(permissionService.getUserRoleIdListByUserIdFromCache(31700L)).thenReturn(Set.of(317L));
+        when(roleService.hasAnySuperAdmin(Set.of(317L))).thenReturn(false);
+
+        MockHttpServletRequest allowedReq = new MockHttpServletRequest("POST", "/mcp");
+        allowedReq.setRemoteAddr("172.29.0.4");
+        allowedReq.addHeader(HttpHeaders.AUTHORIZATION, "Bearer mcp-secret-key-2026");
+        MockHttpServletResponse allowedResp = new MockHttpServletResponse();
+
+        filter.doFilter(allowedReq, allowedResp, new MockFilterChain());
+        assertThat(allowedResp.getStatus()).isEqualTo(200);
+        assertThat(SecurityFrameworkUtils.getLoginUser()).isNotNull();
+
+        SecurityContextHolder.clearContext();
+
+        MockHttpServletRequest deniedReq = new MockHttpServletRequest("POST", "/mcp");
+        deniedReq.setRemoteAddr("172.30.0.4");
+        deniedReq.addHeader(HttpHeaders.AUTHORIZATION, "Bearer mcp-secret-key-2026");
+        MockHttpServletResponse deniedResp = new MockHttpServletResponse();
+
+        filter.doFilter(deniedReq, deniedResp, new MockFilterChain());
+        assertThat(deniedResp.getStatus()).isEqualTo(403);
+        assertThat(SecurityFrameworkUtils.getLoginUser()).isNull();
+    }
+
 }
