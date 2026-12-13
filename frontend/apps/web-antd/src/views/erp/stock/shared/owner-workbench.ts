@@ -158,8 +158,9 @@ export async function loadProjectContractOptions(
 }
 
 /**
- * 加载项目关联现场仓（仅 1 个时自动选中）；
- * 若项目未配置现场仓或接口无权限/失败，降级使用全量仓库精简列表。
+ * 加载项目关联现场仓（优先默认仓，仅 1 个时自动选中）；
+ * 当项目未配置现场仓时返回 unconfigured: true 且不降级，避免用户误选未绑定仓库导致保存报错；
+ * 仅在无项目仓接口权限或请求失败时降级使用全量仓库精简列表。
  */
 export async function loadProjectWarehouseOptions(
   projectId: number | undefined,
@@ -167,6 +168,7 @@ export async function loadProjectWarehouseOptions(
 ): Promise<{
   autoWarehouseId?: number;
   options: SelectOptionItem[];
+  unconfigured?: boolean;
 }> {
   let warehousePool = allWarehouses;
   if (warehousePool.length === 0) {
@@ -185,7 +187,11 @@ export async function loadProjectWarehouseOptions(
     }
   }
   if (!projectId) {
-    return { autoWarehouseId: undefined, options: fallbackOptions };
+    return {
+      autoWarehouseId: undefined,
+      options: fallbackOptions,
+      unconfigured: false,
+    };
   }
   try {
     const mapped = await getProjectWarehouseListByProjectId(projectId);
@@ -197,14 +203,21 @@ export async function loadProjectWarehouseOptions(
           `仓库#${item.warehouseId}`,
         value: item.warehouseId,
       }));
+      const defaultMapped = mapped.find((item) => item.isDefault);
       const autoWarehouseId =
-        options.length === 1 ? options[0]?.value : undefined;
-      return { autoWarehouseId, options };
+        defaultMapped?.warehouseId ??
+        (options.length === 1 ? options[0]?.value : undefined);
+      return { autoWarehouseId, options, unconfigured: false };
     }
+    return { autoWarehouseId: undefined, options: [], unconfigured: true };
   } catch {
     // 无项目仓权限或接口失败时静默降级至全量仓库列表
   }
-  return { autoWarehouseId: undefined, options: fallbackOptions };
+  return {
+    autoWarehouseId: undefined,
+    options: fallbackOptions,
+    unconfigured: false,
+  };
 }
 
 /** 确保回显的仓库编号在下拉选项中存在（兼容历史单据） */

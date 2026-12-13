@@ -64,7 +64,10 @@ public class ErpProjectWarehouseController {
     @Operation(summary = "获得项目现场仓列表")
     @Parameter(name = "projectId", description = "项目编号", required = true, example = "1024")
     @PreAuthorize("@ss.hasAnyPermissions('erp:project-warehouse:query','erp:owner-supplied:query',"
-            + "'erp:owner-supplied:create','erp:owner-return:query','erp:owner-return:create')")
+            + "'erp:owner-supplied:create','erp:owner-return:query','erp:owner-return:create',"
+            + "'erp:purchase-order:query','erp:purchase-order:create','erp:purchase-order:update',"
+            + "'erp:purchase-in:query','erp:purchase-in:create','erp:purchase-in:update',"
+            + "'erp:daily-measure:query','erp:daily-measure:create','erp:daily-measure:update')")
     public CommonResult<List<ProjectWarehouseRespVO>> getProjectWarehouseList(
             @RequestParam("projectId") Long projectId) {
         return success(projectWarehouseService.getProjectWarehouseListByProjectId(projectId));

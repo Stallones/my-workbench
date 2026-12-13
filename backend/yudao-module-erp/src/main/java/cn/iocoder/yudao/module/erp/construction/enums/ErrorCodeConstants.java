@@ -44,6 +44,7 @@ public interface ErrorCodeConstants {
     ErrorCode PROJECT_WAREHOUSE_EXISTS = new ErrorCode(1_031_004_001, "项目({})已关联仓库({})");
     ErrorCode PROJECT_WAREHOUSE_DEFAULT_EXISTS = new ErrorCode(1_031_004_002, "项目({})已存在默认仓");
     ErrorCode PROJECT_WAREHOUSE_ERP_WAREHOUSE_NOT_EXISTS = new ErrorCode(1_031_004_003, "ERP 仓库({})不存在");
+    ErrorCode PROJECT_WAREHOUSE_BOUND_OTHER_PROJECT = new ErrorCode(1_031_004_004, "仓库({})已关联其他项目({})，请先解除原关联");
 
     // ========== ERP 单据关联（1-031-005-000） ==========
     ErrorCode PROJECT_ERP_DOC_NOT_EXISTS = new ErrorCode(1_031_005_000, "ERP 单据关联不存在");

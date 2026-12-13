@@ -26,12 +26,13 @@ import BoqSubTable from './modules/boq-sub-table.vue';
 import ContractSubTable from './modules/contract-sub-table.vue';
 import Form from './modules/form.vue';
 import ProjectDetail from './modules/project-detail.vue';
+import WarehouseSubTable from './modules/warehouse-sub-table.vue';
 
 /** 项目台账 */
 defineOptions({ name: 'ErpConstructionProject' });
 
 const selectedProject = ref<ErpConstructionProjectApi.Project>();
-const activeSubTab = ref<'boq' | 'contracts'>('contracts');
+const activeSubTab = ref<'boq' | 'contracts' | 'warehouses'>('contracts');
 
 /** 主表高度（可拖拽调整），默认约占可视区 45% */
 const {
@@ -281,6 +282,13 @@ const [Grid, gridApi] = useVbenVxeGrid({
             tab="合同清单"
           >
             <BoqSubTable :project-id="selectedProject?.id" />
+          </Tabs.TabPane>
+          <Tabs.TabPane
+            v-if="hasAccessByCodes(['erp:project-warehouse:query'])"
+            key="warehouses"
+            tab="项目现场仓"
+          >
+            <WarehouseSubTable :project-id="selectedProject?.id" />
           </Tabs.TabPane>
         </Tabs>
       </div>

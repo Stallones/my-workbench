@@ -48,6 +48,12 @@ public class ErpProjectWarehouseServiceImpl implements ErpProjectWarehouseServic
         if (exists != null) {
             throw exception(PROJECT_WAREHOUSE_EXISTS, createReqVO.getProjectId(), createReqVO.getWarehouseId());
         }
+        // 3.1 校验该仓库未被其他项目绑定（对齐唯一索引 uk_erp_project_warehouse_warehouse）
+        ErpProjectWarehouseDO boundOther = projectWarehouseMapper.selectByWarehouseId(createReqVO.getWarehouseId());
+        if (boundOther != null) {
+            throw exception(PROJECT_WAREHOUSE_BOUND_OTHER_PROJECT,
+                    createReqVO.getWarehouseId(), boundOther.getProjectId());
+        }
         // 4. 校验同一项目只能有一个默认仓
         boolean isDefault = Boolean.TRUE.equals(createReqVO.getIsDefault());
         if (isDefault && projectWarehouseMapper.selectDefaultByProjectId(createReqVO.getProjectId()) != null) {

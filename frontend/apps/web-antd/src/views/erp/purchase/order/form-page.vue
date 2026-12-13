@@ -117,6 +117,7 @@ const extraExpanded = ref(false);
 const extracting = ref(false);
 const aiWarnings = ref<string[]>([]);
 const taxRateManuallyEdited = ref(false);
+const warehouseUnconfigured = ref(false);
 
 const header = reactive<{
   accountId?: number;
@@ -304,6 +305,7 @@ async function loadProjectDependencies(
       return;
     }
     warehouseOptions.value = options;
+    warehouseUnconfigured.value = false;
     return;
   }
   const [contracts, warehouseRes] = await Promise.all([
@@ -314,6 +316,7 @@ async function loadProjectDependencies(
     return;
   }
   contractOptions.value = contracts;
+  warehouseUnconfigured.value = Boolean(warehouseRes.unconfigured);
   warehouseOptions.value = preserveSelection
     ? ensureWarehouseOption(
         warehouseRes.options,
@@ -336,6 +339,7 @@ function resetState() {
   extracting.value = false;
   aiWarnings.value = [];
   taxRateManuallyEdited.value = false;
+  warehouseUnconfigured.value = false;
   header.no = undefined;
   header.status = undefined;
   header.projectId = undefined;
@@ -900,11 +904,20 @@ async function handleSubmit(auditAfterSave: boolean) {
     );
     await closeToList();
   } catch (error: unknown) {
+    const apiAlreadyToasted = Boolean(
+      (error as any)?.response ||
+        (error as any)?.data?.code ||
+        (error as any)?.isAxiosError,
+    );
     if (auditAfterSave && savedOnce.value) {
-      message.error(
-        `${getErrorMessage(error, '审批失败')}（草稿已保存，修改后可直接重试）`,
-      );
-    } else {
+      if (apiAlreadyToasted) {
+        message.warning('草稿已保存，修改后可直接重试审批');
+      } else {
+        message.error(
+          `${getErrorMessage(error, '审批失败')}（草稿已保存，修改后可直接重试）`,
+        );
+      }
+    } else if (!apiAlreadyToasted) {
       message.error(getErrorMessage(error, '保存采购订单失败'));
     }
   } finally {
@@ -995,8 +1008,22 @@ async function handleSubmit(auditAfterSave: boolean) {
                 show-search
                 option-filter-prop="label"
                 size="small"
-                placeholder="请选择现场仓"
-              />
+                :placeholder="
+                  warehouseUnconfigured
+                    ? '该项目未绑定现场仓，请先在项目台账关联'
+                    : '请选择现场仓'
+                "
+              >
+                <template #notFoundContent>
+                  <div class="p-2 text-xs text-muted-foreground">
+                    {{
+                      warehouseUnconfigured
+                        ? '当前项目尚未关联现场仓，请前往「项目台账 → 项目现场仓」绑定'
+                        : '暂无匹配现场仓'
+                    }}
+                  </div>
+                </template>
+              </Select>
             </div>
 
             <div class="col-span-2 flex flex-col gap-1">

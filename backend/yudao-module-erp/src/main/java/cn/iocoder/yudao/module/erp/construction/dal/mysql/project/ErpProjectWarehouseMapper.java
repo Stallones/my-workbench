@@ -33,6 +33,10 @@ public interface ErpProjectWarehouseMapper extends BaseMapperX<ErpProjectWarehou
                 ErpProjectWarehouseDO::getWarehouseId, warehouseId);
     }
 
+    default ErpProjectWarehouseDO selectByWarehouseId(Long warehouseId) {
+        return selectOne(ErpProjectWarehouseDO::getWarehouseId, warehouseId);
+    }
+
     default ErpProjectWarehouseDO selectDefaultByProjectId(Long projectId) {
         return selectOne(new LambdaQueryWrapperX<ErpProjectWarehouseDO>()
                 .eq(ErpProjectWarehouseDO::getProjectId, projectId)
