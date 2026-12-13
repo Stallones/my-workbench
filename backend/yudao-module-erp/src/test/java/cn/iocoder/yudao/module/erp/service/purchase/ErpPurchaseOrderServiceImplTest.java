@@ -63,6 +63,7 @@ class ErpPurchaseOrderServiceImplTest {
     private static final Long PROJECT_ID = 7L;
     private static final Long WAREHOUSE_ID = 3L;
     private static final Long SUPPLIER_ID = 1L;
+    private static final Long CATALOG_ID = 9L;
 
     @Mock
     private ErpPurchaseOrderMapper purchaseOrderMapper;
@@ -339,6 +340,51 @@ class ErpPurchaseOrderServiceImplTest {
         verify(purchaseOrderMapper).update(any(ErpPurchaseOrderDO.class), wrapperCaptor.capture());
         assertThat(wrapperCaptor.getValue().getSqlSet())
                 .contains("account_id", "file_url", "remark");
+    }
+
+    @Test
+    void createPurchaseOrder_fourDecimalCount_preservedWithoutTruncation() {
+        when(projectWarehouseMapper.selectByProjectIdAndWarehouseId(PROJECT_ID, WAREHOUSE_ID))
+                .thenReturn(new ErpProjectWarehouseDO());
+        when(noRedisDAO.generate(ErpNoRedisDAO.PURCHASE_ORDER_NO_PREFIX)).thenReturn("CGDD0009");
+        ErpPurchaseCatalogDO catalog = new ErpPurchaseCatalogDO();
+        catalog.setId(CATALOG_ID);
+        catalog.setCode("CGQD0009");
+        catalog.setCategory("PIPE_FITTING");
+        catalog.setName("开平板");
+        catalog.setSpec("1510*6000*10");
+        catalog.setUnit("t");
+        catalog.setSupplierId(SUPPLIER_ID);
+        catalog.setRefUnitPrice(new BigDecimal("3350.00"));
+        catalog.setDefaultInvoiceType("NONE");
+        catalog.setDefaultTaxPercent(BigDecimal.ZERO);
+        catalog.setStatus(0);
+        when(purchaseCatalogService.validatePurchaseCatalogUsable(CATALOG_ID)).thenReturn(catalog);
+
+        ErpPurchaseOrderSaveReqVO reqVO = buildOrderReqVO();
+        reqVO.setInvoiceType("NONE");
+        reqVO.setDefaultTaxPercent(BigDecimal.ZERO);
+        ErpPurchaseOrderSaveReqVO.Item item = new ErpPurchaseOrderSaveReqVO.Item();
+        item.setCatalogId(CATALOG_ID);
+        item.setCount(new BigDecimal("1.3278"));
+        item.setPurchasePrice(new BigDecimal("3350.00"));
+        item.setTaxPercent(BigDecimal.ZERO);
+        reqVO.setItems(List.of(item));
+
+        purchaseOrderService.createPurchaseOrder(reqVO);
+
+        ArgumentCaptor<ErpPurchaseOrderDO> orderCaptor = ArgumentCaptor.forClass(ErpPurchaseOrderDO.class);
+        verify(purchaseOrderMapper).insert(orderCaptor.capture());
+        assertThat(orderCaptor.getValue().getTotalCount()).isEqualByComparingTo("1.3278");
+        assertThat(orderCaptor.getValue().getTotalProductPrice()).isEqualByComparingTo("4448.13");
+        assertThat(orderCaptor.getValue().getTotalPrice()).isEqualByComparingTo("4448.13");
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<ErpPurchaseOrderItemDO>> itemsCaptor = ArgumentCaptor.forClass(List.class);
+        verify(purchaseOrderItemMapper).insertBatch(itemsCaptor.capture());
+        assertThat(itemsCaptor.getValue()).hasSize(1);
+        assertThat(itemsCaptor.getValue().get(0).getCount()).isEqualByComparingTo("1.3278");
+        assertThat(itemsCaptor.getValue().get(0).getTotalPrice()).isEqualByComparingTo("4448.13");
     }
 
     // ==================== helper ====================

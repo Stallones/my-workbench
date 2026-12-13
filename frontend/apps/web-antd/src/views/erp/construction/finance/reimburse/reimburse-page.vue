@@ -7,9 +7,9 @@ import type { ErpConstructionFinanceApi } from '#/api/erp/construction/finance';
 import { ref } from 'vue';
 
 import { useAccess } from '@vben/access';
-import { confirm, Page, useVbenModal } from '@vben/common-ui';
+import { confirm, Page, useVbenDrawer, useVbenModal } from '@vben/common-ui';
 
-import { Button, Card, message, Tag } from 'ant-design-vue';
+import { Button, Card, Image, message, Tag } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -60,7 +60,7 @@ const [ApproveModal, approveModalApi] = useVbenModal({
   destroyOnClose: true,
 });
 
-const [DetailModal, detailModalApi] = useVbenModal({
+const [DetailDrawer, detailDrawerApi] = useVbenDrawer({
   connectedComponent: Detail,
   destroyOnClose: true,
 });
@@ -143,7 +143,7 @@ function handleApprove(row: ErpConstructionFinanceApi.Reimburse) {
 
 /** 查看详情 */
 function handleDetail(row: ErpConstructionFinanceApi.Reimburse) {
-  detailModalApi.setData(row).open();
+  detailDrawerApi.setData(row).open();
 }
 
 /** 删除报销单 */
@@ -225,6 +225,8 @@ const [Grid, gridApi] = useVbenVxeGrid({
       keyField: 'id',
       isHover: true,
     },
+    rowClassName: () =>
+      hasAccessByCodes(['erp:reimburse:query']) ? 'cursor-pointer' : '',
     checkboxConfig: {
       highlight: true,
     },
@@ -234,6 +236,25 @@ const [Grid, gridApi] = useVbenVxeGrid({
     },
   } as VxeTableGridOptions<ErpConstructionFinanceApi.Reimburse>,
   gridEvents: {
+    cellClick: ({
+      row,
+      column,
+    }: {
+      column?: { slots?: { default?: string }; type?: string };
+      row: ErpConstructionFinanceApi.Reimburse;
+    }) => {
+      if (!hasAccessByCodes(['erp:reimburse:query'])) {
+        return;
+      }
+      if (
+        column?.type === 'checkbox' ||
+        column?.slots?.default === 'actions' ||
+        column?.slots?.default === 'proofImages'
+      ) {
+        return;
+      }
+      handleDetail(row);
+    },
     checkboxAll: ({
       records,
     }: {
@@ -256,7 +277,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
   <Page auto-content-height>
     <FormModal @success="handleRefresh" />
     <ApproveModal @success="handleRefresh" />
-    <DetailModal />
+    <DetailDrawer />
     <div class="flex h-full gap-4">
       <Card class="h-full w-72 shrink-0 overflow-auto" size="small">
         <ReimburseTree ref="treeRef" @select="handleTreeSelect" />
@@ -300,55 +321,84 @@ const [Grid, gridApi] = useVbenVxeGrid({
               ]"
             />
           </template>
+          <template #proofImages="{ row }">
+            <div
+              v-if="row.proofImages && row.proofImages.length > 0"
+              class="flex items-center gap-1"
+              @click.stop
+            >
+              <Image.PreviewGroup>
+                <Image
+                  v-for="(url, idx) in row.proofImages.slice(0, 3)"
+                  :key="`${row.id}-${idx}-${url}`"
+                  :height="32"
+                  :src="url"
+                  :width="32"
+                  class="rounded border border-border object-cover"
+                />
+              </Image.PreviewGroup>
+              <span
+                v-if="row.proofImages.length > 3"
+                class="text-xs text-muted-foreground"
+              >
+                +{{ row.proofImages.length - 3 }}
+              </span>
+            </div>
+            <span v-else class="text-xs text-muted-foreground">-</span>
+          </template>
           <template #status="{ row }">
             <Tag :color="getReimburseStatusColor(row.status)">
               {{ getReimburseStatusLabel(row.status) }}
             </Tag>
           </template>
           <template #actions="{ row }">
-            <TableAction
-              :actions="[
-                {
-                  label: $t('common.edit'),
-                  type: 'link',
-                  icon: ACTION_ICON.EDIT,
-                  auth: ['erp:reimburse:update'],
-                  ifShow: () => row.status === REIMBURSE_STATUS.DRAFT,
-                  onClick: handleEdit.bind(null, row),
-                },
-                {
-                  label: '审批',
-                  type: 'link',
-                  auth: ['erp:reimburse:approve'],
-                  ifShow: () => row.status === REIMBURSE_STATUS.DRAFT,
-                  onClick: handleApprove.bind(null, row),
-                },
-                {
-                  label: '退回',
-                  type: 'link',
-                  danger: true,
-                  icon: ACTION_ICON.REFRESH,
-                  auth: ['erp:reimburse:approve'],
-                  ifShow: () => canReturn(row),
-                  popConfirm: {
-                    title: `确认将报销单 ${row.no} 退回草稿继续修改吗？`,
-                    confirm: handleReturn.bind(null, row),
+            <div @click.stop>
+              <TableAction
+                :actions="[
+                  {
+                    label: $t('common.edit'),
+                    type: 'link',
+                    icon: ACTION_ICON.EDIT,
+                    auth: ['erp:reimburse:update'],
+                    ifShow: () => row.status === REIMBURSE_STATUS.DRAFT,
+                    onClick: handleEdit.bind(null, row),
                   },
-                },
-                {
-                  label: $t('common.delete'),
-                  type: 'link',
-                  danger: true,
-                  icon: ACTION_ICON.DELETE,
-                  auth: ['erp:reimburse:delete'],
-                  ifShow: () => row.status === REIMBURSE_STATUS.DRAFT,
-                  popConfirm: {
-                    title: $t('ui.actionMessage.deleteConfirm', [row.no]),
-                    confirm: handleDelete.bind(null, row),
+                  {
+                    label: '审批',
+                    type: 'link',
+                    auth: ['erp:reimburse:approve'],
+                    ifShow: () => row.status === REIMBURSE_STATUS.DRAFT,
+                    onClick: handleApprove.bind(null, row),
                   },
-                },
-              ]"
-            />
+                  {
+                    label: '退回',
+                    type: 'link',
+                    danger: true,
+                    icon: ACTION_ICON.REFRESH,
+                    auth: ['erp:reimburse:approve'],
+                    ifShow: () => canReturn(row),
+                    popConfirm: {
+                      title: `确认将报销单 ${row.no} 退回草稿继续修改吗？`,
+                      confirm: handleReturn.bind(null, row),
+                    },
+                  },
+                ]"
+                :drop-down-actions="[
+                  {
+                    label: $t('common.delete'),
+                    type: 'link',
+                    danger: true,
+                    icon: ACTION_ICON.DELETE,
+                    auth: ['erp:reimburse:delete'],
+                    ifShow: () => row.status === REIMBURSE_STATUS.DRAFT,
+                    popConfirm: {
+                      title: $t('ui.actionMessage.deleteConfirm', [row.no]),
+                      confirm: handleDelete.bind(null, row),
+                    },
+                  },
+                ]"
+              />
+            </div>
           </template>
         </Grid>
       </div>

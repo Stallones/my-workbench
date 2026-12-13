@@ -204,7 +204,7 @@ resources:
   - code: CATALOG
     label: 采购材料目录
     module: PURCHASE
-    summary: 分页查询采购材料目录；支持新增（默认停用态1）与修改
+    summary: 分页查询采购材料目录；支持新增（默认启用态0）与修改
     readable: true
     writable: true
     financialReadOnly: false
@@ -212,12 +212,12 @@ resources:
     writeActions: [CREATE, UPDATE, UPSERT]
     createPermissions: [erp:purchase-catalog:create]
     updatePermissions: [erp:purchase-catalog:update]
-    defaultStatusHint: 新建物料目录默认置为停用状态(1)，需人工在采购材料目录页启用
+    defaultStatusHint: 新建物料目录默认置为启用状态(0)
     statusEnum:
       "0": "启用"
       "1": "停用"
     rules:
-      - 必须提供 supplierId 与 unit；status 禁止通过 AI 直接设为启用
+      - 必须提供 supplierId 与 unit；新建默认启用(0)
     readFilters:
       - { name: keyword, type: string, desc: "材料名称或记忆别名" }
       - { name: status, type: integer, enumValues: ["0", "1"], desc: "状态：0 启用 / 1 停用" }

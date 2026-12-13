@@ -479,7 +479,7 @@ public class MemoryAndMasterTool {
                 Integer requestedStatus = McpToolSupport.toInteger(extra.get("status"));
                 reqVO.setStatus(isUpdate
                         ? requestedStatus
-                        : (requestedStatus != null ? requestedStatus : CommonStatusEnum.DISABLE.getStatus()));
+                        : (requestedStatus != null ? requestedStatus : CommonStatusEnum.ENABLE.getStatus()));
                 reqVO.setRemark(McpToolSupport.toStr(extra.get("remark")));
                 if (reqVO.getSupplierId() == null || StrUtil.isBlank(reqVO.getUnit())) {
                     return McpToolResult.validationError("采购物料目录必须提供 supplierId 和 unit");

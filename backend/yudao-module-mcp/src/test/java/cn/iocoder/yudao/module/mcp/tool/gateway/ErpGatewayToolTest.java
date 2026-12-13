@@ -41,7 +41,9 @@ import cn.iocoder.yudao.module.erp.construction.service.machine.ErpMachineServic
 import cn.iocoder.yudao.module.erp.construction.service.machine.ErpMachineShiftService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.construction.service.report.ErpProjectProfitReportService;
+import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.catalog.ErpPurchaseCatalogSaveReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.supplier.ErpSupplierSaveReqVO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseCatalogDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseOrderDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
@@ -370,6 +372,22 @@ class ErpGatewayToolTest {
         ArgumentCaptor<ErpSupplierSaveReqVO> supCaptor = ArgumentCaptor.forClass(ErpSupplierSaveReqVO.class);
         verify(supplierService).createSupplier(supCaptor.capture());
         assertThat(supCaptor.getValue().getStatus()).isEqualTo(CommonStatusEnum.DISABLE.getStatus());
+
+        // 物料清单新建走 createPurchaseCatalog 且默认启用(0)
+        when(purchaseCatalogService.createPurchaseCatalog(any())).thenReturn(3001L);
+        when(purchaseCatalogService.getPurchaseCatalog(3001L)).thenReturn(new ErpPurchaseCatalogDO());
+        McpToolResult catalogRes = gatewayTool.erpWrite(
+                "CATALOG",
+                "CREATE",
+                null,
+                McpIsoJsonSupport.toJsonNode("{\"name\":\"开平板\",\"supplierId\":1,\"unit\":\"t\"}"),
+                null);
+        assertThat(catalogRes.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
+
+        ArgumentCaptor<ErpPurchaseCatalogSaveReqVO> catalogCaptor =
+                ArgumentCaptor.forClass(ErpPurchaseCatalogSaveReqVO.class);
+        verify(purchaseCatalogService).createPurchaseCatalog(catalogCaptor.capture());
+        assertThat(catalogCaptor.getValue().getStatus()).isEqualTo(CommonStatusEnum.ENABLE.getStatus());
     }
 
     @Test

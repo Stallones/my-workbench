@@ -16,6 +16,15 @@ import { getRangePickerDefaultProps } from '#/utils';
 /** 表单类型 */
 export type FormType = 'create' | 'detail' | 'edit';
 
+/** 采购数量格式化：最多保留 4 位小数并去除末尾多余 0 */
+export function formatPurchaseCount(val?: null | number | string): string {
+  if (val === null || val === undefined || val === '') {
+    return '';
+  }
+  const formatted = erpNumberFormatter(val, 4);
+  return formatted ? formatted.replace(/\.?0+$/, '') : '';
+}
+
 /** 发票类型字典 */
 export const PURCHASE_INVOICE_DICT = 'erp_invoice_type';
 
@@ -234,7 +243,7 @@ export function useFormSchema(
       componentProps: {
         class: '!w-full',
         placeholder: '明细自动汇总',
-        precision: 1,
+        precision: 4,
         disabled: true,
       },
     },
@@ -350,7 +359,7 @@ export function useItemGridColumns(): VxeTableGridOptions['columns'] {
       title: '数量',
       width: 100,
       align: 'right',
-      formatter: 'formatAmount3',
+      formatter: 'formatAmount4',
     },
     {
       field: 'purchasePrice',
@@ -398,7 +407,7 @@ export function useItemGridColumns(): VxeTableGridOptions['columns'] {
       title: '已入库',
       width: 100,
       align: 'right',
-      formatter: 'formatAmount3',
+      formatter: 'formatAmount4',
     },
     {
       field: 'remark',
@@ -538,19 +547,19 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
     {
       field: 'totalCount',
       title: '总数量',
-      formatter: 'formatAmount3',
+      formatter: 'formatAmount4',
       minWidth: 110,
     },
     {
       field: 'inCount',
       title: '入库数量',
-      formatter: 'formatAmount3',
+      formatter: 'formatAmount4',
       minWidth: 110,
     },
     {
       field: 'returnCount',
       title: '退货数量',
-      formatter: 'formatAmount3',
+      formatter: 'formatAmount4',
       minWidth: 110,
     },
     {

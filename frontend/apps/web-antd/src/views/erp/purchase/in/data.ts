@@ -364,7 +364,7 @@ export function useFormItemColumns(
     {
       field: 'totalCount',
       title: '原数量',
-      formatter: 'formatAmount3',
+      formatter: 'formatAmount4',
       minWidth: 120,
       fixed: 'right',
       visible: formData && formData[0]?.orderItemId !== undefined,
@@ -372,7 +372,7 @@ export function useFormItemColumns(
     {
       field: 'inCount',
       title: '已入库',
-      formatter: 'formatAmount3',
+      formatter: 'formatAmount4',
       minWidth: 120,
       fixed: 'right',
       visible: formData && formData[0]?.inCount !== undefined,
@@ -584,7 +584,7 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
     {
       field: 'totalCount',
       title: '总数量',
-      formatter: 'formatAmount3',
+      formatter: 'formatAmount4',
       minWidth: 120,
     },
     {
@@ -701,13 +701,13 @@ export function useOrderGridColumns(): VxeTableGridOptions['columns'] {
     {
       field: 'totalCount',
       title: '总数量',
-      formatter: 'formatAmount3',
+      formatter: 'formatAmount4',
       minWidth: 120,
     },
     {
       field: 'inCount',
       title: '入库数量',
-      formatter: 'formatAmount3',
+      formatter: 'formatAmount4',
       minWidth: 120,
     },
     {

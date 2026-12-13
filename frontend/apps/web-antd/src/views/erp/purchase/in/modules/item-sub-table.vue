@@ -5,7 +5,7 @@ import type { ErpPurchaseInApi } from '#/api/erp/purchase/in';
 
 import { computed, ref, watch } from 'vue';
 
-import { erpCountInputFormatter, erpNumberFormatter } from '@vben/utils';
+import { erpNumberFormatter } from '@vben/utils';
 
 import { Empty, Table, Tag } from 'ant-design-vue';
 
@@ -13,6 +13,7 @@ import { getPurchaseIn } from '#/api/erp/purchase/in';
 import { DictTag } from '#/components/dict-tag';
 import { toDateString } from '#/views/erp/construction/shared/date';
 
+import { formatPurchaseCount } from '../../order/data';
 import {
   PURCHASE_INVOICE_STATUS_DICT,
   PURCHASE_INVOICE_TYPE_DICT,
@@ -313,7 +314,7 @@ const columns: TableColumnsType<ErpPurchaseInApi.PurchaseInItem> = [
               {{ record.unit || '-' }}
             </template>
             <template v-else-if="column.key === 'count'">
-              {{ erpCountInputFormatter(record.count) }}
+              {{ formatPurchaseCount(record.count) }}
             </template>
             <template v-else-if="column.key === 'purchasePrice'">
               ¥{{ erpNumberFormatter(record.purchasePrice ?? 0, 2) }}

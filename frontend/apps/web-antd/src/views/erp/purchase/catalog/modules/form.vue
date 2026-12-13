@@ -4,6 +4,7 @@ import type { ErpPurchaseCatalogApi } from '#/api/erp/purchase/catalog';
 import { computed, ref } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
+import { CommonStatusEnum } from '@vben/constants';
 
 import { message } from 'ant-design-vue';
 
@@ -71,7 +72,7 @@ const [Modal, modalApi] = useVbenModal({
       refUnitPrice: values.refUnitPrice ?? 0,
       defaultInvoiceType: values.defaultInvoiceType ?? 'NONE',
       defaultTaxPercent: values.defaultTaxPercent ?? 0,
-      status: values.status ?? 0,
+      status: values.status ?? CommonStatusEnum.ENABLE,
       remark: values.remark,
     };
     modalApi.lock();
@@ -97,6 +98,12 @@ const [Modal, modalApi] = useVbenModal({
     if (!data?.id) {
       catalog.value = undefined;
       await formApi.reset();
+      await formApi.setValues({
+        category: 'OTHER',
+        defaultInvoiceType: 'NONE',
+        defaultTaxPercent: 0,
+        status: CommonStatusEnum.ENABLE,
+      });
       return;
     }
     modalApi.lock();

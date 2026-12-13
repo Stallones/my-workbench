@@ -62,6 +62,7 @@ export function useFormSchema(): VbenFormSchema[] {
       fieldName: 'category',
       label: '材料分类',
       component: 'Select',
+      defaultValue: 'OTHER',
       componentProps: {
         options: getCategoryOptions(),
         placeholder: '请选择材料分类',
@@ -148,6 +149,7 @@ export function useFormSchema(): VbenFormSchema[] {
       fieldName: 'defaultInvoiceType',
       label: '默认发票类型',
       component: 'Select',
+      defaultValue: 'NONE',
       componentProps: {
         options: getInvoiceTypeOptions(),
         placeholder: '请选择默认发票类型',
@@ -159,6 +161,7 @@ export function useFormSchema(): VbenFormSchema[] {
       fieldName: 'defaultTaxPercent',
       label: '默认税率(%)',
       component: 'InputNumber',
+      defaultValue: 0,
       componentProps: {
         class: '!w-full',
         placeholder: '请输入默认税率',
@@ -172,6 +175,7 @@ export function useFormSchema(): VbenFormSchema[] {
       fieldName: 'status',
       label: '状态',
       component: 'RadioGroup',
+      defaultValue: CommonStatusEnum.ENABLE,
       componentProps: {
         options: getDictOptions(DICT_TYPE.COMMON_STATUS, 'number'),
         buttonStyle: 'solid',
@@ -218,6 +222,7 @@ export function useGridFormSchema(): VbenFormSchema[] {
       fieldName: 'category',
       label: '材料分类',
       component: 'Select',
+      defaultValue: 'OTHER',
       componentProps: {
         options: getCategoryOptions(),
         placeholder: '请选择材料分类',
@@ -326,7 +331,7 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
       title: '累计数量',
       width: 110,
       align: 'right',
-      formatter: 'formatAmount3',
+      formatter: 'formatAmount4',
     },
     {
       field: 'cumulativeAmount',
@@ -430,7 +435,7 @@ export function useSupplierCatalogColumns(): VxeTableGridOptions['columns'] {
       title: '累计数量',
       width: 110,
       align: 'right',
-      formatter: 'formatAmount3',
+      formatter: 'formatAmount4',
     },
     {
       field: 'cumulativeAmount',

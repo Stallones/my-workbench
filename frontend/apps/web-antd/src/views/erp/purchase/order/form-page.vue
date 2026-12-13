@@ -1313,18 +1313,21 @@ async function handleSubmit(auditAfterSave: boolean) {
                   {{ buildItemMeta(item) }}
                 </div>
 
-                <div class="mt-1.5 grid grid-cols-12 items-center gap-1.5">
-                  <div class="col-span-2 flex flex-col gap-0.5">
+                <div
+                  class="mt-1.5 grid grid-cols-[minmax(96px,1.25fr)_minmax(88px,1.1fr)_minmax(88px,1.1fr)_minmax(68px,0.8fr)_minmax(80px,1fr)] items-center gap-1.5"
+                >
+                  <div class="flex flex-col gap-0.5">
                     <span class="text-[11px] text-muted-foreground">数量</span>
                     <InputNumber
                       v-model:value="item.count"
-                      :min="0.1"
-                      :precision="1"
+                      :min="0.0001"
+                      :precision="4"
+                      :step="1"
                       size="small"
                       class="w-full"
                     />
                   </div>
-                  <div class="col-span-3 flex flex-col gap-0.5">
+                  <div class="flex flex-col gap-0.5">
                     <span class="text-[11px] text-muted-foreground">
                       未税单价
                     </span>
@@ -1337,7 +1340,7 @@ async function handleSubmit(auditAfterSave: boolean) {
                       @change="syncItemGrossFromNet(item)"
                     />
                   </div>
-                  <div class="col-span-3 flex flex-col gap-0.5">
+                  <div class="flex flex-col gap-0.5">
                     <span class="text-[11px] text-muted-foreground">
                       含税单价
                     </span>
@@ -1350,7 +1353,7 @@ async function handleSubmit(auditAfterSave: boolean) {
                       @change="syncItemNetFromGross(item)"
                     />
                   </div>
-                  <div class="col-span-2 flex flex-col gap-0.5">
+                  <div class="flex flex-col gap-0.5">
                     <span class="text-[11px] text-muted-foreground">税率%</span>
                     <InputNumber
                       v-model:value="item.taxPercent"
@@ -1362,7 +1365,7 @@ async function handleSubmit(auditAfterSave: boolean) {
                       @change="syncItemGrossFromNet(item)"
                     />
                   </div>
-                  <div class="col-span-2 flex flex-col gap-0.5">
+                  <div class="flex flex-col gap-0.5">
                     <span class="text-[11px] text-muted-foreground">备注</span>
                     <Input
                       v-model:value="item.remark"
@@ -1456,8 +1459,9 @@ async function handleSubmit(auditAfterSave: boolean) {
             </label>
             <InputNumber
               v-model:value="manualForm.count"
-              :min="0.1"
-              :precision="1"
+              :min="0.0001"
+              :precision="4"
+              :step="1"
               class="w-full"
             />
           </div>

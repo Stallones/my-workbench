@@ -4,9 +4,9 @@ import type { ErpConstructionFinanceApi } from '#/api/erp/construction/finance';
 
 import { computed, nextTick, ref } from 'vue';
 
-import { useVbenModal } from '@vben/common-ui';
+import { useVbenDrawer } from '@vben/common-ui';
 
-import { Descriptions, Image, Tag } from 'ant-design-vue';
+import { Button, Descriptions, Image, Tag } from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -74,18 +74,24 @@ const [Grid, gridApi] = useVbenVxeGrid({
   } as VxeTableGridOptions<ErpConstructionFinanceApi.ReimburseItem>,
 });
 
-const [Modal, modalApi] = useVbenModal({
+const [Drawer, drawerApi] = useVbenDrawer({
+  appendToMain: true,
+  class: 'w-1/2! min-w-[640px]! max-w-[960px]!',
+  closeOnClickModal: true,
+  contentClass: 'overflow-y-auto p-4',
+  showCancelButton: false,
+  showConfirmButton: false,
   async onOpenChange(isOpen: boolean) {
     if (!isOpen) {
       reimburse.value = undefined;
       attachments.value = [];
       return;
     }
-    const data = modalApi.getData() as ErpConstructionFinanceApi.Reimburse;
+    const data = drawerApi.getData() as ErpConstructionFinanceApi.Reimburse;
     if (!data?.id) {
       return;
     }
-    modalApi.lock();
+    drawerApi.lock();
     try {
       reimburse.value = await getReimburse(data.id);
       attachments.value = await getReimburseAttachmentList(data.id).catch(
@@ -96,21 +102,16 @@ const [Modal, modalApi] = useVbenModal({
         await gridApi.grid.reloadData(reimburse.value.items ?? []);
       }
     } finally {
-      modalApi.unlock();
+      drawerApi.unlock();
     }
   },
 });
 </script>
 
 <template>
-  <Modal
-    :title="reimburse ? `报销单详情 - ${reimburse.no}` : '报销单详情'"
-    class="w-4/5"
-    :show-cancel-button="false"
-    :show-confirm-button="false"
-  >
+  <Drawer :title="reimburse ? `报销单详情 - ${reimburse.no}` : '报销单详情'">
     <template v-if="reimburse">
-      <Descriptions :column="3" bordered size="small" class="mb-4">
+      <Descriptions :column="2" bordered size="small" class="mb-4">
         <Descriptions.Item label="报销单号">
           {{ reimburse.no }}
         </Descriptions.Item>
@@ -138,11 +139,11 @@ const [Modal, modalApi] = useVbenModal({
         <Descriptions.Item label="金额">
           {{ formatMoney(reimburse.amount ?? reimburse.totalAmount) }}
         </Descriptions.Item>
-        <Descriptions.Item label="摘要/事由" :span="2">
-          {{ reimburse.summary || '-' }}
-        </Descriptions.Item>
         <Descriptions.Item label="随工资发放">
           {{ reimburse.payWithSalary ? '是' : '否' }}
+        </Descriptions.Item>
+        <Descriptions.Item label="摘要/事由" :span="2">
+          {{ reimburse.summary || '-' }}
         </Descriptions.Item>
         <Descriptions.Item label="审批金额">
           {{ formatMoney(reimburse.approvedAmount) }}
@@ -156,7 +157,7 @@ const [Modal, modalApi] = useVbenModal({
         <Descriptions.Item label="工资单编号">
           {{ reimburse.payrollId || '-' }}
         </Descriptions.Item>
-        <Descriptions.Item label="备注">
+        <Descriptions.Item label="备注" :span="2">
           {{ reimburse.remark || '-' }}
         </Descriptions.Item>
       </Descriptions>
@@ -187,5 +188,11 @@ const [Modal, modalApi] = useVbenModal({
         />
       </div>
     </template>
-  </Modal>
+
+    <template #footer>
+      <div class="flex justify-end">
+        <Button @click="drawerApi.close()">关闭</Button>
+      </div>
+    </template>
+  </Drawer>
 </template>

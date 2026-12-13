@@ -9,7 +9,7 @@ import { computed, reactive, ref } from 'vue';
 
 import { useAccess } from '@vben/access';
 import { useVbenDrawer } from '@vben/common-ui';
-import { erpCountInputFormatter, erpNumberFormatter } from '@vben/utils';
+import { erpNumberFormatter } from '@vben/utils';
 
 import { Button, Descriptions, message, Table, Tag } from 'ant-design-vue';
 
@@ -33,7 +33,7 @@ import {
   getCategoryOptions,
   MATERIAL_CATEGORY_FALLBACK,
 } from '../../catalog/data';
-import { getInvoiceTypeOptions } from '../data';
+import { formatPurchaseCount, getInvoiceTypeOptions } from '../data';
 
 const emit = defineEmits<{
   edit: [order: ErpPurchaseOrderApi.PurchaseOrder];
@@ -466,7 +466,7 @@ defineExpose({ drawerApi });
             {{ getCategoryLabel(record.category) }}
           </template>
           <template v-else-if="column.key === 'count'">
-            {{ erpCountInputFormatter(record.count) }}
+            {{ formatPurchaseCount(record.count) }}
           </template>
           <template v-else-if="column.key === 'purchasePrice'">
             ¥{{ erpNumberFormatter(record.purchasePrice, 2) }}

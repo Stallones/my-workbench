@@ -162,6 +162,12 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionFinanceApi.
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
+      field: 'proofImages',
+      title: '支付截图',
+      width: 155,
+      slots: { default: 'proofImages' },
+    },
+    {
       field: 'payWithSalary',
       title: '随工资',
       width: 90,
@@ -175,7 +181,7 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionFinanceApi.
     },
     {
       title: '操作',
-      width: 210,
+      width: 190,
       fixed: 'right',
       slots: { default: 'actions' },
     },

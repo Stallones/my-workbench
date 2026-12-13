@@ -366,6 +366,13 @@ setupVbenVxeTable({
         return erpCountInputFormatter(cellValue);
       },
     });
+    // 数量格式化，最多保留 4 位小数并去除末尾多余 0
+    vxeUI.formats.add('formatAmount4', {
+      tableCellFormatMethod({ cellValue }) {
+        const formatted = erpNumberFormatter(cellValue, 4);
+        return formatted ? formatted.replace(/\.?0+$/, '') : '';
+      },
+    });
     // add by 星语：数量格式化，保留 2 位
     vxeUI.formats.add('formatAmount2', {
       tableCellFormatMethod({ cellValue }, digits = 2) {

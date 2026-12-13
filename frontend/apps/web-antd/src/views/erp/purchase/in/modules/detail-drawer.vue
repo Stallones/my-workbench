@@ -7,7 +7,7 @@ import { computed, ref } from 'vue';
 
 import { useAccess } from '@vben/access';
 import { useVbenDrawer } from '@vben/common-ui';
-import { erpCountInputFormatter, erpNumberFormatter } from '@vben/utils';
+import { erpNumberFormatter } from '@vben/utils';
 
 import { Button, Descriptions, message, Table, Tag } from 'ant-design-vue';
 
@@ -22,6 +22,7 @@ import {
   getErrorMessage,
 } from '#/views/erp/stock/shared/owner-workbench';
 
+import { formatPurchaseCount } from '../../order/data';
 import {
   PURCHASE_INVOICE_STATUS_DICT,
   PURCHASE_INVOICE_TYPE_DICT,
@@ -261,7 +262,7 @@ defineExpose({ drawerApi });
           {{ detailRecord?.truckNo || '-' }}
         </Descriptions.Item>
         <Descriptions.Item label="合计数量">
-          {{ erpCountInputFormatter(detailRecord?.totalCount ?? 0) }}
+          {{ formatPurchaseCount(detailRecord?.totalCount ?? 0) }}
         </Descriptions.Item>
         <Descriptions.Item label="备注">
           {{ detailRecord?.remark || '-' }}
@@ -316,7 +317,7 @@ defineExpose({ drawerApi });
             {{ record.unit || '-' }}
           </template>
           <template v-else-if="column.key === 'count'">
-            {{ erpCountInputFormatter(record.count ?? 0) }}
+            {{ formatPurchaseCount(record.count ?? 0) }}
           </template>
           <template v-else-if="column.key === 'purchasePrice'">
             ¥{{ erpNumberFormatter(record.purchasePrice ?? 0, 2) }}
