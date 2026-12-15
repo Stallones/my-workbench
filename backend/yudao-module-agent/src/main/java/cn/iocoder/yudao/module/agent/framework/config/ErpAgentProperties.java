@@ -51,9 +51,14 @@ public class ErpAgentProperties {
     private boolean streamEnabled = true;
 
     /**
-     * SSE 超时时间（毫秒），默认 5 分钟
+     * SSE 超时时间（毫秒），默认 11 分钟（大于后台 runTimeoutMs，避免长任务提前断流）
      */
-    private long sseTimeoutMs = 300_000L;
+    private long sseTimeoutMs = 660_000L;
+
+    /**
+     * 后台 Agent 单轮独立执行超时时间（毫秒），默认 10 分钟（与前端 SSE 连接断开解耦）
+     */
+    private long runTimeoutMs = 600_000L;
 
     /**
      * AgentScope 占位工作区目录（已禁用文件系统工具，仅作初始化占位）

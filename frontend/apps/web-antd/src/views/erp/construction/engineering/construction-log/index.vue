@@ -77,6 +77,10 @@ function handlePreview(row: ErpConstructionLogApi.ConstructionLog) {
   previewDrawerApi.setData({ id: row.id, record: row }).open();
 }
 
+function formatLogLabel(row: ErpConstructionLogApi.ConstructionLog) {
+  return `${toDateString(row.logDate) || '未填日期'}${row.projectName ? ` ${row.projectName}` : ''}`;
+}
+
 async function handleExportPdf(row: ErpConstructionLogApi.ConstructionLog) {
   if (!row.id) {
     return;
@@ -108,13 +112,14 @@ async function handleDelete(row: ErpConstructionLogApi.ConstructionLog) {
   if (!row.id) {
     return;
   }
+  const label = formatLogLabel(row);
   const hideLoading = message.loading({
-    content: $t('ui.actionMessage.deleting', [row.logNo ?? '']),
+    content: $t('ui.actionMessage.deleting', [label]),
     duration: 0,
   });
   try {
     await deleteConstructionLog(row.id);
-    message.success($t('ui.actionMessage.deleteSuccess', [row.logNo ?? '']));
+    message.success($t('ui.actionMessage.deleteSuccess', [label]));
     handleRefresh();
   } catch (error: unknown) {
     message.error(getErrorMessage(error, '删除施工日志失败'));
@@ -174,7 +179,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
           ]"
         />
       </template>
-      <template #logNo="{ row }">
+      <template #logDate="{ row }">
         <Button
           v-if="canEdit"
           class="!px-0"
@@ -183,12 +188,9 @@ const [Grid, gridApi] = useVbenVxeGrid({
           title="点击编辑施工日志"
           @click.stop="handleEdit(row)"
         >
-          {{ row.logNo || 'HFL-WX-2026-001' }}
+          {{ toDateString(row.logDate) || '-' }}
         </Button>
-        <span v-else>{{ row.logNo || 'HFL-WX-2026-001' }}</span>
-      </template>
-      <template #logDate="{ row }">
-        {{ toDateString(row.logDate) || '-' }}
+        <span v-else>{{ toDateString(row.logDate) || '-' }}</span>
       </template>
       <template #sourceType="{ row }">
         <Tag :color="getSourceTypeTag(row.sourceType).color">
@@ -198,6 +200,13 @@ const [Grid, gridApi] = useVbenVxeGrid({
       <template #actions="{ row }">
         <TableAction
           :actions="[
+            {
+              label: $t('common.edit'),
+              type: 'link',
+              icon: ACTION_ICON.EDIT,
+              auth: ['erp:construction-log:update'],
+              onClick: handleEdit.bind(null, row),
+            },
             {
               label: '导出 PDF',
               type: 'link',
@@ -213,7 +222,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
               auth: ['erp:construction-log:delete'],
               popConfirm: {
                 title: $t('ui.actionMessage.deleteConfirm', [
-                  `${row.logNo ?? ''} (${toDateString(row.logDate) ?? ''})`,
+                  formatLogLabel(row),
                 ]),
                 confirm: handleDelete.bind(null, row),
               },

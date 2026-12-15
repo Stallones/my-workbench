@@ -8,6 +8,7 @@ import { computed, nextTick, ref } from 'vue';
 import { useVbenDrawer } from '@vben/common-ui';
 
 import { Descriptions, Tag } from 'ant-design-vue';
+import dayjs from 'dayjs';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import { getPayment } from '#/api/erp/construction/finance';
@@ -25,6 +26,7 @@ import {
   getPaymentItemBizTypeLabel,
   getPaymentTypeLabel,
 } from '../../payment-helpers';
+import DocFlowTimeline from '../../../shared/doc-flow-timeline.vue';
 
 interface CashSettlementRow extends ErpConstructionFinanceApi.CashSettlement {
   _rowKey?: string;
@@ -43,7 +45,7 @@ const drawerTitle = computed(() => {
 
 const [Drawer, drawerApi] = useVbenDrawer({
   appendToMain: true,
-  class: 'w-[min(1080px,92vw)]!',
+  class: 'w-[min(1000px,100%)]!',
   closeOnClickModal: true,
   showConfirmButton: false,
   contentClass: 'overflow-y-auto p-4',
@@ -242,6 +244,12 @@ function getPaymentStatusLabel(status?: number) {
 
 <template>
   <Drawer :title="drawerTitle">
+    <DocFlowTimeline
+      v-if="receipt || payment"
+      :doc-id="direction === 'RECEIPT' ? receipt?.id : payment?.id"
+      :doc-type="direction === 'RECEIPT' ? 'OWNER_RECEIPT' : 'PAYMENT'"
+      @navigate="drawerApi.close()"
+    />
     <div v-if="receipt" class="flex flex-col gap-3">
       <Descriptions bordered :column="3" size="small">
         <Descriptions.Item label="收款单号">
@@ -338,7 +346,11 @@ function getPaymentStatusLabel(status?: number) {
           {{ payment.batchNo || '-' }}
         </Descriptions.Item>
         <Descriptions.Item label="过账时间">
-          {{ payment.postedTime || '-' }}
+          {{
+            payment.postedTime
+              ? dayjs(payment.postedTime).format('YYYY-MM-DD HH:mm:ss')
+              : '-'
+          }}
         </Descriptions.Item>
         <Descriptions.Item label="退回原因" :span="3">
           {{ payment.returnReason || '-' }}

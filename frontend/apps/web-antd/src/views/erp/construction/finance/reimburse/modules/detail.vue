@@ -21,8 +21,10 @@ import {
   getReimburseStatusColor,
   getReimburseStatusLabel,
 } from '../data';
+import DocFlowTimeline from '../../../shared/doc-flow-timeline.vue';
 import Attachment from './attachment.vue';
 
+const currentReimburseId = ref<number>();
 const reimburse = ref<ErpConstructionFinanceApi.Reimburse>();
 const attachments = ref<ErpConstructionFinanceApi.ReimburseAttachment[]>([]);
 
@@ -83,22 +85,28 @@ const [Drawer, drawerApi] = useVbenDrawer({
   showConfirmButton: false,
   async onOpenChange(isOpen: boolean) {
     if (!isOpen) {
+      currentReimburseId.value = undefined;
       reimburse.value = undefined;
       attachments.value = [];
+      gridApi.setGridOptions({ data: [] });
       return;
     }
     const data = drawerApi.getData() as ErpConstructionFinanceApi.Reimburse;
     if (!data?.id) {
       return;
     }
+    currentReimburseId.value = data.id;
     drawerApi.lock();
     try {
-      reimburse.value = await getReimburse(data.id);
-      attachments.value = await getReimburseAttachmentList(data.id).catch(
-        () => [],
-      );
+      const [detailData, attachmentList] = await Promise.all([
+        getReimburse(data.id),
+        getReimburseAttachmentList(data.id).catch(() => []),
+      ]);
+      reimburse.value = detailData;
+      attachments.value = attachmentList;
+      gridApi.setGridOptions({ data: reimburse.value.items ?? [] });
       await nextTick();
-      if (gridApi.grid) {
+      if (typeof gridApi.grid?.reloadData === 'function') {
         await gridApi.grid.reloadData(reimburse.value.items ?? []);
       }
     } finally {
@@ -110,6 +118,12 @@ const [Drawer, drawerApi] = useVbenDrawer({
 
 <template>
   <Drawer :title="reimburse ? `报销单详情 - ${reimburse.no}` : '报销单详情'">
+    <DocFlowTimeline
+      v-if="currentReimburseId"
+      :doc-id="currentReimburseId"
+      doc-type="REIMBURSE"
+      @navigate="drawerApi.close()"
+    />
     <template v-if="reimburse">
       <Descriptions :column="2" bordered size="small" class="mb-4">
         <Descriptions.Item label="报销单号">

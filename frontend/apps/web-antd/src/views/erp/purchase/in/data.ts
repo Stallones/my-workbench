@@ -459,16 +459,6 @@ export function useGridFormSchema(): VbenFormSchema[] {
       },
     },
     {
-      fieldName: 'status',
-      label: '审批状态',
-      component: 'Select',
-      componentProps: {
-        options: getDictOptions(DICT_TYPE.ERP_AUDIT_STATUS, 'number'),
-        placeholder: '请选择审批状态',
-        allowClear: true,
-      },
-    },
-    {
       fieldName: 'inTime',
       label: '入库时间',
       component: 'RangePicker',
@@ -497,20 +487,6 @@ export function useGridFormSchema(): VbenFormSchema[] {
         api: getWarehouseSimpleList,
         labelField: 'name',
         valueField: 'id',
-      },
-    },
-    {
-      fieldName: 'paymentStatus',
-      label: '付款状态',
-      component: 'Select',
-      componentProps: {
-        options: [
-          { label: '未付款', value: 0 },
-          { label: '部分付款', value: 1 },
-          { label: '全部付款', value: 2 },
-        ],
-        placeholder: '请选择付款状态',
-        allowClear: true,
       },
     },
   ];

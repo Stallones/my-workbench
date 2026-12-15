@@ -32,7 +32,7 @@ function getContractSelectProps(projectId?: number) {
   };
 }
 
-/** 列表的搜索表单 */
+/** 列表的搜索表单：阶段滑块置于主表标题后 */
 export function useGridFormSchema(): VbenFormSchema[] {
   return [
     {
@@ -57,16 +57,6 @@ export function useGridFormSchema(): VbenFormSchema[] {
         componentProps: (values) => getContractSelectProps(values.projectId),
       },
       componentProps: getContractSelectProps(),
-    },
-    {
-      fieldName: 'status',
-      label: '状态',
-      component: 'Select',
-      componentProps: {
-        options: getDictOptions(ERP_OWNER_DICT.RECEIVABLE_STATUS, 'number'),
-        allowClear: true,
-        placeholder: '请选择状态',
-      },
     },
     {
       fieldName: 'sourceType',
@@ -170,13 +160,24 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionOwnerFinanc
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
+      field: 'pendingReceiptAmount',
+      title: '待出纳确认',
+      minWidth: 160,
+      align: 'right',
+      slots: { default: 'pendingReceiptAmount' },
+    },
+    {
+      field: 'availableAmount',
+      title: '可发起收款',
+      minWidth: 120,
+      align: 'right',
+      slots: { default: 'availableAmount' },
+    },
+    {
       field: 'status',
       title: '状态',
-      minWidth: 100,
-      cellRender: {
-        name: 'CellDict',
-        props: { type: ERP_OWNER_DICT.RECEIVABLE_STATUS },
-      },
+      minWidth: 110,
+      slots: { default: 'status' },
     },
     {
       title: '操作',

@@ -1,10 +1,13 @@
 package cn.iocoder.yudao.module.erp.construction.dal.mysql.finance;
 
+import cn.hutool.core.collection.CollUtil;
 import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReceiptAllocationDO;
 import org.apache.ibatis.annotations.Mapper;
 
+import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -31,6 +34,16 @@ public interface ErpFinReceiptAllocationMapper extends BaseMapperX<ErpFinReceipt
     default List<ErpFinReceiptAllocationDO> selectListByReceivableId(Long receivableId) {
         return selectList(new LambdaQueryWrapperX<ErpFinReceiptAllocationDO>()
                 .eq(ErpFinReceiptAllocationDO::getReceivableId, receivableId)
+                .orderByAsc(ErpFinReceiptAllocationDO::getId));
+    }
+
+    default List<ErpFinReceiptAllocationDO> selectListActiveByReceiptIds(Collection<Long> receiptIds) {
+        if (CollUtil.isEmpty(receiptIds)) {
+            return Collections.emptyList();
+        }
+        return selectList(new LambdaQueryWrapperX<ErpFinReceiptAllocationDO>()
+                .in(ErpFinReceiptAllocationDO::getReceiptId, receiptIds)
+                .eq(ErpFinReceiptAllocationDO::getStatus, STATUS_NORMAL)
                 .orderByAsc(ErpFinReceiptAllocationDO::getId));
     }
 

@@ -4,6 +4,7 @@ import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimbursePageReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseTreeReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.enums.ReimburseStatusEnum;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -54,7 +55,19 @@ public interface ErpFinReimburseMapper extends BaseMapperX<ErpFinReimburseDO> {
     }
 
     default List<ErpFinReimburseDO> selectListForTree() {
+        return selectListForTree(new ReimburseTreeReqVO());
+    }
+
+    default List<ErpFinReimburseDO> selectListForTree(ReimburseTreeReqVO reqVO) {
+        ReimburseTreeReqVO filter = reqVO != null ? reqVO : new ReimburseTreeReqVO();
         return selectList(new LambdaQueryWrapperX<ErpFinReimburseDO>()
+                .eqIfPresent(ErpFinReimburseDO::getStatus, filter.getStatus())
+                .exists(filter.getExpenseCategory() != null,
+                        "SELECT 1 FROM erp_fin_reimburse_item i "
+                                + "WHERE i.reimburse_id = erp_fin_reimburse.id "
+                                + "AND i.expense_category = {0} AND i.deleted = 0",
+                        filter.getExpenseCategory())
+                .betweenIfPresent(ErpFinReimburseDO::getExpenseDate, filter.getExpenseDate())
                 .select(ErpFinReimburseDO::getId,
                         ErpFinReimburseDO::getProjectId,
                         ErpFinReimburseDO::getApplicantType,

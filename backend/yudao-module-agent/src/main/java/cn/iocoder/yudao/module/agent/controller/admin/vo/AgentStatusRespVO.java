@@ -27,4 +27,10 @@ public class AgentStatusRespVO {
     @Schema(description = "已注册的收敛工具名称列表")
     private List<String> registeredTools;
 
+    @Schema(description = "模型上下文窗口大小（token）")
+    private Integer contextWindow;
+
+    @Schema(description = "思考强度：NONE / LOW / MEDIUM / HIGH")
+    private String reasoningEffort;
+
 }

@@ -231,7 +231,7 @@ public interface ErrorCodeConstants {
     ErrorCode PAYMENT_SOURCE_PROJECT_MISMATCH = new ErrorCode(1_031_060_038, "付款明细源单({}/{})的项目与付款单头项目({})不一致，跨项目付款请清空单头项目按源单分摊");
     ErrorCode PAYMENT_NET_AMOUNT_NOT_POSITIVE = new ErrorCode(1_031_060_039, "付款单({})剩余成功/待过账明细净额({})必须大于 0，不能只保留采购退货负数明细");
     ErrorCode PAYMENT_ACCOUNT_REQUIRED = new ErrorCode(1_031_060_040, "付款单({})确认过账前必须选择付款账户");
-    ErrorCode PAYMENT_DRAFT_RESERVED_EXCEED = new ErrorCode(1_031_060_041, "源单({}/{})已被其他待确认付款单占用：本次({}) + 待确认({}) 超过可付余额({})");
+    ErrorCode PAYMENT_DRAFT_RESERVED_EXCEED = new ErrorCode(1_031_060_041, "源单({})已被待确认付款单({})占用：本次({}) + 待确认({}) 超过可付余额({})，请前往「收付款管理」确认过账或退回");
     ErrorCode PAYMENT_RETURN_FAIL_STATUS = new ErrorCode(1_031_060_042, "付款单({})仅待确认（草稿/已审批）可以退回");
     ErrorCode PAYMENT_CONFIRM_POST_FAIL_STATUS = new ErrorCode(1_031_060_043, "付款单({})当前状态不允许出纳确认过账");
 
@@ -393,7 +393,7 @@ public interface ErrorCodeConstants {
     ErrorCode OWNER_RECEIPT_QUAL_DEDUCT_INVALID = new ErrorCode(1_031_093_018, "收款毛额({})必须等于银行实收净额({}) + 资质扣税({}) + 资质管理费({})，且各项不能为负");
     ErrorCode OWNER_RECEIPT_RETURN_FAIL_STATUS = new ErrorCode(1_031_093_019, "甲方收款单({})仅待确认草稿可以退回");
     ErrorCode OWNER_RECEIPT_CONFIRM_POST_FAIL_STATUS = new ErrorCode(1_031_093_020, "甲方收款单({})当前状态不允许出纳确认过账");
-    ErrorCode RECEIPT_ALLOCATION_DRAFT_RESERVED_EXCEED = new ErrorCode(1_031_093_021, "应收({})已被其他待确认收款单占用：本次({}) + 待确认({}) 超过未收金额({})");
+    ErrorCode RECEIPT_ALLOCATION_DRAFT_RESERVED_EXCEED = new ErrorCode(1_031_093_021, "应收({})已被待确认收款单({})占用：本次({}) + 待确认({}) 超过未收金额({})，请前往「收付款管理」确认过账或退回");
 
     // ========== 质保金（1-031-094-000） ==========
     ErrorCode RETENTION_NOT_EXISTS = new ErrorCode(1_031_094_000, "质保金台账不存在");

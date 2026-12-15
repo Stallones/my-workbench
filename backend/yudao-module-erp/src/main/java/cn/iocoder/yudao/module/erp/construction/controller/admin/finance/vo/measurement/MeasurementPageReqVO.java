@@ -29,6 +29,9 @@ public class MeasurementPageReqVO extends PageParam {
     @Schema(description = "状态：0 草稿，10 已申报，20 已审定，40 已作废", example = "0")
     private Integer status;
 
+    @Schema(description = "工位分段：IN_PROGRESS / APPROVED / ALL", example = "IN_PROGRESS")
+    private String stage;
+
     @Schema(description = "计量日期区间")
     @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY)
     private LocalDate[] measureDate;

@@ -2,11 +2,14 @@
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionLaborApi } from '#/api/erp/construction/labor';
 
+import { ref } from 'vue';
+import { useRouter } from 'vue-router';
+
 import { useAccess } from '@vben/access';
 import { useVbenModal } from '@vben/common-ui';
 import { downloadFileFromBlobPart } from '@vben/utils';
 
-import { Button, message } from 'ant-design-vue';
+import { Button, message, Segmented, Tag } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -16,8 +19,10 @@ import {
   getPayrollPage,
   returnPayroll,
 } from '#/api/erp/construction/labor';
+import { DictTag } from '#/components/dict-tag';
 import { $t } from '#/locales';
 
+import { ERP_LABOR_DICT } from '../constants';
 import { useGridColumns, useGridFormSchema } from './data';
 import Detail from './modules/detail.vue';
 import GenerateForm from './modules/generate-form.vue';
@@ -35,7 +40,49 @@ const [DetailModal, detailModalApi] = useVbenModal({
   destroyOnClose: true,
 });
 
+const router = useRouter();
 const { hasAccessByCodes } = useAccess();
+
+const STAGE_OPTIONS = [
+  { label: '待确认', value: 0 },
+  { label: '待发放', value: 10 },
+  { label: '已发放', value: 20 },
+  { label: '全部', value: -1 },
+];
+const activeStatus = ref<number>(0);
+
+function handleStageChange(value: number | string) {
+  activeStatus.value = typeof value === 'number' ? value : 0;
+  void gridApi.reload();
+}
+
+function hasPendingPayment(row: ErpConstructionLaborApi.Payroll) {
+  return Number(row.pendingPaymentAmount ?? 0) > 0;
+}
+
+function canReturn(row: ErpConstructionLaborApi.Payroll) {
+  return (
+    row.status === 10 &&
+    Number(row.paidAmount ?? 0) === 0 &&
+    !hasPendingPayment(row)
+  );
+}
+
+function getReturnDisabledTip(row: ErpConstructionLaborApi.Payroll) {
+  if (hasPendingPayment(row)) {
+    const nos = row.pendingPaymentNos?.join('、') || '';
+    return `已被待确认付款单${nos ? ` ${nos}` : ''} 占用，请先在收付款管理退回`;
+  }
+  return '已有付款记录，不能退回';
+}
+
+function goPayable() {
+  void router.push('/erp/finance/payable-hub?tab=payable');
+}
+
+function goCashSettlement() {
+  void router.push('/erp/finance/cash-settlement');
+}
 
 /** 刷新表格 */
 function handleRefresh() {
@@ -49,7 +96,11 @@ function handleGenerate() {
 
 /** 导出工资单 */
 async function handleExport() {
-  const data = await exportPayroll(await gridApi.formApi.getValues());
+  const formValues = await gridApi.formApi.getValues();
+  const data = await exportPayroll({
+    ...formValues,
+    status: activeStatus.value === -1 ? undefined : activeStatus.value,
+  });
   downloadFileFromBlobPart({ fileName: '工资单.xls', source: data });
 }
 
@@ -81,7 +132,7 @@ async function handleConfirm(row: ErpConstructionLaborApi.Payroll) {
   });
   try {
     await confirmPayroll(row.id as number);
-    message.success('确认成功');
+    message.success('工资单确认成功，已流转至应付台账');
     handleRefresh();
   } finally {
     hideLoading();
@@ -118,6 +169,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
             pageNo: page.currentPage,
             pageSize: page.pageSize,
             ...formValues,
+            status: activeStatus.value === -1 ? undefined : activeStatus.value,
           });
         },
       },
@@ -146,6 +198,27 @@ const [Grid, gridApi] = useVbenVxeGrid({
     </div>
     <div class="min-h-0 flex-1">
       <Grid table-title="工资单">
+        <template #toolbar-actions>
+          <div class="ml-3 flex flex-wrap items-center gap-3">
+            <Segmented
+              :options="STAGE_OPTIONS"
+              :value="activeStatus"
+              size="small"
+              @change="handleStageChange"
+            />
+            <span class="text-xs font-normal text-muted-foreground">
+              确认后自动流转至
+              <Button
+                class="!h-auto !px-1 text-xs"
+                size="small"
+                type="link"
+                @click="goPayable"
+              >
+                应付台账
+              </Button>
+            </span>
+          </div>
+        </template>
         <template #no="{ row }">
           <Button
             v-if="hasAccessByCodes(['erp:payroll:query'])"
@@ -157,6 +230,28 @@ const [Grid, gridApi] = useVbenVxeGrid({
             {{ row.no }}
           </Button>
           <span v-else>{{ row.no }}</span>
+        </template>
+        <template #status="{ row }">
+          <div class="flex flex-wrap items-center gap-1" @click.stop>
+            <template v-if="hasPendingPayment(row)">
+              <Tag color="cyan">待出纳确认</Tag>
+              <Button
+                v-for="docNo in row.pendingPaymentNos ?? []"
+                :key="docNo"
+                class="!h-auto !px-1 text-xs"
+                size="small"
+                type="link"
+                @click="goCashSettlement"
+              >
+                {{ docNo }}
+              </Button>
+            </template>
+            <DictTag
+              v-else
+              :type="ERP_LABOR_DICT.PAYROLL_STATUS"
+              :value="row.status"
+            />
+          </div>
         </template>
         <template #toolbar-tools>
           <TableAction
@@ -192,13 +287,22 @@ const [Grid, gridApi] = useVbenVxeGrid({
                 },
               },
               {
+                label: '去出纳确认',
+                type: 'link',
+                ifShow: () => hasPendingPayment(row),
+                onClick: goCashSettlement,
+              },
+              {
                 label: '退回',
                 type: 'link',
                 danger: true,
                 icon: ACTION_ICON.REFRESH,
                 auth: ['erp:payroll:confirm'],
-                ifShow: () =>
-                  row.status === 10 && Number(row.paidAmount ?? 0) === 0,
+                ifShow: () => row.status === 10,
+                disabled: !canReturn(row),
+                tooltip: canReturn(row)
+                  ? undefined
+                  : getReturnDisabledTip(row),
                 popConfirm: {
                   title: `确认将工资单 ${row.no} 退回草稿继续修改吗？将反冲成本与借支冲销。`,
                   confirm: handleReturn.bind(null, row),

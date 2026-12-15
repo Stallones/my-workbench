@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.erp.construction.service.finance;
 
 import cn.hutool.core.collection.CollUtil;
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpAccountDO;
@@ -51,6 +52,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -672,11 +674,15 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
             ErpFinReceivableDO receivable = receivableMapper.selectById(receivableId);
             validateReceivableAllocation(projectId, contractId, receivableId, receivable, lineAmount);
             // 其他待确认收款草稿对同一应收的占用也不得超过未收金额；更新时排除自身
-            BigDecimal reservedAmount = sumOtherDraftAllocations(receivableId, currentReceiptId);
+            DraftReservation reservation = resolveOtherDraftReservation(receivableId, currentReceiptId);
             BigDecimal unreceivedAmount = normalizeAmount(receivable.getUnreceivedAmount());
-            if (lineAmount.add(reservedAmount).compareTo(unreceivedAmount) > 0) {
-                throw exception(RECEIPT_ALLOCATION_DRAFT_RESERVED_EXCEED, receivableId,
-                        lineAmount, reservedAmount, unreceivedAmount);
+            if (lineAmount.add(reservation.amount()).compareTo(unreceivedAmount) > 0) {
+                String receivableLabel = StrUtil.blankToDefault(receivable.getNo(), String.valueOf(receivableId));
+                String receiptNos = String.join("、", reservation.receiptNos());
+                throw exception(RECEIPT_ALLOCATION_DRAFT_RESERVED_EXCEED, receivableLabel, receiptNos,
+                        lineAmount.setScale(2, RoundingMode.HALF_UP),
+                        reservation.amount().setScale(2, RoundingMode.HALF_UP),
+                        unreceivedAmount.setScale(2, RoundingMode.HALF_UP));
             }
             totalAmount = totalAmount.add(lineAmount);
         }
@@ -687,9 +693,9 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
     }
 
     /**
-     * 汇总同应收下其他待确认收款草稿的占用金额。
+     * 汇总同应收下其他待确认收款草稿的占用金额与单号。
      */
-    private BigDecimal sumOtherDraftAllocations(Long receivableId, Long currentReceiptId) {
+    private DraftReservation resolveOtherDraftReservation(Long receivableId, Long currentReceiptId) {
         List<ErpFinReceiptAllocationDO> allocations = receiptAllocationMapper
                 .selectListByReceivableId(receivableId).stream()
                 .filter(allocation -> Objects.equals(allocation.getStatus(),
@@ -697,19 +703,27 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
                 .filter(allocation -> !Objects.equals(allocation.getReceiptId(), currentReceiptId))
                 .toList();
         if (CollUtil.isEmpty(allocations)) {
-            return zero();
+            return new DraftReservation(zero(), Collections.emptyList());
         }
         Set<Long> receiptIds = convertSet(allocations, ErpFinReceiptAllocationDO::getReceiptId);
         Map<Long, ErpFinOwnerReceiptDO> receiptMap = convertMap(
                 ownerReceiptMapper.selectBatchIds(receiptIds), ErpFinOwnerReceiptDO::getId);
-        return allocations.stream()
-                .filter(allocation -> {
-                    ErpFinOwnerReceiptDO receipt = receiptMap.get(allocation.getReceiptId());
-                    return receipt != null && Objects.equals(receipt.getStatus(),
-                            OwnerReceiptStatusEnum.DRAFT.getStatus());
-                })
-                .map(allocation -> normalizeAmount(allocation.getAmount()))
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal reserved = zero();
+        Set<String> receiptNos = new LinkedHashSet<>();
+        for (ErpFinReceiptAllocationDO allocation : allocations) {
+            ErpFinOwnerReceiptDO receipt = receiptMap.get(allocation.getReceiptId());
+            if (receipt == null || !Objects.equals(receipt.getStatus(),
+                    OwnerReceiptStatusEnum.DRAFT.getStatus())) {
+                continue;
+            }
+            reserved = reserved.add(normalizeAmount(allocation.getAmount()));
+            receiptNos.add(StrUtil.isNotBlank(receipt.getNo())
+                    ? receipt.getNo() : "#" + receipt.getId());
+        }
+        return new DraftReservation(reserved, new ArrayList<>(receiptNos));
+    }
+
+    private record DraftReservation(BigDecimal amount, List<String> receiptNos) {
     }
 
     private static void validateReceivableAllocation(Long projectId, Long contractId, Long receivableId,

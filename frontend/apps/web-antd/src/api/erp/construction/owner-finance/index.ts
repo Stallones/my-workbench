@@ -247,6 +247,7 @@ export namespace ErpConstructionOwnerFinanceApi {
     contractId?: number;
     periodYm?: string;
     status?: number;
+    stage?: string;
     measureDate?: string[];
   }
 
@@ -337,6 +338,9 @@ export namespace ErpConstructionOwnerFinanceApi {
     amount?: number; // 应收金额
     receivedAmount?: number; // 已收金额
     unreceivedAmount?: number; // 未收金额
+    pendingReceiptAmount?: number; // 待出纳确认收款金额
+    availableAmount?: number; // 当前可发起收款金额
+    pendingReceiptNos?: string[]; // 占用的待确认收款单号列表
     status?: number; // 状态：0 待收款，10 部分收款，20 已收清，40 已作废
     remark?: string; // 备注
     createTime?: string; // 创建时间
@@ -350,6 +354,7 @@ export namespace ErpConstructionOwnerFinanceApi {
     customerId?: number;
     sourceType?: string;
     status?: number;
+    stage?: string;
     dueDate?: string[];
   }
 

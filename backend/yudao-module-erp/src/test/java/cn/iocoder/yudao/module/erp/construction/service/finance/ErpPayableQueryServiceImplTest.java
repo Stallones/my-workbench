@@ -3,12 +3,19 @@ package cn.iocoder.yudao.module.erp.construction.service.finance;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payable.PayablePageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payable.PayableRespVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payable.PayableSummaryReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payable.PayableSummaryRespVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payable.PayableUnpaidListReqVO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineShiftDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimbursePurchaseInMapper;
@@ -19,6 +26,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSett
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineShiftMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineSettlementStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineShiftStatusEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.PaymentStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ReimburseStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpTeamService;
@@ -98,6 +106,10 @@ class ErpPayableQueryServiceImplTest {
     private AdminUserService adminUserService;
     @Mock
     private ErpMasterDataAdapter erpAdapter;
+    @Mock
+    private ErpFinPaymentMapper paymentMapper;
+    @Mock
+    private ErpFinPaymentItemMapper paymentItemMapper;
 
     @InjectMocks
     private ErpPayableQueryServiceImpl payableQueryService;
@@ -206,6 +218,84 @@ class ErpPayableQueryServiceImplTest {
         assertThat(machinePage.getList())
                 .extracting(PayableRespVO::getSourceType)
                 .containsExactlyInAnyOrder("MACHINE_SHIFT", "MACHINE_SETTLEMENT");
+    }
+
+    @Test
+    void getPayablePageAndSummary_draftPaymentReservations_filterStagesAndExcludeFullFromPendingPush() {
+        ErpFinReimburseDO fullReserved = ErpFinReimburseDO.builder()
+                .id(501L).no("BX20261214000001").projectId(1L).claimantType("WORKER").claimantId(3L)
+                .claimantName("胡永斌").reimburseDate(LocalDate.of(2026, 12, 14))
+                .approvedAmount(new BigDecimal("230.00")).loanOffsetAmount(BigDecimal.ZERO)
+                .paidAmount(BigDecimal.ZERO).payWithSalary(false)
+                .status(ReimburseStatusEnum.APPROVED.getStatus()).build();
+        ErpFinReimburseDO partialReserved = ErpFinReimburseDO.builder()
+                .id(502L).no("BX20261214000002").projectId(1L).claimantType("OTHER").claimantName("张三")
+                .reimburseDate(LocalDate.of(2026, 12, 14))
+                .approvedAmount(new BigDecimal("500.00")).loanOffsetAmount(BigDecimal.ZERO)
+                .paidAmount(BigDecimal.ZERO).payWithSalary(false)
+                .status(ReimburseStatusEnum.APPROVED.getStatus()).build();
+        ErpFinReimburseDO untouched = ErpFinReimburseDO.builder()
+                .id(503L).no("BX20261214000003").projectId(1L).claimantType("OTHER").claimantName("李四")
+                .reimburseDate(LocalDate.of(2026, 12, 14))
+                .approvedAmount(new BigDecimal("100.00")).loanOffsetAmount(BigDecimal.ZERO)
+                .paidAmount(BigDecimal.ZERO).payWithSalary(false)
+                .status(ReimburseStatusEnum.APPROVED.getStatus()).build();
+        when(reimbursePurchaseInMapper.selectListAll()).thenReturn(List.of());
+        when(reimburseMapper.selectList(any(LambdaQueryWrapper.class)))
+                .thenReturn(List.of(fullReserved, partialReserved, untouched));
+        when(projectService.getProjectList(anyCollection()))
+                .thenReturn(List.of(ErpProjectDO.builder().id(1L).name("一号工程").build()));
+
+        ErpFinPaymentDO draft1 = ErpFinPaymentDO.builder()
+                .id(3L).no("FK20261214000001").status(PaymentStatusEnum.DRAFT.getStatus()).build();
+        ErpFinPaymentDO draft2 = ErpFinPaymentDO.builder()
+                .id(4L).no("FK20261214000002").status(PaymentStatusEnum.APPROVED.getStatus()).build();
+        when(paymentMapper.selectListPendingConfirm()).thenReturn(List.of(draft1, draft2));
+        when(paymentItemMapper.selectListByPaymentIds(anyCollection())).thenReturn(List.of(
+                ErpFinPaymentItemDO.builder().id(11L).paymentId(3L)
+                        .bizType("REIMBURSE").bizId(501L).amount(new BigDecimal("230.00")).build(),
+                ErpFinPaymentItemDO.builder().id(12L).paymentId(4L)
+                        .bizType("REIMBURSE").bizId(502L).amount(new BigDecimal("200.00")).build()));
+
+        PayablePageReqVO pendingPushReq = new PayablePageReqVO();
+        pendingPushReq.setSourceType("REIMBURSE");
+        pendingPushReq.setStage("PENDING_PUSH");
+        PageResult<PayableRespVO> pendingPushPage = payableQueryService.getPayablePage(pendingPushReq);
+        assertThat(pendingPushPage.getList())
+                .extracting(PayableRespVO::getSourceId)
+                .containsExactlyInAnyOrder(502L, 503L);
+        PayableRespVO partialRow = pendingPushPage.getList().stream()
+                .filter(row -> Long.valueOf(502L).equals(row.getSourceId())).findFirst().orElseThrow();
+        assertThat(partialRow.getPendingPaymentAmount()).isEqualByComparingTo("200.000000");
+        assertThat(partialRow.getAvailableAmount()).isEqualByComparingTo("300.000000");
+        assertThat(partialRow.getPendingPaymentNos()).containsExactly("FK20261214000002");
+
+        PayablePageReqVO inTransitReq = new PayablePageReqVO();
+        inTransitReq.setSourceType("REIMBURSE");
+        inTransitReq.setStage("IN_TRANSIT");
+        PageResult<PayableRespVO> inTransitPage = payableQueryService.getPayablePage(inTransitReq);
+        assertThat(inTransitPage.getList())
+                .extracting(PayableRespVO::getSourceId)
+                .containsExactlyInAnyOrder(501L, 502L);
+        PayableRespVO fullRow = inTransitPage.getList().stream()
+                .filter(row -> Long.valueOf(501L).equals(row.getSourceId())).findFirst().orElseThrow();
+        assertThat(fullRow.getAvailableAmount()).isEqualByComparingTo("0.000000");
+        assertThat(fullRow.getStatusName()).isEqualTo("待出纳确认");
+        assertThat(fullRow.getPendingPaymentNos()).containsExactly("FK20261214000001");
+
+        PayableSummaryReqVO summaryReq = new PayableSummaryReqVO();
+        summaryReq.setSourceType("REIMBURSE");
+        summaryReq.setStage("PENDING_PUSH");
+        List<PayableSummaryRespVO> summaries = payableQueryService.getSummary(summaryReq);
+        assertThat(summaries).hasSize(1);
+        assertThat(summaries.get(0).getPendingPaymentAmount()).isEqualByComparingTo("200.000000");
+        assertThat(summaries.get(0).getAvailableAmount()).isEqualByComparingTo("400.000000");
+
+        PayableUnpaidListReqVO unpaidReq = new PayableUnpaidListReqVO();
+        unpaidReq.setSourceType("REIMBURSE");
+        assertThat(payableQueryService.getUnpaidList(unpaidReq))
+                .extracting(PayableRespVO::getSourceId)
+                .containsExactlyInAnyOrder(502L, 503L);
     }
 
 }

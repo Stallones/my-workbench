@@ -77,6 +77,12 @@ public class PayrollRespVO {
     @ExcelProperty("已付金额")
     private BigDecimal paidAmount;
 
+    @Schema(description = "待出纳确认付款单占用金额", example = "1000.00")
+    private BigDecimal pendingPaymentAmount;
+
+    @Schema(description = "待出纳确认付款单号列表")
+    private List<String> pendingPaymentNos;
+
     @Schema(description = "确认时间")
     private LocalDateTime confirmTime;
 

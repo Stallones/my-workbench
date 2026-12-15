@@ -39,4 +39,7 @@ public class ReceivablePageReqVO extends PageParam {
     @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY)
     private LocalDate[] dueDate;
 
+    @Schema(description = "工作台阶段：PENDING_PUSH 待发起收款 / IN_TRANSIT 待出纳确认 / RECEIVED 已收清 / ALL 全部", example = "PENDING_PUSH")
+    private String stage;
+
 }

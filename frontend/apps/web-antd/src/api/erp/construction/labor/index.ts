@@ -192,6 +192,7 @@ export namespace ErpConstructionLaborApi {
   export interface WorkLogPageParam extends PageParam {
     projectId?: number; // 项目编号
     status?: number; // 状态
+    stage?: string; // 工位分段
     workDate?: string; // 记工日期
     workDateRange?: string[]; // 记工日期区间
   }
@@ -240,6 +241,8 @@ export namespace ErpConstructionLaborApi {
     totalDeductionAmount?: number; // 扣款合计
     totalNetAmount?: number; // 实发合计
     paidAmount?: number; // 已付金额
+    pendingPaymentAmount?: number; // 待出纳确认付款单占用金额
+    pendingPaymentNos?: string[]; // 待出纳确认付款单号列表
     confirmTime?: string; // 确认时间
     remark?: string; // 备注
     items?: PayrollItem[]; // 工资明细

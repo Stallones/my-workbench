@@ -23,6 +23,7 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reim
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimbursePageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseTreeReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseTreeRespVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinAttachmentDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
@@ -307,9 +308,14 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
     }
 
     @Override
-    public List<ReimburseTreeRespVO> getReimburseTree() {
+    public List<ReimburseTreeRespVO> getReimburseTree(ReimburseTreeReqVO reqVO) {
         List<ErpProjectDO> simpleProjects = projectService.getProjectSimpleList();
-        List<ErpFinReimburseDO> rows = reimburseMapper.selectListForTree();
+        boolean hasFilter = reqVO != null && (reqVO.getStatus() != null
+                || StrUtil.isNotBlank(reqVO.getExpenseCategory())
+                || (reqVO.getExpenseDate() != null && reqVO.getExpenseDate().length > 0));
+        List<ErpFinReimburseDO> rows = hasFilter
+                ? reimburseMapper.selectListForTree(reqVO)
+                : reimburseMapper.selectListForTree();
 
         // 1. 收集缺失 claimantName 的历史单据，批量解析报销人姓名
         List<ErpFinReimburseDO> needNameRows = rows.stream()
@@ -2009,6 +2015,35 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
                         convertSet(purchaseInMap.values(), ErpPurchaseInDO::getProjectId)),
                 ErpProjectDO::getId);
         Map<Long, ErpFinReimburseDO> reimburseMap = convertMap(list, ErpFinReimburseDO::getId);
+        Map<Long, BigDecimal> pendingAmountByReimburse = new LinkedHashMap<>();
+        Map<Long, Set<String>> pendingNosByReimburse = new LinkedHashMap<>();
+        Set<Long> approvedIds = convertSet(list, reimburse ->
+                Objects.equals(reimburse.getStatus(), ReimburseStatusEnum.APPROVED.getStatus())
+                        ? reimburse.getId() : null);
+        if (CollUtil.isNotEmpty(approvedIds) && paymentItemMapper != null && paymentMapper != null) {
+            List<ErpFinPaymentItemDO> paymentItems = paymentItemMapper.selectListByBizIds(
+                    DocumentBizTypeConstants.REIMBURSE, approvedIds);
+            if (CollUtil.isNotEmpty(paymentItems)) {
+                Set<Long> paymentIds = convertSet(paymentItems, ErpFinPaymentItemDO::getPaymentId);
+                Map<Long, ErpFinPaymentDO> paymentMap = CollUtil.isEmpty(paymentIds) ? Collections.emptyMap()
+                        : convertMap(paymentMapper.selectBatchIds(paymentIds), ErpFinPaymentDO::getId);
+                for (ErpFinPaymentItemDO item : paymentItems) {
+                    ErpFinPaymentDO payment = paymentMap.get(item.getPaymentId());
+                    if (payment == null) {
+                        continue;
+                    }
+                    Integer paymentStatus = payment.getStatus();
+                    if (!Objects.equals(paymentStatus, PaymentStatusEnum.DRAFT.getStatus())
+                            && !Objects.equals(paymentStatus, PaymentStatusEnum.APPROVED.getStatus())) {
+                        continue;
+                    }
+                    pendingAmountByReimburse.merge(item.getBizId(), scale(item.getAmount()).abs(), BigDecimal::add);
+                    String docNo = StrUtil.isNotBlank(payment.getNo()) ? payment.getNo() : "#" + payment.getId();
+                    pendingNosByReimburse.computeIfAbsent(item.getBizId(), ignored -> new LinkedHashSet<>())
+                            .add(docNo);
+                }
+            }
+        }
         return BeanUtils.toBean(list, ReimburseRespVO.class, vo -> {
             ErpProjectDO project = projectMap.get(vo.getProjectId());
             if (project != null) {
@@ -2080,6 +2115,11 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
             vo.setPurchaseIns(purchaseIns);
             vo.setPurchaseInIds(purchaseIns.stream()
                     .map(ReimbursePurchaseInRespVO::getPurchaseInId).toList());
+            BigDecimal pendingAmount = scale(pendingAmountByReimburse.get(vo.getId()));
+            Set<String> pendingNos = pendingNosByReimburse.getOrDefault(vo.getId(), Collections.emptySet());
+            vo.setPendingPaymentAmount(pendingAmount);
+            vo.setPendingPaymentNos(pendingAmount.signum() > 0 && !pendingNos.isEmpty()
+                    ? new ArrayList<>(pendingNos) : Collections.emptyList());
         });
     }
 

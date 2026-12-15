@@ -1094,12 +1094,14 @@ class ErpFinPaymentServiceImplTest {
                 .thenReturn(List.of(reservedItem));
         ErpFinPaymentDO reservedPayment = payment(PaymentStatusEnum.DRAFT.getStatus());
         reservedPayment.setId(999L);
+        reservedPayment.setNo("FK20261214000999");
         when(paymentMapper.selectBatchIds(any())).thenReturn(List.of(reservedPayment));
 
         assertThatThrownBy(() -> paymentService.createPayment(machinePaymentReq(
                 item("MACHINE_SHIFT", MACHINE_SHIFT_ID, "600.00"))))
                 .isInstanceOf(ServiceException.class)
-                .hasFieldOrPropertyWithValue("code", PAYMENT_DRAFT_RESERVED_EXCEED.getCode());
+                .hasFieldOrPropertyWithValue("code", PAYMENT_DRAFT_RESERVED_EXCEED.getCode())
+                .hasMessageContaining("FK20261214000999");
         verify(paymentMapper, never()).insert(any(ErpFinPaymentDO.class));
     }
 

@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.erp.construction.dal.mysql.finance;
 
 import cn.hutool.core.collection.CollUtil;
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
@@ -66,6 +67,25 @@ public interface ErpFinPaymentItemMapper extends BaseMapperX<ErpFinPaymentItemDO
         return selectList(new LambdaQueryWrapperX<ErpFinPaymentItemDO>()
                 .eq(ErpFinPaymentItemDO::getBizType, bizType)
                 .eq(ErpFinPaymentItemDO::getBizId, bizId)
+                .orderByAsc(ErpFinPaymentItemDO::getId));
+    }
+
+    default List<ErpFinPaymentItemDO> selectListByPaymentIds(Collection<Long> paymentIds) {
+        if (CollUtil.isEmpty(paymentIds)) {
+            return Collections.emptyList();
+        }
+        return selectList(new LambdaQueryWrapperX<ErpFinPaymentItemDO>()
+                .in(ErpFinPaymentItemDO::getPaymentId, paymentIds)
+                .orderByAsc(ErpFinPaymentItemDO::getId));
+    }
+
+    default List<ErpFinPaymentItemDO> selectListByBizIds(String bizType, Collection<Long> bizIds) {
+        if (StrUtil.isBlank(bizType) || CollUtil.isEmpty(bizIds)) {
+            return Collections.emptyList();
+        }
+        return selectList(new LambdaQueryWrapperX<ErpFinPaymentItemDO>()
+                .eq(ErpFinPaymentItemDO::getBizType, bizType)
+                .in(ErpFinPaymentItemDO::getBizId, bizIds)
                 .orderByAsc(ErpFinPaymentItemDO::getId));
     }
 

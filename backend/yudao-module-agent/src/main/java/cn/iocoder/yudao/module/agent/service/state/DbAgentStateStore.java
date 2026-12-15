@@ -7,11 +7,13 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.agentscope.core.message.Msg;
 import io.agentscope.core.state.AgentState;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.core.state.State;
 import io.agentscope.core.util.JsonCodec;
 import io.agentscope.core.util.JsonUtils;
+import io.agentscope.harness.agent.memory.compaction.ConversationCompactor;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -48,7 +50,11 @@ public class DbAgentStateStore implements AgentStateStore {
         ReentrantLock lock = lockFor(sessionId);
         lock.lock();
         try {
-            ErpAgentSessionDO session = findOrInitSession(userId, sessionId);
+            ErpAgentSessionDO session = sessionMapper.selectBySessionKey(sessionId);
+            if (session == null) {
+                log.warn("[save] 会话 {} 已不存在，跳过迟到的状态写入", sessionId);
+                return;
+            }
             ObjectNode root = parseStateRoot(session.getStateJson());
             ObjectNode entries = ensureObjectChild(root, NODE_ENTRIES);
 
@@ -73,7 +79,11 @@ public class DbAgentStateStore implements AgentStateStore {
         ReentrantLock lock = lockFor(sessionId);
         lock.lock();
         try {
-            ErpAgentSessionDO session = findOrInitSession(userId, sessionId);
+            ErpAgentSessionDO session = sessionMapper.selectBySessionKey(sessionId);
+            if (session == null) {
+                log.warn("[save] 会话 {} 已不存在，跳过迟到的状态写入", sessionId);
+                return;
+            }
             ObjectNode root = parseStateRoot(session.getStateJson());
             ObjectNode lists = ensureObjectChild(root, NODE_LISTS);
 
@@ -220,41 +230,76 @@ public class DbAgentStateStore implements AgentStateStore {
         return ids;
     }
 
+    public Optional<AgentState> loadAgentState(Long userId, String sessionKey) {
+        if (userId == null || StrUtil.isBlank(sessionKey)) {
+            return Optional.empty();
+        }
+        return get(String.valueOf(userId), sessionKey, "agent_state", AgentState.class);
+    }
+
+    public void saveAgentState(Long userId, String sessionKey, AgentState state) {
+        if (userId == null || StrUtil.isBlank(sessionKey) || state == null) {
+            return;
+        }
+        save(String.valueOf(userId), sessionKey, "agent_state", state);
+    }
+
     private ReentrantLock lockFor(String sessionId) {
         return sessionLocks.computeIfAbsent(sessionId, k -> new ReentrantLock());
     }
 
-    private ErpAgentSessionDO findOrInitSession(String userId, String sessionId) {
-        ErpAgentSessionDO existing = sessionMapper.selectBySessionKey(sessionId);
-        if (existing != null) {
-            return existing;
-        }
-        Long parsedUid = parseUserId(userId);
-        return ErpAgentSessionDO.builder()
-                .sessionKey(sessionId)
-                .userId(parsedUid != null ? parsedUid : 0L)
-                .title("新对话")
-                .stateJson("{}")
-                .summaryText("")
-                .messageCount(0)
-                .version(0L)
-                .lastActiveTime(LocalDateTime.now())
-                .build();
-    }
-
     private void persistSession(ErpAgentSessionDO session) {
-        if (session.getId() == null) {
-            sessionMapper.insert(session);
-        } else {
-            sessionMapper.updateById(session);
-        }
+        sessionMapper.updateById(session);
     }
 
     private void applyAgentStateSummaryIfNeeded(ErpAgentSessionDO session, State state) {
         if (state instanceof AgentState agentState) {
-            session.setSummaryText(StrUtil.nullToEmpty(agentState.getSummary()));
+            String extracted = extractCompactionSummary(agentState);
+            String previous = StrUtil.nullToEmpty(session.getSummaryText());
+            if (StrUtil.isNotBlank(extracted) && !Objects.equals(previous, extracted)) {
+                int curCount = session.getCompactedCount() != null ? session.getCompactedCount() : 0;
+                session.setCompactedCount(curCount + 1);
+                session.setLastCompactedTime(LocalDateTime.now());
+            }
+            session.setSummaryText(extracted);
             session.setMessageCount(agentState.getContext() != null ? agentState.getContext().size() : 0);
         }
+    }
+
+    public static String extractCompactionSummary(AgentState agentState) {
+        if (agentState == null) {
+            return "";
+        }
+        if (StrUtil.isNotBlank(agentState.getSummary())) {
+            return unwrapSummaryTags(agentState.getSummary());
+        }
+        List<Msg> context = agentState.getContext();
+        if (context == null || context.isEmpty()) {
+            return "";
+        }
+        for (int i = context.size() - 1; i >= 0; i--) {
+            Msg msg = context.get(i);
+            if (msg != null && ConversationCompactor.SUMMARY_MSG_NAME.equals(msg.getName())) {
+                String text = unwrapSummaryTags(msg.getTextContent());
+                if (StrUtil.isNotBlank(text)) {
+                    return text;
+                }
+            }
+        }
+        return "";
+    }
+
+    public static String unwrapSummaryTags(String raw) {
+        String text = StrUtil.nullToEmpty(raw).trim();
+        if (text.isEmpty()) {
+            return "";
+        }
+        int start = text.indexOf("<summary>");
+        int end = text.lastIndexOf("</summary>");
+        if (start >= 0 && end > start) {
+            return text.substring(start + "<summary>".length(), end).trim();
+        }
+        return text;
     }
 
     private ObjectNode parseStateRoot(String stateJson) {

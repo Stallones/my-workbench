@@ -60,6 +60,31 @@ public class ErpAgentSessionDO extends BaseDO {
     private String summaryText;
 
     /**
+     * 累计上下文压缩次数
+     */
+    private Integer compactedCount;
+
+    /**
+     * 已压缩截止的 erp_agent_turn_log.id
+     */
+    private Long compactedBeforeTurnId;
+
+    /**
+     * 最近一次上下文压缩时间
+     */
+    private LocalDateTime lastCompactedTime;
+
+    /**
+     * 最近一次模型调用真实 input_tokens
+     */
+    private Integer lastPromptTokens;
+
+    /**
+     * 采集 last_prompt_tokens 时对应的 turn_log.id
+     */
+    private Long lastUsageTurnId;
+
+    /**
      * AgentState 上下文消息数
      */
     private Integer messageCount;

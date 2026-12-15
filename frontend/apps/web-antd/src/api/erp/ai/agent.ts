@@ -9,6 +9,8 @@ export namespace ErpAgentApi {
     activeModelName?: string;
     activeProvider?: string;
     registeredTools: string[];
+    contextWindow?: number;
+    reasoningEffort?: string;
   }
 
   export interface AgentSession {
@@ -17,8 +19,38 @@ export namespace ErpAgentApi {
     projectId?: number;
     summaryText?: string;
     messageCount?: number;
+    compactedCount?: number;
+    compactedBeforeTurnId?: number;
+    lastCompactedTime?: string;
+    running?: boolean;
     lastActiveTime?: string;
     createTime?: string;
+  }
+
+  export interface AgentSessionStats {
+    sessionKey: string;
+    usedTokens: number;
+    estTokens: number;
+    contextWindow: number;
+    usagePct: number;
+    activeMessages: number;
+    totalMessages: number;
+    compactedCount: number;
+    compactedBeforeTurnId: number;
+    summaryChars: number;
+    lastCompactedTime?: string;
+    autoThresholdPct: number;
+    running: boolean;
+  }
+
+  export interface AgentSessionCompactResult {
+    compacted: boolean;
+    reason?: string;
+    compactedMessages?: number;
+    beforeTokens?: number;
+    afterTokens?: number;
+    session?: AgentSession;
+    stats?: AgentSessionStats;
   }
 
   export interface AgentToolTrace {
@@ -40,6 +72,7 @@ export namespace ErpAgentApi {
     turnIndex?: number;
     role: 'assistant' | 'user';
     contentText: string;
+    thinkingText?: string;
     mediaUrls?: string[];
     toolTraces?: AgentToolTrace[];
     status?: string;
@@ -56,22 +89,48 @@ export namespace ErpAgentApi {
     mediaUrls?: string[];
   }
 
+  export interface StreamSnapshotPayload {
+    sessionKey: string;
+    thinkingText?: string;
+    reply?: string;
+    toolTraces?: AgentToolTrace[];
+    modelName?: string;
+    provider?: string;
+  }
+
+  export interface StreamIdlePayload {
+    sessionKey: string;
+    stats?: AgentSessionStats;
+  }
+
+  export interface StreamCompactedPayload {
+    auto?: boolean;
+    session?: AgentSession;
+    stats?: AgentSessionStats;
+  }
+
   export interface StreamDonePayload {
     sessionKey: string;
     reply: string;
+    thinkingText?: string;
     status: string;
     modelName?: string;
     provider?: string;
     toolTraces?: AgentToolTrace[];
+    contextStats?: AgentSessionStats;
   }
 
   export interface StreamCallbacks {
     signal?: AbortSignal;
     onSession?: (payload: StreamSessionPayload) => void;
+    onSnapshot?: (payload: StreamSnapshotPayload) => void;
+    onIdle?: (payload: StreamIdlePayload) => void;
     onThinking?: (delta: string) => void;
     onDelta?: (delta: string) => void;
     onToolStart?: (payload: { toolCallId?: string; toolName: string }) => void;
     onToolEnd?: (trace: AgentToolTrace) => void;
+    onCompacted?: (payload: StreamCompactedPayload) => void;
+    onContextStats?: (stats: AgentSessionStats) => void;
     onDone?: (payload: StreamDonePayload) => void;
     onError?: (message: string) => void;
   }
@@ -121,6 +180,26 @@ export async function getAgentSessionMessages(sessionKey: string) {
   );
 }
 
+export async function getAgentSessionStats(sessionKey: string) {
+  return requestClient.get<ErpAgentApi.AgentSessionStats>(
+    '/erp/ai/agent/session/stats',
+    {
+      params: { sessionKey },
+    },
+  );
+}
+
+export async function compactAgentSession(data: {
+  force?: boolean;
+  keepRecentTurns?: number;
+  sessionKey: string;
+}) {
+  return requestClient.post<ErpAgentApi.AgentSessionCompactResult>(
+    '/erp/ai/agent/session/compact',
+    data,
+  );
+}
+
 export async function stopAgentChat(sessionKey: string) {
   return requestClient.post<boolean>(
     '/erp/ai/agent/chat/stop',
@@ -162,6 +241,14 @@ function parseSseBlock(
   }
 
   switch (eventName) {
+    case 'compacted': {
+      callbacks.onCompacted?.(parsed as ErpAgentApi.StreamCompactedPayload);
+      break;
+    }
+    case 'context_stats': {
+      callbacks.onContextStats?.(parsed as ErpAgentApi.AgentSessionStats);
+      break;
+    }
     case 'delta': {
       if (parsed?.delta) {
         callbacks.onDelta?.(String(parsed.delta));
@@ -176,8 +263,16 @@ function parseSseBlock(
       callbacks.onError?.(String(parsed?.message || rawData));
       break;
     }
+    case 'idle': {
+      callbacks.onIdle?.(parsed as ErpAgentApi.StreamIdlePayload);
+      break;
+    }
     case 'session': {
       callbacks.onSession?.(parsed as ErpAgentApi.StreamSessionPayload);
+      break;
+    }
+    case 'snapshot': {
+      callbacks.onSnapshot?.(parsed as ErpAgentApi.StreamSnapshotPayload);
       break;
     }
     case 'thinking': {
@@ -197,58 +292,25 @@ function parseSseBlock(
   }
 }
 
-export async function streamAgentChat(
-  params: {
-    files?: File[];
-    message?: string;
-    projectId?: number;
-    sessionKey?: string;
-  },
+async function consumeSseResponse(
+  response: Response,
   callbacks: ErpAgentApi.StreamCallbacks,
 ) {
-  const formData = new FormData();
-  if (params.sessionKey) {
-    formData.append('sessionKey', params.sessionKey);
-  }
-  if (params.message !== undefined && params.message !== null) {
-    formData.append('message', params.message);
-  }
-  if (params.projectId !== undefined && params.projectId !== null) {
-    formData.append('projectId', String(params.projectId));
-  }
-  if (params.files?.length) {
-    for (const file of params.files) {
-      formData.append('files', file);
-    }
-  }
-
-  const accessStore = useAccessStore();
-  const headers: Record<string, string> = {
-    Accept: 'text/event-stream',
-  };
-  if (accessStore.accessToken) {
-    headers.Authorization = `Bearer ${accessStore.accessToken}`;
-  }
-
-  const base = apiURL.endsWith('/') ? apiURL.slice(0, -1) : apiURL;
-  const response = await fetch(`${base}/erp/ai/agent/chat/stream`, {
-    method: 'POST',
-    headers,
-    body: formData,
-    signal: callbacks.signal,
-  });
-
   const contentType = (
     response.headers.get('content-type') || ''
   ).toLowerCase();
-  if (!response.ok || contentType.includes('application/json')) {
+  if (!response.ok || !contentType.includes('text/event-stream')) {
     const rawText = await response.text();
-    let errMsg = rawText || `请求失败 (${response.status})`;
-    try {
-      const json = JSON.parse(rawText);
-      errMsg = json?.msg || json?.message || `请求失败 (${response.status})`;
-    } catch {
-      // ignore non-JSON response body and fall back to rawText
+    let errMsg = !response.ok
+      ? rawText || `请求失败 (${response.status})`
+      : `流式响应格式异常 (${response.status}${contentType ? `, ${contentType}` : ''})`;
+    if (contentType.includes('application/json')) {
+      try {
+        const json = JSON.parse(rawText);
+        errMsg = json?.msg || json?.message || errMsg;
+      } catch {
+        // ignore non-JSON response body and fall back to errMsg
+      }
     }
     throw new Error(errMsg);
   }
@@ -284,4 +346,66 @@ export async function streamAgentChat(
   if (rest) {
     parseSseBlock(rest, callbacks);
   }
+}
+
+function buildSseHeaders() {
+  const accessStore = useAccessStore();
+  const headers: Record<string, string> = {
+    Accept: 'text/event-stream',
+  };
+  if (accessStore.accessToken) {
+    headers.Authorization = `Bearer ${accessStore.accessToken}`;
+  }
+  return headers;
+}
+
+export async function streamAgentChat(
+  params: {
+    files?: File[];
+    message?: string;
+    projectId?: number;
+    sessionKey?: string;
+  },
+  callbacks: ErpAgentApi.StreamCallbacks,
+) {
+  const formData = new FormData();
+  if (params.sessionKey) {
+    formData.append('sessionKey', params.sessionKey);
+  }
+  if (params.message !== undefined && params.message !== null) {
+    formData.append('message', params.message);
+  }
+  if (params.projectId !== undefined && params.projectId !== null) {
+    formData.append('projectId', String(params.projectId));
+  }
+  if (params.files?.length) {
+    for (const file of params.files) {
+      formData.append('files', file);
+    }
+  }
+
+  const base = apiURL.endsWith('/') ? apiURL.slice(0, -1) : apiURL;
+  const response = await fetch(`${base}/erp/ai/agent/chat/stream`, {
+    method: 'POST',
+    headers: buildSseHeaders(),
+    body: formData,
+    signal: callbacks.signal,
+  });
+
+  await consumeSseResponse(response, callbacks);
+}
+
+export async function attachAgentChat(
+  sessionKey: string,
+  callbacks: ErpAgentApi.StreamCallbacks,
+) {
+  const base = apiURL.endsWith('/') ? apiURL.slice(0, -1) : apiURL;
+  const url = `${base}/erp/ai/agent/chat/attach?sessionKey=${encodeURIComponent(sessionKey)}`;
+  const response = await fetch(url, {
+    method: 'GET',
+    headers: buildSseHeaders(),
+    signal: callbacks.signal,
+  });
+
+  await consumeSseResponse(response, callbacks);
 }

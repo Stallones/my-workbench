@@ -3,10 +3,11 @@ import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionMachineApi } from '#/api/erp/construction/machine';
 
 import { computed, ref } from 'vue';
+import { useRouter } from 'vue-router';
 
 import { Page, useVbenDrawer, useVbenModal } from '@vben/common-ui';
 
-import { message, Tag } from 'ant-design-vue';
+import { Button, message, Segmented, Tag } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -30,6 +31,45 @@ import Form from './modules/form.vue';
 
 /** 台班记录 */
 defineOptions({ name: 'ErpConstructionMachineShift' });
+
+type StageKey = 'ALL' | 'DRAFT' | 'PAID' | 'UNPAID';
+
+const router = useRouter();
+const activeStage = ref<StageKey>('DRAFT');
+
+const STAGE_OPTIONS = [
+  { label: '待确认', value: 'DRAFT' },
+  { label: '待付款', value: 'UNPAID' },
+  { label: '已付清', value: 'PAID' },
+  { label: '全部', value: 'ALL' },
+];
+
+function buildStageParams(): Partial<ErpConstructionMachineApi.MachineShiftPageParam> {
+  switch (activeStage.value) {
+    case 'DRAFT': {
+      return { status: 0 };
+    }
+    case 'PAID': {
+      return { status: 10, settled: true };
+    }
+    case 'UNPAID': {
+      return { status: 10, settled: false };
+    }
+    default: {
+      return {};
+    }
+  }
+}
+
+function handleStageChange(value: number | string) {
+  activeStage.value = typeof value === 'string' ? (value as StageKey) : 'DRAFT';
+  selectedRows.value = [];
+  void gridApi.reload();
+}
+
+function goPayableHub() {
+  void router.push('/erp/finance/payable-hub?tab=payable');
+}
 
 const selectedRows = ref<ErpConstructionMachineApi.MachineShift[]>([]);
 const confirmableRows = computed(() =>
@@ -91,7 +131,7 @@ async function handleConfirm(row: ErpConstructionMachineApi.MachineShift) {
   const hideLoading = message.loading({ content: '确认中...', duration: 0 });
   try {
     await confirmMachineShifts([row.id]);
-    message.success('台班确认成功');
+    message.success('台班确认成功，已流转至应付管理');
     handleRefresh();
   } catch (error: unknown) {
     message.error(getErrorMessage(error, '确认台班失败'));
@@ -113,7 +153,7 @@ async function handleBatchConfirm() {
   });
   try {
     await confirmMachineShifts(rows.map((row) => row.id as number));
-    message.success(`已确认 ${rows.length} 条台班`);
+    message.success(`已确认 ${rows.length} 条台班，已流转至应付管理`);
     handleRefresh();
   } catch (error: unknown) {
     message.error(getErrorMessage(error, '批量确认台班失败'));
@@ -177,6 +217,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
             pageNo: page.currentPage,
             pageSize: page.pageSize,
             ...formValues,
+            ...buildStageParams(),
           });
         },
       },
@@ -222,6 +263,27 @@ const [Grid, gridApi] = useVbenVxeGrid({
     <FormModal @success="handleRefresh" />
     <BatchDrawer @success="handleRefresh" />
     <Grid table-title="台班记录">
+      <template #toolbar-actions>
+        <div class="ml-3 flex flex-wrap items-center gap-3">
+          <Segmented
+            :options="STAGE_OPTIONS"
+            :value="activeStage"
+            size="small"
+            @change="handleStageChange"
+          />
+          <span class="text-xs font-normal text-muted-foreground">
+            确认后自动流转至
+            <Button
+              class="!h-auto !px-1 text-xs"
+              size="small"
+              type="link"
+              @click="goPayableHub"
+            >
+              应付管理
+            </Button>
+          </span>
+        </div>
+      </template>
       <template #toolbar-tools>
         <TableAction
           :actions="[

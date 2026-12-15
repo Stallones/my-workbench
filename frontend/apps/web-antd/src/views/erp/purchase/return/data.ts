@@ -2,7 +2,6 @@ import type { VbenFormSchema } from '#/adapter/form';
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 
 import { DICT_TYPE } from '@vben/constants';
-import { getDictOptions } from '@vben/hooks';
 import { erpPriceInputFormatter } from '@vben/utils';
 
 import { z } from '#/adapter/form';
@@ -390,16 +389,6 @@ export function useGridFormSchema(): VbenFormSchema[] {
       },
     },
     {
-      fieldName: 'status',
-      label: '审批状态',
-      component: 'Select',
-      componentProps: {
-        options: getDictOptions(DICT_TYPE.ERP_AUDIT_STATUS, 'number'),
-        placeholder: '请选择审批状态',
-        allowClear: true,
-      },
-    },
-    {
       fieldName: 'returnTime',
       label: '退货时间',
       component: 'RangePicker',
@@ -414,20 +403,6 @@ export function useGridFormSchema(): VbenFormSchema[] {
       component: 'Input',
       componentProps: {
         placeholder: '请输入退货单号',
-        allowClear: true,
-      },
-    },
-    {
-      fieldName: 'refundStatus',
-      label: '退款状态',
-      component: 'Select',
-      componentProps: {
-        options: [
-          { label: '未退款', value: 0 },
-          { label: '部分退款', value: 1 },
-          { label: '全部退款', value: 2 },
-        ],
-        placeholder: '请选择退款状态',
         allowClear: true,
       },
     },

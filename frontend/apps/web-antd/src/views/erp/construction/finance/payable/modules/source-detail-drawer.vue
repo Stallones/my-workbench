@@ -33,6 +33,7 @@ import {
   getReimburseStatusColor,
   getReimburseStatusLabel,
 } from '../../reimburse/data';
+import DocFlowTimeline from '../../../shared/doc-flow-timeline.vue';
 
 interface PayableRow extends ErpConstructionFinanceApi.Payable {
   _rowKey?: string;
@@ -473,6 +474,12 @@ function getSettlementMachine(row: SettlementDetailRow) {
 <template>
   <Drawer :title="drawerTitle">
     <Spin :spinning="loading">
+      <DocFlowTimeline
+        v-if="payload?.sourceId && payload?.sourceType"
+        :doc-id="payload?.sourceId"
+        :doc-type="payload?.sourceType"
+        @navigate="drawerApi.close()"
+      />
       <div v-if="payroll" class="flex flex-col gap-3">
         <Descriptions bordered :column="3" size="small">
           <Descriptions.Item label="工资单号">

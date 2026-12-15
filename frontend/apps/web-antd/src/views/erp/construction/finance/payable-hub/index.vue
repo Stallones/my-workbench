@@ -1,5 +1,6 @@
 <script lang="ts" setup>
 import { computed, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 
 import { useAccess } from '@vben/access';
 import { Page } from '@vben/common-ui';
@@ -17,6 +18,7 @@ const HUB_TABS = [
   { key: 'payroll', tab: '工资单', perm: 'erp:payroll:query' },
 ] as const;
 
+const route = useRoute();
 const { hasAccessByCodes } = useAccess();
 const visibleTabs = computed(() =>
   HUB_TABS.filter((tab) => hasAccessByCodes([tab.perm])),
@@ -26,12 +28,32 @@ const visibleTabKeys = computed(
 );
 const activeTab = ref(visibleTabs.value[0]?.key ?? '');
 
+function syncTabFromQuery() {
+  const queryTab = route.query.tab;
+  if (typeof queryTab === 'string' && visibleTabKeys.value.has(queryTab)) {
+    activeTab.value = queryTab;
+  }
+}
+
 watch(
   visibleTabs,
   (tabs) => {
+    const queryTab = route.query.tab;
+    if (typeof queryTab === 'string' && visibleTabKeys.value.has(queryTab)) {
+      activeTab.value = queryTab;
+      return;
+    }
     if (!tabs.some((tab) => tab.key === activeTab.value)) {
       activeTab.value = tabs[0]?.key ?? '';
     }
+  },
+  { immediate: true },
+);
+
+watch(
+  () => route.query.tab,
+  () => {
+    syncTabFromQuery();
   },
   { immediate: true },
 );

@@ -2,10 +2,13 @@
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionOwnerFinanceApi } from '#/api/erp/construction/owner-finance';
 
+import { ref } from 'vue';
+import { useRouter } from 'vue-router';
+
 import { useAccess } from '@vben/access';
 import { Page, useVbenModal } from '@vben/common-ui';
 
-import { Button, message } from 'ant-design-vue';
+import { Button, message, Modal, Segmented } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -30,7 +33,28 @@ import Form from './modules/form.vue';
 /** 月度计量 */
 defineOptions({ name: 'ErpConstructionFinanceMeasurement' });
 
+const router = useRouter();
 const { hasAccessByCodes } = useAccess();
+
+type MeasurementStage = 'ALL' | 'APPROVED' | 'IN_PROGRESS';
+
+const STAGE_OPTIONS = [
+  { label: '待申报/待审定', value: 'IN_PROGRESS' },
+  { label: '已审定', value: 'APPROVED' },
+  { label: '全部', value: 'ALL' },
+];
+
+const activeStage = ref<MeasurementStage>('IN_PROGRESS');
+
+function handleStageChange(value: number | string) {
+  activeStage.value =
+    typeof value === 'string' ? (value as MeasurementStage) : 'IN_PROGRESS';
+  void gridApi.reload();
+}
+
+function goReceivableHub() {
+  void router.push('/erp/finance/receivable-hub?tab=receivable');
+}
 
 const [FormModal, formModalApi] = useVbenModal({
   connectedComponent: Form,
@@ -55,6 +79,21 @@ const [ConsumptionModal, consumptionModalApi] = useVbenModal({
 /** 刷新表格 */
 function handleRefresh() {
   gridApi.query();
+}
+
+/** 审定成功后刷新并提示流转至应收管理 */
+function handleApproved() {
+  handleRefresh();
+  Modal.success({
+    title: '审定成功',
+    content: '审定成功，已生成应收并流转至应收管理（质保金同步计提）。',
+    okText: '前往应收管理',
+    okCancel: true,
+    cancelText: '留在月度计量',
+    onOk: () => {
+      goReceivableHub();
+    },
+  });
 }
 
 /** 新增计量单 */
@@ -150,6 +189,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
             pageNo: page.currentPage,
             pageSize: page.pageSize,
             ...formValues,
+            stage: activeStage.value,
           });
         },
       },
@@ -169,10 +209,32 @@ const [Grid, gridApi] = useVbenVxeGrid({
 <template>
   <Page auto-content-height>
     <FormModal @success="handleRefresh" />
-    <ApproveModal @success="handleRefresh" />
+    <ApproveModal @success="handleApproved" />
     <DetailModal />
     <ConsumptionModal @success="handleRefresh" />
     <Grid table-title="月度计量">
+      <template #toolbar-actions>
+        <div class="ml-3 flex flex-wrap items-center gap-3">
+          <Segmented
+            :options="STAGE_OPTIONS"
+            :value="activeStage"
+            size="small"
+            @change="handleStageChange"
+          />
+          <span class="text-xs font-normal text-muted-foreground">
+            审定后自动流转至
+            <Button
+              class="!h-auto !px-1 text-xs"
+              size="small"
+              type="link"
+              @click="goReceivableHub"
+            >
+              应收管理
+            </Button>
+            （质保金同步计提）
+          </span>
+        </div>
+      </template>
       <template #no="{ row }">
         <Button
           v-if="hasAccessByCodes(['erp:measurement:query'])"

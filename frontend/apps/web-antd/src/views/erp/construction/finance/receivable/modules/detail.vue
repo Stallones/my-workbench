@@ -15,6 +15,7 @@ import {
   formatMoney,
   toDateString,
 } from '../../owner-constants';
+import DocFlowTimeline from '../../../shared/doc-flow-timeline.vue';
 
 const receivable = ref<ErpConstructionOwnerFinanceApi.Receivable>();
 
@@ -47,6 +48,11 @@ const [Modal, modalApi] = useVbenModal({
     :show-confirm-button="false"
   >
     <template v-if="receivable">
+      <DocFlowTimeline
+        :doc-id="receivable.id"
+        doc-type="RECEIVABLE"
+        @navigate="modalApi.close()"
+      />
       <Descriptions :column="3" bordered size="small">
         <Descriptions.Item label="应收号">
           {{ receivable.no }}

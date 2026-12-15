@@ -4,11 +4,15 @@ import cn.hutool.core.date.DatePattern;
 import cn.hutool.core.date.DateUtil;
 import cn.iocoder.yudao.module.erp.dal.redis.RedisKeyConstants;
 import jakarta.annotation.Resource;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.Map;
 
 
 /**
@@ -16,6 +20,7 @@ import java.time.LocalDateTime;
  *
  * @author HUIHUI
  */
+@Slf4j
 @Repository
 public class ErpNoRedisDAO {
 
@@ -168,8 +173,38 @@ public class ErpNoRedisDAO {
      */
     public static final String DAILY_MEASURE_NO_PREFIX = "DJ";
 
+    private static final Map<String, String[]> PREFIX_TABLE_COLUMN_MAP = Map.ofEntries(
+            Map.entry(PAYMENT_NO_PREFIX, new String[]{"erp_fin_payment", "no"}),
+            Map.entry(OWNER_RECEIPT_NO_PREFIX, new String[]{"erp_fin_owner_receipt", "no"}),
+            Map.entry(REIMBURSE_NO_PREFIX, new String[]{"erp_fin_reimburse", "no"}),
+            Map.entry(PURCHASE_IN_NO_PREFIX, new String[]{"erp_purchase_in", "no"}),
+            Map.entry(PURCHASE_RETURN_NO_PREFIX, new String[]{"erp_purchase_return", "no"}),
+            Map.entry(PURCHASE_ORDER_NO_PREFIX, new String[]{"erp_purchase_order", "no"}),
+            Map.entry(PAYROLL_NO_PREFIX, new String[]{"erp_payroll", "no"}),
+            Map.entry(WORK_LOG_NO_PREFIX, new String[]{"erp_work_log", "no"}),
+            Map.entry(MEASUREMENT_NO_PREFIX, new String[]{"erp_fin_measurement", "no"}),
+            Map.entry(RECEIVABLE_NO_PREFIX, new String[]{"erp_fin_receivable", "no"}),
+            Map.entry(MACHINE_SHIFT_NO_PREFIX, new String[]{"erp_machine_shift", "no"}),
+            Map.entry(MACHINE_SETTLEMENT_NO_PREFIX, new String[]{"erp_machine_settlement", "no"}),
+            Map.entry(LOAN_NO_PREFIX, new String[]{"erp_fin_loan", "no"}),
+            Map.entry(RETENTION_NO_PREFIX, new String[]{"erp_fin_retention", "no"}),
+            Map.entry(RETENTION_RELEASE_NO_PREFIX, new String[]{"erp_fin_retention_release", "no"}),
+            Map.entry(RETENTION_ADJUSTMENT_NO_PREFIX, new String[]{"erp_fin_retention_adjustment", "no"}),
+            Map.entry(RECONCILIATION_NO_PREFIX, new String[]{"erp_fin_reconciliation", "no"}),
+            Map.entry(PAYMENT_PLAN_NO_PREFIX, new String[]{"erp_fin_payment_plan", "no"}),
+            Map.entry(ACCOUNT_TRANSFER_NO_PREFIX, new String[]{"erp_fin_account_transfer", "no"}),
+            Map.entry(OTHER_ENTRY_NO_PREFIX, new String[]{"erp_fin_other_entry", "no"}),
+            Map.entry(FIN_INVOICE_NO_PREFIX, new String[]{"erp_fin_invoice", "no"}),
+            Map.entry(DAILY_MEASURE_NO_PREFIX, new String[]{"erp_eng_daily_measure", "no"}),
+            Map.entry(CHANGE_ORDER_NO_PREFIX, new String[]{"erp_eng_change_order", "no"}),
+            Map.entry(REWORK_NO_PREFIX, new String[]{"erp_eng_rework", "no"})
+    );
+
     @Resource
     private StringRedisTemplate stringRedisTemplate;
+
+    @Autowired(required = false)
+    private JdbcTemplate jdbcTemplate;
 
     /**
      * 生成序号，使用当前日期，格式为 {PREFIX} + yyyyMMdd + 6 位自增
@@ -182,10 +217,37 @@ public class ErpNoRedisDAO {
         // 递增序号
         String noPrefix = prefix + DateUtil.format(LocalDateTime.now(), DatePattern.PURE_DATE_PATTERN);
         String key = RedisKeyConstants.NO + noPrefix;
+        seedFromDatabaseIfMissing(prefix, noPrefix, key);
         Long no = stringRedisTemplate.opsForValue().increment(key);
         // 设置过期时间
         stringRedisTemplate.expire(key, Duration.ofDays(1L));
         return noPrefix + String.format("%06d", no);
+    }
+
+    /**
+     * Redis key 缺失（如缓存重建或重启丢失）时，从对应业务表恢复当日最大序号，防止唯一索引冲突。
+     * 不过滤 deleted 行，因为唯一索引（如 uk_erp_fin_payment_no）包含逻辑删除记录。
+     */
+    private void seedFromDatabaseIfMissing(String prefix, String noPrefix, String key) {
+        if (jdbcTemplate == null || Boolean.TRUE.equals(stringRedisTemplate.hasKey(key))) {
+            return;
+        }
+        String[] tableCol = PREFIX_TABLE_COLUMN_MAP.get(prefix);
+        if (tableCol == null) {
+            return;
+        }
+        try {
+            String sql = "SELECT MAX(" + tableCol[1] + ") FROM " + tableCol[0] + " WHERE " + tableCol[1] + " LIKE ?";
+            String maxNo = jdbcTemplate.queryForObject(sql, String.class, noPrefix + "%");
+            if (maxNo != null && maxNo.startsWith(noPrefix) && maxNo.length() > noPrefix.length()) {
+                long maxSeq = Long.parseLong(maxNo.substring(noPrefix.length()));
+                if (maxSeq > 0) {
+                    stringRedisTemplate.opsForValue().setIfAbsent(key, String.valueOf(maxSeq), Duration.ofDays(1L));
+                }
+            }
+        } catch (Exception ex) {
+            log.warn("[seedFromDatabaseIfMissing][恢复序号({})失败]", noPrefix, ex);
+        }
     }
 
     /**

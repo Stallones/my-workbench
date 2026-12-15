@@ -3,6 +3,7 @@ import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionLaborApi } from '#/api/erp/construction/labor';
 
 import { computed, nextTick, ref } from 'vue';
+import { useRouter } from 'vue-router';
 
 import { useAccess } from '@vben/access';
 import { Page } from '@vben/common-ui';
@@ -14,6 +15,7 @@ import {
   Image,
   message,
   Popconfirm,
+  Segmented,
   Tooltip,
 } from 'ant-design-vue';
 
@@ -41,11 +43,29 @@ import { useGridColumns, useGridFormSchema, useItemColumns } from './data';
 
 defineOptions({ name: 'ErpConstructionLaborWorkLogDetail' });
 
+const router = useRouter();
 const { hasAccessByCodes } = useAccess();
 const canConfirm = computed(() => hasAccessByCodes(['erp:work-log:confirm']));
 const canReturnConfirmed = computed(() =>
   hasAccessByCodes(['erp:work-log:confirm', 'erp:work-log:void']),
 );
+
+const STAGE_OPTIONS = [
+  { label: '待确认', value: 'PENDING_CONFIRM' },
+  { label: '待发工资', value: 'WAIT_PAYROLL' },
+  { label: '已进工资', value: 'IN_PAYROLL' },
+  { label: '全部', value: 'ALL' },
+];
+const activeStage = ref<string>('PENDING_CONFIRM');
+
+function handleStageChange(value: number | string) {
+  activeStage.value = typeof value === 'string' ? value : 'PENDING_CONFIRM';
+  void gridApi.reload();
+}
+
+function goPayroll() {
+  void router.push('/erp/finance/payable-hub?tab=payroll');
+}
 
 /** 判断附件是否为图片，便于原图预览 */
 function isImageAttachment(fileName?: string, fileUrl?: string) {
@@ -159,7 +179,7 @@ async function handleConfirm(row: ErpConstructionLaborApi.WorkLog) {
   const hideLoading = message.loading({ content: '确认中...', duration: 0 });
   try {
     await confirmWorkLog(row.id);
-    message.success('确认成功，已自动并入当月项目工资单');
+    message.success('记工单确认成功，可在工资单生成月工资');
     await refreshAfterMutation(row);
   } finally {
     hideLoading();
@@ -220,6 +240,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
             pageNo: page.currentPage,
             pageSize: page.pageSize,
             ...rest,
+            stage: activeStage.value,
           };
           // 区间仅在开头、结尾都选择时传给后端
           const [rangeBegin, rangeEnd] = workDateRange ?? [];
@@ -294,6 +315,28 @@ const [Grid, gridApi] = useVbenVxeGrid({
         }"
       >
         <Grid table-title="记工单列表">
+          <template #toolbar-actions>
+            <div class="ml-3 flex flex-wrap items-center gap-3">
+              <Segmented
+                :options="STAGE_OPTIONS"
+                :value="activeStage"
+                size="small"
+                @change="handleStageChange"
+              />
+              <span class="text-xs font-normal text-muted-foreground">
+                确认后可前往
+                <Button
+                  class="!h-auto !px-1 text-xs"
+                  size="small"
+                  type="link"
+                  @click="goPayroll"
+                >
+                  工资单
+                </Button>
+                生成月工资
+              </span>
+            </div>
+          </template>
           <template #actions="{ row }">
             <TableAction
               :actions="[

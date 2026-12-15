@@ -233,26 +233,6 @@ export function useGridFormSchema(): VbenFormSchema[] {
       },
     },
     {
-      fieldName: 'status',
-      label: '状态',
-      component: 'Select',
-      componentProps: {
-        allowClear: true,
-        options: DAILY_MEASURE_STATUS_OPTIONS,
-        placeholder: '全部状态',
-      },
-    },
-    {
-      fieldName: 'measured',
-      label: '月度计量',
-      component: 'Select',
-      componentProps: {
-        allowClear: true,
-        options: DAILY_MEASURE_MEASURED_OPTIONS,
-        placeholder: '全部',
-      },
-    },
-    {
       fieldName: 'contractId',
       label: '业主合同',
       component: 'ApiSelect',

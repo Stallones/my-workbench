@@ -364,15 +364,6 @@ export function useGridFormSchema(): VbenFormSchema[] {
       },
     },
     {
-      fieldName: 'logNo',
-      label: '编号/版号',
-      component: 'Input',
-      componentProps: {
-        allowClear: true,
-        placeholder: '如 HFL-WX-2026-001',
-      },
-    },
-    {
       fieldName: 'sourceType',
       label: '填报来源',
       component: 'Select',
@@ -399,15 +390,9 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionLogApi.Cons
   return [
     { type: 'seq', width: 55, title: '序号' },
     {
-      field: 'logNo',
-      title: '编号/版号',
-      minWidth: 155,
-      slots: { default: 'logNo' },
-    },
-    {
       field: 'logDate',
       title: '日期',
-      width: 115,
+      width: 120,
       slots: { default: 'logDate' },
     },
     { field: 'projectName', title: '所属项目', minWidth: 150 },
@@ -454,7 +439,7 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionLogApi.Cons
     },
     {
       title: '操作',
-      width: 155,
+      width: 200,
       fixed: 'right',
       slots: { default: 'actions' },
     },

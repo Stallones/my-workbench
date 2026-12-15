@@ -3,12 +3,13 @@ import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpPurchaseInApi } from '#/api/erp/purchase/in';
 
 import { nextTick, ref } from 'vue';
+import { useRouter } from 'vue-router';
 
 import { useAccess } from '@vben/access';
 import { DocAlert, Page, useVbenDrawer, useVbenModal } from '@vben/common-ui';
 import { downloadFileFromBlobPart, erpNumberFormatter } from '@vben/utils';
 
-import { Button, message } from 'ant-design-vue';
+import { Button, message, Segmented } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -29,9 +30,52 @@ import RegisterInvoiceForm from './modules/register-invoice-modal.vue';
 /** ERP 采购入库列表（1:1 关联采购订单，主表 + 可拖拽入库明细子表） */
 defineOptions({ name: 'ErpPurchaseIn' });
 
+type StageKey = 'ALL' | 'PENDING_AUDIT' | 'SETTLED' | 'TRANSFERRED';
+
+const router = useRouter();
 const { hasAccessByCodes } = useAccess();
 const selectedDoc = ref<ErpPurchaseInApi.PurchaseIn>();
 const itemSubTableRef = ref<InstanceType<typeof ItemSubTable>>();
+const activeStage = ref<StageKey>('PENDING_AUDIT');
+
+const STAGE_OPTIONS = [
+  { label: '待审批', value: 'PENDING_AUDIT' },
+  { label: '已流转', value: 'TRANSFERRED' },
+  { label: '已结清', value: 'SETTLED' },
+  { label: '全部', value: 'ALL' },
+];
+
+function buildStageParams(): Partial<ErpPurchaseInApi.PurchaseInPageParam> {
+  switch (activeStage.value) {
+    case 'PENDING_AUDIT': {
+      return { status: 10 };
+    }
+    case 'SETTLED': {
+      return { status: 20, paymentStatus: 2 };
+    }
+    case 'TRANSFERRED': {
+      return { status: 20, paymentEnable: true };
+    }
+    default: {
+      return {};
+    }
+  }
+}
+
+function handleStageChange(value: number | string) {
+  activeStage.value =
+    typeof value === 'string' ? (value as StageKey) : 'PENDING_AUDIT';
+  void gridApi.reload();
+  void loadSummary();
+}
+
+function goPayableHub() {
+  void router.push('/erp/finance/payable-hub?tab=payable');
+}
+
+function goReimburse() {
+  void router.push('/erp/reimburse');
+}
 
 const {
   paneHeight: masterHeight,
@@ -71,9 +115,14 @@ const summary = ref({
 
 async function loadSummary() {
   try {
-    const result = await getPurchaseInSummary(
-      (await gridApi.formApi.getValues()) as Record<string, any>,
-    );
+    const formValues = (await gridApi.formApi.getValues()) as Record<
+      string,
+      any
+    >;
+    const result = await getPurchaseInSummary({
+      ...formValues,
+      ...buildStageParams(),
+    });
     summary.value = {
       totalAmount: Number(result.totalAmount ?? 0),
       deductibleTax: Number(result.deductibleTax ?? 0),
@@ -98,7 +147,11 @@ function handleRegisterInvoice(row: ErpPurchaseInApi.PurchaseIn) {
 
 /** 导出表格 */
 async function handleExport() {
-  const data = await exportPurchaseIn(await gridApi.formApi.getValues());
+  const formValues = await gridApi.formApi.getValues();
+  const data = await exportPurchaseIn({
+    ...formValues,
+    ...buildStageParams(),
+  });
   downloadFileFromBlobPart({ fileName: '采购入库.xls', source: data });
 }
 
@@ -146,6 +199,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
             pageNo: page.currentPage,
             pageSize: page.pageSize,
             ...formValues,
+            ...buildStageParams(),
           });
           const rows = result.list ?? [];
           const selectedId = selectedDoc.value?.id;
@@ -241,6 +295,36 @@ const [Grid, gridApi] = useVbenVxeGrid({
           }"
         >
           <Grid table-title="采购入库列表">
+            <template #toolbar-actions>
+              <div class="ml-3 flex flex-wrap items-center gap-3">
+                <Segmented
+                  :options="STAGE_OPTIONS"
+                  :value="activeStage"
+                  size="small"
+                  @change="handleStageChange"
+                />
+                <span class="text-xs font-normal text-muted-foreground">
+                  审批后对公流转至
+                  <Button
+                    class="!h-auto !px-1 text-xs"
+                    size="small"
+                    type="link"
+                    @click="goPayableHub"
+                  >
+                    应付管理
+                  </Button>
+                  ，私户垫付可转
+                  <Button
+                    class="!h-auto !px-1 text-xs"
+                    size="small"
+                    type="link"
+                    @click="goReimburse"
+                  >
+                    报销管理
+                  </Button>
+                </span>
+              </div>
+            </template>
             <template #no="{ row }">
               <Button
                 v-if="hasAccessByCodes(['erp:purchase-in:query'])"

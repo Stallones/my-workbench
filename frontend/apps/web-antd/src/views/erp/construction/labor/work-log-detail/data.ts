@@ -2,7 +2,6 @@ import type { VbenFormSchema } from '#/adapter/form';
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionLaborApi } from '#/api/erp/construction/labor';
 
-import { getDictOptions } from '@vben/hooks';
 import { formatDateTime } from '@vben/utils';
 
 import { getProjectSimpleList } from '#/api/erp/construction/project';
@@ -40,16 +39,6 @@ export function useGridFormSchema(): VbenFormSchema[] {
         format: 'YYYY-MM-DD',
         allowClear: true,
         placeholder: ['开始日期', '结束日期'],
-      },
-    },
-    {
-      fieldName: 'status',
-      label: '状态',
-      component: 'Select',
-      componentProps: {
-        options: getDictOptions(ERP_LABOR_DICT.WORK_LOG_STATUS, 'number'),
-        allowClear: true,
-        placeholder: '请选择状态',
       },
     },
   ];

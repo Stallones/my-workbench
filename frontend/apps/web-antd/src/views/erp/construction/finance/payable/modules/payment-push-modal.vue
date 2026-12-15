@@ -114,9 +114,25 @@ const columns: VxeTableGridOptions<PushRow>['columns'] = [
   {
     field: 'unpaidAmount',
     title: '未付金额',
-    minWidth: 120,
+    minWidth: 110,
     align: 'right',
     formatter: ({ cellValue }) => formatMoneyOrDash(cellValue),
+  },
+  {
+    field: 'pendingPaymentAmount',
+    title: '待出纳确认',
+    minWidth: 110,
+    align: 'right',
+    formatter: ({ cellValue }) =>
+      Number(cellValue ?? 0) === 0 ? '-' : formatMoneyOrDash(cellValue),
+  },
+  {
+    field: 'availableAmount',
+    title: '可发起金额',
+    minWidth: 110,
+    align: 'right',
+    formatter: ({ row }) =>
+      formatMoneyOrDash(row.availableAmount ?? row.unpaidAmount),
   },
   {
     field: 'amount',
@@ -136,18 +152,18 @@ const [Modal, modalApi] = useVbenModal({
     }
     const invalid = pushRows.value.find((row) => {
       const amount = Number(row.amount ?? 0);
-      const unpaid = Number(row.unpaidAmount ?? 0);
+      const available = getRowAvailableAmount(row);
       if (!Number.isFinite(amount) || amount === 0) {
         return true;
       }
-      if (unpaid >= 0) {
-        return amount < 0 || amount > unpaid;
+      if (available >= 0) {
+        return amount < 0 || amount > available;
       }
-      return amount > 0 || amount < unpaid;
+      return amount > 0 || amount < available;
     });
     if (invalid) {
       message.warning(
-        `报销/应付单 ${invalid.sourceNo} 的推送金额无效或超过未付金额`,
+        `报销/应付单 ${invalid.sourceNo} 的推送金额无效或超过当前可发起金额`,
       );
       return;
     }
@@ -206,6 +222,7 @@ const [Modal, modalApi] = useVbenModal({
     if (!isOpen) {
       sourceRows.value = [];
       pushRows.value = [];
+      gridApi.setGridOptions({ data: [] });
       return;
     }
     const data = (modalApi.getData() as PaymentPushData | undefined) ?? {};
@@ -213,10 +230,11 @@ const [Modal, modalApi] = useVbenModal({
     pushRows.value = sourceRows.value.map((row) => ({
       ...row,
       _pushKey: `${row.sourceType}_${row.sourceId}_${++rowKeySeed}`,
-      amount: Number(row.unpaidAmount ?? 0),
+      amount: getRowAvailableAmount(row),
     }));
+    gridApi.setGridOptions({ data: pushRows.value });
     await nextTick();
-    if (gridApi.grid) {
+    if (typeof gridApi.grid?.reloadData === 'function') {
       await gridApi.grid.reloadData(pushRows.value);
     }
   },
@@ -242,14 +260,18 @@ function getBackendErrorMessage(error: unknown, fallback: string) {
   return fallback;
 }
 
+function getRowAvailableAmount(row: PayableRow) {
+  return Number(row.availableAmount ?? row.unpaidAmount ?? 0);
+}
+
 function getAmountMin(row: PushRow) {
-  const unpaid = Number(row.unpaidAmount ?? 0);
-  return unpaid < 0 ? unpaid : 0.01;
+  const available = getRowAvailableAmount(row);
+  return available < 0 ? available : 0.01;
 }
 
 function getAmountMax(row: PushRow) {
-  const unpaid = Number(row.unpaidAmount ?? 0);
-  return unpaid < 0 ? -0.01 : unpaid;
+  const available = getRowAvailableAmount(row);
+  return available < 0 ? -0.01 : available;
 }
 
 const [Grid, gridApi] = useVbenVxeGrid({

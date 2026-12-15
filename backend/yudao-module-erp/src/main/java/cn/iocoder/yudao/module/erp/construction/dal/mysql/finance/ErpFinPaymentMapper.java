@@ -36,6 +36,14 @@ public interface ErpFinPaymentMapper extends BaseMapperX<ErpFinPaymentDO> {
         return selectOneForUpdate(ErpFinPaymentDO::getId, id);
     }
 
+    default List<ErpFinPaymentDO> selectListPendingConfirm() {
+        return selectList(new LambdaQueryWrapperX<ErpFinPaymentDO>()
+                .in(ErpFinPaymentDO::getStatus,
+                        PaymentStatusEnum.DRAFT.getStatus(),
+                        PaymentStatusEnum.APPROVED.getStatus())
+                .orderByAsc(ErpFinPaymentDO::getId));
+    }
+
     /**
      * 查询资金台账相关付款单头（已过账 + 部分失败），金额由成功明细汇总
      *

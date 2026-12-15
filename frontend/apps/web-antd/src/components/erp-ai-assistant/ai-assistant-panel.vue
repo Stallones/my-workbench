@@ -4,6 +4,7 @@ import type { ErpAgentApi } from '#/api/erp/ai/agent';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
+import { useClipboard } from '@vueuse/core';
 import {
   Alert,
   Button,
@@ -19,15 +20,21 @@ import {
 } from 'ant-design-vue';
 
 import {
+  attachAgentChat,
+  compactAgentSession,
   createAgentSession,
   deleteAgentSession,
   getAgentSessionMessages,
+  getAgentSessionStats,
   getAgentStatus,
   listAgentSessions,
+  renameAgentSession,
   stopAgentChat,
   streamAgentChat,
 } from '#/api/erp/ai/agent';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
+
+import { renderAssistantMarkdown } from './markdown';
 
 interface PendingUploadItem {
   id: string;
@@ -37,6 +44,7 @@ interface PendingUploadItem {
 
 interface ChatUiMessage {
   id: string;
+  dbId?: number;
   role: 'assistant' | 'user';
   text: string;
   thinkingText?: string;
@@ -60,6 +68,9 @@ interface VoucherPreset {
   title: string;
 }
 
+const STORAGE_ACTIVE_SESSION_KEY = 'erp_ai_active_session_key';
+const STORAGE_CTX_EXPANDED_KEY = 'erp_ai_ctx_expanded';
+
 const props = withDefaults(
   defineProps<{
     showClose?: boolean;
@@ -78,6 +89,7 @@ const emit = defineEmits<{
 }>();
 
 const router = useRouter();
+const { copy } = useClipboard();
 const isDev = import.meta.env.DEV;
 
 const BIZ_TYPE_ROUTE_NAMES: Record<
@@ -141,13 +153,79 @@ const WRITE_IMAGE_PRESETS: VoucherPreset[] = [
   },
 ];
 
+function readSavedCtxExpanded(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_CTX_EXPANDED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function readSavedSessionKey(): string | undefined {
+  try {
+    return localStorage.getItem(STORAGE_ACTIVE_SESSION_KEY) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function persistActiveSessionKey(key?: string) {
+  try {
+    if (key) {
+      localStorage.setItem(STORAGE_ACTIVE_SESSION_KEY, key);
+    } else {
+      localStorage.removeItem(STORAGE_ACTIVE_SESSION_KEY);
+    }
+  } catch {
+    // 忽略本地存储异常
+  }
+}
+
+function persistCtxExpanded(val: boolean) {
+  try {
+    localStorage.setItem(STORAGE_CTX_EXPANDED_KEY, val ? '1' : '0');
+  } catch {
+    // 忽略本地存储异常
+  }
+}
+
 const loadingStatus = ref(false);
 const loadingSessions = ref(false);
-const sending = ref(false);
+const loadingSessionView = ref(true);
+const compactingSessionKeys = ref<Record<string, boolean>>({});
+const deletingSessionKeys = ref<Record<string, boolean>>({});
+const stoppingSessionKeys = ref<Record<string, boolean>>({});
+const refreshingSessionKeys = ref<Record<string, number>>({});
+const ctxExpanded = ref<boolean>(readSavedCtxExpanded());
 const showDevTools = ref(false);
+
+const renamingSession = ref(false);
+const renameTitle = ref('');
+const renameInputRef = ref<any>();
+let renameCommitted = false;
+
+interface ActiveStreamState {
+  controller: AbortController;
+  runSeq: number;
+  viewSeq: number;
+  sessionKey?: string;
+  assistantMessageId: string;
+}
+
+const MAX_AUTO_REATTACH = 12;
+const AUTO_REATTACH_DELAY_MS = 400;
+
+let sessionViewSeq = 0;
+let isUnmounted = false;
+let streamGeneration = 0;
+let sessionListGeneration = 0;
+let runningPollTimer: ReturnType<typeof setInterval> | undefined;
+const localRunningSince = new Map<string, number>();
+
 const statusInfo = ref<ErpAgentApi.AgentStatusInfo>();
 const sessions = ref<ErpAgentApi.AgentSession[]>([]);
-const activeSessionKey = ref<string | undefined>();
+const activeSessionKey = ref<string | undefined>(readSavedSessionKey());
+const sessionStats = ref<ErpAgentApi.AgentSessionStats | null>(null);
 const projectOptions = ref<Array<{ label: string; value: number }>>([]);
 const selectedProjectId = ref<number | undefined>();
 const inputText = ref('');
@@ -155,14 +233,132 @@ const pendingImages = ref<PendingUploadItem[]>([]);
 const chatMessages = ref<ChatUiMessage[]>([]);
 const fileInputRef = ref<HTMLInputElement>();
 const messageListRef = ref<HTMLElement>();
-const activeAbortController = ref<AbortController | null>(null);
+const activeStream = ref<ActiveStreamState | null>(null);
+const sending = computed(() => activeStream.value !== null);
+const isActiveSessionCompacting = computed(() =>
+  Boolean(
+    activeSessionKey.value && compactingSessionKeys.value[activeSessionKey.value],
+  ),
+);
+const isActiveSessionDeleting = computed(() =>
+  Boolean(
+    activeSessionKey.value && deletingSessionKeys.value[activeSessionKey.value],
+  ),
+);
+const isActiveSessionRefreshing = computed(() =>
+  Boolean(
+    activeSessionKey.value &&
+      (refreshingSessionKeys.value[activeSessionKey.value] || 0) > 0,
+  ),
+);
+const isActiveSessionBusy = computed(
+  () =>
+    sending.value ||
+    isActiveSessionCompacting.value ||
+    isActiveSessionRefreshing.value ||
+    Boolean(
+      activeSessionKey.value &&
+        (deletingSessionKeys.value[activeSessionKey.value] ||
+          stoppingSessionKeys.value[activeSessionKey.value]),
+    ),
+);
+
+const activeSession = computed(
+  () =>
+    sessions.value.find((s) => s.sessionKey === activeSessionKey.value) || null,
+);
 
 const sessionOptions = computed(() =>
   sessions.value.map((s) => ({
-    label: s.title || '新对话',
+    label: s.running ? `● ${s.title || '新对话'} (生成中)` : s.title || '新对话',
     value: s.sessionKey,
   })),
 );
+
+const inputPlaceholder = computed(() =>
+  !loadingSessionView.value && chatMessages.value.length === 0
+    ? '试试输入：登记今日打卡、查询本月报销、录入送货单，或粘贴/上传凭证图片（Enter 发送，Shift+Enter 换行）'
+    : '',
+);
+
+const meterStats = computed(() => {
+  const defaultWin = Number(statusInfo.value?.contextWindow || 32768);
+  const st = sessionStats.value;
+  const used = st ? Number(st.usedTokens || 0) : 0;
+  const win = st ? Number(st.contextWindow || defaultWin) : defaultWin;
+  const pct = st ? Number(st.usagePct || 0) : 0;
+  const compactedCount = st
+    ? Number(st.compactedCount || 0)
+    : Number(activeSession.value?.compactedCount || 0);
+  const barWidth = Math.max(0, Math.min(100, pct));
+  let barClass = 'bg-primary';
+  if (pct >= 85) {
+    barClass = 'bg-red-500';
+  } else if (pct >= 65) {
+    barClass = 'bg-amber-500';
+  }
+  return {
+    used,
+    win,
+    pct,
+    barWidth,
+    barClass,
+    compactedCount,
+    activeMessages: st?.activeMessages ?? chatMessages.value.length,
+    totalMessages: st?.totalMessages ?? chatMessages.value.length,
+    summaryChars:
+      st?.summaryChars ?? (activeSession.value?.summaryText?.length || 0),
+    autoThresholdPct: st?.autoThresholdPct ?? 72,
+  };
+});
+
+const summaryCardConfig = computed(() => {
+  const summaryText = (activeSession.value?.summaryText || '').trim();
+  if (!summaryText) {
+    return null;
+  }
+  const compactedCount = Math.max(
+    1,
+    Number(
+      sessionStats.value?.compactedCount ||
+        activeSession.value?.compactedCount ||
+        1,
+    ),
+  );
+  const cutoffId = Number(
+    sessionStats.value?.compactedBeforeTurnId ??
+      activeSession.value?.compactedBeforeTurnId ??
+      0,
+  );
+  let insertAfterIndex = -1;
+  if (cutoffId > 0) {
+    for (let i = 0; i < chatMessages.value.length; i++) {
+      const m = chatMessages.value[i];
+      if (m?.dbId && m.dbId <= cutoffId) {
+        insertAfterIndex = i;
+      }
+    }
+  }
+  return {
+    summaryText,
+    compactedCount,
+    cutoffId,
+    insertAfterIndex,
+  };
+});
+
+function formatTok(n?: number): string {
+  const num = Number(n || 0);
+  if (num >= 1000) {
+    return `${(num / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+  }
+  return String(Math.round(num));
+}
+
+function isArchivedMessage(msg: ChatUiMessage): boolean {
+  const cutoff = summaryCardConfig.value?.cutoffId || 0;
+  return Boolean(cutoff > 0 && msg.dbId && msg.dbId <= cutoff);
+}
 
 const TRACE_STATUS_COLORS: Record<string, string> = {
   OK: 'success',
@@ -216,6 +412,22 @@ function handleNavigateTrace(bizType?: string) {
   }
 }
 
+function handleNavigateModelConfig() {
+  if (router.hasRoute('ErpAiModelConfig')) {
+    void router.push({ name: 'ErpAiModelConfig' });
+    if (props.showClose && props.closeOnNavigate) {
+      emit('close');
+    }
+  } else {
+    message.info('请前往左侧菜单「AI 管理 → 模型配置」配置默认模型');
+  }
+}
+
+function toggleCtxExpanded() {
+  ctxExpanded.value = !ctxExpanded.value;
+  persistCtxExpanded(ctxExpanded.value);
+}
+
 async function createTestVoucherFile(preset: VoucherPreset): Promise<File> {
   const canvas = document.createElement('canvas');
   canvas.width = 480;
@@ -260,6 +472,49 @@ function revokePendingUrls() {
   }
 }
 
+function isCurrentView(seq: number, expectedSessionKey?: string): boolean {
+  if (isUnmounted || seq !== sessionViewSeq) {
+    return false;
+  }
+  if (
+    expectedSessionKey !== undefined &&
+    activeSessionKey.value !== expectedSessionKey
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function waitWithSignal(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return Promise.reject(new DOMException('Aborted', 'AbortError'));
+  }
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function detachLocalStream(expectedController?: AbortController) {
+  const current = activeStream.value;
+  if (!current) {
+    return;
+  }
+  if (expectedController && current.controller !== expectedController) {
+    return;
+  }
+  streamGeneration += 1;
+  activeStream.value = null;
+  current.controller.abort();
+}
+
 async function scrollToBottom() {
   await nextTick();
   if (messageListRef.value) {
@@ -298,91 +553,835 @@ async function loadProjects() {
   }
 }
 
-async function loadSessions(autoSelectFirst = true) {
+function updateSessionInList(updated?: ErpAgentApi.AgentSession | null) {
+  if (!updated?.sessionKey) {
+    return;
+  }
+  sessionListGeneration += 1;
+  const idx = sessions.value.findIndex(
+    (s) => s.sessionKey === updated.sessionKey,
+  );
+  if (idx >= 0) {
+    sessions.value[idx] = { ...sessions.value[idx], ...updated };
+  } else {
+    sessions.value.unshift(updated);
+  }
+}
+
+function beginSessionRefresh(sessionKey: string) {
+  refreshingSessionKeys.value = {
+    ...refreshingSessionKeys.value,
+    [sessionKey]: (refreshingSessionKeys.value[sessionKey] || 0) + 1,
+  };
+}
+
+function endSessionRefresh(sessionKey: string) {
+  const next = { ...refreshingSessionKeys.value };
+  const remaining = (next[sessionKey] || 0) - 1;
+  if (remaining > 0) {
+    next[sessionKey] = remaining;
+  } else {
+    delete next[sessionKey];
+  }
+  refreshingSessionKeys.value = next;
+}
+
+async function loadSessions(autoSelect = true) {
+  const initSeq = sessionViewSeq;
+  const listReqSeq = ++sessionListGeneration;
   loadingSessions.value = true;
   try {
-    sessions.value = await listAgentSessions();
+    const list = await listAgentSessions();
     if (
-      autoSelectFirst &&
-      !activeSessionKey.value &&
-      sessions.value.length > 0
+      isUnmounted ||
+      initSeq !== sessionViewSeq ||
+      listReqSeq !== sessionListGeneration
     ) {
-      const first = sessions.value[0];
-      if (first) {
-        await handleSelectSession(first.sessionKey);
-      }
+      return;
+    }
+    sessions.value = list;
+    loadingSessions.value = false;
+    if (!autoSelect) {
+      return;
+    }
+    if (sessions.value.length === 0) {
+      activeSessionKey.value = undefined;
+      persistActiveSessionKey(undefined);
+      sessionStats.value = null;
+      chatMessages.value = [];
+      loadingSessionView.value = false;
+      return;
+    }
+    const saved = activeSessionKey.value || readSavedSessionKey();
+    const target =
+      sessions.value.find((s) => s.sessionKey === saved) ||
+      sessions.value.find((s) => s.running) ||
+      sessions.value[0];
+    if (target) {
+      await handleSelectSession(target.sessionKey);
     }
   } catch {
-    // 忽略列表加载异常
+    if (!isUnmounted && autoSelect && initSeq === sessionViewSeq) {
+      loadingSessionView.value = false;
+    }
   } finally {
     loadingSessions.value = false;
   }
 }
 
-async function handleSelectSession(sessionKey: string) {
-  if (sending.value) {
-    message.warning('请先等待或停止当前生成的回复');
+async function refreshRunningSessionStates() {
+  if (isUnmounted || !sessions.value.some((item) => item.running)) {
     return;
   }
+  try {
+    const list = await listAgentSessions();
+    if (isUnmounted) {
+      return;
+    }
+    const runningByKey = new Map(
+      list.map((item) => [item.sessionKey, Boolean(item.running)]),
+    );
+    const locallyRunningKey = activeStream.value?.sessionKey;
+    const now = Date.now();
+    for (const item of sessions.value) {
+      if (runningByKey.has(item.sessionKey)) {
+        const remoteRunning = runningByKey.get(item.sessionKey) === true;
+        const localSince = localRunningSince.get(item.sessionKey) || 0;
+        const keepLocalRunning =
+          !remoteRunning && localSince > 0 && now - localSince < 15_000;
+        item.running =
+          remoteRunning ||
+          item.sessionKey === locallyRunningKey ||
+          keepLocalRunning;
+        if (!item.running) {
+          localRunningSince.delete(item.sessionKey);
+        }
+      }
+    }
+  } catch {
+    // 后台状态轮询失败不影响当前视图
+  }
+}
+
+function mapTurnRowsToUi(
+  rows: ErpAgentApi.AgentTurnMessage[],
+): ChatUiMessage[] {
+  return rows.map((row) => ({
+    id: `m-${row.id ?? Math.random()}`,
+    dbId: row.id,
+    role: row.role,
+    text: row.contentText || '',
+    thinkingText: row.thinkingText || '',
+    status: row.status,
+    images: row.mediaUrls?.map((url, idx) => ({
+      fileName: `图片${idx + 1}`,
+      fileUrl: url,
+    })),
+    toolTraces: row.toolTraces,
+    pendingConfirmAction: resolveConfirmAction(row.toolTraces || []),
+  }));
+}
+
+interface StreamBinding {
+  runSeq: number;
+  viewSeq: number;
+  getSessionKey: () => string | undefined;
+  setSessionKey: (key: string) => void;
+  assistantMessageId: string;
+  isAttach?: boolean;
+  onTerminal?: () => void;
+}
+
+function findAssistantMessage(messageId: string): ChatUiMessage | undefined {
+  return chatMessages.value.find(
+    (m) => m.id === messageId && m.role === 'assistant',
+  );
+}
+
+function appendStreamErrorToTarget(
+  target: ChatUiMessage,
+  prefix: string,
+  errText: string,
+) {
+  target.streaming = false;
+  target.status = 'FAILED';
+  target.text = target.text
+    ? `${target.text}\n\n> ⚠ ${prefix}：${errText}`
+    : `${prefix}：${errText}`;
+}
+
+function createStreamCallbacks(
+  binding: StreamBinding,
+): ErpAgentApi.StreamCallbacks {
+  const isBoundViewActive = () => {
+    if (
+      isUnmounted ||
+      binding.viewSeq !== sessionViewSeq ||
+      binding.runSeq !== streamGeneration
+    ) {
+      return false;
+    }
+    const boundKey = binding.getSessionKey();
+    if (boundKey !== undefined && activeSessionKey.value !== boundKey) {
+      return false;
+    }
+    return true;
+  };
+
+  const getTarget = () => {
+    if (!isBoundViewActive()) {
+      return undefined;
+    }
+    return findAssistantMessage(binding.assistantMessageId);
+  };
+
+  return {
+    onSession(payload) {
+      if (!isBoundViewActive()) {
+        return;
+      }
+      binding.setSessionKey(payload.sessionKey);
+      if (
+        activeStream.value?.runSeq === binding.runSeq &&
+        activeStream.value.viewSeq === binding.viewSeq
+      ) {
+        activeStream.value.sessionKey = payload.sessionKey;
+      }
+      const existing = sessions.value.find(
+        (s) => s.sessionKey === payload.sessionKey,
+      );
+      if (existing) {
+        updateSessionInList({
+          ...existing,
+          title: payload.title || existing.title,
+          running: true,
+        });
+      } else {
+        updateSessionInList({
+          sessionKey: payload.sessionKey,
+          title: payload.title || '新对话',
+          projectId: selectedProjectId.value,
+          running: true,
+        } as ErpAgentApi.AgentSession);
+      }
+      localRunningSince.set(payload.sessionKey, Date.now());
+      if (!isUnmounted && binding.viewSeq === sessionViewSeq) {
+        activeSessionKey.value = payload.sessionKey;
+        persistActiveSessionKey(payload.sessionKey);
+      }
+    },
+    onSnapshot(payload) {
+      if (!isBoundViewActive() || binding.getSessionKey() !== payload.sessionKey) {
+        return;
+      }
+      const target = getTarget();
+      if (target) {
+        target.thinkingText = payload.thinkingText || '';
+        target.text = payload.reply || '';
+        target.toolTraces = payload.toolTraces ? [...payload.toolTraces] : [];
+        target.streaming = true;
+        void scrollToBottom();
+      }
+    },
+    async onIdle(payload) {
+      binding.onTerminal?.();
+      const sess = sessions.value.find(
+        (s) => s.sessionKey === payload.sessionKey,
+      );
+      if (sess) {
+        sess.running = false;
+        localRunningSince.delete(payload.sessionKey);
+      }
+      if (!isBoundViewActive() || binding.getSessionKey() !== payload.sessionKey) {
+        return;
+      }
+      if (payload.stats) {
+        sessionStats.value = payload.stats;
+      }
+      const target = getTarget();
+      if (target) {
+        target.streaming = false;
+      }
+      beginSessionRefresh(payload.sessionKey);
+      try {
+        const [rows, stats] = await Promise.all([
+          getAgentSessionMessages(payload.sessionKey),
+          getAgentSessionStats(payload.sessionKey).catch(() => null),
+        ]);
+        if (
+          isCurrentView(binding.viewSeq, payload.sessionKey) &&
+          binding.runSeq === streamGeneration
+        ) {
+          // 刚在刷新间隙跑完：成功取回记录后再移除临时占位，避免失败时丢失错误落点
+          const targetIdx = chatMessages.value.findIndex(
+            (m) =>
+              m.id === binding.assistantMessageId && m.role === 'assistant',
+          );
+          const target =
+            targetIdx >= 0 ? chatMessages.value[targetIdx] : undefined;
+          if (
+            target &&
+            !target.text &&
+            !target.toolTraces?.length
+          ) {
+            chatMessages.value.splice(targetIdx, 1);
+          }
+          chatMessages.value = mapTurnRowsToUi(rows);
+          if (stats) {
+            sessionStats.value = stats;
+          }
+          await scrollToBottom();
+        }
+      } catch {
+        const curTarget = getTarget();
+        if (curTarget) {
+          appendStreamErrorToTarget(
+            curTarget,
+            '刷新会话记录失败',
+            '请切换会话后重试',
+          );
+        }
+      } finally {
+        endSessionRefresh(payload.sessionKey);
+      }
+    },
+    onThinking(delta) {
+      const target = getTarget();
+      if (target) {
+        target.thinkingText = (target.thinkingText || '') + delta;
+        void scrollToBottom();
+      }
+    },
+    onDelta(delta) {
+      const target = getTarget();
+      if (target) {
+        target.text += delta;
+        void scrollToBottom();
+      }
+    },
+    onToolStart(payload) {
+      const target = getTarget();
+      if (target) {
+        target.toolTraces = target.toolTraces || [];
+        target.toolTraces.push({
+          toolCallId: payload.toolCallId,
+          toolName: payload.toolName,
+          status: 'RUNNING',
+          summary: '正在执行...',
+        });
+        void scrollToBottom();
+      }
+    },
+    onToolEnd(trace) {
+      const target = getTarget();
+      if (target) {
+        target.toolTraces = target.toolTraces || [];
+        const matchIdx = target.toolTraces.findIndex(
+          (t) =>
+            t.status === 'RUNNING' &&
+            ((trace.toolCallId && t.toolCallId === trace.toolCallId) ||
+              t.toolName === trace.toolName),
+        );
+        if (matchIdx === -1) {
+          target.toolTraces.push(trace);
+        } else {
+          target.toolTraces[matchIdx] = trace;
+        }
+        void scrollToBottom();
+      }
+    },
+    onCompacted(payload) {
+      if (payload.session) {
+        updateSessionInList(payload.session);
+      }
+      const eventSessionKey =
+        payload.stats?.sessionKey || payload.session?.sessionKey;
+      if (
+        isBoundViewActive() &&
+        (!eventSessionKey || activeSessionKey.value === eventSessionKey)
+      ) {
+        if (payload.stats) {
+          sessionStats.value = payload.stats;
+        }
+        if (payload.auto) {
+          message.info('上下文占用较高，已自动压缩早期对话摘要');
+        }
+      }
+    },
+    onContextStats(stats) {
+      if (isBoundViewActive() && activeSessionKey.value === stats.sessionKey) {
+        sessionStats.value = stats;
+      }
+    },
+    async onDone(payload) {
+      binding.onTerminal?.();
+      const sess = sessions.value.find(
+        (s) => s.sessionKey === payload.sessionKey,
+      );
+      if (sess) {
+        sess.running = false;
+        localRunningSince.delete(payload.sessionKey);
+      }
+      if (!isBoundViewActive() || binding.getSessionKey() !== payload.sessionKey) {
+        return;
+      }
+      const target = getTarget();
+      if (target) {
+        target.streaming = false;
+        target.status = payload.status;
+        if (!target.text && payload.reply) {
+          target.text = payload.reply;
+        }
+        if (!target.thinkingText && payload.thinkingText) {
+          target.thinkingText = payload.thinkingText;
+        }
+        if (payload.toolTraces?.length) {
+          target.toolTraces = payload.toolTraces;
+          target.pendingConfirmAction = resolveConfirmAction(payload.toolTraces);
+        }
+      }
+      if (payload.contextStats && activeSessionKey.value === payload.sessionKey) {
+        sessionStats.value = payload.contextStats;
+      }
+      if (binding.isAttach) {
+        // 附着完成后同步一次数据库 ID，确保后续压缩分界线精确对齐
+        beginSessionRefresh(payload.sessionKey);
+        try {
+          const rows = await getAgentSessionMessages(payload.sessionKey);
+          if (
+            isCurrentView(binding.viewSeq, payload.sessionKey) &&
+            binding.runSeq === streamGeneration
+          ) {
+            chatMessages.value = mapTurnRowsToUi(rows);
+          }
+        } catch {
+          // 附着完成后同步失败时保留已渲染的流式内容
+        } finally {
+          endSessionRefresh(payload.sessionKey);
+        }
+      }
+    },
+    onError(errText) {
+      binding.onTerminal?.();
+      const key = binding.getSessionKey();
+      if (key) {
+        const sess = sessions.value.find((s) => s.sessionKey === key);
+        if (sess) {
+          sess.running = false;
+        }
+        localRunningSince.delete(key);
+      }
+      const target = getTarget();
+      if (target) {
+        appendStreamErrorToTarget(target, '执行异常', errText);
+      }
+    },
+  };
+}
+
+async function reattachUntilTerminal(
+  controller: AbortController,
+  runSeq: number,
+  viewSeq: number,
+  getSessionKey: () => string | undefined,
+  setSessionKey: (key: string) => void,
+  assistantMessageId: string,
+  initialTerminalReceived: boolean,
+) {
+  let terminalReceived = initialTerminalReceived;
+  let attempts = 0;
+
+  while (
+    !terminalReceived &&
+    !controller.signal.aborted &&
+    attempts < MAX_AUTO_REATTACH
+  ) {
+    const key = getSessionKey();
+    if (!key || !isCurrentView(viewSeq, key)) {
+      break;
+    }
+    attempts += 1;
+    await waitWithSignal(AUTO_REATTACH_DELAY_MS, controller.signal);
+    if (controller.signal.aborted || !isCurrentView(viewSeq, key)) {
+      break;
+    }
+    await attachAgentChat(key, {
+      signal: controller.signal,
+      ...createStreamCallbacks({
+        runSeq,
+        viewSeq,
+        getSessionKey,
+        setSessionKey,
+        assistantMessageId,
+        isAttach: true,
+        onTerminal: () => {
+          terminalReceived = true;
+        },
+      }),
+    });
+  }
+}
+
+async function attachRunningSession(sessionKey: string, viewSeq: number) {
+  if (!isCurrentView(viewSeq, sessionKey)) {
+    return;
+  }
+  const runSeq = ++streamGeneration;
+  const assistantMessageId = `a-attach-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const placeholder: ChatUiMessage = {
+    id: assistantMessageId,
+    role: 'assistant',
+    text: '',
+    thinkingText: '',
+    streaming: true,
+    toolTraces: [],
+  };
+  chatMessages.value.push(placeholder);
+  await scrollToBottom();
+
+  if (!isCurrentView(viewSeq, sessionKey)) {
+    return;
+  }
+
+  const controller = new AbortController();
+  activeStream.value = {
+    controller,
+    runSeq,
+    viewSeq,
+    sessionKey,
+    assistantMessageId,
+  };
+  localRunningSince.set(sessionKey, Date.now());
+  let boundSessionKey: string | undefined = sessionKey;
+  let terminalReceived = false;
+
+  try {
+    await attachAgentChat(sessionKey, {
+      signal: controller.signal,
+      ...createStreamCallbacks({
+        runSeq,
+        viewSeq,
+        getSessionKey: () => boundSessionKey,
+        setSessionKey: (k) => {
+          boundSessionKey = k;
+        },
+        assistantMessageId,
+        isAttach: true,
+        onTerminal: () => {
+          terminalReceived = true;
+        },
+      }),
+    });
+    if (!terminalReceived && !controller.signal.aborted) {
+      await reattachUntilTerminal(
+        controller,
+        runSeq,
+        viewSeq,
+        () => boundSessionKey,
+        (k) => {
+          boundSessionKey = k;
+        },
+        assistantMessageId,
+        false,
+      );
+    }
+  } catch (error: any) {
+    if (error?.name !== 'AbortError' && isCurrentView(viewSeq, boundSessionKey)) {
+      const target = findAssistantMessage(assistantMessageId);
+      if (target) {
+        appendStreamErrorToTarget(
+          target,
+          '重连流中断',
+          error?.message || '请刷新重试',
+        );
+      }
+    }
+  } finally {
+    if (activeStream.value?.controller === controller) {
+      activeStream.value = null;
+    }
+    if (isCurrentView(viewSeq, boundSessionKey)) {
+      const target = findAssistantMessage(assistantMessageId);
+      if (target) {
+        target.streaming = false;
+      }
+    }
+    if (!isUnmounted) {
+      void loadSessions(false);
+    }
+  }
+}
+
+async function handleSelectSession(sessionKey: string) {
+  if (!sessionKey) {
+    return;
+  }
+  const seq = ++sessionViewSeq;
+  // 切换会话仅断开前端本地 SSE 订阅，绝不中断后台仍在跑的会话
+  detachLocalStream();
+  renamingSession.value = false;
+
   activeSessionKey.value = sessionKey;
+  persistActiveSessionKey(sessionKey);
+  chatMessages.value = [];
+  sessionStats.value = null;
+  loadingSessionView.value = true;
+
   const matched = sessions.value.find((s) => s.sessionKey === sessionKey);
   if (matched?.projectId) {
     selectedProjectId.value = matched.projectId;
   }
+
   try {
-    const rows = await getAgentSessionMessages(sessionKey);
-    chatMessages.value = rows.map((row) => ({
-      id: `m-${row.id ?? Math.random()}`,
-      role: row.role,
-      text: row.contentText || '',
-      status: row.status,
-      images: row.mediaUrls?.map((url, idx) => ({
-        fileName: `图片${idx + 1}`,
-        fileUrl: url,
-      })),
-      toolTraces: row.toolTraces,
-      pendingConfirmAction: resolveConfirmAction(row.toolTraces || []),
-    }));
+    const [rows, stats] = await Promise.all([
+      getAgentSessionMessages(sessionKey),
+      getAgentSessionStats(sessionKey).catch(() => null),
+    ]);
+    if (!isCurrentView(seq, sessionKey)) {
+      return;
+    }
+    chatMessages.value = mapTurnRowsToUi(rows);
+    sessionStats.value = stats;
+    loadingSessionView.value = false;
     await scrollToBottom();
+
+    if (!isCurrentView(seq, sessionKey)) {
+      return;
+    }
+    if (stats?.running || matched?.running) {
+      await attachRunningSession(sessionKey, seq);
+    }
   } catch (error: any) {
-    message.error(error?.message || '加载会话记录失败');
+    if (isCurrentView(seq, sessionKey)) {
+      message.error(error?.message || '加载会话记录失败');
+    }
+  } finally {
+    if (seq === sessionViewSeq) {
+      loadingSessionView.value = false;
+    }
   }
 }
 
 async function handleNewSession() {
-  if (sending.value) {
-    return;
-  }
+  const seq = ++sessionViewSeq;
+  detachLocalStream();
+  renamingSession.value = false;
+  activeSessionKey.value = undefined;
+  chatMessages.value = [];
+  sessionStats.value = null;
+  loadingSessionView.value = true;
+
   try {
     const created = await createAgentSession({
       projectId: selectedProjectId.value,
       title: '新对话',
     });
-    sessions.value.unshift(created);
+    if (isUnmounted) {
+      return;
+    }
+    updateSessionInList(created);
+    if (!isCurrentView(seq)) {
+      return;
+    }
     activeSessionKey.value = created.sessionKey;
+    persistActiveSessionKey(created.sessionKey);
     chatMessages.value = [];
+    loadingSessionView.value = false;
+    const stats = await getAgentSessionStats(created.sessionKey).catch(
+      () => null,
+    );
+    if (isCurrentView(seq, created.sessionKey)) {
+      sessionStats.value = stats;
+    }
   } catch (error: any) {
-    message.error(error?.message || '新建会话失败');
+    if (isCurrentView(seq)) {
+      message.error(error?.message || '新建会话失败');
+    }
+  } finally {
+    if (seq === sessionViewSeq) {
+      loadingSessionView.value = false;
+    }
+  }
+}
+
+function startRenameSession() {
+  const sess = activeSession.value;
+  if (!sess) {
+    return;
+  }
+  renameCommitted = false;
+  renameTitle.value = sess.title || '新对话';
+  renamingSession.value = true;
+  void nextTick(() => {
+    const inputEl = renameInputRef.value?.input ?? renameInputRef.value;
+    if (inputEl && typeof inputEl.focus === 'function') {
+      inputEl.focus();
+      inputEl.select?.();
+    }
+  });
+}
+
+async function finishRenameSession(save: boolean) {
+  if (renameCommitted || !renamingSession.value) {
+    return;
+  }
+  renameCommitted = true;
+  renamingSession.value = false;
+
+  if (!save || !activeSession.value) {
+    return;
+  }
+  const targetKey = activeSession.value.sessionKey;
+  const oldTitle = activeSession.value.title;
+  const nextTitle = renameTitle.value.trim();
+  if (!nextTitle || nextTitle === oldTitle) {
+    return;
+  }
+  try {
+    await renameAgentSession({ sessionKey: targetKey, title: nextTitle });
+    if (isUnmounted) {
+      return;
+    }
+    const targetSession = sessions.value.find(
+      (s) => s.sessionKey === targetKey,
+    );
+    if (targetSession) {
+      updateSessionInList({ ...targetSession, title: nextTitle });
+    }
+    message.success('对话名称已更新');
+  } catch (error: any) {
+    if (!isUnmounted) {
+      message.error(error?.message || '重命名失败');
+    }
+  }
+}
+
+function handleRenameKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) {
+    return;
+  }
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    void finishRenameSession(true);
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    void finishRenameSession(false);
+  }
+}
+
+async function handleCompactSession() {
+  const key = activeSessionKey.value;
+  if (!key || isActiveSessionBusy.value || loadingSessionView.value) {
+    return;
+  }
+  streamGeneration += 1;
+  compactingSessionKeys.value = { ...compactingSessionKeys.value, [key]: true };
+  try {
+    const res = await compactAgentSession({
+      sessionKey: key,
+      keepRecentTurns: 2,
+      force: true,
+    });
+    if (isUnmounted) {
+      return;
+    }
+    if (res.session) {
+      updateSessionInList(res.session);
+    }
+    if (res.stats && activeSessionKey.value === key && !loadingSessionView.value) {
+      sessionStats.value = res.stats;
+    }
+    if (res.compacted) {
+      const savedTokens = Math.max(
+        0,
+        Number(res.beforeTokens || 0) - Number(res.afterTokens || 0),
+      );
+      const tokenTip =
+        savedTokens > 0 ? `，节省约 ${formatTok(savedTokens)} tokens` : '';
+      message.success(
+        `已完成上下文压缩（归档 ${res.compactedMessages || 0} 条早期消息${tokenTip}）`,
+      );
+      if (activeSessionKey.value === key && !loadingSessionView.value) {
+        const reloadSeq = sessionViewSeq;
+        try {
+          const rows = await getAgentSessionMessages(key);
+          if (isCurrentView(reloadSeq, key)) {
+            chatMessages.value = mapTurnRowsToUi(rows);
+          }
+        } catch {
+          if (isCurrentView(reloadSeq, key)) {
+            message.warning('上下文已压缩，但刷新消息列表失败，请切换会话重试');
+          }
+        }
+      }
+    } else {
+      message.info(res.reason || '当前对话较短，暂无可压缩历史');
+    }
+  } catch (error: any) {
+    if (!isUnmounted) {
+      message.error(error?.message || '上下文压缩失败');
+    }
+  } finally {
+    const nextMap = { ...compactingSessionKeys.value };
+    delete nextMap[key];
+    compactingSessionKeys.value = nextMap;
   }
 }
 
 async function handleDeleteCurrentSession() {
   const key = activeSessionKey.value;
-  if (!key || sending.value) {
+  if (!key) {
     chatMessages.value = [];
     return;
   }
+  if (
+    loadingSessionView.value ||
+    isActiveSessionRefreshing.value ||
+    compactingSessionKeys.value[key] ||
+    deletingSessionKeys.value[key] ||
+    stoppingSessionKeys.value[key]
+  ) {
+    return;
+  }
+  sessionViewSeq += 1;
+  sessionListGeneration += 1;
+  deletingSessionKeys.value = { ...deletingSessionKeys.value, [key]: true };
+  if (
+    activeStream.value &&
+    activeStream.value.sessionKey === key
+  ) {
+    detachLocalStream(activeStream.value.controller);
+  }
   try {
     await deleteAgentSession(key);
+    if (isUnmounted) {
+      return;
+    }
+    sessionListGeneration += 1;
     sessions.value = sessions.value.filter((s) => s.sessionKey !== key);
-    activeSessionKey.value = sessions.value[0]?.sessionKey;
-    if (activeSessionKey.value) {
-      await handleSelectSession(activeSessionKey.value);
+    message.success('已删除对话');
+    if (activeSessionKey.value !== key) {
+      return;
+    }
+    const nextKey = sessions.value[0]?.sessionKey;
+    if (nextKey) {
+      await handleSelectSession(nextKey);
     } else {
+      sessionViewSeq += 1;
+      activeSessionKey.value = undefined;
+      persistActiveSessionKey(undefined);
       chatMessages.value = [];
+      sessionStats.value = null;
     }
   } catch (error: any) {
-    message.error(error?.message || '删除会话失败');
+    if (!isUnmounted && activeSessionKey.value === key) {
+      message.error(error?.message || '删除对话失败');
+    }
+  } finally {
+    sessionListGeneration += 1;
+    const nextMap = { ...deletingSessionKeys.value };
+    delete nextMap[key];
+    deletingSessionKeys.value = nextMap;
   }
 }
 
@@ -459,7 +1458,7 @@ function resolveConfirmAction(
 }
 
 async function handlePresetVoucherTest(preset: VoucherPreset) {
-  if (sending.value) {
+  if (isActiveSessionBusy.value || loadingSessionView.value) {
     return;
   }
   try {
@@ -471,20 +1470,38 @@ async function handlePresetVoucherTest(preset: VoucherPreset) {
 }
 
 async function handleStopGeneration() {
-  const key = activeSessionKey.value;
-  if (key) {
-    try {
-      await stopAgentChat(key);
-    } catch {
-      // 忽略停止接口异常
-    }
+  const current = activeStream.value;
+  const key = current?.sessionKey || activeSessionKey.value;
+  if (key && stoppingSessionKeys.value[key]) {
+    return;
   }
-  activeAbortController.value?.abort();
-  activeAbortController.value = null;
+  if (key) {
+    stoppingSessionKeys.value = { ...stoppingSessionKeys.value, [key]: true };
+  }
+  if (current) {
+    detachLocalStream(current.controller);
+  }
+  if (!key) {
+    return;
+  }
+  try {
+    await stopAgentChat(key);
+    const sess = sessions.value.find((s) => s.sessionKey === key);
+    if (sess) {
+      sess.running = false;
+      localRunningSince.delete(key);
+    }
+  } catch {
+    // 忽略停止接口异常
+  } finally {
+    const nextMap = { ...stoppingSessionKeys.value };
+    delete nextMap[key];
+    stoppingSessionKeys.value = nextMap;
+  }
 }
 
 async function handleSend(overrideText?: string, overrideFiles?: File[]) {
-  if (sending.value) {
+  if (isActiveSessionBusy.value || loadingSessionView.value) {
     return;
   }
   if (statusInfo.value && !statusInfo.value.modelReady) {
@@ -513,8 +1530,13 @@ async function handleSend(overrideText?: string, overrideFiles?: File[]) {
         fileUrl: item.previewUrl,
       }));
 
+  const viewSeq = sessionViewSeq;
+  const runSeq = ++streamGeneration;
+  let boundSessionKey = activeSessionKey.value;
+  const assistantMessageId = `a-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
   chatMessages.value.push({
-    id: `u-${Date.now()}`,
+    id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     role: 'user',
     text: text || `已上传 ${filesToSend.length} 张图片`,
     images: localUserImages.length > 0 ? localUserImages : undefined,
@@ -528,7 +1550,7 @@ async function handleSend(overrideText?: string, overrideFiles?: File[]) {
   }
 
   const assistantMsg: ChatUiMessage = {
-    id: `a-${Date.now()}`,
+    id: assistantMessageId,
     role: 'assistant',
     text: '',
     thinkingText: '',
@@ -536,148 +1558,120 @@ async function handleSend(overrideText?: string, overrideFiles?: File[]) {
     toolTraces: [],
   };
   chatMessages.value.push(assistantMsg);
-  const assistantIndex = chatMessages.value.length - 1;
   await scrollToBottom();
 
   const controller = new AbortController();
-  activeAbortController.value = controller;
-  sending.value = true;
+  activeStream.value = {
+    controller,
+    runSeq,
+    viewSeq,
+    sessionKey: boundSessionKey,
+    assistantMessageId,
+  };
+  if (boundSessionKey) {
+    localRunningSince.set(boundSessionKey, Date.now());
+  }
+  let terminalReceived = false;
 
   try {
     await streamAgentChat(
       {
-        sessionKey: activeSessionKey.value,
+        sessionKey: boundSessionKey,
         message: text,
         files: filesToSend,
         projectId: selectedProjectId.value,
       },
       {
         signal: controller.signal,
-        onSession(payload) {
-          activeSessionKey.value = payload.sessionKey;
-          const existing = sessions.value.find(
-            (s) => s.sessionKey === payload.sessionKey,
-          );
-          if (existing) {
-            existing.title = payload.title || existing.title;
-          } else {
-            sessions.value.unshift({
-              sessionKey: payload.sessionKey,
-              title: payload.title || '新对话',
-              projectId: selectedProjectId.value,
-            });
-          }
-        },
-        onThinking(delta) {
-          const target = chatMessages.value[assistantIndex];
-          if (target) {
-            target.thinkingText = (target.thinkingText || '') + delta;
-            void scrollToBottom();
-          }
-        },
-        onDelta(delta) {
-          const target = chatMessages.value[assistantIndex];
-          if (target) {
-            target.text += delta;
-            void scrollToBottom();
-          }
-        },
-        onToolStart(payload) {
-          const target = chatMessages.value[assistantIndex];
-          if (target) {
-            target.toolTraces = target.toolTraces || [];
-            target.toolTraces.push({
-              toolCallId: payload.toolCallId,
-              toolName: payload.toolName,
-              status: 'RUNNING',
-              summary: '正在执行...',
-            });
-            void scrollToBottom();
-          }
-        },
-        onToolEnd(trace) {
-          const target = chatMessages.value[assistantIndex];
-          if (target) {
-            target.toolTraces = target.toolTraces || [];
-            const matchIdx = target.toolTraces.findIndex(
-              (t) =>
-                t.status === 'RUNNING' &&
-                ((trace.toolCallId && t.toolCallId === trace.toolCallId) ||
-                  t.toolName === trace.toolName),
-            );
-            if (matchIdx === -1) {
-              target.toolTraces.push(trace);
-            } else {
-              target.toolTraces[matchIdx] = trace;
-            }
-            void scrollToBottom();
-          }
-        },
-        onDone(payload) {
-          const target = chatMessages.value[assistantIndex];
-          if (target) {
-            target.streaming = false;
-            target.status = payload.status;
-            if (!target.text && payload.reply) {
-              target.text = payload.reply;
-            }
-            if (payload.toolTraces?.length) {
-              target.toolTraces = payload.toolTraces;
-              target.pendingConfirmAction = resolveConfirmAction(
-                payload.toolTraces,
-              );
-            }
-          }
-        },
-        onError(errText) {
-          const target = chatMessages.value[assistantIndex];
-          if (target) {
-            target.streaming = false;
-            target.status = 'FAILED';
-            if (!target.text) {
-              target.text = `执行异常：${errText}`;
-            }
-          }
-        },
+        ...createStreamCallbacks({
+          runSeq,
+          viewSeq,
+          getSessionKey: () => boundSessionKey,
+          setSessionKey: (k) => {
+            boundSessionKey = k;
+          },
+          assistantMessageId,
+          onTerminal: () => {
+            terminalReceived = true;
+          },
+        }),
       },
     );
+    if (!terminalReceived && !controller.signal.aborted && boundSessionKey) {
+      await reattachUntilTerminal(
+        controller,
+        runSeq,
+        viewSeq,
+        () => boundSessionKey,
+        (k) => {
+          boundSessionKey = k;
+        },
+        assistantMessageId,
+        false,
+      );
+    }
   } catch (error: any) {
-    const target = chatMessages.value[assistantIndex];
-    if (error?.name === 'AbortError') {
-      if (target) {
-        target.streaming = false;
-        target.status = 'INTERRUPTED';
-        if (!target.text) {
-          target.text = '已停止生成';
+    if (isCurrentView(viewSeq, boundSessionKey)) {
+      const target = findAssistantMessage(assistantMessageId);
+      if (error?.name === 'AbortError') {
+        if (target) {
+          target.streaming = false;
+          target.status = 'INTERRUPTED';
+          if (!target.text && !target.toolTraces?.length) {
+            target.text = '已停止生成';
+          }
         }
-      }
-    } else {
-      const errText = error?.message || '调用失败，请检查模型配置与服务状态';
-      if (target) {
-        target.streaming = false;
-        target.status = 'FAILED';
-        target.text = `执行异常：${errText}`;
+      } else {
+        const errText =
+          error?.message || '调用失败，请检查模型配置与服务状态';
+        if (target) {
+          appendStreamErrorToTarget(target, '执行异常', errText);
+        }
       }
     }
   } finally {
-    const target = chatMessages.value[assistantIndex];
-    if (target) {
-      target.streaming = false;
-      if (!target.text && !target.toolTraces?.length) {
-        target.text = '（无文本返回）';
-      }
+    if (activeStream.value?.controller === controller) {
+      activeStream.value = null;
     }
-    sending.value = false;
-    activeAbortController.value = null;
-    await scrollToBottom();
-    void loadSessions(false);
+    if (isCurrentView(viewSeq, boundSessionKey)) {
+      const target = findAssistantMessage(assistantMessageId);
+      if (target) {
+        target.streaming = false;
+        if (!target.text && !target.toolTraces?.length) {
+          target.text = '（无文本返回）';
+        }
+      }
+      await scrollToBottom();
+    }
+    if (!isUnmounted) {
+      void loadSessions(false);
+    }
   }
 }
 
 function handleTextareaKeydown(event: KeyboardEvent) {
-  if (event.key === 'Enter' && !event.shiftKey) {
+  if (
+    event.key === 'Enter' &&
+    !event.shiftKey &&
+    !event.isComposing &&
+    event.keyCode !== 229
+  ) {
     event.preventDefault();
     void handleSend();
+  }
+}
+
+function handleMessageListClick(event: MouseEvent) {
+  const targetEl = event.target as HTMLElement | null;
+  const copyBtn = targetEl?.closest?.('.ai-code-copy-btn');
+  if (copyBtn) {
+    const codeText =
+      copyBtn.closest('.ai-code-wrap')?.querySelector('code')?.textContent ?? '';
+    if (codeText) {
+      void copy(codeText).then(() => {
+        message.success('代码已复制');
+      });
+    }
   }
 }
 
@@ -687,10 +1681,21 @@ async function initPanel() {
 
 onMounted(() => {
   void initPanel();
+  runningPollTimer = setInterval(() => {
+    void refreshRunningSessionStates();
+  }, 5000);
 });
 
 onBeforeUnmount(() => {
-  activeAbortController.value?.abort();
+  // 组件卸载/页面销毁时仅取消前端 SSE 读取，绝不终止后端执行
+  isUnmounted = true;
+  sessionViewSeq += 1;
+  streamGeneration += 1;
+  if (runningPollTimer) {
+    clearInterval(runningPollTimer);
+    runningPollTimer = undefined;
+  }
+  detachLocalStream();
   revokePendingUrls();
 });
 
@@ -701,124 +1706,286 @@ defineExpose({
 
 <template>
   <div class="flex h-full flex-col overflow-hidden bg-card">
-    <!-- 顶部栏 -->
+    <!-- 顶部栏：单行紧凑（会话切换 + 行内改名 + 模型状态 + 新建/删除/收起） -->
     <div
-      class="flex items-center justify-between gap-2 border-b border-border px-3 py-2.5"
+      class="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-2.5"
     >
-      <div class="flex min-w-0 items-center gap-2">
-        <span class="text-sm font-medium">ERP AI 助手</span>
-        <Tag
-          v-if="statusInfo?.modelReady"
-          color="success"
-          class="m-0 max-w-36 truncate"
-        >
-          {{ statusInfo.activeModelName }}
-        </Tag>
-        <Tag v-else color="warning" class="m-0">未配置默认模型</Tag>
+      <div class="flex min-w-0 flex-1 items-center gap-1.5">
+        <span class="shrink-0 text-sm font-semibold text-primary">✦</span>
+
+        <template v-if="renamingSession">
+          <Input
+            ref="renameInputRef"
+            v-model:value="renameTitle"
+            size="small"
+            :maxlength="80"
+            placeholder="输入对话名称..."
+            class="min-w-0 flex-1"
+            @keydown="handleRenameKeydown"
+            @blur="finishRenameSession(true)"
+          />
+        </template>
+        <template v-else>
+          <Select
+            :value="activeSessionKey"
+            :options="sessionOptions"
+            :loading="loadingSessions"
+            placeholder="新对话"
+            size="small"
+            class="min-w-0 flex-1"
+            @change="(val) => handleSelectSession(String(val))"
+          />
+          <Tooltip title="重命名当前对话">
+            <Button
+              size="small"
+              type="text"
+              aria-label="重命名当前对话"
+              class="shrink-0 !px-1.5 text-muted-foreground hover:text-primary"
+              :disabled="
+                !activeSessionKey ||
+                isActiveSessionBusy ||
+                loadingSessionView
+              "
+              @click="startRenameSession"
+            >
+              ✎
+            </Button>
+          </Tooltip>
+        </template>
       </div>
+
       <div class="flex shrink-0 items-center gap-1">
-        <Button size="small" :disabled="sending" @click="handleNewSession">
-          新对话
-        </Button>
+        <Tooltip
+          :title="
+            statusInfo?.modelReady
+              ? `当前模型：${statusInfo.activeModelName}（点击前往模型配置）`
+              : '未配置默认模型，点击前往设置'
+          "
+        >
+          <button
+            type="button"
+            :aria-label="
+              statusInfo?.modelReady
+                ? `当前模型 ${statusInfo.activeModelName}，前往模型配置`
+                : '未配置默认模型，前往模型配置'
+            "
+            class="inline-flex h-6 max-w-28 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-muted/40 px-2 text-[11px] text-muted-foreground transition-colors hover:border-primary hover:text-primary"
+            @click="handleNavigateModelConfig"
+          >
+            <span
+              :class="
+                statusInfo?.modelReady ? 'bg-emerald-500' : 'bg-amber-500'
+              "
+              class="h-1.5 w-1.5 shrink-0 rounded-full"
+            ></span>
+            <span class="truncate">
+              {{
+                statusInfo?.modelReady
+                  ? statusInfo.activeModelName
+                  : '未配置'
+              }}
+            </span>
+          </button>
+        </Tooltip>
+
+        <Button size="small" @click="handleNewSession">+ 新对话</Button>
+
         <Popconfirm
           v-if="activeSessionKey"
-          title="确定删除当前会话吗？"
+          title="确定删除当前会话及其全部记录吗？"
+          :disabled="
+            isActiveSessionCompacting ||
+            isActiveSessionDeleting ||
+            isActiveSessionRefreshing ||
+            (activeSessionKey && stoppingSessionKeys[activeSessionKey]) ||
+            loadingSessionView
+          "
           @confirm="handleDeleteCurrentSession"
         >
-          <Button size="small" :disabled="sending">删除</Button>
+          <Button
+            size="small"
+            danger
+            ghost
+            aria-label="删除当前对话"
+            :disabled="
+              isActiveSessionCompacting ||
+              isActiveSessionDeleting ||
+              isActiveSessionRefreshing ||
+              (activeSessionKey && stoppingSessionKeys[activeSessionKey]) ||
+              loadingSessionView
+            "
+          >
+            删
+          </Button>
         </Popconfirm>
-        <Button v-if="showClose" size="small" @click="emit('close')">
-          {{ props.closeLabel }}
+
+        <Button
+          v-if="showClose"
+          size="small"
+          type="text"
+          :aria-label="closeLabel || '关闭'"
+          @click="emit('close')"
+        >
+          ✕
         </Button>
       </div>
     </div>
 
-    <!-- 会话切换与项目选择栏 -->
-    <div class="space-y-2 border-b border-border bg-muted/20 px-3 py-2">
+    <!-- 可折叠上下文面板：默认仅单行进度压缩条，点击展开默认项目与开发测试 -->
+    <div class="shrink-0 border-b border-border bg-muted/20 px-2.5 py-1.5">
       <div class="flex items-center gap-2">
-        <Select
-          :value="activeSessionKey"
-          :options="sessionOptions"
-          :loading="loadingSessions"
-          :disabled="sending"
-          placeholder="选择历史对话或直接发消息新建"
-          size="small"
-          class="min-w-0 flex-1"
-          @change="(val) => handleSelectSession(String(val))"
-        />
-        <Select
-          v-model:value="selectedProjectId"
-          :options="projectOptions"
-          allow-clear
-          placeholder="默认项目"
-          size="small"
-          class="w-36 shrink-0"
-        />
-      </div>
-
-      <div
-        v-if="isDev"
-        class="flex flex-wrap items-center justify-between gap-1 text-[11px]"
-      >
-        <div class="flex items-center gap-1">
-          <Button size="small" :disabled="sending" @click="handleSend('0')">
-            菜单
-          </Button>
-          <Button
-            size="small"
-            type="dashed"
-            @click="showDevTools = !showDevTools"
-          >
-            {{ showDevTools ? '收起开发快捷测试' : '开发快捷测试' }}
-          </Button>
-        </div>
-        <span class="text-muted-foreground">工具：erp_schema / query / write</span>
-      </div>
-
-      <div v-if="isDev && showDevTools" class="flex flex-wrap gap-1 pt-0.5">
         <Tooltip
-          v-for="preset in WRITE_IMAGE_PRESETS"
-          :key="preset.fileName"
-          :title="preset.tip"
+          :title="`活跃消息 ${meterStats.activeMessages} / 总消息 ${meterStats.totalMessages} 条 · 摘要 ${meterStats.summaryChars} 字 · 自动压缩阈值 ${meterStats.autoThresholdPct}%`"
         >
+          <div class="flex min-w-0 flex-1 items-center gap-2">
+            <div
+              role="progressbar"
+              :aria-valuenow="meterStats.pct"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              :aria-label="`上下文占用 ${meterStats.pct.toFixed(0)}%`"
+              class="h-1.5 min-w-12 flex-1 overflow-hidden rounded-full bg-border"
+            >
+              <div
+                :class="meterStats.barClass"
+                :style="{ width: `${meterStats.barWidth}%` }"
+                class="h-full rounded-full transition-all duration-200"
+              ></div>
+            </div>
+            <span
+              class="shrink-0 font-mono text-[11px] whitespace-nowrap text-muted-foreground"
+            >
+              上下文 {{ formatTok(meterStats.used) }} /
+              {{ formatTok(meterStats.win) }} ({{ meterStats.pct.toFixed(0) }}%)
+              <template v-if="meterStats.compactedCount > 0">
+                · 已压缩{{ meterStats.compactedCount }}次
+              </template>
+            </span>
+          </div>
+        </Tooltip>
+
+        <Tooltip title="手动压缩早期对话上下文并保留近期回合">
           <Button
             size="small"
-            type="primary"
-            ghost
-            :disabled="sending"
-            @click="handlePresetVoucherTest(preset)"
+            :loading="isActiveSessionCompacting"
+            :disabled="
+              !activeSessionKey ||
+              isActiveSessionBusy ||
+              loadingSessionView
+            "
+            @click="handleCompactSession"
           >
-            {{ preset.buttonLabel }}
+            {{ isActiveSessionCompacting ? '压缩中...' : '压缩' }}
           </Button>
         </Tooltip>
-        <Popover placement="bottomRight" trigger="click">
-          <template #content>
-            <div class="flex flex-col gap-1">
-              <Button size="small" :disabled="sending" @click="handleSend('1')">
-                1.查记忆
-              </Button>
-              <Button size="small" :disabled="sending" @click="handleSend('2')">
-                2.打卡候选人
-              </Button>
-              <Button
-                size="small"
-                :disabled="sending"
-                @click="handleSend('12')"
-              >
-                12.操作手册
-              </Button>
-              <Button
-                size="small"
-                danger
-                :disabled="sending"
-                @click="handleSend('8')"
-              >
-                8.财务红线拦截(403)
-              </Button>
-            </div>
-          </template>
-          <Button size="small">更多指令</Button>
-        </Popover>
+
+        <Tooltip :title="ctxExpanded ? '收起上下文选项' : '展开默认项目与选项'">
+          <Button
+            size="small"
+            type="text"
+            :aria-label="ctxExpanded ? '收起上下文选项' : '展开默认项目与选项'"
+            :aria-expanded="ctxExpanded"
+            class="shrink-0 !px-1.5 text-[11px] text-muted-foreground"
+            @click="toggleCtxExpanded"
+          >
+            {{ ctxExpanded ? '▴' : '▾' }}
+          </Button>
+        </Tooltip>
+      </div>
+
+      <div v-if="ctxExpanded" class="mt-2 space-y-1.5 border-t border-border/60 pt-2">
+        <div class="flex items-center gap-2">
+          <span class="shrink-0 text-[11px] text-muted-foreground">
+            默认项目
+          </span>
+          <Select
+            v-model:value="selectedProjectId"
+            :options="projectOptions"
+            allow-clear
+            placeholder="未绑定默认项目"
+            size="small"
+            class="min-w-0 flex-1"
+          />
+        </div>
+
+        <div
+          v-if="isDev"
+          class="flex flex-wrap items-center justify-between gap-1 text-[11px]"
+        >
+          <div class="flex items-center gap-1">
+            <Button
+              size="small"
+              :disabled="isActiveSessionBusy || loadingSessionView"
+              @click="handleSend('0')"
+            >
+              菜单
+            </Button>
+            <Button
+              size="small"
+              type="dashed"
+              @click="showDevTools = !showDevTools"
+            >
+              {{ showDevTools ? '收起开发测试' : '开发测试' }}
+            </Button>
+          </div>
+          <span class="text-muted-foreground">
+            工具：erp_schema / query / write
+          </span>
+        </div>
+
+        <div v-if="isDev && showDevTools" class="flex flex-wrap gap-1 pt-0.5">
+          <Tooltip
+            v-for="preset in WRITE_IMAGE_PRESETS"
+            :key="preset.fileName"
+            :title="preset.tip"
+          >
+            <Button
+              size="small"
+              type="primary"
+              ghost
+              :disabled="isActiveSessionBusy || loadingSessionView"
+              @click="handlePresetVoucherTest(preset)"
+            >
+              {{ preset.buttonLabel }}
+            </Button>
+          </Tooltip>
+          <Popover placement="bottomRight" trigger="click">
+            <template #content>
+              <div class="flex flex-col gap-1">
+                <Button
+                  size="small"
+                  :disabled="isActiveSessionBusy || loadingSessionView"
+                  @click="handleSend('1')"
+                >
+                  1.查记忆
+                </Button>
+                <Button
+                  size="small"
+                  :disabled="isActiveSessionBusy || loadingSessionView"
+                  @click="handleSend('2')"
+                >
+                  2.打卡候选人
+                </Button>
+                <Button
+                  size="small"
+                  :disabled="isActiveSessionBusy || loadingSessionView"
+                  @click="handleSend('12')"
+                >
+                  12.操作手册
+                </Button>
+                <Button
+                  size="small"
+                  danger
+                  :disabled="isActiveSessionBusy || loadingSessionView"
+                  @click="handleSend('8')"
+                >
+                  8.财务红线拦截(403)
+                </Button>
+              </div>
+            </template>
+            <Button size="small">更多指令</Button>
+          </Popover>
+        </div>
       </div>
 
       <Alert
@@ -826,167 +1993,237 @@ defineExpose({
         banner
         show-icon
         type="warning"
-        message="当前没有启用的默认模型，请先在「AI 管理 → 模型配置」中配置并启用默认模型。"
-        class="rounded text-xs"
+        message="当前没有启用的默认模型，请点击右上角状态胶囊前往配置。"
+        class="mt-1.5 rounded text-xs"
       />
     </div>
 
     <!-- 消息记录区 -->
-    <div ref="messageListRef" class="flex-1 space-y-3 overflow-y-auto p-3">
+    <div
+      ref="messageListRef"
+      class="flex-1 space-y-2.5 overflow-y-auto bg-muted/10 p-3"
+      @click="handleMessageListClick"
+    >
       <Empty
-        v-if="chatMessages.length === 0"
+        v-if="chatMessages.length === 0 && !summaryCardConfig"
         :image="Empty.PRESENTED_IMAGE_SIMPLE"
-        description="你好，我是 ERP 业务助手。可直接输入记工、报销、采购入库、台账查询需求，或上传现场/凭证图片。"
-        class="my-10"
+        description="你好，我是 ERP 业务助手，可在下方输入业务指令或上传凭证图片开始对话。"
+        class="my-12"
       />
 
-      <div
-        v-for="msg in chatMessages"
-        :key="msg.id"
-        :class="
-          msg.role === 'user'
-            ? 'flex flex-col items-end'
-            : 'flex flex-col items-start'
-        "
+      <!-- 若尚未对齐到具体消息之后（如首次自动压缩或摘要置顶），展示于流顶部 -->
+      <details
+        v-if="summaryCardConfig && summaryCardConfig.insertAfterIndex === -1"
+        class="ai-compact-card"
       >
+        <summary>
+          📦 已压缩早期对话上下文（第 {{ summaryCardConfig.compactedCount }} 次
+          · {{ summaryCardConfig.summaryText.length }} 字 · 点击查看摘要）
+        </summary>
+        <div class="ai-compact-body">{{ summaryCardConfig.summaryText }}</div>
+      </details>
+
+      <template v-for="(msg, msgIdx) in chatMessages" :key="msg.id">
         <div
-          :class="
+          :class="[
             msg.role === 'user'
-              ? 'max-w-[90%] rounded-lg bg-primary px-3 py-2 text-xs text-primary-foreground'
-              : 'w-full rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-foreground'
-          "
+              ? 'flex flex-col items-end'
+              : 'flex flex-col items-start',
+            isArchivedMessage(msg) ? 'opacity-75' : '',
+          ]"
         >
-          <details
-            v-if="msg.thinkingText"
-            class="mb-1.5 rounded bg-background/70 px-2 py-1 text-[11px] text-muted-foreground"
-          >
-            <summary class="cursor-pointer select-none">思考过程</summary>
-            <div class="mt-1 whitespace-pre-wrap break-words">
-              {{ msg.thinkingText }}
-            </div>
-          </details>
-
-          <div class="whitespace-pre-wrap break-words leading-relaxed">
-            {{ msg.text }}
-            <span
-              v-if="msg.streaming"
-              class="ml-1 inline-block h-3 w-1.5 animate-pulse bg-primary align-middle"
-            ></span>
-          </div>
-
-          <div v-if="msg.images?.length" class="mt-2 flex flex-wrap gap-1.5">
-            <div
-              v-for="img in msg.images"
-              :key="img.fileUrl"
-              class="overflow-hidden rounded border border-white/30 bg-background/80 p-1"
-            >
-              <Image
-                :src="img.fileUrl"
-                :width="56"
-                :height="56"
-                class="rounded object-cover"
-              />
-              <div class="mt-0.5 max-w-16 truncate text-[10px] opacity-85">
-                {{ img.fileName }}
-              </div>
-            </div>
-          </div>
-
-          <!-- 工具调用执行轨迹 -->
           <div
-            v-if="msg.toolTraces?.length"
-            class="mt-2 space-y-1.5 border-t border-border/70 pt-2"
+            :class="
+              msg.role === 'user'
+                ? 'max-w-[90%] rounded-lg rounded-br-sm bg-primary px-3 py-2 text-xs leading-relaxed text-primary-foreground'
+                : 'w-full rounded-lg border border-border bg-card px-3 py-2 text-xs text-foreground shadow-2xs'
+            "
           >
-            <div class="text-[11px] font-medium text-muted-foreground">
-              工具调用轨迹（{{ msg.toolTraces.length }} 步）
-            </div>
+            <!-- 思考过程与工具调用步骤条（置于正式回复结论之前，符合执行时间线） -->
             <div
-              v-for="(trace, idx) in msg.toolTraces"
-              :key="`${msg.id}-t-${idx}`"
-              class="rounded border border-border bg-background p-2"
+              v-if="
+                msg.role === 'assistant' &&
+                (msg.thinkingText || msg.toolTraces?.length)
+              "
+              :class="[
+                'space-y-1.5',
+                msg.text || msg.streaming ? 'mb-2' : '',
+              ]"
             >
-              <div class="flex flex-wrap items-center justify-between gap-1">
-                <div class="flex items-center gap-1.5">
-                  <code class="font-mono text-[11px] font-semibold">
+              <details v-if="msg.thinkingText" class="ai-step">
+                <summary class="ai-step-head">
+                  <span class="ai-step-dot bg-amber-500"></span>
+                  <span
+                    class="shrink-0 whitespace-nowrap font-medium text-foreground"
+                  >
+                    思考过程
+                  </span>
+                  <span class="ai-step-preview">
+                    {{ msg.thinkingText.replace(/\s+/g, ' ').trim() }}
+                  </span>
+                  <span
+                    class="shrink-0 whitespace-nowrap font-mono text-[10px] text-muted-foreground"
+                  >
+                    {{ msg.thinkingText.length }} 字
+                  </span>
+                </summary>
+                <div
+                  class="ai-step-body whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-muted-foreground"
+                >
+                  {{ msg.thinkingText }}
+                </div>
+              </details>
+
+              <details
+                v-for="(trace, idx) in msg.toolTraces || []"
+                :key="`${msg.id}-t-${idx}`"
+                class="ai-step"
+              >
+                <summary class="ai-step-head">
+                  <span
+                    :class="
+                      trace.status === 'RUNNING'
+                        ? 'animate-ping bg-primary'
+                        : trace.status === 'ERROR' ||
+                            trace.status === 'FORBIDDEN'
+                          ? 'bg-red-500'
+                          : trace.status === 'NEED_CONFIRM'
+                            ? 'bg-amber-500'
+                            : 'bg-emerald-500'
+                    "
+                    class="ai-step-dot"
+                  ></span>
+                  <code
+                    class="shrink-0 whitespace-nowrap font-mono text-[11px] font-semibold"
+                  >
                     {{ trace.toolName }}
                   </code>
                   <Tag
                     :color="getTraceStatusColor(trace.status)"
-                    class="m-0 text-[10px]"
+                    class="m-0 shrink-0 text-[10px]"
                   >
                     {{ trace.status }}
                   </Tag>
-                  <Tag v-if="trace.bizNo" color="blue" class="m-0 text-[10px]">
+                  <Tag
+                    v-if="trace.bizNo"
+                    color="blue"
+                    class="m-0 shrink-0 text-[10px]"
+                  >
                     {{ trace.bizNo }}
                   </Tag>
-                </div>
-                <div class="flex items-center gap-1.5">
-                  <Button
-                    v-if="resolveTraceRoute(trace.bizType)"
-                    size="small"
-                    type="link"
-                    class="!h-auto !p-0 text-[11px]"
-                    @click="handleNavigateTrace(trace.bizType)"
-                  >
-                    前往{{ resolveTraceRoute(trace.bizType)?.label }}
-                  </Button>
+                  <span class="ai-step-preview">
+                    {{ trace.summary || '' }}
+                  </span>
                   <span
                     v-if="trace.durationMs"
-                    class="text-[10px] text-muted-foreground"
+                    class="shrink-0 whitespace-nowrap font-mono text-[10px] text-muted-foreground"
                   >
                     {{ trace.durationMs }}ms
                   </span>
-                </div>
-              </div>
-
-              <div
-                v-if="trace.summary"
-                class="mt-1 text-[11px] text-foreground/90"
-              >
-                {{ trace.summary }}
-              </div>
-
-              <div
-                v-if="trace.warnings?.length"
-                class="mt-1 space-y-0.5 text-[11px] text-amber-600"
-              >
-                <div v-for="(w, wIdx) in trace.warnings" :key="wIdx">
-                  ⚠ {{ w }}
-                </div>
-              </div>
-
-              <details
-                v-if="trace.status !== 'RUNNING'"
-                class="mt-1 text-[10px] text-muted-foreground"
-              >
-                <summary class="cursor-pointer select-none">
-                  查看入参 / 出参 JSON
                 </summary>
-                <pre
-                  class="mt-1 max-h-40 overflow-auto rounded bg-muted p-1.5 font-mono text-[10px]"
-                >
-args: {{ formatTraceJson(trace.argumentsJson) }}
+                <div class="ai-step-body space-y-1.5">
+                  <div
+                    v-if="trace.summary"
+                    class="text-[11px] text-foreground"
+                  >
+                    {{ trace.summary }}
+                  </div>
+                  <div
+                    v-if="trace.warnings?.length"
+                    class="space-y-0.5 text-[11px] text-amber-600"
+                  >
+                    <div v-for="(w, wIdx) in trace.warnings" :key="wIdx">
+                      ⚠ {{ w }}
+                    </div>
+                  </div>
+                  <div v-if="resolveTraceRoute(trace.bizType)">
+                    <Button
+                      size="small"
+                      type="link"
+                      class="!h-auto !p-0 text-[11px]"
+                      @click="handleNavigateTrace(trace.bizType)"
+                    >
+                      前往{{ resolveTraceRoute(trace.bizType)?.label }} →
+                    </Button>
+                  </div>
+                  <pre
+                    v-if="trace.status !== 'RUNNING'"
+                    class="m-0 max-h-40 overflow-auto rounded bg-muted p-1.5 font-mono text-[10px] leading-snug"
+                  >args: {{ formatTraceJson(trace.argumentsJson) }}
 result: {{ formatTraceJson(trace.rawResult) }}</pre>
+                </div>
               </details>
             </div>
-          </div>
 
-          <div v-if="msg.pendingConfirmAction" class="mt-2">
-            <Button
-              size="small"
-              type="primary"
-              :disabled="sending"
-              @click="handleSend(msg.pendingConfirmAction.replyText)"
+            <!-- 用户纯文本 / 助手安全 Markdown 正文结论 -->
+            <div
+              v-if="msg.role === 'user'"
+              class="whitespace-pre-wrap break-words leading-relaxed"
             >
-              {{ msg.pendingConfirmAction.label }}
-            </Button>
+              {{ msg.text }}
+            </div>
+            <div v-else class="ai-md break-words">
+              <div
+                v-if="msg.text"
+                v-dompurify-html="renderAssistantMarkdown(msg.text)"
+              ></div>
+              <span
+                v-if="msg.streaming"
+                class="ml-1 inline-block h-3 w-1.5 animate-pulse bg-primary align-middle"
+              ></span>
+            </div>
+
+            <!-- 上传图片附件缩略图 -->
+            <div v-if="msg.images?.length" class="mt-2 flex flex-wrap gap-1.5">
+              <div
+                v-for="img in msg.images"
+                :key="img.fileUrl"
+                class="overflow-hidden rounded border border-white/30 bg-background/80 p-1"
+              >
+                <Image
+                  :src="img.fileUrl"
+                  :width="56"
+                  :height="56"
+                  class="rounded object-cover"
+                />
+                <div class="mt-0.5 max-w-16 truncate text-[10px] opacity-85">
+                  {{ img.fileName }}
+                </div>
+              </div>
+            </div>
+
+            <div v-if="msg.pendingConfirmAction" class="mt-2">
+              <Button
+                size="small"
+                type="primary"
+                :disabled="isActiveSessionBusy || loadingSessionView"
+                @click="handleSend(msg.pendingConfirmAction.replyText)"
+              >
+                {{ msg.pendingConfirmAction.label }}
+              </Button>
+            </div>
           </div>
         </div>
-      </div>
+
+        <!-- 在已压缩分界处渲染摘要卡片 -->
+        <details
+          v-if="
+            summaryCardConfig && summaryCardConfig.insertAfterIndex === msgIdx
+          "
+          class="ai-compact-card"
+        >
+          <summary>
+            📦 已压缩早期对话上下文（第
+            {{ summaryCardConfig.compactedCount }} 次 ·
+            {{ summaryCardConfig.summaryText.length }} 字 · 点击查看摘要）
+          </summary>
+          <div class="ai-compact-body">{{ summaryCardConfig.summaryText }}</div>
+        </details>
+      </template>
     </div>
 
     <!-- 底部输入与传图区 -->
-    <div class="border-t border-border p-2.5">
+    <div class="shrink-0 border-t border-border p-2.5">
       <div v-if="pendingImages.length > 0" class="mb-2 flex flex-wrap gap-1.5">
         <div
           v-for="item in pendingImages"
@@ -1001,6 +2238,7 @@ result: {{ formatTraceJson(trace.rawResult) }}</pre>
           <span class="max-w-28 truncate">{{ item.file.name }}</span>
           <button
             type="button"
+            :aria-label="`移除图片 ${item.file.name}`"
             class="ml-0.5 cursor-pointer text-muted-foreground hover:text-destructive"
             @click="removePendingImage(item.id)"
           >
@@ -1021,7 +2259,7 @@ result: {{ formatTraceJson(trace.rawResult) }}</pre>
       <Input.TextArea
         v-model:value="inputText"
         :auto-size="{ minRows: 2, maxRows: 4 }"
-        placeholder="输入业务指令或提问，支持粘贴/上传凭证与现场图片（Enter 发送，Shift+Enter 换行）"
+        :placeholder="inputPlaceholder"
         @keydown="handleTextareaKeydown"
         @paste="handlePaste"
       />
@@ -1031,7 +2269,11 @@ result: {{ formatTraceJson(trace.rawResult) }}</pre>
           支持：PNG/JPG/WEBP（≤10MB）
         </span>
         <div class="flex items-center gap-1.5">
-          <Button size="small" :disabled="sending" @click="triggerFilePick">
+          <Button
+            size="small"
+            :disabled="isActiveSessionBusy || loadingSessionView"
+            @click="triggerFilePick"
+          >
             上传图片
           </Button>
           <Button
@@ -1042,7 +2284,13 @@ result: {{ formatTraceJson(trace.rawResult) }}</pre>
           >
             停止生成
           </Button>
-          <Button v-else size="small" type="primary" @click="handleSend()">
+          <Button
+            v-else
+            size="small"
+            type="primary"
+            :disabled="isActiveSessionBusy || loadingSessionView"
+            @click="handleSend()"
+          >
             发送
           </Button>
         </div>
@@ -1050,3 +2298,212 @@ result: {{ formatTraceJson(trace.rawResult) }}</pre>
     </div>
   </div>
 </template>
+
+<style scoped>
+.ai-compact-card {
+  overflow: hidden;
+  border: 1px dashed hsl(var(--primary) / 40%);
+  border-radius: 6px;
+  background: hsl(var(--primary) / 4%);
+}
+
+.ai-compact-card > summary {
+  padding: 6px 10px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: hsl(var(--primary));
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+}
+
+.ai-compact-card > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ai-compact-body {
+  max-height: 220px;
+  padding: 8px 10px;
+  overflow-y: auto;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: hsl(var(--muted-foreground));
+  white-space: pre-wrap;
+  background: hsl(var(--card));
+  border-top: 1px dashed hsl(var(--primary) / 25%);
+}
+
+.ai-step {
+  overflow: hidden;
+  border: 1px solid hsl(var(--border));
+  border-radius: 6px;
+  background: hsl(var(--muted) / 25%);
+}
+
+.ai-step-head {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+}
+
+.ai-step-head::-webkit-details-marker {
+  display: none;
+}
+
+.ai-step-head:hover {
+  background: hsl(var(--muted) / 50%);
+}
+
+.ai-step-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+}
+
+.ai-step-preview {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  color: hsl(var(--muted-foreground));
+  white-space: nowrap;
+}
+
+.ai-step-body {
+  max-height: 220px;
+  padding: 7px 9px;
+  overflow-y: auto;
+  background: hsl(var(--card));
+  border-top: 1px solid hsl(var(--border));
+}
+
+.ai-md :deep(p) {
+  margin: 0 0 6px;
+  line-height: 1.6;
+}
+
+.ai-md :deep(p:last-child) {
+  margin-bottom: 0;
+}
+
+.ai-md :deep(h1),
+.ai-md :deep(h2),
+.ai-md :deep(h3),
+.ai-md :deep(h4) {
+  margin: 8px 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.ai-md :deep(ul),
+.ai-md :deep(ol) {
+  padding-left: 18px;
+  margin: 4px 0 6px;
+}
+
+.ai-md :deep(ul) {
+  list-style-type: disc;
+}
+
+.ai-md :deep(ol) {
+  list-style-type: decimal;
+}
+
+.ai-md :deep(li) {
+  margin: 2px 0;
+  line-height: 1.55;
+}
+
+.ai-md :deep(blockquote) {
+  padding: 2px 8px;
+  margin: 4px 0 6px;
+  color: hsl(var(--muted-foreground));
+  border-left: 2px solid hsl(var(--border));
+}
+
+.ai-md :deep(code) {
+  padding: 1px 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  background: hsl(var(--muted) / 60%);
+  border-radius: 3px;
+}
+
+.ai-md :deep(table) {
+  display: block;
+  width: 100%;
+  margin: 6px 0;
+  overflow-x: auto;
+  font-size: 11.5px;
+  border-collapse: collapse;
+}
+
+.ai-md :deep(th),
+.ai-md :deep(td) {
+  padding: 4px 7px;
+  text-align: left;
+  border: 1px solid hsl(var(--border));
+}
+
+.ai-md :deep(th) {
+  font-weight: 600;
+  background: hsl(var(--muted) / 40%);
+}
+
+.ai-md :deep(.ai-code-wrap) {
+  margin: 6px 0;
+  overflow: hidden;
+  border: 1px solid hsl(var(--border));
+  border-radius: 6px;
+  background: hsl(var(--muted) / 30%);
+}
+
+.ai-md :deep(.ai-code-head) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  color: hsl(var(--muted-foreground));
+  background: hsl(var(--muted) / 50%);
+  border-bottom: 1px solid hsl(var(--border));
+}
+
+.ai-md :deep(.ai-code-copy-btn) {
+  padding: 1px 6px;
+  font-size: 10.5px;
+  color: hsl(var(--foreground));
+  cursor: pointer;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: 4px;
+}
+
+.ai-md :deep(.ai-code-copy-btn:hover) {
+  color: hsl(var(--primary));
+  border-color: hsl(var(--primary));
+}
+
+.ai-md :deep(.ai-code-wrap pre) {
+  max-height: 220px;
+  padding: 8px;
+  margin: 0;
+  overflow: auto;
+}
+
+.ai-md :deep(.ai-code-wrap pre code) {
+  padding: 0;
+  background: transparent;
+}
+</style>

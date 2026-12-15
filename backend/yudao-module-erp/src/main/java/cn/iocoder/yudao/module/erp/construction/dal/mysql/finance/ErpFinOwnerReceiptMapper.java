@@ -5,6 +5,7 @@ import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receipt.OwnerReceiptPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinOwnerReceiptDO;
+import cn.iocoder.yudao.module.erp.construction.enums.OwnerReceiptStatusEnum;
 import org.apache.ibatis.annotations.Mapper;
 
 import java.time.LocalDate;
@@ -64,6 +65,12 @@ public interface ErpFinOwnerReceiptMapper extends BaseMapperX<ErpFinOwnerReceipt
                 .geIfPresent(ErpFinOwnerReceiptDO::getReceiptDate, beginDate)
                 .leIfPresent(ErpFinOwnerReceiptDO::getReceiptDate, endDate)
                 .orderByAsc(ErpFinOwnerReceiptDO::getReceiptDate)
+                .orderByAsc(ErpFinOwnerReceiptDO::getId));
+    }
+
+    default List<ErpFinOwnerReceiptDO> selectListDraft() {
+        return selectList(new LambdaQueryWrapperX<ErpFinOwnerReceiptDO>()
+                .eq(ErpFinOwnerReceiptDO::getStatus, OwnerReceiptStatusEnum.DRAFT.getStatus())
                 .orderByAsc(ErpFinOwnerReceiptDO::getId));
     }
 

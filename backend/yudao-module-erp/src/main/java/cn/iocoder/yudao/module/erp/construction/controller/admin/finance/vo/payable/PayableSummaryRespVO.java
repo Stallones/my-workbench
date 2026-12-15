@@ -30,6 +30,12 @@ public class PayableSummaryRespVO {
     @Schema(description = "未付余额，单位：元（采购退货为负）", requiredMode = Schema.RequiredMode.REQUIRED, example = "8000.000000")
     private BigDecimal unpaidAmount;
 
+    @Schema(description = "待出纳确认付款金额，单位：元（采购退货为负）", example = "230.000000")
+    private BigDecimal pendingPaymentAmount;
+
+    @Schema(description = "当前可发起付款金额，单位：元（采购退货为负）", example = "7770.000000")
+    private BigDecimal availableAmount;
+
     @Schema(description = "单据数量", requiredMode = Schema.RequiredMode.REQUIRED, example = "3")
     private Long count;
 

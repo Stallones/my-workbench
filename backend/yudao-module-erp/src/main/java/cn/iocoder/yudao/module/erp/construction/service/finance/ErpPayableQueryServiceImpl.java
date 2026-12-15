@@ -9,6 +9,8 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.paya
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payable.PayableSummaryReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payable.PayableSummaryRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payable.PayableUnpaidListReqVO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimbursePurchaseInDO;
@@ -20,6 +22,8 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachin
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineShiftDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimbursePurchaseInMapper;
@@ -34,6 +38,7 @@ import cn.iocoder.yudao.module.erp.construction.enums.PayeeTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayrollScopeTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayrollStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentItemBizTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.PaymentStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PurchaseSettlementModeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ReimburseStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
@@ -93,6 +98,10 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
 
     private static final String SOURCE_GROUP_PURCHASE = "PURCHASE";
     private static final String SOURCE_GROUP_MACHINE = "MACHINE";
+    private static final String STAGE_PENDING_PUSH = "PENDING_PUSH";
+    private static final String STAGE_IN_TRANSIT = "IN_TRANSIT";
+    private static final String STAGE_PAID = "PAID";
+    private static final String STAGE_ALL = "ALL";
 
     private static final Set<String> SOURCE_TYPES = Set.of(
             PaymentItemBizTypeEnum.PURCHASE_IN.getBizType(),
@@ -134,12 +143,17 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
     private AdminUserService adminUserService;
     @Resource
     private ErpMasterDataAdapter erpAdapter;
+    @Resource
+    private ErpFinPaymentMapper paymentMapper;
+    @Resource
+    private ErpFinPaymentItemMapper paymentItemMapper;
 
     @Override
     public PageResult<PayableRespVO> getPayablePage(PayablePageReqVO reqVO) {
         List<PayableRespVO> rows = buildPayableRows(reqVO.getProjectId(), reqVO.getSourceType(),
                 reqVO.getSupplierId(), null, null);
         rows = filterByStatus(rows, reqVO.getStatus());
+        rows = filterByStage(rows, reqVO.getStage());
         return page(reqVO, rows);
     }
 
@@ -150,7 +164,7 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
         return rows.stream()
                 // 私户垫付由报销侧形成实际应付，采购入库侧不能再次进入付款选源
                 .filter(row -> !isPrivateAdvancePurchaseIn(row))
-                .filter(row -> nullToZero(row.getUnpaidAmount()).signum() != 0)
+                .filter(row -> nullToZero(row.getAvailableAmount()).signum() != 0)
                 .toList();
     }
 
@@ -159,6 +173,7 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
         List<PayableRespVO> rows = buildPayableRows(reqVO.getProjectId(), reqVO.getSourceType(),
                 reqVO.getSupplierId(), null, null);
         rows = filterByStatus(rows, reqVO.getStatus());
+        rows = filterByStage(rows, reqVO.getStage());
         Map<String, PayableSummaryRespVO> summaryMap = new LinkedHashMap<>();
         for (PayableRespVO row : rows) {
             // 私户垫付仅在明细保留“待私户报销”提示，金额不进入应付汇总
@@ -175,12 +190,18 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
                 vo.setTotalAmount(zero());
                 vo.setPaidAmount(zero());
                 vo.setUnpaidAmount(zero());
+                vo.setPendingPaymentAmount(zero());
+                vo.setAvailableAmount(zero());
                 vo.setCount(0L);
                 return vo;
             });
             summary.setTotalAmount(scale(summary.getTotalAmount().add(nullToZero(row.getTotalAmount()))));
             summary.setPaidAmount(scale(summary.getPaidAmount().add(nullToZero(row.getPaidAmount()))));
             summary.setUnpaidAmount(scale(summary.getUnpaidAmount().add(nullToZero(row.getUnpaidAmount()))));
+            summary.setPendingPaymentAmount(scale(summary.getPendingPaymentAmount()
+                    .add(nullToZero(row.getPendingPaymentAmount()))));
+            summary.setAvailableAmount(scale(summary.getAvailableAmount()
+                    .add(nullToZero(row.getAvailableAmount()))));
             summary.setCount(summary.getCount() + 1);
         }
         return new ArrayList<>(summaryMap.values());
@@ -349,9 +370,10 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
         if (payeeId != null) {
             rows.removeIf(row -> !Objects.equals(row.getPayeeId(), payeeId));
         }
-        // 2. 批量补充项目、收款方名称
+        // 2. 批量补充项目、收款方名称与在途待确认占用
         fillProjectNames(rows);
         fillPayeeNames(rows);
+        fillPendingPaymentReservations(rows);
         // 3. 按基准日、来源单据倒序
         rows.sort(Comparator.comparing(PayableRespVO::getSourceDate,
                         Comparator.<LocalDate>nullsLast(Comparator.<LocalDate>reverseOrder()))
@@ -635,6 +657,89 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
             return rows;
         }
         return rows.stream().filter(row -> status.equals(row.getStatus())).toList();
+    }
+
+    private static List<PayableRespVO> filterByStage(List<PayableRespVO> rows, String stage) {
+        if (StrUtil.isBlank(stage) || STAGE_ALL.equalsIgnoreCase(stage)) {
+            return rows;
+        }
+        if (STAGE_PENDING_PUSH.equalsIgnoreCase(stage)) {
+            return rows.stream()
+                    .filter(row -> !isPrivateAdvancePurchaseIn(row))
+                    .filter(row -> nullToZero(row.getAvailableAmount()).signum() != 0)
+                    .toList();
+        }
+        if (STAGE_IN_TRANSIT.equalsIgnoreCase(stage)) {
+            return rows.stream()
+                    .filter(row -> nullToZero(row.getPendingPaymentAmount()).signum() != 0)
+                    .toList();
+        }
+        if (STAGE_PAID.equalsIgnoreCase(stage)) {
+            return rows.stream()
+                    .filter(row -> PAYABLE_STATUS_PAID.equals(row.getStatus()))
+                    .toList();
+        }
+        return rows;
+    }
+
+    private void fillPendingPaymentReservations(List<PayableRespVO> rows) {
+        if (CollUtil.isEmpty(rows)) {
+            return;
+        }
+        if (paymentMapper == null || paymentItemMapper == null) {
+            rows.forEach(row -> {
+                row.setPendingPaymentAmount(zero());
+                row.setAvailableAmount(isPrivateAdvancePurchaseIn(row) ? zero() : scale(row.getUnpaidAmount()));
+                row.setPendingPaymentNos(Collections.emptyList());
+            });
+            return;
+        }
+        List<ErpFinPaymentDO> pendingPayments = paymentMapper.selectListPendingConfirm();
+        Map<String, BigDecimal> reservedAmountMap = new LinkedHashMap<>();
+        Map<String, Set<String>> reservedNosMap = new LinkedHashMap<>();
+        if (CollUtil.isNotEmpty(pendingPayments)) {
+            Map<Long, ErpFinPaymentDO> paymentMap = convertMap(pendingPayments, ErpFinPaymentDO::getId);
+            List<ErpFinPaymentItemDO> items = paymentItemMapper.selectListByPaymentIds(paymentMap.keySet());
+            for (ErpFinPaymentItemDO item : items) {
+                if (StrUtil.isBlank(item.getBizType()) || item.getBizId() == null) {
+                    continue;
+                }
+                ErpFinPaymentDO payment = paymentMap.get(item.getPaymentId());
+                if (payment == null) {
+                    continue;
+                }
+                String key = item.getBizType() + ":" + item.getBizId();
+                reservedAmountMap.merge(key, scale(item.getAmount()), BigDecimal::add);
+                String docNo = StrUtil.isNotBlank(payment.getNo()) ? payment.getNo() : "#" + payment.getId();
+                reservedNosMap.computeIfAbsent(key, ignored -> new LinkedHashSet<>()).add(docNo);
+            }
+        }
+        for (PayableRespVO row : rows) {
+            BigDecimal unpaid = scale(row.getUnpaidAmount());
+            if (unpaid.signum() == 0 || isPrivateAdvancePurchaseIn(row)) {
+                row.setPendingPaymentAmount(zero());
+                row.setAvailableAmount(isPrivateAdvancePurchaseIn(row) ? zero() : unpaid);
+                row.setPendingPaymentNos(Collections.emptyList());
+                continue;
+            }
+            String key = row.getSourceType() + ":" + row.getSourceId();
+            BigDecimal rawPending = scale(reservedAmountMap.get(key));
+            Set<String> rawNos = reservedNosMap.getOrDefault(key, Collections.emptySet());
+            BigDecimal pending;
+            if (unpaid.signum() > 0) {
+                pending = rawPending.max(BigDecimal.ZERO).min(unpaid);
+            } else {
+                pending = rawPending.min(BigDecimal.ZERO).max(unpaid);
+            }
+            BigDecimal available = scale(unpaid.subtract(pending));
+            row.setPendingPaymentAmount(pending);
+            row.setAvailableAmount(available);
+            row.setPendingPaymentNos(pending.signum() != 0 && !rawNos.isEmpty()
+                    ? new ArrayList<>(rawNos) : Collections.emptyList());
+            if (available.signum() == 0 && pending.signum() != 0) {
+                row.setStatusName("待出纳确认");
+            }
+        }
     }
 
     private static <T> PageResult<T> page(PageParam pageParam, List<T> rows) {

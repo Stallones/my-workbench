@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.erp.construction.service.finance;
 
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.system.service.user.AdminUserService;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseApproveReqVO;
@@ -8,10 +9,15 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reim
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseBatchSettleReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseBatchApproveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseItemSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimbursePageReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseTreeReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseTreeRespVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinAttachmentDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimbursePurchaseInDO;
@@ -22,6 +28,7 @@ import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAttachmentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimbursePurchaseInMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollMapper;
@@ -29,6 +36,7 @@ import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.enums.LoanOffsetBizTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.PaymentStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ReimburseStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpTeamService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpWorkerService;
@@ -69,6 +77,7 @@ import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -131,6 +140,8 @@ class ErpFinReimburseServiceImplTest {
     private ErpPurchaseInMapper purchaseInMapper;
     @Mock
     private ErpFinPaymentItemMapper paymentItemMapper;
+    @Mock
+    private ErpFinPaymentMapper paymentMapper;
     @Mock
     private ErpFinPaymentService paymentService;
     @Mock
@@ -1373,6 +1384,50 @@ class ErpFinReimburseServiceImplTest {
         String sqlSet = wrapperCaptor.getValue().getSqlSet();
         assertThat(sqlSet).contains("project_id=", "claimant_id=", "original_pay_channel=", "remark=", "proof_images=");
         assertThat(sqlSet).doesNotContain("summary=");
+    }
+
+    @Test
+    void getReimburseTree_withStatusFilter_usesFilteredMapperAndReflectsOnlyMatchingRows() {
+        ErpProjectDO p1 = new ErpProjectDO();
+        p1.setId(1L);
+        p1.setName("一号项目");
+        when(projectService.getProjectSimpleList()).thenReturn(List.of(p1));
+
+        ErpFinReimburseDO draft = ErpFinReimburseDO.builder()
+                .id(10L).projectId(1L).claimantName("胡永斌").amount(new BigDecimal("230.00")).build();
+        ReimburseTreeReqVO filter = new ReimburseTreeReqVO();
+        filter.setStatus(ReimburseStatusEnum.DRAFT.getStatus());
+        when(reimburseMapper.selectListForTree(filter)).thenReturn(List.of(draft));
+
+        List<ReimburseTreeRespVO> tree = reimburseService.getReimburseTree(filter);
+        assertThat(tree).hasSize(1);
+        assertThat(tree.get(0).getCount()).isEqualTo(1L);
+        assertThat(tree.get(0).getChildren().get(0).getClaimantName()).isEqualTo("胡永斌");
+    }
+
+    @Test
+    void getReimbursePage_approvedWithDraftPayment_fillsPendingPaymentFields() {
+        ErpFinReimburseDO approved = reimburseDraft(new BigDecimal("230.00"));
+        approved.setStatus(ReimburseStatusEnum.APPROVED.getStatus());
+        approved.setApprovedAmount(new BigDecimal("230.00"));
+        approved.setClaimantName("胡永斌");
+        when(reimburseMapper.selectPage(any(ReimbursePageReqVO.class)))
+                .thenReturn(new PageResult<>(List.of(approved), 1L));
+        when(projectService.getProjectList(anyCollection())).thenReturn(List.of());
+        when(reimbursePurchaseInMapper.selectListByReimburseIds(anyCollection())).thenReturn(List.of());
+        when(paymentItemMapper.selectListByBizIds(eq(DocumentBizTypeConstants.REIMBURSE), anyCollection()))
+                .thenReturn(List.of(ErpFinPaymentItemDO.builder()
+                        .id(3L).paymentId(3L).bizType("REIMBURSE").bizId(REIMBURSE_ID)
+                        .amount(new BigDecimal("230.00")).build()));
+        when(paymentMapper.selectBatchIds(anyCollection())).thenReturn(List.of(
+                ErpFinPaymentDO.builder().id(3L).no("FK20261214000001")
+                        .status(PaymentStatusEnum.DRAFT.getStatus()).build()));
+
+        PageResult<ReimburseRespVO> page = reimburseService.getReimbursePage(new ReimbursePageReqVO());
+        assertThat(page.getList()).hasSize(1);
+        ReimburseRespVO vo = page.getList().get(0);
+        assertThat(vo.getPendingPaymentAmount()).isEqualByComparingTo("230.000000");
+        assertThat(vo.getPendingPaymentNos()).containsExactly("FK20261214000001");
     }
 
 }

@@ -218,26 +218,6 @@ export function useGridFormSchema(): VbenFormSchema[] {
       },
     },
     {
-      fieldName: 'status',
-      label: '状态',
-      component: 'Select',
-      componentProps: {
-        options: getShiftStatusOptions(),
-        allowClear: true,
-        placeholder: '全部状态',
-      },
-    },
-    {
-      fieldName: 'settled',
-      label: '结算状态',
-      component: 'Select',
-      componentProps: {
-        options: SHIFT_SETTLED_OPTIONS,
-        allowClear: true,
-        placeholder: '全部结算状态',
-      },
-    },
-    {
       fieldName: 'workDate',
       label: '作业日期',
       component: 'RangePicker',

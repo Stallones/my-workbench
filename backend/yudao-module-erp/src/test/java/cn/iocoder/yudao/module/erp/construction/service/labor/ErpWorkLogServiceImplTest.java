@@ -422,6 +422,72 @@ class ErpWorkLogServiceImplTest {
                 .containsIgnoringCase("id DESC");
     }
 
+    @Test
+    void buildPageQuery_stagePendingConfirm_filtersDraftAndSubmitted() {
+        WorkLogPageReqVO reqVO = new WorkLogPageReqVO();
+        reqVO.setStage("PENDING_CONFIRM");
+        reqVO.setStatus(WorkLogStatusEnum.CONFIRMED.getStatus());
+
+        LambdaQueryWrapper<ErpWorkLogDO> wrapper = ErpWorkLogMapper.buildPageQuery(reqVO);
+
+        assertThat(wrapper.getSqlSegment())
+                .contains("status")
+                .containsIgnoringCase("in");
+        assertThat(wrapper.getParamNameValuePairs().values())
+                .contains(WorkLogStatusEnum.DRAFT.getStatus(), WorkLogStatusEnum.SUBMITTED.getStatus())
+                .doesNotContain(WorkLogStatusEnum.CONFIRMED.getStatus());
+    }
+
+    @Test
+    void buildPageQuery_stageWaitPayroll_filtersConfirmedWithoutPayrollItem() {
+        WorkLogPageReqVO reqVO = new WorkLogPageReqVO();
+        reqVO.setStage("WAIT_PAYROLL");
+
+        LambdaQueryWrapper<ErpWorkLogDO> wrapper = ErpWorkLogMapper.buildPageQuery(reqVO);
+
+        assertThat(wrapper.getSqlSegment())
+                .contains("status")
+                .containsIgnoringCase("NOT EXISTS")
+                .contains("erp_work_log_item wi")
+                .contains("wi.log_id = erp_work_log.id")
+                .contains("wi.payroll_id IS NOT NULL");
+        assertThat(wrapper.getParamNameValuePairs().values())
+                .contains(WorkLogStatusEnum.CONFIRMED.getStatus());
+    }
+
+    @Test
+    void buildPageQuery_stageInPayroll_filtersConfirmedWithPayrollItem() {
+        WorkLogPageReqVO reqVO = new WorkLogPageReqVO();
+        reqVO.setStage("IN_PAYROLL");
+
+        LambdaQueryWrapper<ErpWorkLogDO> wrapper = ErpWorkLogMapper.buildPageQuery(reqVO);
+
+        assertThat(wrapper.getSqlSegment())
+                .contains("status")
+                .containsIgnoringCase("EXISTS")
+                .doesNotContainIgnoringCase("NOT EXISTS")
+                .contains("erp_work_log_item wi")
+                .contains("wi.log_id = erp_work_log.id")
+                .contains("wi.payroll_id IS NOT NULL");
+        assertThat(wrapper.getParamNameValuePairs().values())
+                .contains(WorkLogStatusEnum.CONFIRMED.getStatus());
+    }
+
+    @Test
+    void buildPageQuery_stageAll_fallsBackToStatusFilter() {
+        WorkLogPageReqVO reqVO = new WorkLogPageReqVO();
+        reqVO.setStage("ALL");
+        reqVO.setStatus(WorkLogStatusEnum.CONFIRMED.getStatus());
+
+        LambdaQueryWrapper<ErpWorkLogDO> wrapper = ErpWorkLogMapper.buildPageQuery(reqVO);
+
+        assertThat(wrapper.getSqlSegment())
+                .contains("status =")
+                .doesNotContainIgnoringCase("EXISTS");
+        assertThat(wrapper.getParamNameValuePairs().values())
+                .contains(WorkLogStatusEnum.CONFIRMED.getStatus());
+    }
+
     // ========== 更新 / 删除 / 确认 / 作废 ==========
 
     @Test

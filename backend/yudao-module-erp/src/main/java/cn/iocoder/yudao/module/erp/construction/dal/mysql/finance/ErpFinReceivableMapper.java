@@ -20,8 +20,8 @@ import java.util.List;
 @Mapper
 public interface ErpFinReceivableMapper extends BaseMapperX<ErpFinReceivableDO> {
 
-    default PageResult<ErpFinReceivableDO> selectPage(ReceivablePageReqVO reqVO) {
-        return selectPage(reqVO, new LambdaQueryWrapperX<ErpFinReceivableDO>()
+    default LambdaQueryWrapperX<ErpFinReceivableDO> buildPageQuery(ReceivablePageReqVO reqVO) {
+        return new LambdaQueryWrapperX<ErpFinReceivableDO>()
                 .likeIfPresent(ErpFinReceivableDO::getNo, reqVO.getNo())
                 .eqIfPresent(ErpFinReceivableDO::getProjectId, reqVO.getProjectId())
                 .eqIfPresent(ErpFinReceivableDO::getContractId, reqVO.getContractId())
@@ -30,7 +30,15 @@ public interface ErpFinReceivableMapper extends BaseMapperX<ErpFinReceivableDO> 
                 .eqIfPresent(ErpFinReceivableDO::getStatus, reqVO.getStatus())
                 .betweenIfPresent(ErpFinReceivableDO::getDueDate, reqVO.getDueDate())
                 .orderByDesc(ErpFinReceivableDO::getReceivableDate)
-                .orderByDesc(ErpFinReceivableDO::getId));
+                .orderByDesc(ErpFinReceivableDO::getId);
+    }
+
+    default PageResult<ErpFinReceivableDO> selectPage(ReceivablePageReqVO reqVO) {
+        return selectPage(reqVO, buildPageQuery(reqVO));
+    }
+
+    default List<ErpFinReceivableDO> selectListByReq(ReceivablePageReqVO reqVO) {
+        return selectList(buildPageQuery(reqVO));
     }
 
     default ErpFinReceivableDO selectByIdForUpdate(Long id) {

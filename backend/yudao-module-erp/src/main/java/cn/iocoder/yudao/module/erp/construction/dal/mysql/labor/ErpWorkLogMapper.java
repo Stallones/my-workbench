@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.erp.construction.dal.mysql.labor;
 
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
@@ -34,8 +35,20 @@ public interface ErpWorkLogMapper extends BaseMapperX<ErpWorkLogDO> {
      */
     static LambdaQueryWrapper<ErpWorkLogDO> buildPageQuery(WorkLogPageReqVO reqVO) {
         LambdaQueryWrapperX<ErpWorkLogDO> wrapper = new LambdaQueryWrapperX<ErpWorkLogDO>()
-                .eqIfPresent(ErpWorkLogDO::getProjectId, reqVO.getProjectId())
-                .eqIfPresent(ErpWorkLogDO::getStatus, reqVO.getStatus());
+                .eqIfPresent(ErpWorkLogDO::getProjectId, reqVO.getProjectId());
+        String stage = StrUtil.trimToNull(reqVO.getStage());
+        if ("PENDING_CONFIRM".equalsIgnoreCase(stage)) {
+            wrapper.in(ErpWorkLogDO::getStatus,
+                    Arrays.asList(WorkLogStatusEnum.DRAFT.getStatus(), WorkLogStatusEnum.SUBMITTED.getStatus()));
+        } else if ("WAIT_PAYROLL".equalsIgnoreCase(stage)) {
+            wrapper.eq(ErpWorkLogDO::getStatus, WorkLogStatusEnum.CONFIRMED.getStatus())
+                    .notExists("SELECT 1 FROM erp_work_log_item wi WHERE wi.deleted = 0 AND wi.log_id = erp_work_log.id AND wi.payroll_id IS NOT NULL");
+        } else if ("IN_PAYROLL".equalsIgnoreCase(stage)) {
+            wrapper.eq(ErpWorkLogDO::getStatus, WorkLogStatusEnum.CONFIRMED.getStatus())
+                    .exists("SELECT 1 FROM erp_work_log_item wi WHERE wi.deleted = 0 AND wi.log_id = erp_work_log.id AND wi.payroll_id IS NOT NULL");
+        } else {
+            wrapper.eqIfPresent(ErpWorkLogDO::getStatus, reqVO.getStatus());
+        }
         LocalDate[] workDateRange = reqVO.getWorkDateRange();
         if (workDateRange != null && Arrays.stream(workDateRange).anyMatch(Objects::nonNull)) {
             wrapper.betweenIfPresent(ErpWorkLogDO::getWorkDate, workDateRange);

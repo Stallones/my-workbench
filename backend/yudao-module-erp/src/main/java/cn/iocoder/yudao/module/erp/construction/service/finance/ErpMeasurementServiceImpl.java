@@ -87,6 +87,7 @@ import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -744,15 +745,24 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
 
     @Override
     public PageResult<MeasurementRespVO> getMeasurementPage(MeasurementPageReqVO pageReqVO) {
-        PageResult<ErpFinMeasurementDO> pageResult = measurementMapper.selectPage(pageReqVO,
-                new LambdaQueryWrapperX<ErpFinMeasurementDO>()
-                        .eqIfPresent(ErpFinMeasurementDO::getProjectId, pageReqVO.getProjectId())
-                        .eqIfPresent(ErpFinMeasurementDO::getContractId, pageReqVO.getContractId())
-                        .eqIfPresent(ErpFinMeasurementDO::getPeriodYm, pageReqVO.getPeriodYm())
-                        .eqIfPresent(ErpFinMeasurementDO::getStatus, pageReqVO.getStatus())
-                        .betweenIfPresent(ErpFinMeasurementDO::getMeasureDate, pageReqVO.getMeasureDate())
-                        .orderByDesc(ErpFinMeasurementDO::getMeasureDate)
-                        .orderByDesc(ErpFinMeasurementDO::getId));
+        String stage = StrUtil.trimToNull(pageReqVO.getStage());
+        LambdaQueryWrapperX<ErpFinMeasurementDO> wrapper = new LambdaQueryWrapperX<ErpFinMeasurementDO>()
+                .eqIfPresent(ErpFinMeasurementDO::getProjectId, pageReqVO.getProjectId())
+                .eqIfPresent(ErpFinMeasurementDO::getContractId, pageReqVO.getContractId())
+                .eqIfPresent(ErpFinMeasurementDO::getPeriodYm, pageReqVO.getPeriodYm())
+                .betweenIfPresent(ErpFinMeasurementDO::getMeasureDate, pageReqVO.getMeasureDate());
+        if ("IN_PROGRESS".equalsIgnoreCase(stage)) {
+            wrapper.in(ErpFinMeasurementDO::getStatus, Arrays.asList(
+                    MeasurementStatusEnum.DRAFT.getStatus(),
+                    MeasurementStatusEnum.DECLARED.getStatus()));
+        } else if ("APPROVED".equalsIgnoreCase(stage)) {
+            wrapper.eq(ErpFinMeasurementDO::getStatus, MeasurementStatusEnum.APPROVED.getStatus());
+        } else {
+            wrapper.eqIfPresent(ErpFinMeasurementDO::getStatus, pageReqVO.getStatus());
+        }
+        wrapper.orderByDesc(ErpFinMeasurementDO::getMeasureDate)
+                .orderByDesc(ErpFinMeasurementDO::getId);
+        PageResult<ErpFinMeasurementDO> pageResult = measurementMapper.selectPage(pageReqVO, wrapper);
         return new PageResult<>(buildMeasurementRespVOList(pageResult.getList()), pageResult.getTotal());
     }
 

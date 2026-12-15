@@ -1,10 +1,6 @@
 package cn.iocoder.yudao.module.agent.service.runtime;
 
-import cn.iocoder.yudao.module.agent.controller.admin.vo.AgentSessionCreateReqVO;
-import cn.iocoder.yudao.module.agent.controller.admin.vo.AgentSessionRenameReqVO;
-import cn.iocoder.yudao.module.agent.controller.admin.vo.AgentSessionRespVO;
-import cn.iocoder.yudao.module.agent.controller.admin.vo.AgentStatusRespVO;
-import cn.iocoder.yudao.module.agent.controller.admin.vo.AgentTurnMessageRespVO;
+import cn.iocoder.yudao.module.agent.controller.admin.vo.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -27,7 +23,13 @@ public interface ErpAgentService {
 
     List<AgentTurnMessageRespVO> getSessionMessages(Long userId, String sessionKey);
 
+    AgentSessionStatsRespVO getSessionStats(Long userId, String sessionKey);
+
+    AgentSessionCompactRespVO compactSession(Long userId, AgentSessionCompactReqVO reqVO);
+
     SseEmitter streamChat(Long userId, String sessionKey, String message, List<MultipartFile> files, Long projectId);
+
+    SseEmitter attachChat(Long userId, String sessionKey);
 
     void stopChat(Long userId, String sessionKey);
 

@@ -13,6 +13,21 @@ import { getReimburseTree } from '#/api/erp/construction/finance';
 
 defineOptions({ name: 'ReimburseTree' });
 
+const props = withDefaults(
+  defineProps<{
+    expenseCategory?: string;
+    expenseDate?: string[];
+    rootLabel?: string;
+    status?: number;
+  }>(),
+  {
+    status: undefined,
+    expenseCategory: undefined,
+    expenseDate: undefined,
+    rootLabel: '全部项目',
+  },
+);
+
 const emit = defineEmits<{
   select: [selection: ReimburseTreeSelection];
 }>();
@@ -147,16 +162,17 @@ function buildTreeNodes(
     };
   });
 
+  const rootLabel = props.rootLabel || '全部项目';
   return [
     {
       key: '__ALL__',
       level: 'all',
       isLeaf: true,
       count: totalCount,
-      searchText: '全部报销',
+      searchText: rootLabel,
       title: createTitle(
-        '全部报销',
-        `全部报销（${totalCount} 笔）`,
+        rootLabel,
+        `${rootLabel}（${totalCount} 笔）`,
         totalCount,
       ),
     },
@@ -210,10 +226,22 @@ function handleSelect(keys: (number | string)[]) {
   emit('select', toSelection(node));
 }
 
-async function reload(preserveSelection = true) {
+async function reload(
+  preserveSelection = true,
+  overrideParams?: ErpConstructionFinanceApi.ReimburseTreeParam,
+) {
   loading.value = true;
   try {
-    const list = await getReimburseTree();
+    const params: ErpConstructionFinanceApi.ReimburseTreeParam = {
+      status: overrideParams ? overrideParams.status : props.status,
+      expenseCategory: overrideParams
+        ? overrideParams.expenseCategory
+        : props.expenseCategory,
+      expenseDate: overrideParams
+        ? overrideParams.expenseDate
+        : props.expenseDate,
+    };
+    const list = await getReimburseTree(params);
     rawNodes.value = buildTreeNodes(list ?? []);
     if (!preserveSelection || !selectedKeys.value[0]) {
       selectedKeys.value = ['__ALL__'];

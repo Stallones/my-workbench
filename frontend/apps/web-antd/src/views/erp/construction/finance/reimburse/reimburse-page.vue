@@ -4,12 +4,13 @@ import type { ReimburseTreeSelection } from './modules/reimburse-tree.vue';
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionFinanceApi } from '#/api/erp/construction/finance';
 
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
+import { useRouter } from 'vue-router';
 
 import { useAccess } from '@vben/access';
 import { confirm, Page, useVbenDrawer, useVbenModal } from '@vben/common-ui';
 
-import { Button, Card, Image, message, Tag } from 'ant-design-vue';
+import { Button, Card, Image, message, Segmented, Tag } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -45,10 +46,36 @@ const props = withDefaults(
   },
 );
 
+const router = useRouter();
 const { hasAccessByCodes } = useAccess();
 const selectedRows = ref<ErpConstructionFinanceApi.Reimburse[]>([]);
 const treeRef = ref<InstanceType<typeof ReimburseTree>>();
 const treeSelection = ref<ReimburseTreeSelection>({ mode: 'all' });
+
+const STAGE_OPTIONS = [
+  { label: '待审批', value: REIMBURSE_STATUS.DRAFT },
+  { label: '已审批待付', value: REIMBURSE_STATUS.APPROVED },
+  { label: '已付款', value: REIMBURSE_STATUS.PAID },
+  { label: '全部', value: -1 },
+];
+const activeStatus = ref<number>(REIMBURSE_STATUS.DRAFT);
+const currentExpenseDate = ref<string[] | undefined>(undefined);
+const effectiveStatus = computed(() =>
+  activeStatus.value === -1 ? undefined : activeStatus.value,
+);
+const treeRootLabel = computed(
+  () =>
+    STAGE_OPTIONS.find((item) => item.value === activeStatus.value)?.label ??
+    '全部报销',
+);
+
+function currentTreeFilter(): ErpConstructionFinanceApi.ReimburseTreeParam {
+  return {
+    status: effectiveStatus.value,
+    expenseCategory: props.expenseCategory,
+    expenseDate: currentExpenseDate.value,
+  };
+}
 
 const [FormModal, formModalApi] = useVbenModal({
   connectedComponent: Form,
@@ -69,7 +96,16 @@ const [DetailDrawer, detailDrawerApi] = useVbenDrawer({
 function handleRefresh() {
   selectedRows.value = [];
   gridApi.query();
-  void treeRef.value?.reload(true);
+  void treeRef.value?.reload(true, currentTreeFilter());
+}
+
+/** 主表标题后状态滑块切换 */
+function handleStageChange(value: number | string) {
+  activeStatus.value =
+    typeof value === 'number' ? value : REIMBURSE_STATUS.DRAFT;
+  selectedRows.value = [];
+  void gridApi.reload();
+  void treeRef.value?.reload(true, currentTreeFilter());
 }
 
 /** 左侧树选择变更 */
@@ -106,7 +142,7 @@ async function handleBatchApprove() {
     await batchApproveReimburse({
       ids: rows.map((row) => row.id as number),
     });
-    message.success('批量审批成功，已进入应付台账');
+    message.success('批量审批成功，已流转至应付台账');
     handleRefresh();
   } finally {
     hideLoading();
@@ -176,12 +212,42 @@ async function handleReturn(row: ErpConstructionFinanceApi.Reimburse) {
   }
 }
 
-/** 是否允许退回草稿：已审批且未发生任何付款或工资归集 */
+/** 是否处于待出纳确认付款单占用中 */
+function hasPendingPayment(row: ErpConstructionFinanceApi.Reimburse) {
+  return Number(row.pendingPaymentAmount ?? 0) > 0;
+}
+
+/** 是否允许退回草稿：已审批且未发生任何付款、在途占用或工资归集 */
 function canReturn(row: ErpConstructionFinanceApi.Reimburse) {
   if (row.status !== REIMBURSE_STATUS.APPROVED) {
     return false;
   }
-  return Number(row.paidAmount ?? 0) === 0 && !row.paymentId && !row.payrollId;
+  return (
+    Number(row.paidAmount ?? 0) === 0 &&
+    !hasPendingPayment(row) &&
+    !row.paymentId &&
+    !row.payrollId
+  );
+}
+
+/** 退回禁用提示 */
+function getReturnDisabledTip(row: ErpConstructionFinanceApi.Reimburse) {
+  if (hasPendingPayment(row)) {
+    const nos = row.pendingPaymentNos?.join('、') || '';
+    return `已被待确认付款单${nos ? ` ${nos}` : ''} 占用，请先在收付款管理退回`;
+  }
+  if (row.payrollId) {
+    return '已进入工资单，请先在工资单退回';
+  }
+  return '已有付款记录，不能退回';
+}
+
+function goCashSettlement() {
+  void router.push('/erp/finance/cash-settlement');
+}
+
+function goPayableHub() {
+  void router.push('/erp/finance/payable-hub');
 }
 
 const [Grid, gridApi] = useVbenVxeGrid({
@@ -189,6 +255,8 @@ const [Grid, gridApi] = useVbenVxeGrid({
     schema: useGridFormSchema({
       fixedExpenseCategory: props.expenseCategory,
     }),
+    collapsed: false,
+    showCollapseButton: false,
   },
   gridOptions: {
     columns: useGridColumns(),
@@ -198,6 +266,16 @@ const [Grid, gridApi] = useVbenVxeGrid({
       ajax: {
         query: async ({ page }, formValues) => {
           selectedRows.value = [];
+          const nextDate = Array.isArray(formValues.expenseDate)
+            ? [...formValues.expenseDate]
+            : undefined;
+          const dateChanged =
+            JSON.stringify(nextDate ?? null) !==
+            JSON.stringify(currentExpenseDate.value ?? null);
+          if (dateChanged) {
+            currentExpenseDate.value = nextDate;
+            void treeRef.value?.reload(true, currentTreeFilter());
+          }
           const treeParams: Partial<ErpConstructionFinanceApi.ReimbursePageParam> =
             treeSelection.value.mode === 'all'
               ? {}
@@ -214,6 +292,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
             pageSize: page.pageSize,
             ...formValues,
             ...treeParams,
+            status: effectiveStatus.value,
             ...(props.expenseCategory
               ? { expenseCategory: props.expenseCategory }
               : {}),
@@ -280,10 +359,38 @@ const [Grid, gridApi] = useVbenVxeGrid({
     <DetailDrawer />
     <div class="flex h-full gap-4">
       <Card class="h-full w-72 shrink-0 overflow-auto" size="small">
-        <ReimburseTree ref="treeRef" @select="handleTreeSelect" />
+        <ReimburseTree
+          ref="treeRef"
+          :expense-category="props.expenseCategory"
+          :expense-date="currentExpenseDate"
+          :root-label="treeRootLabel"
+          :status="effectiveStatus"
+          @select="handleTreeSelect"
+        />
       </Card>
       <div class="min-w-0 flex-1">
         <Grid :table-title="title">
+          <template #toolbar-actions>
+            <div class="ml-3 flex flex-wrap items-center gap-3">
+              <Segmented
+                :options="STAGE_OPTIONS"
+                :value="activeStatus"
+                size="small"
+                @change="handleStageChange"
+              />
+              <span class="text-xs font-normal text-muted-foreground">
+                审批通过后常规报销自动流转至
+                <Button
+                  class="!h-auto !px-1 text-xs"
+                  size="small"
+                  type="link"
+                  @click="goPayableHub"
+                >
+                  应付管理
+                </Button>
+              </span>
+            </div>
+          </template>
           <template #no="{ row }">
             <Button
               v-if="hasAccessByCodes(['erp:reimburse:query'])"
@@ -347,9 +454,36 @@ const [Grid, gridApi] = useVbenVxeGrid({
             <span v-else class="text-xs text-muted-foreground">-</span>
           </template>
           <template #status="{ row }">
-            <Tag :color="getReimburseStatusColor(row.status)">
-              {{ getReimburseStatusLabel(row.status) }}
-            </Tag>
+            <div class="flex flex-wrap items-center gap-1" @click.stop>
+              <template v-if="row.status === REIMBURSE_STATUS.APPROVED">
+                <Tag v-if="hasPendingPayment(row)" color="cyan">
+                  待出纳确认
+                </Tag>
+                <Tag
+                  v-else-if="row.payWithSalary && row.payrollId"
+                  color="purple"
+                >
+                  已进工资单
+                </Tag>
+                <Tag v-else-if="row.payWithSalary" color="geekblue">
+                  待进工资单
+                </Tag>
+                <Tag v-else color="processing">已审批待付</Tag>
+                <Button
+                  v-for="docNo in row.pendingPaymentNos ?? []"
+                  :key="docNo"
+                  class="!h-auto !px-1 text-xs"
+                  size="small"
+                  type="link"
+                  @click="goCashSettlement"
+                >
+                  {{ docNo }}
+                </Button>
+              </template>
+              <Tag v-else :color="getReimburseStatusColor(row.status)">
+                {{ getReimburseStatusLabel(row.status) }}
+              </Tag>
+            </div>
           </template>
           <template #actions="{ row }">
             <div @click.stop>
@@ -371,12 +505,22 @@ const [Grid, gridApi] = useVbenVxeGrid({
                     onClick: handleApprove.bind(null, row),
                   },
                   {
+                    label: '去出纳确认',
+                    type: 'link',
+                    ifShow: () => hasPendingPayment(row),
+                    onClick: goCashSettlement,
+                  },
+                  {
                     label: '退回',
                     type: 'link',
                     danger: true,
                     icon: ACTION_ICON.REFRESH,
                     auth: ['erp:reimburse:approve'],
-                    ifShow: () => canReturn(row),
+                    ifShow: () => row.status === REIMBURSE_STATUS.APPROVED,
+                    disabled: !canReturn(row),
+                    tooltip: canReturn(row)
+                      ? undefined
+                      : getReturnDisabledTip(row),
                     popConfirm: {
                       title: `确认将报销单 ${row.no} 退回草稿继续修改吗？`,
                       confirm: handleReturn.bind(null, row),

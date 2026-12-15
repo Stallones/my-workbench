@@ -2,13 +2,10 @@ import type { VbenFormSchema } from '#/adapter/form';
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionLaborApi } from '#/api/erp/construction/labor';
 
-import { getDictOptions } from '@vben/hooks';
-
 import { getTeamSimpleList } from '#/api/erp/construction/labor';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 
 import {
-  ERP_LABOR_DICT,
   formatHours,
   formatMoney,
   getOptionLabel,
@@ -28,16 +25,6 @@ export function useGridFormSchema(): VbenFormSchema[] {
         format: 'YYYY-MM',
         placeholder: '请选择工资月份',
         allowClear: true,
-      },
-    },
-    {
-      fieldName: 'status',
-      label: '状态',
-      component: 'Select',
-      componentProps: {
-        options: getDictOptions(ERP_LABOR_DICT.PAYROLL_STATUS, 'number'),
-        allowClear: true,
-        placeholder: '请选择状态',
       },
     },
   ];
@@ -81,11 +68,8 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionLaborApi.Pa
     {
       field: 'status',
       title: '状态',
-      minWidth: 100,
-      cellRender: {
-        name: 'CellDict',
-        props: { type: ERP_LABOR_DICT.PAYROLL_STATUS },
-      },
+      minWidth: 150,
+      slots: { default: 'status' },
     },
     {
       title: '操作',

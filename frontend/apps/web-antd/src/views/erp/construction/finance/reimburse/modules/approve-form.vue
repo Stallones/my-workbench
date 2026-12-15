@@ -96,9 +96,14 @@ const [Modal, modalApi] = useVbenModal({
         loanOffsetAmount: 0,
         comment: values.comment,
       });
+      const payWithSalary = Boolean(reimburse.value.payWithSalary);
       await modalApi.close();
       emit('success');
-      message.success('审批成功');
+      message.success(
+        payWithSalary
+          ? '审批成功，已进入待工资归集'
+          : '审批成功，已流转至应付台账',
+      );
     } finally {
       modalApi.unlock();
     }

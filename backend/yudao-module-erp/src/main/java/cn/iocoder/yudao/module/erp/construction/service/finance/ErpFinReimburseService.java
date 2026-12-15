@@ -10,6 +10,7 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reim
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimbursePurchaseInRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseTreeReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseTreeRespVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseItemDO;
@@ -84,7 +85,17 @@ public interface ErpFinReimburseService {
      *
      * @return 树节点列表
      */
-    List<ReimburseTreeRespVO> getReimburseTree();
+    default List<ReimburseTreeRespVO> getReimburseTree() {
+        return getReimburseTree(new ReimburseTreeReqVO());
+    }
+
+    /**
+     * 获得报销左侧树结构（按状态、费用类型、消费日期筛选）
+     *
+     * @param reqVO 筛选条件
+     * @return 树节点列表
+     */
+    List<ReimburseTreeRespVO> getReimburseTree(ReimburseTreeReqVO reqVO);
 
     /**
      * 审批报销单：草稿 -> 已审批；按明细分摊审批金额写成本，可冲借支

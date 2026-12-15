@@ -45,6 +45,8 @@ export namespace ErpConstructionFinanceApi {
     payWithSalary?: boolean; // 是否随工资发放
     payrollId?: number; // 关联工资单编号
     paymentId?: number; // 付款单编号
+    pendingPaymentAmount?: number; // 待出纳确认付款金额
+    pendingPaymentNos?: string[]; // 占用的待确认付款单号列表
     status?: number; // 状态：0 待报销，10 内部已审批兼容，20 已报销，40 已作废
     remark?: string; // 备注
     items?: ReimburseItem[]; // 报销明细
@@ -97,6 +99,13 @@ export namespace ErpConstructionFinanceApi {
     claimantName?: string;
     expenseDate?: string[];
     purchaseInId?: number;
+  }
+
+  /** 报销左侧树查询参数 */
+  export interface ReimburseTreeParam {
+    status?: number;
+    expenseCategory?: string;
+    expenseDate?: string[];
   }
 
   /** 报销左侧树 - 报销人二级节点 */
@@ -497,8 +506,11 @@ export namespace ErpConstructionFinanceApi {
     totalAmount?: number; // 应付总额（采购退货为负数）
     paidAmount?: number; // 已付/已退金额
     unpaidAmount?: number; // 未付余额（采购退货为负数）
+    pendingPaymentAmount?: number; // 待出纳确认付款金额（采购退货为负数）
+    availableAmount?: number; // 当前可发起付款金额（采购退货为负数）
+    pendingPaymentNos?: string[]; // 占用的待确认付款单号列表
     status?: number; // 状态：0 未付，10 部分付款，20 已付清
-    statusName?: string; // 状态文案（私户垫付未结清 = 待私户报销）
+    statusName?: string; // 状态文案（私户垫付未结清 = 待私户报销；全额在途 = 待出纳确认）
     sourceTypeName?: string; // 来源类型文案（采购入库（私户垫付））
     settlementMode?: string; // 采购结算方式：PAYABLE/PRIVATE_ADVANCE
     advancePayerName?: string; // 私户垫付人
@@ -511,12 +523,22 @@ export namespace ErpConstructionFinanceApi {
     sourceType?: string;
     supplierId?: number;
     status?: number;
+    stage?: string;
   }
 
   /** 应付待付清单查询参数 */
   export interface PayableUnpaidListParam {
     projectId?: number;
     sourceType?: string;
+  }
+
+  /** 应付台账汇总查询参数 */
+  export interface PayableSummaryParam {
+    projectId?: number;
+    sourceType?: string;
+    supplierId?: number;
+    status?: number;
+    stage?: string;
   }
 
   /** 应付台账汇总 */
@@ -529,6 +551,8 @@ export namespace ErpConstructionFinanceApi {
     totalAmount?: number; // 应付总额
     paidAmount?: number; // 已付金额
     unpaidAmount?: number; // 未付金额
+    pendingPaymentAmount?: number; // 待出纳确认金额
+    availableAmount?: number; // 当前可发起金额
     totalPayableAmount?: number; // 应付总额（字段别名兜底）
     totalPaidAmount?: number; // 已付金额（字段别名兜底）
     totalUnpaidAmount?: number; // 未付金额（字段别名兜底）
@@ -670,9 +694,12 @@ export function getReimbursePage(
 }
 
 /** 查询报销左侧树（一级项目、二级报销人） */
-export function getReimburseTree() {
+export function getReimburseTree(
+  params?: ErpConstructionFinanceApi.ReimburseTreeParam,
+) {
   return requestClient.get<ErpConstructionFinanceApi.ReimburseTreeProject[]>(
     '/erp/reimburse/tree',
+    { params },
   );
 }
 
@@ -959,7 +986,7 @@ export function getPayableUnpaidList(
 
 /** 查询应付台账汇总 */
 export function getPayableSummary(
-  params: ErpConstructionFinanceApi.PayableUnpaidListParam,
+  params: ErpConstructionFinanceApi.PayableSummaryParam,
 ) {
   return requestClient.get<ErpConstructionFinanceApi.PayableSummary[]>(
     '/erp/payable/summary',

@@ -23,6 +23,9 @@ public class WorkLogPageReqVO extends PageParam {
     @Schema(description = "状态：0 草稿，10 已确认，20 已作废", example = "10")
     private Integer status;
 
+    @Schema(description = "工位分段：PENDING_CONFIRM / WAIT_PAYROLL / IN_PAYROLL / ALL", example = "PENDING_CONFIRM")
+    private String stage;
+
     @Schema(description = "记工日期", example = "2026-11-18")
     @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY)
     private LocalDate workDate;

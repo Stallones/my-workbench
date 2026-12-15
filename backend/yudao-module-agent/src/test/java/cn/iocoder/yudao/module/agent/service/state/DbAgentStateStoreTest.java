@@ -5,6 +5,7 @@ import cn.iocoder.yudao.module.agent.dal.mysql.session.ErpAgentSessionMapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.core.message.*;
 import io.agentscope.core.state.AgentState;
+import io.agentscope.harness.agent.memory.compaction.ConversationCompactor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -66,8 +67,24 @@ class DbAgentStateStoreTest {
         store = new DbAgentStateStore(sessionMapper, objectMapper);
     }
 
+    private void insertSession(String sessionKey, Long userId) {
+        db.put(sessionKey, ErpAgentSessionDO.builder()
+                .id(idSeq.getAndIncrement())
+                .sessionKey(sessionKey)
+                .userId(userId)
+                .title("测试会话")
+                .stateJson("{}")
+                .summaryText("")
+                .compactedCount(0)
+                .compactedBeforeTurnId(0L)
+                .messageCount(0)
+                .version(0L)
+                .build());
+    }
+
     @Test
     void shouldRoundTripAgentStateWithMessagesAndSummary() {
+        insertSession("ag_test_1", 101L);
         Msg userMsg = Msg.builder()
                 .role(MsgRole.USER)
                 .content(List.of(
@@ -104,6 +121,66 @@ class DbAgentStateStoreTest {
 
         store.delete("101", "ag_test_1");
         assertFalse(store.exists("101", "ag_test_1"));
+    }
+
+    @Test
+    void shouldExtractCompactionSummaryFromContextSummaryMessage() {
+        insertSession("ag_cmp_1", 101L);
+        Msg summaryMsg = Msg.builder()
+                .name(ConversationCompactor.SUMMARY_MSG_NAME)
+                .role(MsgRole.USER)
+                .textContent("已完成镇江项目前期口径确认，保留待审核入库单 PO-2026-01")
+                .build();
+        Msg recentUser = Msg.builder()
+                .role(MsgRole.USER)
+                .textContent("继续查今天打卡")
+                .build();
+
+        AgentState state = AgentState.builder()
+                .userId("101")
+                .sessionId("ag_cmp_1")
+                .summary("")
+                .context(List.of(summaryMsg, recentUser))
+                .build();
+
+        store.save("101", "ag_cmp_1", "agent_state", state);
+
+        ErpAgentSessionDO storedRow = db.get("ag_cmp_1");
+        assertNotNull(storedRow);
+        assertEquals("已完成镇江项目前期口径确认，保留待审核入库单 PO-2026-01", storedRow.getSummaryText());
+        assertEquals(1, storedRow.getCompactedCount());
+        assertNotNull(storedRow.getLastCompactedTime());
+        assertEquals(2, storedRow.getMessageCount());
+    }
+
+    @Test
+    void lateSaveAfterDeleteShouldNotRecreateSession() {
+        insertSession("ag_deleted_1", 101L);
+        store.save("101", "ag_deleted_1", "agent_state", AgentState.builder()
+                .userId("101")
+                .sessionId("ag_deleted_1")
+                .summary("删除前摘要")
+                .context(List.of(Msg.builder().role(MsgRole.USER).textContent("历史消息").build()))
+                .build());
+
+        store.delete("101", "ag_deleted_1");
+        assertFalse(store.exists("101", "ag_deleted_1"));
+
+        store.save("101", "ag_deleted_1", "agent_state", AgentState.builder()
+                .userId("101")
+                .sessionId("ag_deleted_1")
+                .summary("迟到写入")
+                .context(List.of(Msg.builder().role(MsgRole.USER).textContent("不应复活").build()))
+                .build());
+        store.save("101", "ag_deleted_1", "agent_state_list", List.of(AgentState.builder()
+                .userId("101")
+                .sessionId("ag_deleted_1")
+                .summary("迟到列表写入")
+                .context(List.of(Msg.builder().role(MsgRole.USER).textContent("也不应复活").build()))
+                .build()));
+
+        assertFalse(db.containsKey("ag_deleted_1"), "迟到的状态写入不得重建已删除会话");
+        assertFalse(store.exists("101", "ag_deleted_1"));
     }
 
 }

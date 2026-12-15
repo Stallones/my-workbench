@@ -27,6 +27,7 @@ import {
   PURCHASE_INVOICE_STATUS_DICT,
   PURCHASE_INVOICE_TYPE_DICT,
 } from '../data';
+import DocFlowTimeline from '#/views/erp/construction/shared/doc-flow-timeline.vue';
 
 const emit = defineEmits<{
   registerInvoice: [doc: ErpPurchaseInApi.PurchaseIn];
@@ -196,6 +197,12 @@ defineExpose({ drawerApi });
     </template>
 
     <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
+      <DocFlowTimeline
+        v-if="detailRecord?.id"
+        :doc-id="detailRecord.id"
+        doc-type="PURCHASE_IN"
+        @navigate="drawerApi.close()"
+      />
       <Descriptions size="small" bordered :column="2">
         <Descriptions.Item label="入库单号">
           <span class="font-mono">{{ detailRecord?.no || '-' }}</span>

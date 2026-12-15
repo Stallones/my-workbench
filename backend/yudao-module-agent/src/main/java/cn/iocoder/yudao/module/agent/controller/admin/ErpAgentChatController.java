@@ -74,6 +74,22 @@ public class ErpAgentChatController {
         return success(erpAgentService.getSessionMessages(SecurityFrameworkUtils.getLoginUserId(), sessionKey));
     }
 
+    @GetMapping("/session/stats")
+    @Operation(summary = "获取会话上下文占用与压缩统计")
+    @PreAuthorize("@ss.hasPermission('erp:ai-agent:chat')")
+    public CommonResult<AgentSessionStatsRespVO> getSessionStats(
+            @RequestParam("sessionKey") @NotBlank String sessionKey) {
+        return success(erpAgentService.getSessionStats(SecurityFrameworkUtils.getLoginUserId(), sessionKey));
+    }
+
+    @PostMapping("/session/compact")
+    @Operation(summary = "手动压缩会话早期上下文")
+    @PreAuthorize("@ss.hasPermission('erp:ai-agent:chat')")
+    public CommonResult<AgentSessionCompactRespVO> compactSession(
+            @Valid @RequestBody AgentSessionCompactReqVO reqVO) {
+        return success(erpAgentService.compactSession(SecurityFrameworkUtils.getLoginUserId(), reqVO));
+    }
+
     @PostMapping(value = "/chat/stream",
             consumes = MediaType.MULTIPART_FORM_DATA_VALUE,
             produces = MediaType.TEXT_EVENT_STREAM_VALUE)
@@ -86,6 +102,13 @@ public class ErpAgentChatController {
             @RequestParam(value = "projectId", required = false) Long projectId) {
         return erpAgentService.streamChat(
                 SecurityFrameworkUtils.getLoginUserId(), sessionKey, message, files, projectId);
+    }
+
+    @GetMapping(value = "/chat/attach", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @Operation(summary = "断线重连/刷新后附着并续播正在进行的对话流")
+    @PreAuthorize("@ss.hasPermission('erp:ai-agent:chat')")
+    public SseEmitter attachChat(@RequestParam("sessionKey") @NotBlank String sessionKey) {
+        return erpAgentService.attachChat(SecurityFrameworkUtils.getLoginUserId(), sessionKey);
     }
 
     @PostMapping("/chat/stop")

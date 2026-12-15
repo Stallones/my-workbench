@@ -3,6 +3,7 @@ import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionFinanceApi } from '#/api/erp/construction/finance';
 
 import { computed, ref } from 'vue';
+import { useRouter } from 'vue-router';
 
 import { useAccess } from '@vben/access';
 import { useVbenDrawer, useVbenModal } from '@vben/common-ui';
@@ -32,10 +33,19 @@ interface PayableRow extends ErpConstructionFinanceApi.Payable {
 /** 统一应付台账 */
 defineOptions({ name: 'ErpConstructionFinancePayableContent' });
 
+const router = useRouter();
 const { hasAccessByCodes } = useAccess();
 const summary = ref<ErpConstructionFinanceApi.PayableSummary[]>([]);
 const selectedRows = ref<PayableRow[]>([]);
 const activeSourceGroup = ref<string>('');
+const activeStage = ref<string>('PENDING_PUSH');
+
+const STAGE_OPTIONS = [
+  { label: '待发起付款', value: 'PENDING_PUSH' },
+  { label: '待出纳确认', value: 'IN_TRANSIT' },
+  { label: '已付清', value: 'PAID' },
+  { label: '全部', value: 'ALL' },
+];
 
 const SOURCE_GROUP_OPTIONS = [
   { label: '全部', value: '' },
@@ -59,6 +69,16 @@ function handleSourceGroupChange(value: number | string) {
   handleRefresh();
 }
 
+/** 切换主表标题后状态滑块立即重新查询 */
+function handleStageChange(value: number | string) {
+  activeStage.value = typeof value === 'string' ? value : 'PENDING_PUSH';
+  void gridApi.reload();
+}
+
+function goCashSettlement() {
+  void router.push('/erp/finance/cash-settlement');
+}
+
 const [SourceDetailDrawerComp, sourceDetailDrawerApi] = useVbenDrawer({
   connectedComponent: SourceDetailDrawer,
   destroyOnClose: true,
@@ -74,9 +94,33 @@ function handleRefresh() {
   gridApi.query();
 }
 
-/** 是否允许发起付款 */
+/** 当前可发起付款金额 */
+function getAvailableAmount(row: ErpConstructionFinanceApi.Payable) {
+  return Number(row.availableAmount ?? row.unpaidAmount ?? 0);
+}
+
+/** 是否存在待出纳确认付款单 */
+function hasPendingPayment(row: ErpConstructionFinanceApi.Payable) {
+  return Number(row.pendingPaymentAmount ?? 0) !== 0;
+}
+
+/** 是否允许发起付款（私户垫付不走应付付款；全额在途占用时不可重复发起） */
 function canPay(row: ErpConstructionFinanceApi.Payable) {
-  return row.status !== 20 && Number(row.unpaidAmount ?? 0) !== 0;
+  if (row.settlementMode === 'PRIVATE_ADVANCE') {
+    return false;
+  }
+  return row.status !== 20 && getAvailableAmount(row) !== 0;
+}
+
+/** 状态标签颜色 */
+function getPayableRowStatusColor(row: ErpConstructionFinanceApi.Payable) {
+  if (row.statusName === '待出纳确认') {
+    return 'cyan';
+  }
+  if (row.statusName === '待私户报销') {
+    return 'orange';
+  }
+  return getPayableStatusTag(row.status).color;
 }
 
 /** 汇总字段兼容别名（后端按项目/来源返回多行，前端聚合） */
@@ -101,6 +145,18 @@ const unpaidAmount = computed(() =>
     0,
   ),
 );
+const pendingPaymentAmount = computed(() =>
+  (summary.value ?? []).reduce(
+    (sum, row) => sum + Number(row.pendingPaymentAmount ?? 0),
+    0,
+  ),
+);
+const availableAmount = computed(() =>
+  (summary.value ?? []).reduce(
+    (sum, row) => sum + Number(row.availableAmount ?? 0),
+    0,
+  ),
+);
 
 /** 打开来源单详情 */
 function handleDetail(row: ErpConstructionFinanceApi.Payable) {
@@ -115,7 +171,7 @@ function handlePay(rows: ErpConstructionFinanceApi.Payable[]) {
   }
   const payableRows = rows.filter((row) => canPay(row));
   if (payableRows.length === 0) {
-    message.warning('所选单据已付清，无可付金额');
+    message.warning('所选单据当前无可发起付款金额（可能已付清或已推送待出纳确认）');
     return;
   }
   const paymentTypes = new Set(
@@ -147,6 +203,8 @@ function handleBatchPay() {
 const [Grid, gridApi] = useVbenVxeGrid({
   formOptions: {
     schema: useGridFormSchema(),
+    collapsed: false,
+    showCollapseButton: false,
   },
   gridOptions: {
     columns: useGridColumns(),
@@ -160,6 +218,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
           const queryParams = {
             ...formValues,
             sourceType: activeSourceGroup.value || undefined,
+            stage: activeStage.value,
           };
           const result = await getPayablePage({
             pageNo: page.currentPage,
@@ -211,7 +270,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
   <PaymentPushModalComp @success="handleRefresh" />
   <div class="flex h-full min-h-0 flex-col gap-3">
     <div class="shrink-0 rounded-md border border-border bg-card p-3">
-      <Descriptions bordered :column="4" size="small">
+      <Descriptions bordered :column="3" size="small">
         <Descriptions.Item label="单据数">
           {{ summaryCount || '-' }}
         </Descriptions.Item>
@@ -226,10 +285,26 @@ const [Grid, gridApi] = useVbenVxeGrid({
             {{ formatMoney(unpaidAmount) }}
           </span>
         </Descriptions.Item>
+        <Descriptions.Item label="待出纳确认">
+          <span class="text-amber-600">
+            {{ formatMoney(pendingPaymentAmount) }}
+          </span>
+        </Descriptions.Item>
+        <Descriptions.Item label="可发起付款">
+          <span
+            :class="
+              availableAmount < 0
+                ? 'text-red-500'
+                : 'font-semibold text-primary'
+            "
+          >
+            {{ formatMoney(availableAmount) }}
+          </span>
+        </Descriptions.Item>
       </Descriptions>
       <div class="mt-2 flex flex-wrap items-center justify-between gap-2">
         <div class="text-xs text-muted-foreground">
-          采购入库、机械台班、工资单、报销单确认/审批后统一进入应付台账；勾选同一收款方单据可合并发起付款，推送至收付款管理由出纳确认过账。
+          采购入库、机械台班、工资单、报销单确认/审批后统一进入应付台账；勾选同一收款方单据可合并发起付款。
         </div>
         <Segmented
           v-model:value="activeSourceGroup"
@@ -240,6 +315,27 @@ const [Grid, gridApi] = useVbenVxeGrid({
     </div>
     <div class="min-h-0 flex-1">
       <Grid table-title="应付台账">
+        <template #toolbar-actions>
+          <div class="ml-3 flex flex-wrap items-center gap-3">
+            <Segmented
+              :options="STAGE_OPTIONS"
+              :value="activeStage"
+              size="small"
+              @change="handleStageChange"
+            />
+            <span class="text-xs font-normal text-muted-foreground">
+              发起付款后自动流转至
+              <Button
+                class="!h-auto !px-1 text-xs"
+                size="small"
+                type="link"
+                @click="goCashSettlement"
+              >
+                收付款管理
+              </Button>
+            </span>
+          </div>
+        </template>
         <template #toolbar-tools>
           <TableAction
             :actions="[
@@ -272,12 +368,49 @@ const [Grid, gridApi] = useVbenVxeGrid({
             {{ formatMoneyOrDash(row.unpaidAmount) }}
           </span>
         </template>
+        <template #pendingPaymentAmount="{ row }">
+          <div
+            v-if="hasPendingPayment(row)"
+            class="flex flex-col items-end gap-0.5"
+            @click.stop
+          >
+            <span class="text-amber-600">
+              {{ formatMoneyOrDash(row.pendingPaymentAmount) }}
+            </span>
+            <div class="flex flex-wrap justify-end gap-1">
+              <Button
+                v-for="docNo in row.pendingPaymentNos ?? []"
+                :key="docNo"
+                class="!h-auto !px-0 text-xs"
+                size="small"
+                type="link"
+                @click="goCashSettlement"
+              >
+                {{ docNo }}
+              </Button>
+            </div>
+          </div>
+          <span v-else class="text-muted-foreground">-</span>
+        </template>
+        <template #availableAmount="{ row }">
+          <span
+            :class="
+              getAvailableAmount(row) < 0
+                ? 'text-red-500'
+                : getAvailableAmount(row) > 0
+                  ? 'font-semibold'
+                  : 'text-muted-foreground'
+            "
+          >
+            {{ formatMoneyOrDash(getAvailableAmount(row)) }}
+          </span>
+        </template>
         <template #estimated="{ row }">
           <Tag v-if="row.projectAllocationEstimated" color="orange">估算</Tag>
           <span v-else>-</span>
         </template>
         <template #status="{ row }">
-          <Tag :color="getPayableStatusTag(row.status).color">
+          <Tag :color="getPayableRowStatusColor(row)">
             {{ row.statusName || getPayableStatusTag(row.status).label }}
           </Tag>
         </template>
@@ -291,6 +424,12 @@ const [Grid, gridApi] = useVbenVxeGrid({
                 auth: ['erp:payment:create'],
                 ifShow: () => canPay(row),
                 onClick: handlePay.bind(null, [row]),
+              },
+              {
+                label: '去出纳确认',
+                type: 'link',
+                ifShow: () => hasPendingPayment(row),
+                onClick: goCashSettlement,
               },
             ]"
           />

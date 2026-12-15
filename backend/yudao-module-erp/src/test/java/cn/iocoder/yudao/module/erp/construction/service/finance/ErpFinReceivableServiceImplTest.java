@@ -1,9 +1,16 @@
 package cn.iocoder.yudao.module.erp.construction.service.finance;
 
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receivable.ReceivablePageReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receivable.ReceivableRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receivable.ReceivableSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinOwnerReceiptDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReceiptAllocationDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReceivableDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinOwnerReceiptMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReceiptAllocationMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReceivableMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
@@ -11,6 +18,8 @@ import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractPartyTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.enums.DueDateSourceEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.OwnerReceiptStatusEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.ReceiptAllocationStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ReceivableSourceTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ReceivableStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
@@ -25,11 +34,13 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.*;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
@@ -53,6 +64,8 @@ class ErpFinReceivableServiceImplTest {
     private ErpFinReceivableMapper receivableMapper;
     @Mock
     private ErpFinReceiptAllocationMapper receiptAllocationMapper;
+    @Mock
+    private ErpFinOwnerReceiptMapper ownerReceiptMapper;
     @Mock
     private ErpContractMapper contractMapper;
     @Mock
@@ -566,6 +579,67 @@ class ErpFinReceivableServiceImplTest {
                 RECEIVABLE_ID, new BigDecimal("100")))
                 .isInstanceOf(ServiceException.class)
                 .hasFieldOrPropertyWithValue("code", RECEIVABLE_STATUS_INVALID.getCode());
+    }
+
+    @Test
+    void getReceivablePage_stageFilterAndDraftReservations_workProperly() {
+        ErpFinReceivableDO fullReserved = receivable("MEASUREMENT", 11L, "1000", "0",
+                ReceivableStatusEnum.PENDING.getStatus());
+        fullReserved.setId(101L);
+        fullReserved.setNo("YS20261214000001");
+        ErpFinReceivableDO partialReserved = receivable("MEASUREMENT", 12L, "1000", "0",
+                ReceivableStatusEnum.PENDING.getStatus());
+        partialReserved.setId(102L);
+        partialReserved.setNo("YS20261214000002");
+        ErpFinReceivableDO received = receivable("MEASUREMENT", 13L, "500", "500",
+                ReceivableStatusEnum.RECEIVED.getStatus());
+        received.setId(103L);
+        received.setNo("YS20261214000003");
+        when(receivableMapper.selectListByReq(any(ReceivablePageReqVO.class)))
+                .thenReturn(List.of(fullReserved, partialReserved, received));
+        when(projectService.getProjectList(anyCollection()))
+                .thenReturn(List.of(ErpProjectDO.builder().id(PROJECT_ID).name("某某工程").build()));
+        when(contractMapper.selectByIds(anyCollection()))
+                .thenReturn(List.of(customerContract()));
+
+        ErpFinOwnerReceiptDO draft1 = ErpFinOwnerReceiptDO.builder()
+                .id(201L).no("SK20261214000001").status(OwnerReceiptStatusEnum.DRAFT.getStatus()).build();
+        ErpFinOwnerReceiptDO draft2 = ErpFinOwnerReceiptDO.builder()
+                .id(202L).no("SK20261214000002").status(OwnerReceiptStatusEnum.DRAFT.getStatus()).build();
+        when(ownerReceiptMapper.selectListDraft()).thenReturn(List.of(draft1, draft2));
+        when(receiptAllocationMapper.selectListActiveByReceiptIds(anyCollection())).thenReturn(List.of(
+                ErpFinReceiptAllocationDO.builder().id(1L).receiptId(201L).receivableId(101L)
+                        .amount(new BigDecimal("1000")).status(ReceiptAllocationStatusEnum.NORMAL.getStatus()).build(),
+                ErpFinReceiptAllocationDO.builder().id(2L).receiptId(202L).receivableId(102L)
+                        .amount(new BigDecimal("400")).status(ReceiptAllocationStatusEnum.NORMAL.getStatus()).build()));
+
+        ReceivablePageReqVO pendingPushReq = new ReceivablePageReqVO();
+        pendingPushReq.setStage("PENDING_PUSH");
+        PageResult<ReceivableRespVO> pendingPush = receivableService.getReceivablePage(pendingPushReq);
+        assertThat(pendingPush.getList())
+                .extracting(ReceivableRespVO::getId)
+                .containsExactly(102L);
+        assertThat(pendingPush.getList().get(0).getPendingReceiptAmount()).isEqualByComparingTo("400.000000");
+        assertThat(pendingPush.getList().get(0).getAvailableAmount()).isEqualByComparingTo("600.000000");
+        assertThat(pendingPush.getList().get(0).getPendingReceiptNos()).containsExactly("SK20261214000002");
+
+        ReceivablePageReqVO inTransitReq = new ReceivablePageReqVO();
+        inTransitReq.setStage("IN_TRANSIT");
+        PageResult<ReceivableRespVO> inTransit = receivableService.getReceivablePage(inTransitReq);
+        assertThat(inTransit.getList())
+                .extracting(ReceivableRespVO::getId)
+                .containsExactlyInAnyOrder(101L, 102L);
+        ReceivableRespVO fullVo = inTransit.getList().stream()
+                .filter(vo -> Long.valueOf(101L).equals(vo.getId())).findFirst().orElseThrow();
+        assertThat(fullVo.getAvailableAmount()).isEqualByComparingTo("0.000000");
+        assertThat(fullVo.getPendingReceiptNos()).containsExactly("SK20261214000001");
+
+        ReceivablePageReqVO receivedReq = new ReceivablePageReqVO();
+        receivedReq.setStage("RECEIVED");
+        PageResult<ReceivableRespVO> receivedPage = receivableService.getReceivablePage(receivedReq);
+        assertThat(receivedPage.getList())
+                .extracting(ReceivableRespVO::getId)
+                .containsExactly(103L);
     }
 
     private static ReceivableSaveReqVO buildReqVO(String sourceType, String amount) {

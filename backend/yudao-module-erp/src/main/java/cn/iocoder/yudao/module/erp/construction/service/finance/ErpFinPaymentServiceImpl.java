@@ -1058,8 +1058,8 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
             }
             // 3.1 草稿占用量：同一源单的其他待确认付款明细不得与本单重复占用未付余额
             if (sourceBound && reqItem.getBizId() != null) {
-                validateDraftReservation(reqItem.getBizType(), reqItem.getBizId(), amount,
-                        remaining, purchaseReturn, currentPaymentId);
+                validateDraftReservation(reqItem.getBizType(), reqItem.getBizId(), snapshot.bizNo(),
+                        amount, remaining, purchaseReturn, currentPaymentId);
             }
             // 4. 源单项目与单头项目一致性：单头项目只能声明单一项目，
             //    跨项目工资/报销/机械月结必须清空单头项目，由源单明细分摊，避免单头项目劫持分摊。
@@ -1219,9 +1219,9 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
     /**
      * 待确认占用校验：草稿/历史已审批付款、同源单明细的绝对值 + 本次不得超过未付余额。
      */
-    private void validateDraftReservation(String bizType, Long bizId, BigDecimal amount,
-                                          BigDecimal remaining, boolean negativeAmount,
-                                          Long currentPaymentId) {
+    private void validateDraftReservation(String bizType, Long bizId, String bizNo,
+                                          BigDecimal amount, BigDecimal remaining,
+                                          boolean negativeAmount, Long currentPaymentId) {
         List<ErpFinPaymentItemDO> existingItems = paymentItemMapper.selectListByBiz(bizType, bizId);
         if (CollUtil.isEmpty(existingItems)) {
             return;
@@ -1230,6 +1230,7 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
         Map<Long, ErpFinPaymentDO> paymentMap = convertMap(
                 paymentMapper.selectBatchIds(paymentIds), ErpFinPaymentDO::getId);
         BigDecimal reserved = zero();
+        Set<String> occupyingNos = new LinkedHashSet<>();
         for (ErpFinPaymentItemDO existing : existingItems) {
             ErpFinPaymentDO existingPayment = paymentMap.get(existing.getPaymentId());
             if (existingPayment == null
@@ -1242,11 +1243,17 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
                 continue;
             }
             reserved = reserved.add(scale(existing.getAmount()).abs());
+            occupyingNos.add(StrUtil.isNotBlank(existingPayment.getNo())
+                    ? existingPayment.getNo() : "#" + existingPayment.getId());
         }
         BigDecimal currentAmount = negativeAmount ? scale(amount).abs() : scale(amount);
         if (reserved.add(currentAmount).compareTo(remaining) > 0) {
-            throw exception(PAYMENT_DRAFT_RESERVED_EXCEED, bizType, bizId,
-                    currentAmount, reserved, remaining);
+            String sourceLabel = StrUtil.isNotBlank(bizNo) ? bizNo : (bizType + "/" + bizId);
+            String paymentNos = String.join("、", occupyingNos);
+            throw exception(PAYMENT_DRAFT_RESERVED_EXCEED, sourceLabel, paymentNos,
+                    currentAmount.setScale(2, RoundingMode.HALF_UP),
+                    reserved.setScale(2, RoundingMode.HALF_UP),
+                    remaining.setScale(2, RoundingMode.HALF_UP));
         }
     }
 

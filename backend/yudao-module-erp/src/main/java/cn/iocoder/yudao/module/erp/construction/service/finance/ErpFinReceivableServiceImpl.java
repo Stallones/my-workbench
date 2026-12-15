@@ -1,6 +1,8 @@
 package cn.iocoder.yudao.module.erp.construction.service.finance;
 
 import cn.hutool.core.collection.CollUtil;
+import cn.hutool.core.util.StrUtil;
+import cn.iocoder.yudao.framework.common.pojo.PageParam;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.erp.dal.dataobject.customer.ErpCustomerDO;
@@ -8,9 +10,12 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.rece
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receivable.ReceivableRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receivable.ReceivableSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receivable.ReceivableSimpleRespVO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinOwnerReceiptDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReceiptAllocationDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReceivableDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinOwnerReceiptMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReceiptAllocationMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReceivableMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
@@ -33,8 +38,11 @@ import org.springframework.validation.annotation.Validated;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -54,11 +62,17 @@ public class ErpFinReceivableServiceImpl implements ErpFinReceivableService {
 
     private static final int AMOUNT_SCALE = 6;
     private static final int DEFAULT_PAYMENT_DAYS = 30;
+    private static final String STAGE_PENDING_PUSH = "PENDING_PUSH";
+    private static final String STAGE_IN_TRANSIT = "IN_TRANSIT";
+    private static final String STAGE_RECEIVED = "RECEIVED";
+    private static final String STAGE_ALL = "ALL";
 
     @Resource
     private ErpFinReceivableMapper receivableMapper;
     @Resource
     private ErpFinReceiptAllocationMapper receiptAllocationMapper;
+    @Resource
+    private ErpFinOwnerReceiptMapper ownerReceiptMapper;
     @Resource
     private ErpContractMapper contractMapper;
     @Resource
@@ -220,8 +234,14 @@ public class ErpFinReceivableServiceImpl implements ErpFinReceivableService {
 
     @Override
     public PageResult<ReceivableRespVO> getReceivablePage(ReceivablePageReqVO pageReqVO) {
-        PageResult<ErpFinReceivableDO> pageResult = receivableMapper.selectPage(pageReqVO);
-        return new PageResult<>(buildReceivableRespVOList(pageResult.getList()), pageResult.getTotal());
+        String stage = pageReqVO.getStage();
+        if (StrUtil.isBlank(stage) || STAGE_ALL.equalsIgnoreCase(stage)) {
+            PageResult<ErpFinReceivableDO> pageResult = receivableMapper.selectPage(pageReqVO);
+            return new PageResult<>(buildReceivableRespVOList(pageResult.getList()), pageResult.getTotal());
+        }
+        List<ReceivableRespVO> rows = buildReceivableRespVOList(receivableMapper.selectListByReq(pageReqVO));
+        List<ReceivableRespVO> filtered = filterByStage(rows, stage);
+        return page(pageReqVO, filtered);
     }
 
     @Override
@@ -449,7 +469,7 @@ public class ErpFinReceivableServiceImpl implements ErpFinReceivableService {
         customerIds.remove(null);
         Map<Long, ErpCustomerDO> customerMap = CollUtil.isEmpty(customerIds)
                 ? Collections.emptyMap() : erpAdapter.getCustomerMap(customerIds);
-        return BeanUtils.toBean(list, ReceivableRespVO.class, vo -> {
+        List<ReceivableRespVO> voList = BeanUtils.toBean(list, ReceivableRespVO.class, vo -> {
             ErpProjectDO project = projectMap.get(vo.getProjectId());
             if (project != null) {
                 vo.setProjectName(project.getName());
@@ -463,6 +483,95 @@ public class ErpFinReceivableServiceImpl implements ErpFinReceivableService {
                 vo.setCustomerName(customer.getName());
             }
         });
+        fillPendingReceiptReservations(voList);
+        return voList;
+    }
+
+    private void fillPendingReceiptReservations(List<ReceivableRespVO> list) {
+        if (CollUtil.isEmpty(list)) {
+            return;
+        }
+        if (ownerReceiptMapper == null || receiptAllocationMapper == null) {
+            list.forEach(vo -> {
+                boolean voided = Objects.equals(vo.getStatus(), ReceivableStatusEnum.VOID.getStatus());
+                BigDecimal unreceived = normalizeAmount(vo.getUnreceivedAmount());
+                vo.setPendingReceiptAmount(zero());
+                vo.setAvailableAmount(voided || unreceived.signum() <= 0 ? zero() : unreceived);
+                vo.setPendingReceiptNos(Collections.emptyList());
+            });
+            return;
+        }
+        List<ErpFinOwnerReceiptDO> draftReceipts = ownerReceiptMapper.selectListDraft();
+        Map<Long, BigDecimal> reservedAmountMap = new LinkedHashMap<>();
+        Map<Long, Set<String>> reservedNosMap = new LinkedHashMap<>();
+        if (CollUtil.isNotEmpty(draftReceipts)) {
+            Map<Long, ErpFinOwnerReceiptDO> receiptMap = convertMap(draftReceipts, ErpFinOwnerReceiptDO::getId);
+            List<ErpFinReceiptAllocationDO> allocations = receiptAllocationMapper
+                    .selectListActiveByReceiptIds(receiptMap.keySet());
+            for (ErpFinReceiptAllocationDO allocation : allocations) {
+                if (allocation.getReceivableId() == null) {
+                    continue;
+                }
+                ErpFinOwnerReceiptDO receipt = receiptMap.get(allocation.getReceiptId());
+                if (receipt == null) {
+                    continue;
+                }
+                reservedAmountMap.merge(allocation.getReceivableId(),
+                        normalizeAmount(allocation.getAmount()), BigDecimal::add);
+                String docNo = StrUtil.isNotBlank(receipt.getNo())
+                        ? receipt.getNo() : "#" + receipt.getId();
+                reservedNosMap.computeIfAbsent(allocation.getReceivableId(),
+                        ignored -> new LinkedHashSet<>()).add(docNo);
+            }
+        }
+        for (ReceivableRespVO vo : list) {
+            BigDecimal unreceived = normalizeAmount(vo.getUnreceivedAmount());
+            if (Objects.equals(vo.getStatus(), ReceivableStatusEnum.VOID.getStatus())
+                    || unreceived.signum() <= 0) {
+                vo.setPendingReceiptAmount(zero());
+                vo.setAvailableAmount(zero());
+                vo.setPendingReceiptNos(Collections.emptyList());
+                continue;
+            }
+            BigDecimal rawPending = normalizeAmount(reservedAmountMap.get(vo.getId()));
+            BigDecimal pending = rawPending.max(BigDecimal.ZERO).min(unreceived);
+            BigDecimal available = normalizeAmount(unreceived.subtract(pending));
+            Set<String> rawNos = reservedNosMap.getOrDefault(vo.getId(), Collections.emptySet());
+            vo.setPendingReceiptAmount(pending);
+            vo.setAvailableAmount(available);
+            vo.setPendingReceiptNos(pending.signum() > 0 && !rawNos.isEmpty()
+                    ? new ArrayList<>(rawNos) : Collections.emptyList());
+        }
+    }
+
+    private static List<ReceivableRespVO> filterByStage(List<ReceivableRespVO> rows, String stage) {
+        if (STAGE_PENDING_PUSH.equalsIgnoreCase(stage)) {
+            return rows.stream()
+                    .filter(vo -> isAllocatableStatus(vo.getStatus())
+                            && normalizeAmount(vo.getAvailableAmount()).signum() > 0)
+                    .toList();
+        }
+        if (STAGE_IN_TRANSIT.equalsIgnoreCase(stage)) {
+            return rows.stream()
+                    .filter(vo -> normalizeAmount(vo.getPendingReceiptAmount()).signum() > 0)
+                    .toList();
+        }
+        if (STAGE_RECEIVED.equalsIgnoreCase(stage)) {
+            return rows.stream()
+                    .filter(vo -> Objects.equals(vo.getStatus(), ReceivableStatusEnum.RECEIVED.getStatus()))
+                    .toList();
+        }
+        return rows;
+    }
+
+    private static <T> PageResult<T> page(PageParam pageParam, List<T> rows) {
+        int total = rows.size();
+        if (PageParam.PAGE_SIZE_NONE.equals(pageParam.getPageSize())) {
+            return new PageResult<>(rows, (long) total);
+        }
+        int fromIndex = Math.min((pageParam.getPageNo() - 1) * pageParam.getPageSize(), total);
+        int toIndex = Math.min(fromIndex + pageParam.getPageSize(), total);
+        return new PageResult<>(rows.subList(fromIndex, toIndex), (long) total);
     }
 
     private static Integer resolveStatus(BigDecimal amount, BigDecimal receivedAmount) {

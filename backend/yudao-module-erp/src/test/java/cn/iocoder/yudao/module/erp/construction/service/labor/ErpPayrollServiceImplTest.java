@@ -1,11 +1,15 @@
 package cn.iocoder.yudao.module.erp.construction.service.labor;
 
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.security.core.service.SecurityFrameworkService;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.payroll.PayrollGenerateReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.payroll.PayrollItemUpdateReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.payroll.PayrollPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.payroll.PayrollUpdateReqVO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkLogDO;
@@ -13,12 +17,16 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkLogI
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkLogItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkLogMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
+import cn.iocoder.yudao.module.erp.construction.enums.PaymentItemBizTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.PaymentStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayrollStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinLoanService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinReimburseService;
@@ -88,6 +96,10 @@ class ErpPayrollServiceImplTest {
     private ErpPayrollMapper payrollMapper;
     @Mock
     private ErpPayrollItemMapper payrollItemMapper;
+    @Mock
+    private ErpFinPaymentMapper paymentMapper;
+    @Mock
+    private ErpFinPaymentItemMapper paymentItemMapper;
     @Mock
     private ErpWorkLogMapper workLogMapper;
     @Mock
@@ -868,6 +880,50 @@ class ErpPayrollServiceImplTest {
                 .hasFieldOrPropertyWithValue("code", PAYROLL_VOID_FAIL_PAID.getCode());
         verify(payrollMapper, never()).update(any(), any());
         verifyNoInteractions(projectCostService, finLoanService);
+    }
+
+    @Test
+    void getPayrollPage_populatesPendingPaymentReservations() {
+        ErpPayrollDO confirmed = payroll(PayrollStatusEnum.CONFIRMED.getStatus(), false);
+        ErpPayrollDO draft = payroll(PayrollStatusEnum.DRAFT.getStatus(), false);
+        draft.setId(501L);
+        draft.setNo("GZ20261118000002");
+        PayrollPageReqVO reqVO = new PayrollPageReqVO();
+        when(payrollMapper.selectPage(reqVO)).thenReturn(new PageResult<>(List.of(confirmed, draft), 2L));
+        when(projectService.getProjectList(anyCollection())).thenReturn(List.of());
+        when(teamService.getTeamList(anyCollection())).thenReturn(List.of());
+        ErpFinPaymentDO pendingPayment = ErpFinPaymentDO.builder()
+                .id(700L)
+                .no("FK20261119000001")
+                .status(PaymentStatusEnum.DRAFT.getStatus())
+                .build();
+        when(paymentMapper.selectListPendingConfirm()).thenReturn(List.of(pendingPayment));
+        ErpFinPaymentItemDO payrollItem = ErpFinPaymentItemDO.builder()
+                .id(800L)
+                .paymentId(700L)
+                .bizType(PaymentItemBizTypeEnum.PAYROLL.getBizType())
+                .bizId(PAYROLL_ID)
+                .amount(new BigDecimal("540.00"))
+                .build();
+        ErpFinPaymentItemDO otherBizItem = ErpFinPaymentItemDO.builder()
+                .id(801L)
+                .paymentId(700L)
+                .bizType(PaymentItemBizTypeEnum.REIMBURSE.getBizType())
+                .bizId(PAYROLL_ID)
+                .amount(new BigDecimal("200.00"))
+                .build();
+        when(paymentItemMapper.selectListByPaymentIds(Set.of(700L)))
+                .thenReturn(List.of(payrollItem, otherBizItem));
+
+        var pageResult = payrollService.getPayrollPage(reqVO);
+
+        assertThat(pageResult.getList()).hasSize(2);
+        var confirmedVO = pageResult.getList().get(0);
+        assertThat(confirmedVO.getPendingPaymentAmount()).isEqualByComparingTo("540.00");
+        assertThat(confirmedVO.getPendingPaymentNos()).containsExactly("FK20261119000001");
+        var draftVO = pageResult.getList().get(1);
+        assertThat(draftVO.getPendingPaymentAmount()).isEqualByComparingTo("0");
+        assertThat(draftVO.getPendingPaymentNos()).isEmpty();
     }
 
     private static ErpPayrollDO payroll(Integer status, Boolean taxEnabled) {

@@ -70,7 +70,11 @@ const drawerTitle = computed(() => {
   if (!detail.value) {
     return '施工日志详情';
   }
-  return `施工日志详情 · ${detail.value.logNo || 'HFL-WX-2026-001'}`;
+  const dateText = toDateString(detail.value.logDate) || '-';
+  const projectText = detail.value.projectName
+    ? ` · ${detail.value.projectName}`
+    : '';
+  return `施工日志详情 · ${dateText}${projectText}`;
 });
 
 const formattedCreateTime = computed(() => {
@@ -299,22 +303,11 @@ function handleOpenEdit() {
                   :column="2"
                   :label-style="{ width: '130px' }"
                 >
-                  <Descriptions.Item label="编号 / 版号">
-                    {{ detail.logNo || 'HFL-WX-2026-001' }}
-                  </Descriptions.Item>
                   <Descriptions.Item label="日志日期">
                     {{ toDateString(detail.logDate) || '-' }}
                   </Descriptions.Item>
                   <Descriptions.Item label="所属项目">
                     {{ detail.projectName || '-' }}
-                  </Descriptions.Item>
-                  <Descriptions.Item label="填报来源">
-                    <Tag
-                      :color="getSourceTypeTag(detail.sourceType).color"
-                      class="mr-0!"
-                    >
-                      {{ getSourceTypeTag(detail.sourceType).label }}
-                    </Tag>
                   </Descriptions.Item>
                   <Descriptions.Item label="工程名称" :span="2">
                     {{ detail.engineeringName || '-' }}
@@ -333,6 +326,17 @@ function handleOpenEdit() {
                     <span class="whitespace-pre-wrap">{{
                       detail.machineryDesc || '-'
                     }}</span>
+                  </Descriptions.Item>
+                  <Descriptions.Item label="填报来源">
+                    <Tag
+                      :color="getSourceTypeTag(detail.sourceType).color"
+                      class="mr-0!"
+                    >
+                      {{ getSourceTypeTag(detail.sourceType).label }}
+                    </Tag>
+                  </Descriptions.Item>
+                  <Descriptions.Item label="版号">
+                    {{ detail.logNo || 'HFL-WX-2026-001' }}
                   </Descriptions.Item>
                   <Descriptions.Item label="创建时间" :span="2">
                     {{ formattedCreateTime }}

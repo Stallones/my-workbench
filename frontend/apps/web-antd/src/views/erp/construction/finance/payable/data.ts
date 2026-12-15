@@ -10,10 +10,9 @@ import {
   formatMoneyOrDash,
   getPayableSourceTypeLabel,
   getPayableStatusLabel,
-  PAYABLE_STATUS_OPTIONS,
 } from '../payment-helpers';
 
-/** 应付台账搜索表单 */
+/** 应付台账搜索表单：阶段滑块置于主表标题后 */
 export function useGridFormSchema(): VbenFormSchema[] {
   return [
     {
@@ -40,16 +39,6 @@ export function useGridFormSchema(): VbenFormSchema[] {
         allowClear: true,
         showSearch: true,
         placeholder: '全部供应商',
-      },
-    },
-    {
-      fieldName: 'status',
-      label: '状态',
-      component: 'Select',
-      componentProps: {
-        options: PAYABLE_STATUS_OPTIONS,
-        allowClear: true,
-        placeholder: '全部状态',
       },
     },
   ];
@@ -97,25 +86,39 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionFinanceApi.
     {
       field: 'unpaidAmount',
       title: '待付/待抵扣',
-      minWidth: 130,
+      minWidth: 120,
       align: 'right',
       slots: { default: 'unpaidAmount' },
     },
     {
+      field: 'pendingPaymentAmount',
+      title: '待出纳确认',
+      minWidth: 160,
+      align: 'right',
+      slots: { default: 'pendingPaymentAmount' },
+    },
+    {
+      field: 'availableAmount',
+      title: '可发起金额',
+      minWidth: 130,
+      align: 'right',
+      slots: { default: 'availableAmount' },
+    },
+    {
       field: 'projectAllocationEstimated',
       title: '归属口径',
-      minWidth: 110,
+      minWidth: 100,
       slots: { default: 'estimated' },
     },
     {
       field: 'status',
       title: '状态',
-      minWidth: 100,
+      minWidth: 110,
       slots: { default: 'status' },
     },
     {
       title: '操作',
-      width: 180,
+      width: 210,
       fixed: 'right',
       slots: { default: 'actions' },
     },

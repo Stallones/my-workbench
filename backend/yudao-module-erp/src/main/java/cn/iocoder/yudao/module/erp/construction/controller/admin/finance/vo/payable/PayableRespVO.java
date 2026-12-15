@@ -5,6 +5,7 @@ import lombok.Data;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 
 @Schema(description = "管理后台 - 统一应付台账 Response VO")
 @Data
@@ -63,5 +64,14 @@ public class PayableRespVO {
 
     @Schema(description = "垫付人姓名（私户垫付）", example = "张三")
     private String advancePayerName;
+
+    @Schema(description = "待出纳确认付款金额，单位：元（采购退货为负）", example = "0.000000")
+    private BigDecimal pendingPaymentAmount;
+
+    @Schema(description = "当前可发起付款金额，单位：元（采购退货为负）", example = "8000.000000")
+    private BigDecimal availableAmount;
+
+    @Schema(description = "占用的待确认付款单号列表", example = "[\"FK20261214000001\"]")
+    private List<String> pendingPaymentNos;
 
 }

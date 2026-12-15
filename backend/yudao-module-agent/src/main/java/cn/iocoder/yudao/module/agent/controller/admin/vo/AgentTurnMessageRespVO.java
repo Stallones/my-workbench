@@ -28,6 +28,9 @@ public class AgentTurnMessageRespVO {
     @Schema(description = "文本内容")
     private String contentText;
 
+    @Schema(description = "思考过程文本")
+    private String thinkingText;
+
     @Schema(description = "上传图片 URL 列表")
     private List<String> mediaUrls;
 

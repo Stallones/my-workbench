@@ -1,10 +1,13 @@
 package cn.iocoder.yudao.module.erp.construction.service.finance;
 
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
+import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.measurement.MeasurementApproveItemReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.measurement.MeasurementApproveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.measurement.MeasurementConsumptionCorrectReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.measurement.MeasurementItemSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.measurement.MeasurementPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.measurement.MeasurementSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngChangeOrderDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngChangeOrderItemDO;
@@ -1386,6 +1389,60 @@ class ErpMeasurementServiceImplTest {
         verify(documentEventService).record(eq(DocumentBizTypeConstants.MEASUREMENT), eq(MEASUREMENT_ID),
                 eq("RETURN"), eq(MeasurementStatusEnum.APPROVED.getStatus()),
                 eq(MeasurementStatusEnum.DRAFT.getStatus()), isNull(), isNull(), isNull());
+    }
+
+    // ==================== 分页分段筛选 ====================
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void getMeasurementPage_stageFilter_buildsExpectedStatusCondition() {
+        when(measurementMapper.selectPage(any(MeasurementPageReqVO.class), any()))
+                .thenReturn(PageResult.empty());
+
+        MeasurementPageReqVO inProgressReq = new MeasurementPageReqVO();
+        inProgressReq.setStage("IN_PROGRESS");
+        inProgressReq.setStatus(MeasurementStatusEnum.APPROVED.getStatus()); // 分段优先于 status
+        measurementService.getMeasurementPage(inProgressReq);
+
+        MeasurementPageReqVO approvedReq = new MeasurementPageReqVO();
+        approvedReq.setStage("APPROVED");
+        approvedReq.setStatus(MeasurementStatusEnum.DRAFT.getStatus());
+        measurementService.getMeasurementPage(approvedReq);
+
+        MeasurementPageReqVO allNoStatusReq = new MeasurementPageReqVO();
+        allNoStatusReq.setStage("ALL");
+        measurementService.getMeasurementPage(allNoStatusReq);
+
+        MeasurementPageReqVO allWithStatusReq = new MeasurementPageReqVO();
+        allWithStatusReq.setStage("ALL");
+        allWithStatusReq.setStatus(MeasurementStatusEnum.VOID.getStatus());
+        measurementService.getMeasurementPage(allWithStatusReq);
+
+        ArgumentCaptor<LambdaQueryWrapperX<ErpFinMeasurementDO>> wrapperCaptor =
+                ArgumentCaptor.forClass(LambdaQueryWrapperX.class);
+        verify(measurementMapper, times(4)).selectPage(any(MeasurementPageReqVO.class), wrapperCaptor.capture());
+        List<LambdaQueryWrapperX<ErpFinMeasurementDO>> wrappers = wrapperCaptor.getAllValues();
+
+        LambdaQueryWrapperX<ErpFinMeasurementDO> inProgressWrapper = wrappers.get(0);
+        assertThat(inProgressWrapper.getSqlSegment()).contains("status").containsIgnoringCase("IN");
+        assertThat(inProgressWrapper.getParamNameValuePairs().values())
+                .containsExactlyInAnyOrder(
+                        MeasurementStatusEnum.DRAFT.getStatus(),
+                        MeasurementStatusEnum.DECLARED.getStatus());
+
+        LambdaQueryWrapperX<ErpFinMeasurementDO> approvedWrapper = wrappers.get(1);
+        assertThat(approvedWrapper.getSqlSegment()).contains("status").doesNotContainIgnoringCase(" IN ");
+        assertThat(approvedWrapper.getParamNameValuePairs().values())
+                .containsExactly(MeasurementStatusEnum.APPROVED.getStatus());
+
+        LambdaQueryWrapperX<ErpFinMeasurementDO> allNoStatusWrapper = wrappers.get(2);
+        assertThat(allNoStatusWrapper.getSqlSegment()).doesNotContain("status");
+        assertThat(allNoStatusWrapper.getParamNameValuePairs()).isEmpty();
+
+        LambdaQueryWrapperX<ErpFinMeasurementDO> allWithStatusWrapper = wrappers.get(3);
+        assertThat(allWithStatusWrapper.getSqlSegment()).contains("status");
+        assertThat(allWithStatusWrapper.getParamNameValuePairs().values())
+                .containsExactly(MeasurementStatusEnum.VOID.getStatus());
     }
 
     private static ErpEngChangeOrderItemDO changeOrderItem(Long id, Long changeOrderId, Integer direction,

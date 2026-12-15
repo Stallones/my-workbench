@@ -78,25 +78,11 @@ export function getExpenseCategoryLabel(value?: null | string) {
   );
 }
 
-/** 列表的搜索表单：仅保留状态与消费日期 */
+/** 列表的搜索表单：仅保留消费日期，状态滑块置于主表标题后 */
 export function useGridFormSchema(_options?: {
   fixedExpenseCategory?: string;
 }): VbenFormSchema[] {
   return [
-    {
-      fieldName: 'status',
-      label: '状态',
-      component: 'Select',
-      componentProps: {
-        options: [
-          { label: '待审批', value: REIMBURSE_STATUS.DRAFT },
-          { label: '已审批待付', value: REIMBURSE_STATUS.APPROVED },
-          { label: '已付款', value: REIMBURSE_STATUS.PAID },
-        ],
-        allowClear: true,
-        placeholder: '请选择状态',
-      },
-    },
     {
       fieldName: 'expenseDate',
       label: '消费日期',

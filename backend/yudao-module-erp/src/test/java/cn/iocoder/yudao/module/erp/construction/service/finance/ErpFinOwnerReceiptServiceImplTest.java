@@ -938,6 +938,32 @@ class ErpFinOwnerReceiptServiceImplTest {
                 .hasFieldOrPropertyWithValue("code", OWNER_RECEIPT_POST_FAIL_STATUS.getCode());
     }
 
+    @Test
+    void createOwnerReceipt_draftReservedExceed_throwsWithReceiptNo() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(customerContract());
+        when(receivableMapper.selectById(R1)).thenReturn(
+                receivable(R1, "100000", "0", ReceivableStatusEnum.PENDING.getStatus()));
+        ErpFinReceiptAllocationDO existingAllocation = allocationDO(31L, R1, "60000");
+        existingAllocation.setReceiptId(888L);
+        when(receiptAllocationMapper.selectListByReceivableId(R1))
+                .thenReturn(List.of(existingAllocation));
+        ErpFinOwnerReceiptDO occupyingReceipt = draftReceipt();
+        occupyingReceipt.setId(888L);
+        occupyingReceipt.setNo("SK20261118000888");
+        when(ownerReceiptMapper.selectBatchIds(anyCollection()))
+                .thenReturn(List.of(occupyingReceipt));
+
+        OwnerReceiptSaveReqVO reqVO = saveReq(SettlementTypeEnum.CASH.getSettlementType(), "50000");
+        reqVO.setAllocations(List.of(allocation(R1, "50000")));
+
+        assertThatThrownBy(() -> ownerReceiptService.createOwnerReceipt(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", RECEIPT_ALLOCATION_DRAFT_RESERVED_EXCEED.getCode())
+                .hasMessageContaining("YS" + R1)
+                .hasMessageContaining("SK20261118000888");
+        verify(ownerReceiptMapper, never()).insert(any(ErpFinOwnerReceiptDO.class));
+    }
+
     // ========== void ==========
 
     @Test

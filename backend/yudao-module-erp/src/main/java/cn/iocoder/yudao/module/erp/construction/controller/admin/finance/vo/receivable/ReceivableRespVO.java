@@ -6,6 +6,7 @@ import lombok.Data;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Schema(description = "管理后台 - 应收 Response VO")
 @Data
@@ -64,6 +65,15 @@ public class ReceivableRespVO {
 
     @Schema(description = "未收金额", example = "40000.000000")
     private BigDecimal unreceivedAmount;
+
+    @Schema(description = "待出纳确认收款金额", example = "10000.000000")
+    private BigDecimal pendingReceiptAmount;
+
+    @Schema(description = "当前可发起收款金额", example = "30000.000000")
+    private BigDecimal availableAmount;
+
+    @Schema(description = "占用的待确认收款单号列表", example = "[\"SK20261214000001\"]")
+    private List<String> pendingReceiptNos;
 
     @Schema(description = "状态：0 待收款，10 部分收款，20 已收清，40 已作废", example = "0")
     private Integer status;

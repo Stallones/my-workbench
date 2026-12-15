@@ -27,6 +27,7 @@ import {
   getWorkCategoryLabel,
   MEASUREMENT_WORK_CATEGORY_COLORS,
 } from '../data';
+import DocFlowTimeline from '../../../shared/doc-flow-timeline.vue';
 import ConsumptionForm from './consumption-form.vue';
 
 const CONSUMPTION_STATUS_LABELS: Record<number, string> = {
@@ -341,6 +342,11 @@ const [CorrectModal, correctModalApi] = useVbenModal({
     :show-confirm-button="false"
   >
     <template v-if="measurement">
+      <DocFlowTimeline
+        :doc-id="measurement.id"
+        doc-type="MEASUREMENT"
+        @navigate="modalApi.close()"
+      />
       <Descriptions :column="3" bordered size="small" class="mb-4">
         <Descriptions.Item label="计量单号">
           {{ measurement.no }}

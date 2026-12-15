@@ -187,11 +187,17 @@ const formState = reactive<{
   materialOptionalColumns: [],
 });
 
-const pageTitle = computed(() =>
-  mode.value === 'create'
-    ? '新增施工日志'
-    : `编辑施工日志 · ${formState.logNo || 'HFL-WX-2026-001'}`,
-);
+const pageTitle = computed(() => {
+  if (mode.value === 'create') {
+    return '新增施工日志';
+  }
+  const dateText = formState.logDate || '';
+  const projectText =
+    formState.projectId && projectNameMap.value[formState.projectId]
+      ? ` · ${projectNameMap.value[formState.projectId]}`
+      : '';
+  return `编辑施工日志${dateText ? ` · ${dateText}` : ''}${projectText}`;
+});
 
 const existingInboundKeys = computed(() => {
   const keys = new Set<string>();
@@ -963,7 +969,7 @@ onBeforeUnmount(() => {
                   </div>
 
                   <div class="col-span-4 flex flex-col gap-1">
-                    <label class="text-xs font-medium">编号 / 版号</label>
+                    <label class="text-xs font-medium">版号</label>
                     <Input
                       v-model:value="formState.logNo"
                       placeholder="默认 HFL-WX-2026-001"

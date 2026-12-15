@@ -53,6 +53,11 @@ public class ErpAgentTurnLogDO extends BaseDO {
     private String contentText;
 
     /**
+     * 模型推理/思考过程文本
+     */
+    private String thinkingText;
+
+    /**
      * 上传图片列表（JSONB 数组）
      */
     @TableField(typeHandler = PgJsonbTypeHandler.class)

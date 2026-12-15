@@ -57,6 +57,12 @@ public class ReimburseRespVO {
     @Schema(description = "付款单编号", example = "4096")
     private Long paymentId;
 
+    @Schema(description = "待出纳确认付款金额，单位：元", example = "230.000000")
+    private BigDecimal pendingPaymentAmount;
+
+    @Schema(description = "占用的待确认付款单号列表", example = "[\"FK20261214000001\"]")
+    private List<String> pendingPaymentNos;
+
     @Schema(description = "状态：0 草稿，10 已审批，20 已付款，30 已作废", example = "10")
     private Integer status;
 

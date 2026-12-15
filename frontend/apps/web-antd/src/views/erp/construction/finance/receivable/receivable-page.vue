@@ -8,7 +8,7 @@ import { useRouter } from 'vue-router';
 import { useAccess } from '@vben/access';
 import { useVbenModal } from '@vben/common-ui';
 
-import { Button, InputNumber, message, Modal } from 'ant-design-vue';
+import { Button, InputNumber, message, Modal, Segmented, Tag } from 'ant-design-vue';
 import dayjs from 'dayjs';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
@@ -36,6 +36,23 @@ const { hasAccessByCodes } = useAccess();
 const selectedRows = ref<ErpConstructionOwnerFinanceApi.Receivable[]>([]);
 const receiptRow = ref<ErpConstructionOwnerFinanceApi.Receivable>();
 const receiptAmount = ref<number | string>(0);
+const activeStage = ref<string>('PENDING_PUSH');
+
+const STAGE_OPTIONS = [
+  { label: '待发起收款', value: 'PENDING_PUSH' },
+  { label: '待出纳确认', value: 'IN_TRANSIT' },
+  { label: '已收清', value: 'RECEIVED' },
+  { label: '全部', value: 'ALL' },
+];
+
+function handleStageChange(value: number | string) {
+  activeStage.value = typeof value === 'string' ? value : 'PENDING_PUSH';
+  void gridApi.reload();
+}
+
+function goCashSettlement() {
+  void router.push('/erp/finance/cash-settlement');
+}
 
 const [FormModal, formModalApi] = useVbenModal({
   connectedComponent: Form,
@@ -55,14 +72,14 @@ const [ReceiptModal, receiptModalApi] = useVbenModal({
     if (!row?.id) {
       return;
     }
-    const maxAmount = Number(row.unreceivedAmount ?? 0);
+    const maxAmount = getAvailableAmount(row);
     const amount = Number(receiptAmount.value);
     if (!Number.isFinite(amount) || amount <= 0) {
       message.warning('本次收款金额必须大于 0');
       return;
     }
     if (amount > maxAmount + 1e-6) {
-      message.warning('本次收款金额不能超过未收金额');
+      message.warning('本次收款金额不能超过当前可发起金额');
       return;
     }
     if (!row.projectId) {
@@ -94,7 +111,7 @@ const [ReceiptModal, receiptModalApi] = useVbenModal({
       return;
     }
     receiptRow.value = data;
-    receiptAmount.value = Number(data.unreceivedAmount ?? 0);
+    receiptAmount.value = getAvailableAmount(data);
   },
 });
 
@@ -137,11 +154,20 @@ function isAutoSource(row: ErpConstructionOwnerFinanceApi.Receivable) {
   return !isManualReceivableSource(row.sourceType);
 }
 
+function getAvailableAmount(row?: ErpConstructionOwnerFinanceApi.Receivable) {
+  return Number(row?.availableAmount ?? row?.unreceivedAmount ?? 0);
+}
+
+function hasPendingReceipt(row?: ErpConstructionOwnerFinanceApi.Receivable) {
+  return Number(row?.pendingReceiptAmount ?? 0) > 0;
+}
+
 function canDelete(row: ErpConstructionOwnerFinanceApi.Receivable) {
   return (
     !isAutoSource(row) &&
     row.status === RECEIVABLE_STATUS.PENDING &&
-    Number(row.receivedAmount ?? 0) === 0
+    Number(row.receivedAmount ?? 0) === 0 &&
+    !hasPendingReceipt(row)
   );
 }
 
@@ -152,34 +178,64 @@ function deleteDisabledTip(row: ErpConstructionOwnerFinanceApi.Receivable) {
   if (Number(row.receivedAmount ?? 0) > 0) {
     return '已有收款，不能删除';
   }
+  if (hasPendingReceipt(row)) {
+    return '存在待确认收款单，请先在收付款管理退回';
+  }
   return row.status === RECEIVABLE_STATUS.PENDING
     ? undefined
     : '当前状态不能删除';
 }
 
-/** 仅待收款/部分收款且仍有未收金额时允许发起收款 */
+/** 仅待收款/部分收款且仍有可发起收款金额时允许发起收款 */
 function canStartReceipt(row: ErpConstructionOwnerFinanceApi.Receivable) {
   return (
     (row.status === RECEIVABLE_STATUS.PENDING ||
       row.status === RECEIVABLE_STATUS.PARTIAL) &&
-    Number(row.unreceivedAmount ?? 0) > 0
+    getAvailableAmount(row) > 0
   );
+}
+
+function getReceivableStatusTag(row: ErpConstructionOwnerFinanceApi.Receivable) {
+  if (
+    hasPendingReceipt(row) &&
+    getAvailableAmount(row) <= 0 &&
+    Number(row.unreceivedAmount ?? 0) > 0
+  ) {
+    return { color: 'cyan', label: '待出纳确认' };
+  }
+  switch (row.status) {
+    case RECEIVABLE_STATUS.PARTIAL: {
+      return { color: 'processing', label: '部分收款' };
+    }
+    case RECEIVABLE_STATUS.PENDING: {
+      return { color: 'orange', label: '待收款' };
+    }
+    case RECEIVABLE_STATUS.RECEIVED: {
+      return { color: 'success', label: '已收清' };
+    }
+    case RECEIVABLE_STATUS.VOIDED: {
+      return { color: 'default', label: '已作废' };
+    }
+    default: {
+      return { color: 'default', label: '-' };
+    }
+  }
 }
 
 /** 行内发起收款 */
 function handleStartReceipt(row: ErpConstructionOwnerFinanceApi.Receivable) {
   if (!canStartReceipt(row)) {
-    message.warning('仅待收款/部分收款且未收金额大于 0 的应收可发起收款');
+    message.warning('仅待收款/部分收款且当前可发起金额大于 0 的应收可发起收款');
     return;
   }
   receiptModalApi.setData(row).open();
 }
 
-/** 勾选批量发起收款：按各行未收金额逐条生成草稿 */
+/** 勾选批量发起收款：按各行当前可发起金额逐条生成草稿 */
 function handleBatchStartReceipt() {
   const rows = selectedRows.value.filter(canStartReceipt);
   if (rows.length === 0) {
-    message.warning('请勾选待收款/部分收款且未收金额大于 0 的应收');
+    message.warning('请勾选待收款/部分收款且当前可发起金额大于 0 的应收');
     return;
   }
   if (rows.length < selectedRows.value.length) {
@@ -190,7 +246,7 @@ function handleBatchStartReceipt() {
   Modal.confirm({
     title: `批量发起收款（${rows.length} 笔）`,
     content:
-      '将按各行未收金额逐条生成待确认收款草稿，并推送至收付款管理，是否继续？',
+      '将按各行当前可发起收款金额逐条生成待确认收款草稿，并推送至收付款管理，是否继续？',
     okText: '推送收款',
     cancelText: '取消',
     async onOk() {
@@ -198,7 +254,7 @@ function handleBatchStartReceipt() {
       for (const row of rows) {
         try {
           await createOwnerReceipt(
-            buildReceiptPayload(row, Number(row.unreceivedAmount ?? 0)),
+            buildReceiptPayload(row, getAvailableAmount(row)),
           );
           successCount += 1;
         } catch (error: unknown) {
@@ -299,6 +355,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
             pageNo: page.currentPage,
             pageSize: page.pageSize,
             ...formValues,
+            stage: activeStage.value,
           });
         },
       },
@@ -356,8 +413,23 @@ const [Grid, gridApi] = useVbenVxeGrid({
         </div>
         <div class="flex items-center justify-between">
           <span class="text-muted-foreground">未收金额</span>
-          <span class="font-medium text-foreground">
+          <span class="text-foreground">
             {{ formatMoney(receiptRow?.unreceivedAmount) }}
+          </span>
+        </div>
+        <div
+          v-if="hasPendingReceipt(receiptRow)"
+          class="flex items-center justify-between"
+        >
+          <span class="text-muted-foreground">待出纳确认</span>
+          <span class="text-amber-600">
+            {{ formatMoney(receiptRow?.pendingReceiptAmount) }}
+          </span>
+        </div>
+        <div class="flex items-center justify-between">
+          <span class="text-muted-foreground">可发起收款</span>
+          <span class="font-medium text-primary">
+            {{ formatMoney(getAvailableAmount(receiptRow)) }}
           </span>
         </div>
       </div>
@@ -367,92 +439,159 @@ const [Grid, gridApi] = useVbenVxeGrid({
           v-model:value="receiptAmount"
           class="!w-full"
           :min="0.01"
-          :max="receiptRow?.unreceivedAmount ?? 0"
+          :max="getAvailableAmount(receiptRow)"
           :precision="2"
           :step="0.01"
           placeholder="请输入本次收款金额"
         />
       </div>
       <div class="text-xs text-muted-foreground">
-        默认等于未收金额，可修改但不得超过未收金额；提交后生成待出纳确认的收款草稿。
+        默认等于当前可发起收款金额，可修改但不得超过可发起金额；提交后生成待出纳确认的收款草稿。
       </div>
     </div>
   </ReceiptModal>
   <Grid table-title="应收台账">
-    <template #no="{ row }">
-      <Button
-        v-if="hasAccessByCodes(['erp:receivable:query'])"
-        class="!px-0"
-        size="small"
-        type="link"
-        @click.stop="handleDetail(row)"
-      >
-        {{ row.no }}
-      </Button>
-      <span v-else>{{ row.no }}</span>
+    <template #toolbar-actions>
+      <div class="ml-3 flex flex-wrap items-center gap-3">
+        <Segmented
+          :options="STAGE_OPTIONS"
+          :value="activeStage"
+          size="small"
+          @change="handleStageChange"
+        />
+        <span class="text-xs font-normal text-muted-foreground">
+          发起收款后自动流转至
+          <Button
+            class="!h-auto !px-1 text-xs"
+            size="small"
+            type="link"
+            @click="goCashSettlement"
+          >
+            收付款管理
+          </Button>
+        </span>
+      </div>
     </template>
-    <template #toolbar-tools>
-      <TableAction
-        :actions="[
-          {
-            label: '新增手工应收/预收款',
-            type: 'primary',
-            icon: ACTION_ICON.ADD,
-            auth: ['erp:receivable:create'],
-            onClick: handleCreate,
-          },
-          {
-            label: '批量发起收款',
-            type: 'primary',
-            icon: ACTION_ICON.AUDIT,
-            auth: ['erp:owner-receipt:create'],
-            disabled: selectedRows.length === 0,
-            tooltip:
-              selectedRows.length === 0 ? '请先勾选待收款的应收' : undefined,
-            onClick: handleBatchStartReceipt,
-          },
-        ]"
-      />
-    </template>
-    <template #actions="{ row }">
-      <TableAction
-        :actions="[
-          {
-            label: '发起收款',
-            type: 'link',
-            icon: ACTION_ICON.AUDIT,
-            auth: ['erp:owner-receipt:create'],
-            ifShow: () => canStartReceipt(row),
-            onClick: handleStartReceipt.bind(null, row),
-          },
-          {
-            label: $t('common.edit'),
-            type: 'link',
-            icon: ACTION_ICON.EDIT,
-            auth: ['erp:receivable:update'],
-            ifShow: () => row.status !== RECEIVABLE_STATUS.VOIDED,
-            disabled: isAutoSource(row),
-            tooltip: isAutoSource(row)
-              ? '自动来源应收，请在源单退回'
-              : undefined,
-            onClick: handleEdit.bind(null, row),
-          },
-          {
-            label: $t('common.delete'),
-            type: 'link',
-            danger: true,
-            icon: ACTION_ICON.DELETE,
-            auth: ['erp:receivable:delete'],
-            ifShow: () => row.status !== RECEIVABLE_STATUS.VOIDED,
-            disabled: !canDelete(row),
-            tooltip: deleteDisabledTip(row),
-            popConfirm: {
-              title: $t('ui.actionMessage.deleteConfirm', [row.no]),
-              confirm: handleDelete.bind(null, row),
-            },
-          },
-        ]"
-      />
-    </template>
-  </Grid>
+        <template #no="{ row }">
+          <Button
+            v-if="hasAccessByCodes(['erp:receivable:query'])"
+            class="!px-0"
+            size="small"
+            type="link"
+            @click.stop="handleDetail(row)"
+          >
+            {{ row.no }}
+          </Button>
+          <span v-else>{{ row.no }}</span>
+        </template>
+        <template #pendingReceiptAmount="{ row }">
+          <div
+            v-if="hasPendingReceipt(row)"
+            class="flex flex-col items-end gap-0.5"
+            @click.stop
+          >
+            <span class="text-amber-600">
+              {{ formatMoney(row.pendingReceiptAmount) }}
+            </span>
+            <div class="flex flex-wrap justify-end gap-1">
+              <Button
+                v-for="docNo in row.pendingReceiptNos ?? []"
+                :key="docNo"
+                class="!h-auto !px-0 text-xs"
+                size="small"
+                type="link"
+                @click="goCashSettlement"
+              >
+                {{ docNo }}
+              </Button>
+            </div>
+          </div>
+          <span v-else class="text-muted-foreground">-</span>
+        </template>
+        <template #availableAmount="{ row }">
+          <span
+            :class="
+              getAvailableAmount(row) > 0
+                ? 'font-semibold'
+                : 'text-muted-foreground'
+            "
+          >
+            {{ formatMoney(getAvailableAmount(row)) }}
+          </span>
+        </template>
+        <template #status="{ row }">
+          <Tag :color="getReceivableStatusTag(row).color">
+            {{ getReceivableStatusTag(row).label }}
+          </Tag>
+        </template>
+        <template #toolbar-tools>
+          <TableAction
+            :actions="[
+              {
+                label: '新增手工应收/预收款',
+                type: 'primary',
+                icon: ACTION_ICON.ADD,
+                auth: ['erp:receivable:create'],
+                onClick: handleCreate,
+              },
+              {
+                label: '批量发起收款',
+                type: 'primary',
+                icon: ACTION_ICON.AUDIT,
+                auth: ['erp:owner-receipt:create'],
+                disabled: selectedRows.length === 0,
+                tooltip:
+                  selectedRows.length === 0 ? '请先勾选待收款的应收' : undefined,
+                onClick: handleBatchStartReceipt,
+              },
+            ]"
+          />
+        </template>
+        <template #actions="{ row }">
+          <TableAction
+            :actions="[
+              {
+                label: '发起收款',
+                type: 'link',
+                icon: ACTION_ICON.AUDIT,
+                auth: ['erp:owner-receipt:create'],
+                ifShow: () => canStartReceipt(row),
+                onClick: handleStartReceipt.bind(null, row),
+              },
+              {
+                label: '去出纳确认',
+                type: 'link',
+                ifShow: () => hasPendingReceipt(row),
+                onClick: goCashSettlement,
+              },
+              {
+                label: $t('common.edit'),
+                type: 'link',
+                icon: ACTION_ICON.EDIT,
+                auth: ['erp:receivable:update'],
+                ifShow: () => row.status !== RECEIVABLE_STATUS.VOIDED,
+                disabled: isAutoSource(row),
+                tooltip: isAutoSource(row)
+                  ? '自动来源应收，请在源单退回'
+                  : undefined,
+                onClick: handleEdit.bind(null, row),
+              },
+              {
+                label: $t('common.delete'),
+                type: 'link',
+                danger: true,
+                icon: ACTION_ICON.DELETE,
+                auth: ['erp:receivable:delete'],
+                ifShow: () => row.status !== RECEIVABLE_STATUS.VOIDED,
+                disabled: !canDelete(row),
+                tooltip: deleteDisabledTip(row),
+                popConfirm: {
+                  title: $t('ui.actionMessage.deleteConfirm', [row.no]),
+                  confirm: handleDelete.bind(null, row),
+                },
+              },
+            ]"
+          />
+        </template>
+      </Grid>
 </template>

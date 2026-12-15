@@ -24,4 +24,7 @@ public class PayablePageReqVO extends PageParam {
     @Schema(description = "应付状态：0 未付，10 部分付款，20 已付清", example = "0")
     private Integer status;
 
+    @Schema(description = "工作台阶段：PENDING_PUSH 待发起付款 / IN_TRANSIT 待出纳确认 / PAID 已付清 / ALL 全部", example = "PENDING_PUSH")
+    private String stage;
+
 }

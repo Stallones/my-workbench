@@ -21,6 +21,7 @@ import {
   PAYROLL_SCOPE_TYPE_OPTIONS,
 } from '../../constants';
 import { usePayrollItemColumns } from '../data';
+import DocFlowTimeline from '../../../shared/doc-flow-timeline.vue';
 
 const emit = defineEmits(['success']);
 
@@ -120,6 +121,12 @@ const [Modal, modalApi] = useVbenModal({
     confirm-text="保存"
     :show-confirm-button="canUpdate"
   >
+    <DocFlowTimeline
+      v-if="payroll"
+      :doc-id="payroll.id"
+      doc-type="PAYROLL"
+      @navigate="modalApi.close()"
+    />
     <Descriptions v-if="payroll" :column="3" bordered size="small" class="mb-4">
       <Descriptions.Item label="工资单号">
         {{ payroll.no }}

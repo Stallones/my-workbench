@@ -3,12 +3,13 @@ import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpPurchaseReturnApi } from '#/api/erp/purchase/return';
 
 import { ref } from 'vue';
+import { useRouter } from 'vue-router';
 
 import { useAccess } from '@vben/access';
 import { DocAlert, Page, useVbenModal } from '@vben/common-ui';
 import { downloadFileFromBlobPart, isEmpty } from '@vben/utils';
 
-import { Button, message } from 'ant-design-vue';
+import { Button, message, Segmented } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -25,7 +26,46 @@ import Form from './modules/form.vue';
 /** ERP 采购退货列表 */
 defineOptions({ name: 'ErpPurchaseReturn' });
 
+type StageKey = 'ALL' | 'PENDING_AUDIT' | 'SETTLED' | 'TRANSFERRED';
+
+const router = useRouter();
 const { hasAccessByCodes } = useAccess();
+const activeStage = ref<StageKey>('PENDING_AUDIT');
+
+const STAGE_OPTIONS = [
+  { label: '待审批', value: 'PENDING_AUDIT' },
+  { label: '已流转', value: 'TRANSFERRED' },
+  { label: '已结清', value: 'SETTLED' },
+  { label: '全部', value: 'ALL' },
+];
+
+function buildStageParams() {
+  switch (activeStage.value) {
+    case 'PENDING_AUDIT': {
+      return { status: 10 };
+    }
+    case 'SETTLED': {
+      return { status: 20, refundStatus: 2 };
+    }
+    case 'TRANSFERRED': {
+      return { status: 20, refundEnable: true };
+    }
+    default: {
+      return {};
+    }
+  }
+}
+
+function handleStageChange(value: number | string) {
+  activeStage.value =
+    typeof value === 'string' ? (value as StageKey) : 'PENDING_AUDIT';
+  checkedIds.value = [];
+  void gridApi.reload();
+}
+
+function goPayableHub() {
+  void router.push('/erp/finance/payable-hub?tab=payable');
+}
 
 const [FormModal, formModalApi] = useVbenModal({
   connectedComponent: Form,
@@ -87,7 +127,9 @@ async function handleUpdateStatus(
   });
   try {
     await updatePurchaseReturnStatus(row.id!, status);
-    message.success(`${status === 20 ? '审批' : '反审批'}成功`);
+    message.success(
+      status === 20 ? '审批成功，已进入应付管理抵扣待付余额' : '反审批成功',
+    );
     handleRefresh();
   } finally {
     hideLoading();
@@ -96,7 +138,11 @@ async function handleUpdateStatus(
 
 /** 导出表格 */
 async function handleExport() {
-  const data = await exportPurchaseReturn(await gridApi.formApi.getValues());
+  const formValues = await gridApi.formApi.getValues();
+  const data = await exportPurchaseReturn({
+    ...formValues,
+    ...buildStageParams(),
+  });
   downloadFileFromBlobPart({ fileName: '采购退货.xls', source: data });
 }
 
@@ -111,10 +157,12 @@ const [Grid, gridApi] = useVbenVxeGrid({
     proxyConfig: {
       ajax: {
         query: async ({ page }, formValues) => {
+          checkedIds.value = [];
           return await getPurchaseReturnPage({
             pageNo: page.currentPage,
             pageSize: page.pageSize,
             ...formValues,
+            ...buildStageParams(),
           });
         },
       },
@@ -146,6 +194,28 @@ const [Grid, gridApi] = useVbenVxeGrid({
     <FormModal @success="handleRefresh" />
 
     <Grid table-title="采购退货列表">
+      <template #toolbar-actions>
+        <div class="ml-3 flex flex-wrap items-center gap-3">
+          <Segmented
+            :options="STAGE_OPTIONS"
+            :value="activeStage"
+            size="small"
+            @change="handleStageChange"
+          />
+          <span class="text-xs font-normal text-muted-foreground">
+            审批后自动抵扣
+            <Button
+              class="!h-auto !px-1 text-xs"
+              size="small"
+              type="link"
+              @click="goPayableHub"
+            >
+              应付管理
+            </Button>
+            待付余额
+          </span>
+        </div>
+      </template>
       <template #no="{ row }">
         <Button
           v-if="hasAccessByCodes(['erp:purchase-return:query'])"

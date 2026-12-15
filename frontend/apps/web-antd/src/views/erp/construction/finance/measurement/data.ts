@@ -2,8 +2,6 @@ import type { VbenFormSchema } from '#/adapter/form';
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionOwnerFinanceApi } from '#/api/erp/construction/owner-finance';
 
-import { getDictOptions } from '@vben/hooks';
-
 import { getOwnerContractsByProjectId } from '#/api/erp/construction/owner-finance';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 
@@ -356,16 +354,6 @@ export function useGridFormSchema(): VbenFormSchema[] {
         valueFormat: 'YYYY-MM',
         allowClear: true,
         placeholder: '请选择期间',
-      },
-    },
-    {
-      fieldName: 'status',
-      label: '状态',
-      component: 'Select',
-      componentProps: {
-        options: getDictOptions(ERP_OWNER_DICT.MEASUREMENT_STATUS, 'number'),
-        allowClear: true,
-        placeholder: '请选择状态',
       },
     },
     {

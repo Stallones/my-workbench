@@ -2,10 +2,13 @@
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionEngineeringApi } from '#/api/erp/construction/engineering';
 
+import { ref } from 'vue';
+import { useRouter } from 'vue-router';
+
 import { useAccess } from '@vben/access';
 import { Page, useVbenModal } from '@vben/common-ui';
 
-import { Button, Image, message, Tag } from 'ant-design-vue';
+import { Button, Image, message, Segmented, Tag } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -27,7 +30,46 @@ import {
 } from './data';
 import Form from './modules/form.vue';
 
+const router = useRouter();
 const { hasAccessByCodes } = useAccess();
+
+type ChangeOrderStage = 'ALL' | 'DRAFT' | 'MEASURED' | 'WAIT_MEASURE';
+
+const STAGE_OPTIONS = [
+  { label: '待确认', value: 'DRAFT' },
+  { label: '待月度计量', value: 'WAIT_MEASURE' },
+  { label: '已入计量', value: 'MEASURED' },
+  { label: '全部', value: 'ALL' },
+];
+
+const activeStage = ref<ChangeOrderStage>('DRAFT');
+
+function buildStageParams(): Partial<ErpConstructionEngineeringApi.ChangeOrderPageParam> {
+  switch (activeStage.value) {
+    case 'DRAFT': {
+      return { status: 0 };
+    }
+    case 'MEASURED': {
+      return { status: 10, measured: true };
+    }
+    case 'WAIT_MEASURE': {
+      return { status: 10, measured: false };
+    }
+    default: {
+      return {};
+    }
+  }
+}
+
+function handleStageChange(value: number | string) {
+  activeStage.value =
+    typeof value === 'string' ? (value as ChangeOrderStage) : 'DRAFT';
+  void gridApi.reload();
+}
+
+function goMeasurement() {
+  void router.push('/erp/engineering/measurement');
+}
 
 const [FormModal, formModalApi] = useVbenModal({
   connectedComponent: Form,
@@ -126,6 +168,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
             pageNo: page.currentPage,
             pageSize: page.pageSize,
             ...formValues,
+            ...buildStageParams(),
           });
         },
       },
@@ -146,6 +189,28 @@ const [Grid, gridApi] = useVbenVxeGrid({
   <Page auto-content-height>
     <FormModal @success="handleRefresh" />
     <Grid table-title="每日签证">
+      <template #toolbar-actions>
+        <div class="ml-3 flex flex-wrap items-center gap-3">
+          <Segmented
+            :options="STAGE_OPTIONS"
+            :value="activeStage"
+            size="small"
+            @change="handleStageChange"
+          />
+          <span class="text-xs font-normal text-muted-foreground">
+            确认后待
+            <Button
+              class="!h-auto !px-1 text-xs"
+              size="small"
+              type="link"
+              @click="goMeasurement"
+            >
+              月度计量
+            </Button>
+            引用汇总
+          </span>
+        </div>
+      </template>
       <template #no="{ row }">
         <Button
           v-if="hasAccessByCodes(['erp:change-order:query'])"
