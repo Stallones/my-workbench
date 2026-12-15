@@ -21,7 +21,8 @@ public enum PaymentTypeEnum implements ArrayValuable<String> {
     TAX("TAX", "税金"),
     OTHER("OTHER", "其他"),
     PURCHASE("PURCHASE", "采购付款"),
-    MACHINE("MACHINE", "机械付款");
+    MACHINE("MACHINE", "机械付款"),
+    MEAL("MEAL", "餐费付款");
 
     public static final String[] ARRAYS = Arrays.stream(values()).map(PaymentTypeEnum::getType).toArray(String[]::new);
 

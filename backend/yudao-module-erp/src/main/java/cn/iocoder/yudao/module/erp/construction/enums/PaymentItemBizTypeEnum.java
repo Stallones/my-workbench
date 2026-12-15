@@ -25,7 +25,8 @@ public enum PaymentItemBizTypeEnum implements ArrayValuable<String> {
     PURCHASE_IN("PURCHASE_IN", "采购入库"),
     PURCHASE_RETURN("PURCHASE_RETURN", "采购退货"),
     MACHINE_SETTLEMENT("MACHINE_SETTLEMENT", "机械月结"),
-    MACHINE_SHIFT("MACHINE_SHIFT", "机械台班");
+    MACHINE_SHIFT("MACHINE_SHIFT", "机械台班"),
+    MEAL_RECORD("MEAL_RECORD", "餐费统计");
 
     public static final String[] ARRAYS = Arrays.stream(values()).map(PaymentItemBizTypeEnum::getBizType).toArray(String[]::new);
 

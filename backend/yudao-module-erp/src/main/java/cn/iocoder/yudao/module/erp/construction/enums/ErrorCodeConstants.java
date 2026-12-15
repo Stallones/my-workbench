@@ -234,6 +234,7 @@ public interface ErrorCodeConstants {
     ErrorCode PAYMENT_DRAFT_RESERVED_EXCEED = new ErrorCode(1_031_060_041, "源单({}/{})已被其他待确认付款单占用：本次({}) + 待确认({}) 超过可付余额({})");
     ErrorCode PAYMENT_RETURN_FAIL_STATUS = new ErrorCode(1_031_060_042, "付款单({})仅待确认（草稿/已审批）可以退回");
     ErrorCode PAYMENT_CONFIRM_POST_FAIL_STATUS = new ErrorCode(1_031_060_043, "付款单({})当前状态不允许出纳确认过账");
+    ErrorCode PAYMENT_MEAL_ITEM_TYPE_INVALID = new ErrorCode(1_031_060_044, "餐费付款明细只能包含餐费统计");
 
     // ========== 资金台账（1-031-080-000） ==========
     ErrorCode FIN_ACCOUNT_OPENING_NOT_EXISTS = new ErrorCode(1_031_080_000, "账户期初不存在");
@@ -645,5 +646,23 @@ public interface ErrorCodeConstants {
     ErrorCode CONSTRUCTION_LOG_WEATHER_INVALID = new ErrorCode(1_031_116_001, "施工日志天气类型({})不合法，仅支持 SUNNY/CLOUDY/RAINY/SNOWY");
     ErrorCode CONSTRUCTION_LOG_PDF_EXPORT_FAIL = new ErrorCode(1_031_116_002, "施工日志 PDF 导出失败：{}");
     ErrorCode CONSTRUCTION_LOG_MATERIAL_FIELD_REQUIRED = new ErrorCode(1_031_116_003, "第 {} 行材料明细缺少必填项：{}");
+
+    // ========== 餐费统计（1-031-117-000） ==========
+    ErrorCode MEAL_RECORD_NOT_EXISTS = new ErrorCode(1_031_117_000, "餐费记录不存在");
+    ErrorCode MEAL_RECORD_MEAL_TYPE_INVALID = new ErrorCode(1_031_117_001, "餐次类型({})不合法，仅支持 LUNCH/DINNER");
+    ErrorCode MEAL_RECORD_ITEMS_EMPTY = new ErrorCode(1_031_117_002, "用餐工人明细不能为空");
+    ErrorCode MEAL_RECORD_WORKER_NOT_EXISTS = new ErrorCode(1_031_117_003, "工人({})不存在");
+    ErrorCode MEAL_RECORD_WORKER_DUPLICATE = new ErrorCode(1_031_117_004, "同一餐次下工人({})不能重复");
+    ErrorCode MEAL_RECORD_PORTIONS_INVALID = new ErrorCode(1_031_117_005, "工人({})餐份数必须为大于等于 1 的整数");
+    ErrorCode MEAL_RECORD_UNIT_PRICE_INVALID = new ErrorCode(1_031_117_006, "餐标单价必须大于 0");
+    ErrorCode MEAL_RECORD_UPDATE_FAIL_STATUS = new ErrorCode(1_031_117_007, "餐费记录({})已确认入应付，请先反确认后再修改");
+    ErrorCode MEAL_RECORD_DELETE_FAIL_STATUS = new ErrorCode(1_031_117_008, "餐费记录({})已确认入应付，不能删除");
+    ErrorCode MEAL_RECORD_CONFIRM_FAIL_STATUS = new ErrorCode(1_031_117_009, "餐费记录({})当前状态不允许确认");
+    ErrorCode MEAL_RECORD_UNCONFIRM_FAIL_STATUS = new ErrorCode(1_031_117_010, "餐费记录({})当前状态不允许反确认");
+    ErrorCode MEAL_RECORD_PENDING_PAYMENT_EXISTS = new ErrorCode(1_031_117_011, "餐费记录({})存在待确认付款，请先到「收付款管理」退回后再操作");
+    ErrorCode MEAL_RECORD_PAID_CANNOT_UNCONFIRM = new ErrorCode(1_031_117_012, "餐费记录({})已发生付款，不能反确认");
+    ErrorCode MEAL_RECORD_APPLY_PAYMENT_STATUS = new ErrorCode(1_031_117_013, "餐费记录({})当前状态不允许付款");
+    ErrorCode MEAL_RECORD_OVER_PAID = new ErrorCode(1_031_117_014, "餐费记录({})付款金额超过未付余额({})");
+    ErrorCode MEAL_RECORD_REVERSE_AMOUNT_INVALID = new ErrorCode(1_031_117_015, "餐费记录({})回滚付款金额({})超过已付金额({})");
 
 }

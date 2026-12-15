@@ -5,6 +5,8 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.paya
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payable.PayableRespVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpMealRecordDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineShiftDO;
@@ -12,6 +14,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjec
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimbursePurchaseInMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealRecordMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementItemMapper;
@@ -19,6 +22,8 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSett
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineShiftMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineSettlementStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineShiftStatusEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.MealRecordStatusEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.MealTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ReimburseStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpTeamService;
@@ -63,7 +68,11 @@ class ErpPayableQueryServiceImplTest {
         MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
         TableInfoHelper.initTableInfo(assistant, ErpFinReimburseDO.class);
         TableInfoHelper.initTableInfo(assistant, ErpFinReimburseItemDO.class);
+        TableInfoHelper.initTableInfo(assistant, ErpPayrollDO.class);
+        TableInfoHelper.initTableInfo(assistant, ErpMachineSettlementDO.class);
         TableInfoHelper.initTableInfo(assistant, ErpMachineSettlementItemDO.class);
+        TableInfoHelper.initTableInfo(assistant, ErpMachineShiftDO.class);
+        TableInfoHelper.initTableInfo(assistant, ErpMealRecordDO.class);
         TableInfoHelper.initTableInfo(assistant, ErpPurchaseInDO.class);
         TableInfoHelper.initTableInfo(assistant, ErpPurchaseReturnDO.class);
     }
@@ -88,6 +97,8 @@ class ErpPayableQueryServiceImplTest {
     private ErpMachineSettlementItemMapper machineSettlementItemMapper;
     @Mock
     private ErpMachineShiftMapper machineShiftMapper;
+    @Mock
+    private ErpMealRecordMapper mealRecordMapper;
     @Mock
     private ErpProjectService projectService;
     @Mock
@@ -206,6 +217,42 @@ class ErpPayableQueryServiceImplTest {
         assertThat(machinePage.getList())
                 .extracting(PayableRespVO::getSourceType)
                 .containsExactlyInAnyOrder("MACHINE_SHIFT", "MACHINE_SETTLEMENT");
+    }
+
+    @Test
+    void getPayablePage_andSumUnpaid_includeMealRecord() {
+        ErpMealRecordDO lunch = ErpMealRecordDO.builder()
+                .id(301L)
+                .no("CF20261215000001")
+                .projectId(1L)
+                .mealDate(LocalDate.of(2026, 12, 15))
+                .mealType(MealTypeEnum.LUNCH.getType())
+                .totalAmount(new BigDecimal("360.00"))
+                .paidAmount(BigDecimal.ZERO)
+                .payeeName("")
+                .status(MealRecordStatusEnum.CONFIRMED.getStatus())
+                .build();
+        when(mealRecordMapper.selectPayableList(null)).thenReturn(List.of(lunch));
+        when(projectService.getProjectList(anyCollection()))
+                .thenReturn(List.of(ErpProjectDO.builder().id(1L).name("一号工程").build()));
+
+        PayablePageReqVO mealReq = new PayablePageReqVO();
+        mealReq.setSourceType("MEAL");
+        PageResult<PayableRespVO> mealPage = payableQueryService.getPayablePage(mealReq);
+
+        assertThat(mealPage.getTotal()).isEqualTo(1L);
+        PayableRespVO row = mealPage.getList().get(0);
+        assertThat(row.getSourceType()).isEqualTo("MEAL_RECORD");
+        assertThat(row.getSourceTypeName()).isEqualTo("餐费统计（中餐）");
+        assertThat(row.getPayeeType()).isEqualTo("OTHER");
+        assertThat(row.getPayeeName()).isEqualTo("餐费");
+        assertThat(row.getUnpaidAmount()).isEqualByComparingTo("360.000000");
+
+        when(reimbursePurchaseInMapper.selectListAll()).thenReturn(List.of());
+        when(mealRecordMapper.selectListConfirmedByProjectIds(anyCollection())).thenReturn(List.of(lunch));
+        ErpPayableQueryService.UnpaidByProjectResult unpaidResult =
+                payableQueryService.sumUnpaidDetailByProject(List.of(1L));
+        assertThat(unpaidResult.amountsByProject().get(1L)).isEqualByComparingTo("360.000000");
     }
 
 }

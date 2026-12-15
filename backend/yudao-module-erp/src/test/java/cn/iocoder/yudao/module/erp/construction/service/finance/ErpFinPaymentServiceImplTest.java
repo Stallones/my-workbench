@@ -14,6 +14,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPay
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpMealRecordDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementDO;
@@ -21,6 +22,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachin
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemProjectMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealRecordMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollItemMapper;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseReturnDO;
@@ -31,6 +33,7 @@ import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.enums.LoanStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineSettlementStatusEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.MealRecordStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayeeTypeEnum;
@@ -38,6 +41,7 @@ import cn.iocoder.yudao.module.erp.construction.enums.PaymentItemBizTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayrollStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ReimburseStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
+import cn.iocoder.yudao.module.erp.construction.service.labor.ErpMealRecordService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpPayrollService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpTeamService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpWorkerService;
@@ -147,6 +151,10 @@ class ErpFinPaymentServiceImplTest {
     private ErpMachineSettlementService machineSettlementService;
     @Mock
     private ErpMachineShiftService machineShiftService;
+    @Mock
+    private ErpMealRecordService mealRecordService;
+    @Mock
+    private ErpMealRecordMapper mealRecordMapper;
     @Mock
     private ErpProjectCostService projectCostService;
     @Mock
@@ -1391,6 +1399,64 @@ class ErpFinPaymentServiceImplTest {
                 .amount(new BigDecimal(amount))
                 .status(ErpFinPaymentItemMapper.STATUS_PENDING)
                 .build();
+    }
+
+    @Test
+    void createAndPostMealPayment_updatesPaidAmountAndWritesAllocation() {
+        Long mealRecordId = 970L;
+        ErpMealRecordDO mealRecord = ErpMealRecordDO.builder()
+                .id(mealRecordId)
+                .no("CF20261215000001")
+                .projectId(1L)
+                .totalAmount(new BigDecimal("360.000000"))
+                .paidAmount(BigDecimal.ZERO)
+                .status(MealRecordStatusEnum.CONFIRMED.getStatus())
+                .build();
+        when(mealRecordService.getMealRecordForUpdate(mealRecordId)).thenReturn(mealRecord);
+        when(paymentItemMapper.selectListByBiz(PaymentItemBizTypeEnum.MEAL_RECORD.getBizType(), mealRecordId))
+                .thenReturn(List.of());
+        when(noRedisDAO.generate(ErpNoRedisDAO.PAYMENT_NO_PREFIX)).thenReturn("FK20261215000001");
+        doAnswer(invocation -> {
+            ErpFinPaymentDO entity = invocation.getArgument(0);
+            entity.setId(PAYMENT_ID);
+            return 1;
+        }).when(paymentMapper).insert(any(ErpFinPaymentDO.class));
+
+        PaymentSaveReqVO reqVO = new PaymentSaveReqVO();
+        reqVO.setPaymentType(PaymentTypeEnum.MEAL.getType());
+        reqVO.setPayeeType(PayeeTypeEnum.OTHER.getType());
+        reqVO.setPaymentMethod("BANK");
+        reqVO.setPaymentDate(PAYMENT_DATE);
+        reqVO.setProjectId(1L);
+        reqVO.setItems(List.of(item(PaymentItemBizTypeEnum.MEAL_RECORD.getBizType(), mealRecordId, "360.00")));
+
+        Long createdId = paymentService.createPayment(reqVO);
+        assertThat(createdId).isEqualTo(PAYMENT_ID);
+
+        ErpFinPaymentDO payment = ErpFinPaymentDO.builder()
+                .id(PAYMENT_ID)
+                .no("FK20261215000001")
+                .paymentType(PaymentTypeEnum.MEAL.getType())
+                .payeeType(PayeeTypeEnum.OTHER.getType())
+                .accountId(8L)
+                .totalAmount(new BigDecimal("360.000000"))
+                .status(PaymentStatusEnum.APPROVED.getStatus())
+                .build();
+        when(paymentMapper.selectByIdForUpdate(PAYMENT_ID)).thenReturn(payment);
+        when(paymentItemMapper.selectListByPaymentId(PAYMENT_ID)).thenReturn(List.of(
+                paymentItem(1L, PaymentItemBizTypeEnum.MEAL_RECORD.getBizType(), mealRecordId, "360.000000", 0)));
+        when(paymentMapper.update(isNull(), any())).thenReturn(1);
+        when(paymentItemMapper.updateById(any(ErpFinPaymentItemDO.class))).thenReturn(1);
+
+        paymentService.postPayment(PAYMENT_ID);
+
+        verify(mealRecordService).applyPayment(mealRecordId, new BigDecimal("360.000000"), PAYMENT_ID);
+        verify(projectCostService, never()).addCost(any(ProjectCostSaveReqVO.class));
+        ArgumentCaptor<ErpFinPaymentItemProjectDO> allocCaptor =
+                ArgumentCaptor.forClass(ErpFinPaymentItemProjectDO.class);
+        verify(paymentItemProjectMapper).insert(allocCaptor.capture());
+        assertThat(allocCaptor.getValue().getProjectId()).isEqualTo(1L);
+        assertThat(allocCaptor.getValue().getAmount()).isEqualByComparingTo("360.000000");
     }
 
     private static ErpPurchaseInDO purchaseIn(Integer status, String totalPrice, String paymentPrice,

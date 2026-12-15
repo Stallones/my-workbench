@@ -104,6 +104,7 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
     private static final String SOURCE_SALARY = "SALARY";
     private static final String SOURCE_REIMBURSE = "REIMBURSE";
     private static final String SOURCE_MACHINE_PAYMENT = "MACHINE_PAYMENT";
+    private static final String SOURCE_MEAL_PAYMENT = "MEAL_PAYMENT";
     private static final String SOURCE_PROJECT_PAYMENT = "PROJECT_PAYMENT";
     private static final String SOURCE_TRANSFER_IN = "TRANSFER_IN";
     private static final String SOURCE_TRANSFER_OUT = "TRANSFER_OUT";
@@ -149,6 +150,7 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
             Map.entry(SOURCE_SALARY, "工资付款"),
             Map.entry(SOURCE_REIMBURSE, "报销付款"),
             Map.entry(SOURCE_MACHINE_PAYMENT, "机械付款"),
+            Map.entry(SOURCE_MEAL_PAYMENT, "餐费付款"),
             Map.entry(SOURCE_PROJECT_PAYMENT, "项目付款"),
             Map.entry(SOURCE_TRANSFER_IN, "转账转入"),
             Map.entry(SOURCE_TRANSFER_OUT, "转账转出"),
@@ -1232,6 +1234,9 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
         }
         if (PaymentTypeEnum.MACHINE.getType().equals(paymentType)) {
             return SOURCE_MACHINE_PAYMENT;
+        }
+        if (PaymentTypeEnum.MEAL.getType().equals(paymentType)) {
+            return SOURCE_MEAL_PAYMENT;
         }
         return SOURCE_PROJECT_PAYMENT;
     }

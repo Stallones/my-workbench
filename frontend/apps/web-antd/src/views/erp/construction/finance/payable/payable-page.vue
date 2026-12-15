@@ -43,6 +43,7 @@ const SOURCE_GROUP_OPTIONS = [
   { label: '机械', value: 'MACHINE' },
   { label: '工资', value: 'PAYROLL' },
   { label: '报销', value: 'REIMBURSE' },
+  { label: '餐费', value: 'MEAL' },
 ];
 
 /** 同一收款方分组键：自由输入报销人(OTHER)按姓名区分 */
@@ -124,7 +125,7 @@ function handlePay(rows: ErpConstructionFinanceApi.Payable[]) {
     ),
   );
   if (paymentTypes.size > 1) {
-    message.warning('请选择同一付款类型的应付单据（采购/工资/报销/机械）');
+    message.warning('请选择同一付款类型的应付单据（采购/工资/报销/机械/餐费）');
     return;
   }
   const payees = new Set(payableRows.map((row) => getPayeeGroupKey(row)));
@@ -229,7 +230,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
       </Descriptions>
       <div class="mt-2 flex flex-wrap items-center justify-between gap-2">
         <div class="text-xs text-muted-foreground">
-          采购入库、机械台班、工资单、报销单确认/审批后统一进入应付台账；勾选同一收款方单据可合并发起付款，推送至收付款管理由出纳确认过账。
+          采购入库、机械台班、工资单、报销单、餐费统计确认/审批后统一进入应付台账；勾选同一收款方单据可合并发起付款，推送至收付款管理由出纳确认过账。
         </div>
         <Segmented
           v-model:value="activeSourceGroup"

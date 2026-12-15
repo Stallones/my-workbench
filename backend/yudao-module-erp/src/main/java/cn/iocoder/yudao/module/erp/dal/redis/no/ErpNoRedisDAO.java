@@ -167,6 +167,10 @@ public class ErpNoRedisDAO {
      * 每日计量单编号前缀
      */
     public static final String DAILY_MEASURE_NO_PREFIX = "DJ";
+    /**
+     * 餐费统计单编号前缀
+     */
+    public static final String MEAL_RECORD_NO_PREFIX = "CF";
 
     @Resource
     private StringRedisTemplate stringRedisTemplate;
