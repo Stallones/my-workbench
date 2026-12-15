@@ -27,6 +27,8 @@ import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.message.TextBlock;
+import io.agentscope.core.message.ToolResultBlock;
+import io.agentscope.core.message.ToolUseBlock;
 import io.agentscope.core.model.ChatResponse;
 import io.agentscope.core.model.Model;
 import io.agentscope.core.state.AgentState;
@@ -51,6 +53,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static cn.iocoder.yudao.module.agent.enums.AgentErrorCodeConstants.AGENT_SESSION_BUSY;
@@ -318,6 +321,177 @@ class ErpAgentCompactionAndDetachTest {
         AgentSessionCompactRespVO resp = service.compactSession(30L, req);
         assertFalse(resp.getCompacted());
         assertNotNull(resp.getReason());
+    }
+
+    @Test
+    void compactSessionShouldSkipSingleTurnWithToolTrajectory() {
+        String sessionKey = "ag_single_turn_with_tools";
+        sessionDb.put(sessionKey, ErpAgentSessionDO.builder()
+                .id(31L).sessionKey(sessionKey).userId(31L).title("单轮工具对话")
+                .stateJson("{}").summaryText("").build());
+        ToolUseBlock toolUse = ToolUseBlock.builder()
+                .id("call-1")
+                .name("erp_query")
+                .input(Map.of("resource", "PROJECT"))
+                .build();
+        ToolResultBlock toolResult = ToolResultBlock.of(
+                "call-1", "erp_query", TextBlock.builder().text("{\"total\":2}").build());
+        stateStore.saveAgentState(31L, sessionKey, AgentState.builder()
+                .userId("31")
+                .sessionId(sessionKey)
+                .context(List.of(
+                        Msg.builder().role(MsgRole.USER).textContent("当前有哪些项目？").build(),
+                        Msg.builder().role(MsgRole.ASSISTANT).content(toolUse).build(),
+                        Msg.builder().role(MsgRole.TOOL).content(toolResult).build(),
+                        Msg.builder().role(MsgRole.ASSISTANT).textContent("共有 2 个项目。").build()))
+                .build());
+
+        AtomicInteger compactionCalls = new AtomicInteger();
+        ErpAgentServiceImpl customService = new ErpAgentServiceImpl(
+                new ErpAgentProperties(), sessionMapper, turnLogMapper, stateStore,
+                new AgentModelFactory(new ModelCryptoService(new McpServerProperties()), new ErpAgentProperties()),
+                new ErpAgentPromptBuilder(resourceCatalog), modelConfigService,
+                erpGatewayTool, new McpServerProperties(), adminUserService, permissionService, roleService,
+                fileService, objectMapper
+        ) {
+            @Override
+            protected Optional<List<Msg>> runNativeCompaction(
+                    Model model, RuntimeContext runtimeContext, List<Msg> context,
+                    int keepMessages, String sk, int contextWindow) {
+                compactionCalls.incrementAndGet();
+                return Optional.empty();
+            }
+        };
+
+        AgentSessionCompactReqVO req = new AgentSessionCompactReqVO();
+        req.setSessionKey(sessionKey);
+        req.setKeepRecentTurns(2);
+        req.setForce(true);
+
+        AgentSessionCompactRespVO resp = customService.compactSession(31L, req);
+
+        assertFalse(resp.getCompacted());
+        assertEquals(0, compactionCalls.get());
+        assertTrue(resp.getReason().contains("较短"));
+    }
+
+    @Test
+    void compactSessionShouldNotCountExistingSummaryAsUserTurn() {
+        String sessionKey = "ag_already_compacted";
+        sessionDb.put(sessionKey, ErpAgentSessionDO.builder()
+                .id(33L).sessionKey(sessionKey).userId(33L).title("已压缩会话")
+                .stateJson("{}").summaryText("").build());
+        List<Msg> context = List.of(
+                Msg.builder()
+                        .name(ConversationCompactor.SUMMARY_MSG_NAME)
+                        .role(MsgRole.USER)
+                        .textContent("摘要：第1轮已归档。")
+                        .build(),
+                Msg.builder().role(MsgRole.USER).textContent("第2轮问题").build(),
+                Msg.builder().role(MsgRole.ASSISTANT).textContent("第2轮回答").build(),
+                Msg.builder().role(MsgRole.USER).textContent("第3轮问题").build(),
+                Msg.builder().role(MsgRole.ASSISTANT).textContent("第3轮回答").build()
+        );
+        stateStore.saveAgentState(33L, sessionKey, AgentState.builder()
+                .userId("33")
+                .sessionId(sessionKey)
+                .context(context)
+                .build());
+
+        AtomicInteger compactionCalls = new AtomicInteger();
+        ErpAgentServiceImpl customService = new ErpAgentServiceImpl(
+                new ErpAgentProperties(), sessionMapper, turnLogMapper, stateStore,
+                new AgentModelFactory(new ModelCryptoService(new McpServerProperties()), new ErpAgentProperties()),
+                new ErpAgentPromptBuilder(resourceCatalog), modelConfigService,
+                erpGatewayTool, new McpServerProperties(), adminUserService, permissionService, roleService,
+                fileService, objectMapper
+        ) {
+            @Override
+            protected Optional<List<Msg>> runNativeCompaction(
+                    Model model, RuntimeContext runtimeContext, List<Msg> messages,
+                    int keepMessages, String sk, int contextWindow) {
+                compactionCalls.incrementAndGet();
+                return Optional.empty();
+            }
+        };
+
+        AgentSessionCompactReqVO req = new AgentSessionCompactReqVO();
+        req.setSessionKey(sessionKey);
+        req.setKeepRecentTurns(2);
+
+        AgentSessionCompactRespVO resp = customService.compactSession(33L, req);
+
+        assertFalse(resp.getCompacted());
+        assertEquals(0, compactionCalls.get());
+        assertTrue(resp.getReason().contains("较短"));
+    }
+
+    @Test
+    void compactSessionShouldKeepWholeRecentUserTurns() {
+        String sessionKey = "ag_keep_whole_turns";
+        sessionDb.put(sessionKey, ErpAgentSessionDO.builder()
+                .id(32L).sessionKey(sessionKey).userId(32L).title("工具轮次压缩")
+                .stateJson("{}").summaryText("").build());
+        ToolUseBlock toolUse = ToolUseBlock.builder()
+                .id("call-2")
+                .name("erp_query")
+                .input(Map.of("resource", "PROJECT"))
+                .build();
+        ToolResultBlock toolResult = ToolResultBlock.of(
+                "call-2", "erp_query", TextBlock.builder().text("{\"total\":2}").build());
+        List<Msg> context = List.of(
+                Msg.builder().role(MsgRole.USER).textContent("第1轮问题").build(),
+                Msg.builder().role(MsgRole.ASSISTANT).textContent("第1轮回答").build(),
+                Msg.builder().role(MsgRole.USER).textContent("第2轮查询项目").build(),
+                Msg.builder().role(MsgRole.ASSISTANT).content(toolUse).build(),
+                Msg.builder().role(MsgRole.TOOL).content(toolResult).build(),
+                Msg.builder().role(MsgRole.ASSISTANT).textContent("第2轮回答").build(),
+                Msg.builder().role(MsgRole.USER).textContent("第3轮问题").build(),
+                Msg.builder().role(MsgRole.ASSISTANT).textContent("第3轮回答").build()
+        );
+        stateStore.saveAgentState(32L, sessionKey, AgentState.builder()
+                .userId("32")
+                .sessionId(sessionKey)
+                .context(context)
+                .build());
+
+        AtomicInteger capturedKeepMessages = new AtomicInteger(-1);
+        ErpAgentServiceImpl customService = new ErpAgentServiceImpl(
+                new ErpAgentProperties(), sessionMapper, turnLogMapper, stateStore,
+                new AgentModelFactory(new ModelCryptoService(new McpServerProperties()), new ErpAgentProperties()),
+                new ErpAgentPromptBuilder(resourceCatalog), modelConfigService,
+                erpGatewayTool, new McpServerProperties(), adminUserService, permissionService, roleService,
+                fileService, objectMapper
+        ) {
+            @Override
+            protected Optional<List<Msg>> runNativeCompaction(
+                    Model model, RuntimeContext runtimeContext, List<Msg> messages,
+                    int keepMessages, String sk, int contextWindow) {
+                capturedKeepMessages.set(keepMessages);
+                List<Msg> compacted = new ArrayList<>();
+                compacted.add(Msg.builder()
+                        .name(ConversationCompactor.SUMMARY_MSG_NAME)
+                        .role(MsgRole.USER)
+                        .textContent("摘要：第1轮已归档。")
+                        .build());
+                compacted.addAll(messages.subList(messages.size() - keepMessages, messages.size()));
+                return Optional.of(compacted);
+            }
+        };
+
+        AgentSessionCompactReqVO req = new AgentSessionCompactReqVO();
+        req.setSessionKey(sessionKey);
+        req.setKeepRecentTurns(2);
+
+        AgentSessionCompactRespVO resp = customService.compactSession(32L, req);
+
+        assertTrue(resp.getCompacted());
+        assertEquals(6, capturedKeepMessages.get());
+        assertEquals(2, resp.getCompactedMessages());
+        AgentState reloaded = stateStore.loadAgentState(32L, sessionKey).orElseThrow();
+        assertEquals(7, reloaded.getContext().size());
+        assertEquals("第2轮查询项目", reloaded.getContext().get(1).getTextContent());
+        assertEquals("第3轮回答", reloaded.getContext().get(6).getTextContent());
     }
 
     @Test

@@ -1280,7 +1280,7 @@ async function handleCompactSession() {
     const res = await compactAgentSession({
       sessionKey: key,
       keepRecentTurns: 2,
-      force: true,
+      force: false,
     });
     if (isUnmounted) {
       return;

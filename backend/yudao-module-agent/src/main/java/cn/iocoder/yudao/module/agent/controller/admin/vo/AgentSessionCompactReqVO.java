@@ -19,7 +19,7 @@ public class AgentSessionCompactReqVO {
     @Max(value = 10, message = "保留轮数最大为 10")
     private Integer keepRecentTurns;
 
-    @Schema(description = "当活跃轮次较少时是否强制压缩早期已结束轮次（默认 true）")
+    @Schema(description = "兼容保留字段；压缩始终保留最近指定轮次，不再允许强制压缩")
     private Boolean force;
 
 }

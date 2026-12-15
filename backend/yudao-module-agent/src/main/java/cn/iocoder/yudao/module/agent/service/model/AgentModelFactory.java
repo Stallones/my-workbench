@@ -5,8 +5,13 @@ import cn.iocoder.yudao.module.agent.framework.config.ErpAgentProperties;
 import cn.iocoder.yudao.module.mcp.dal.dataobject.model.ErpAiModelConfigDO;
 import cn.iocoder.yudao.module.mcp.enums.AiModelProviderEnum;
 import cn.iocoder.yudao.module.mcp.framework.support.ModelCryptoService;
+import io.agentscope.core.message.ContentBlock;
+import io.agentscope.core.message.Msg;
+import io.agentscope.core.message.TextBlock;
+import io.agentscope.core.model.ChatResponse;
 import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.core.model.Model;
+import io.agentscope.core.model.ToolSchema;
 import io.agentscope.core.model.transport.HttpTransportConfig;
 import io.agentscope.core.model.transport.JdkHttpTransport;
 import io.agentscope.extensions.model.anthropic.AnthropicChatModel;
@@ -16,12 +21,14 @@ import io.agentscope.extensions.model.ollama.options.OllamaOptions;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
 
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -41,6 +48,14 @@ public class AgentModelFactory {
     private final ErpAgentProperties properties;
 
     public Model buildModel(ErpAiModelConfigDO config, boolean stream, String primaryImageFilename) {
+        return buildModel(config, stream, primaryImageFilename, true);
+    }
+
+    public Model buildModel(
+            ErpAiModelConfigDO config,
+            boolean stream,
+            String primaryImageFilename,
+            boolean reasoningEnabled) {
         String apiKey = StrUtil.isNotBlank(config.getApiKeyEncrypted())
                 ? modelCryptoService.decrypt(config.getApiKeyEncrypted())
                 : "";
@@ -62,24 +77,10 @@ public class AgentModelFactory {
                 .build();
 
         String normalizedBaseUrl = normalizeBaseUrl(config.getBaseUrl());
-        GenerateOptions.Builder optionsBuilder = GenerateOptions.builder()
-                .temperature(temperature);
-        String effort = StrUtil.blankToDefault(config.getReasoningEffort(), "NONE").trim().toUpperCase(Locale.ROOT);
-        if (!"NONE".equals(effort)) {
-            optionsBuilder.reasoningEffort(effort.toLowerCase(Locale.ROOT));
-            if (provider == AiModelProviderEnum.DEEPSEEK
-                    && config.getModelId() != null
-                    && !config.getModelId().toLowerCase(Locale.ROOT).contains("reasoner")) {
-                optionsBuilder.additionalBodyParam("thinking", Map.of("type", "enabled"));
-            }
-        }
-        if (StrUtil.isNotBlank(primaryImageFilename) && isLoopbackUrl(normalizedBaseUrl)) {
-            optionsBuilder.additionalHeader("X-ERP-Source-Filename",
-                    URLEncoder.encode(primaryImageFilename, StandardCharsets.UTF_8));
-        }
-        GenerateOptions generateOptions = optionsBuilder.build();
+        GenerateOptions generateOptions = buildGenerateOptions(
+                config, temperature, provider, normalizedBaseUrl, primaryImageFilename, reasoningEnabled);
 
-        return switch (provider) {
+        Model model = switch (provider) {
             case OPENAI_COMPAT, DEEPSEEK -> OpenAIChatModel.builder()
                     .apiKey(StrUtil.blankToDefault(apiKey, "sk-none"))
                     .baseUrl(normalizedBaseUrl)
@@ -114,6 +115,36 @@ public class AgentModelFactory {
                     .defaultOptions(generateOptions)
                     .build();
         };
+        return reasoningEnabled ? model : new TextOnlyModel(model);
+    }
+
+    GenerateOptions buildGenerateOptions(
+            ErpAiModelConfigDO config,
+            double temperature,
+            AiModelProviderEnum provider,
+            String normalizedBaseUrl,
+            String primaryImageFilename,
+            boolean reasoningEnabled) {
+        GenerateOptions.Builder optionsBuilder = GenerateOptions.builder()
+                .temperature(temperature);
+        if (reasoningEnabled) {
+            String effort = StrUtil.blankToDefault(config.getReasoningEffort(), "NONE")
+                    .trim()
+                    .toUpperCase(Locale.ROOT);
+            if (!"NONE".equals(effort)) {
+                optionsBuilder.reasoningEffort(effort.toLowerCase(Locale.ROOT));
+                if (provider == AiModelProviderEnum.DEEPSEEK
+                        && config.getModelId() != null
+                        && !config.getModelId().toLowerCase(Locale.ROOT).contains("reasoner")) {
+                    optionsBuilder.additionalBodyParam("thinking", Map.of("type", "enabled"));
+                }
+            }
+        }
+        if (StrUtil.isNotBlank(primaryImageFilename) && isLoopbackUrl(normalizedBaseUrl)) {
+            optionsBuilder.additionalHeader("X-ERP-Source-Filename",
+                    URLEncoder.encode(primaryImageFilename, StandardCharsets.UTF_8));
+        }
+        return optionsBuilder.build();
     }
 
     private int resolveTimeoutSeconds(ErpAiModelConfigDO config) {
@@ -152,6 +183,64 @@ public class AgentModelFactory {
         } catch (Exception ignored) {
             return false;
         }
+    }
+
+    static final class TextOnlyModel implements Model {
+
+        private final Model delegate;
+
+        TextOnlyModel(Model delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public Flux<ChatResponse> stream(
+                List<Msg> messages,
+                List<ToolSchema> tools,
+                GenerateOptions options) {
+            return delegate.stream(messages, tools, options)
+                    .map(AgentModelFactory::retainTextContent);
+        }
+
+        @Override
+        public String getModelName() {
+            return delegate.getModelName();
+        }
+
+        @Override
+        public boolean supportsNativeStructuredOutput() {
+            return delegate.supportsNativeStructuredOutput();
+        }
+
+        @Override
+        public boolean supportsNativeStructuredOutputWithTools() {
+            return delegate.supportsNativeStructuredOutputWithTools();
+        }
+
+        @Override
+        public boolean supportsToolChoiceSpecific() {
+            return delegate.supportsToolChoiceSpecific();
+        }
+
+        @Override
+        public int getContextWindowSize() {
+            return delegate.getContextWindowSize();
+        }
+    }
+
+    private static ChatResponse retainTextContent(ChatResponse response) {
+        List<ContentBlock> content = response.getContent() == null
+                ? List.of()
+                : response.getContent().stream()
+                        .filter(TextBlock.class::isInstance)
+                        .toList();
+        return ChatResponse.builder()
+                .id(response.getId())
+                .content(content)
+                .usage(response.getUsage())
+                .metadata(response.getMetadata())
+                .finishReason(response.getFinishReason())
+                .build();
     }
 
 }

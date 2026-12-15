@@ -281,7 +281,10 @@ public class ErpAgentServiceImpl implements ErpAgentService {
             AgentState state = stateOpt.get();
             List<Msg> originalContext = state.getContext();
             int nonSummaryBefore = countNonSummaryMessages(originalContext);
-            if (nonSummaryBefore < 2) {
+            int keepTurns = reqVO.getKeepRecentTurns() != null
+                    ? Math.max(1, Math.min(10, reqVO.getKeepRecentTurns()))
+                    : 2;
+            if (countUserMessages(originalContext) <= keepTurns) {
                 return AgentSessionCompactRespVO.builder()
                         .compacted(false)
                         .reason("当前活跃对话轮次较短，暂无可压缩的历史消息。")
@@ -293,25 +296,16 @@ public class ErpAgentServiceImpl implements ErpAgentService {
                         .build();
             }
 
-            Model model = agentModelFactory.buildModel(modelConfig, false, null);
+            Model model = agentModelFactory.buildModel(modelConfig, false, null, false);
             int contextWindow = agentModelFactory.resolveContextWindow(modelConfig);
             RuntimeContext runtimeContext = RuntimeContext.builder()
                     .userId(String.valueOf(userId))
                     .sessionId(sessionKey)
                     .build();
 
-            int keepTurns = reqVO.getKeepRecentTurns() != null
-                    ? Math.max(1, Math.min(10, reqVO.getKeepRecentTurns()))
-                    : 2;
-            boolean force = reqVO.getForce() == null || Boolean.TRUE.equals(reqVO.getForce());
-
+            int keepMessages = resolveKeepMessages(originalContext, keepTurns);
             Optional<List<Msg>> compactedOpt = runNativeCompaction(
-                    model, runtimeContext, originalContext, keepTurns * 2, sessionKey, contextWindow);
-            if (!hasEffectiveCompaction(originalContext, compactedOpt) && force) {
-                int fallbackKeep = nonSummaryBefore > 2 ? 2 : 0;
-                compactedOpt = runNativeCompaction(
-                        model, runtimeContext, originalContext, fallbackKeep, sessionKey, contextWindow);
-            }
+                    model, runtimeContext, originalContext, keepMessages, sessionKey, contextWindow);
 
             if (!hasEffectiveCompaction(originalContext, compactedOpt)) {
                 return AgentSessionCompactRespVO.builder()
@@ -432,6 +426,7 @@ public class ErpAgentServiceImpl implements ErpAgentService {
             String primaryImage = !stagedImages.isEmpty() ? stagedImages.get(0).fileName() : null;
             boolean streamMode = agentProperties.isStreamEnabled();
             Model model = agentModelFactory.buildModel(modelConfig, streamMode, primaryImage);
+            Model compactionModel = agentModelFactory.buildModel(modelConfig, false, null, false);
 
             String traceId = IdUtil.fastSimpleUUID();
             ErpAgentToolBridge toolBridge = new ErpAgentToolBridge(
@@ -441,7 +436,8 @@ public class ErpAgentServiceImpl implements ErpAgentService {
             );
 
             HarnessAgent agent = buildMinimalHarnessAgent(
-                    model, toolBridge, effectiveProjectId, agentModelFactory.resolveContextWindow(modelConfig));
+                    model, compactionModel, toolBridge, effectiveProjectId,
+                    agentModelFactory.resolveContextWindow(modelConfig));
             newRun.agent = agent;
 
             String userPromptText = buildUserTurnText(message, stagedImages);
@@ -505,11 +501,21 @@ public class ErpAgentServiceImpl implements ErpAgentService {
     }
 
     protected HarnessAgent buildMinimalHarnessAgent(Model model, ErpAgentToolBridge toolBridge, Long projectId) {
-        return buildMinimalHarnessAgent(model, toolBridge, projectId, agentProperties.getContextWindowSize());
+        return buildMinimalHarnessAgent(
+                model, model, toolBridge, projectId, agentProperties.getContextWindowSize());
     }
 
     protected HarnessAgent buildMinimalHarnessAgent(
             Model model, ErpAgentToolBridge toolBridge, Long projectId, int configuredContextWindow) {
+        return buildMinimalHarnessAgent(model, model, toolBridge, projectId, configuredContextWindow);
+    }
+
+    protected HarnessAgent buildMinimalHarnessAgent(
+            Model model,
+            Model compactionModel,
+            ErpAgentToolBridge toolBridge,
+            Long projectId,
+            int configuredContextWindow) {
         Toolkit toolkit = new Toolkit();
         toolBridge.registerInto(toolkit);
 
@@ -526,7 +532,7 @@ public class ErpAgentServiceImpl implements ErpAgentService {
                 .summaryPrompt(ERP_COMPACTION_SUMMARY_PROMPT)
                 .flushBeforeCompact(false)
                 .offloadBeforeCompact(false)
-                .model(model)
+                .model(compactionModel)
                 .build();
 
         Path wsPath = Path.of(agentProperties.getWorkspaceDir()).toAbsolutePath().normalize();
@@ -1096,6 +1102,36 @@ public class ErpAgentServiceImpl implements ErpAgentService {
             }
         }
         return cnt;
+    }
+
+    private int countUserMessages(List<Msg> msgs) {
+        if (CollUtil.isEmpty(msgs)) {
+            return 0;
+        }
+        int cnt = 0;
+        for (Msg msg : msgs) {
+            if (isUserTurn(msg)) {
+                cnt++;
+            }
+        }
+        return cnt;
+    }
+
+    private int resolveKeepMessages(List<Msg> msgs, int keepTurns) {
+        int remainingTurns = keepTurns;
+        for (int index = msgs.size() - 1; index >= 0; index--) {
+            Msg msg = msgs.get(index);
+            if (isUserTurn(msg) && --remainingTurns == 0) {
+                return msgs.size() - index;
+            }
+        }
+        return msgs.size();
+    }
+
+    private boolean isUserTurn(Msg msg) {
+        return msg != null
+                && msg.getRole() == MsgRole.USER
+                && !ConversationCompactor.SUMMARY_MSG_NAME.equals(msg.getName());
     }
 
     private String extractSummaryFromMessages(List<Msg> msgs) {
