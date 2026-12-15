@@ -2,6 +2,7 @@
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionFinanceApi } from '#/api/erp/construction/finance';
 import type { ErpConstructionLaborApi } from '#/api/erp/construction/labor';
+import type { ErpConstructionMealApi } from '#/api/erp/construction/labor/meal-record';
 import type { ErpConstructionMachineApi } from '#/api/erp/construction/machine';
 import type { ErpPurchaseInApi } from '#/api/erp/purchase/in';
 import type { ErpPurchaseReturnApi } from '#/api/erp/purchase/return';
@@ -18,6 +19,7 @@ import {
   getReimburseAttachmentList,
 } from '#/api/erp/construction/finance';
 import { getPayroll } from '#/api/erp/construction/labor';
+import { getMealRecord } from '#/api/erp/construction/labor/meal-record';
 import {
   getMachine,
   getMachineSettlement,
@@ -76,6 +78,7 @@ const reimburseAttachments = ref<
 >([]);
 const machineShift = ref<ErpConstructionMachineApi.MachineShift>();
 const machineSettlement = ref<ErpConstructionMachineApi.MachineSettlement>();
+const mealRecord = ref<ErpConstructionMealApi.MealRecord>();
 const machinePlate = ref<string>();
 const machinePlateMap = ref<Record<number, string>>({});
 const settlementRows = ref<SettlementDetailRow[]>([]);
@@ -253,6 +256,30 @@ const reimburseItemColumns: VxeTableGridOptions<ErpConstructionFinanceApi.Reimbu
     { field: 'remark', title: '备注', minWidth: 140 },
   ];
 
+const mealItemColumns: VxeTableGridOptions<ErpConstructionMealApi.MealRecordItem>['columns'] =
+  [
+    { type: 'seq', title: '序号', width: 60 },
+    { field: 'workerNo', title: '工号', width: 110 },
+    { field: 'workerName', title: '工人姓名', minWidth: 120 },
+    { field: 'workTypeName', title: '工种', minWidth: 120 },
+    { field: 'mealPortions', title: '份数', width: 90, align: 'right' },
+    {
+      field: 'unitPrice',
+      title: '餐标（元）',
+      width: 110,
+      align: 'right',
+      formatter: ({ cellValue }) => formatMoney(cellValue),
+    },
+    {
+      field: 'amount',
+      title: '小计（元）',
+      width: 120,
+      align: 'right',
+      formatter: ({ cellValue }) => formatMoney(cellValue),
+    },
+    { field: 'remark', title: '备注', minWidth: 140 },
+  ];
+
 const settlementColumns: VxeTableGridOptions<SettlementDetailRow>['columns'] = [
   { field: 'itemTypeName', title: '类型', minWidth: 100 },
   { field: 'projectName', title: '项目', minWidth: 140 },
@@ -305,6 +332,9 @@ const [ReimburseItemGrid, reimburseItemGridApi] = useVbenVxeGrid({
 });
 const [SettlementGrid, settlementGridApi] = useVbenVxeGrid({
   gridOptions: buildStaticGridOptions(settlementColumns),
+});
+const [MealItemGrid, mealItemGridApi] = useVbenVxeGrid({
+  gridOptions: buildStaticGridOptions(mealItemColumns),
 });
 
 function buildStaticGridOptions<T extends Record<string, any>>(
@@ -368,6 +398,11 @@ async function loadSourceDetail(type: string, id: number) {
     case 'MACHINE_SETTLEMENT': {
       machineSettlement.value = await getMachineSettlement(id);
       await loadSettlementDetails(machineSettlement.value);
+      break;
+    }
+    case 'MEAL_RECORD': {
+      mealRecord.value = await getMealRecord(id);
+      await reloadGrid(mealItemGridApi, mealRecord.value.items ?? []);
       break;
     }
     default: {
@@ -448,6 +483,7 @@ function resetState() {
   reimburseAttachments.value = [];
   machineShift.value = undefined;
   machineSettlement.value = undefined;
+  mealRecord.value = undefined;
   machinePlate.value = undefined;
   machinePlateMap.value = {};
   settlementRows.value = [];
@@ -810,6 +846,45 @@ function getSettlementMachine(row: SettlementDetailRow) {
             {{ getSettlementMachine(row) }}
           </template>
         </SettlementGrid>
+      </div>
+
+      <div v-else-if="mealRecord" class="flex flex-col gap-3">
+        <Descriptions bordered :column="3" size="small">
+          <Descriptions.Item label="餐费单号">
+            {{ mealRecord.no }}
+          </Descriptions.Item>
+          <Descriptions.Item label="项目">
+            {{ mealRecord.projectName || '-' }}
+          </Descriptions.Item>
+          <Descriptions.Item label="用餐日期">
+            {{ toDateString(mealRecord.mealDate) || '-' }}
+          </Descriptions.Item>
+          <Descriptions.Item label="餐次">
+            {{ mealRecord.mealTypeName || mealRecord.mealType }}
+          </Descriptions.Item>
+          <Descriptions.Item label="餐次数">
+            {{ mealRecord.mealCount ?? 0 }} 餐
+          </Descriptions.Item>
+          <Descriptions.Item label="餐标（元）">
+            {{ formatMoney(mealRecord.unitPrice) }}
+          </Descriptions.Item>
+          <Descriptions.Item label="餐费总额">
+            {{ formatMoney(mealRecord.totalAmount) }}
+          </Descriptions.Item>
+          <Descriptions.Item label="已付金额">
+            {{ formatMoney(mealRecord.paidAmount) }}
+          </Descriptions.Item>
+          <Descriptions.Item label="未付金额">
+            {{ formatMoney(mealRecord.unpaidAmount) }}
+          </Descriptions.Item>
+          <Descriptions.Item label="收款方">
+            {{ mealRecord.payeeName || '餐费' }}
+          </Descriptions.Item>
+          <Descriptions.Item label="备注" :span="2">
+            {{ mealRecord.remark || '-' }}
+          </Descriptions.Item>
+        </Descriptions>
+        <MealItemGrid table-title="用餐工人明细" />
       </div>
 
       <div

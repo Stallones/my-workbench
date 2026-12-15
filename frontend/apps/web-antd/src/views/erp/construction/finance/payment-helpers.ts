@@ -14,6 +14,7 @@ export function formatMoneyOrDash(value?: null | number | string) {
 const PAYMENT_TYPE_LABELS: Record<string, string> = {
   PURCHASE: '采购付款',
   MACHINE: '机械付款',
+  MEAL: '餐费付款',
   SALARY: '工资',
   REIMBURSE: '报销',
   SUBCONTRACT: '分包',
@@ -29,6 +30,7 @@ const PAYMENT_ITEM_BIZ_TYPE_LABELS: Record<string, string> = {
   PURCHASE_RETURN: '采购退货',
   MACHINE_SHIFT: '机械台班',
   MACHINE_SETTLEMENT: '机械月结',
+  MEAL_RECORD: '餐费统计',
   PAYROLL: '工资',
   REIMBURSE: '报销',
   SUBCONTRACT_SETTLEMENT: '分包结算',
@@ -44,6 +46,7 @@ export const PAYABLE_SOURCE_TO_PAYMENT_TYPE: Record<string, string> = {
   PURCHASE_RETURN: 'PURCHASE',
   MACHINE_SHIFT: 'MACHINE',
   MACHINE_SETTLEMENT: 'MACHINE',
+  MEAL_RECORD: 'MEAL',
   PAYROLL: 'SALARY',
   REIMBURSE: 'REIMBURSE',
 };
@@ -56,6 +59,7 @@ export const PAYABLE_SOURCE_TYPE_OPTIONS = [
   { label: '报销单', value: 'REIMBURSE' },
   { label: '机械台班', value: 'MACHINE_SHIFT' },
   { label: '机械月结', value: 'MACHINE_SETTLEMENT' },
+  { label: '餐费统计', value: 'MEAL_RECORD' },
 ];
 
 /** 应付台账状态筛选/展示 */

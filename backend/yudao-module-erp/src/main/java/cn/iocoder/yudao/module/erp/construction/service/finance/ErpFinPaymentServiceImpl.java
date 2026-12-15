@@ -29,6 +29,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPay
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpMealRecordDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpTeamDO;
@@ -41,6 +42,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentI
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemProjectMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealRecordMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollItemMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
@@ -48,6 +50,7 @@ import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.enums.LoanStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineSettlementStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineShiftStatusEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.MealRecordStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayeeTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentItemBizTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentMethodEnum;
@@ -58,6 +61,7 @@ import cn.iocoder.yudao.module.erp.construction.enums.PayrollScopeTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayrollStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ReimburseStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
+import cn.iocoder.yudao.module.erp.construction.service.labor.ErpMealRecordService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpPayrollService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpTeamService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpWorkerService;
@@ -130,6 +134,10 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
     private ErpMachineSettlementService machineSettlementService;
     @Resource
     private ErpMachineShiftService machineShiftService;
+    @Resource
+    private ErpMealRecordService mealRecordService;
+    @Resource
+    private ErpMealRecordMapper mealRecordMapper;
     @Resource
     private ErpProjectCostService projectCostService;
     @Resource
@@ -599,6 +607,15 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
             item.setBizNo(shift.getNo());
             machineShiftService.applyPayment(item.getBizId(), item.getAmount(), payment.getId());
             writeExactAllocation(payment, item, shift.getProjectId());
+        } else if (PaymentItemBizTypeEnum.MEAL_RECORD.getBizType().equals(bizType)) {
+            // 餐费统计：确认时已写成本，付款仅回写已付金额，并按餐费所属项目写精确分摊
+            ErpMealRecordDO mealRecord = mealRecordService.getMealRecordForUpdate(item.getBizId());
+            item.setPayableAmount(scale(mealRecord.getTotalAmount()));
+            item.setPaidAmount(scale(mealRecord.getPaidAmount()));
+            item.setProjectId(mealRecord.getProjectId());
+            item.setBizNo(mealRecord.getNo());
+            mealRecordService.applyPayment(item.getBizId(), item.getAmount(), payment.getId());
+            writeExactAllocation(payment, item, mealRecord.getProjectId());
         } else if (PaymentItemBizTypeEnum.PAYROLL.getBizType().equals(bizType)) {
             // 工资：重新读取可付金额，由工资 Service 行锁内再次校验并回写
             ErpPayrollDO payroll = payrollService.validatePayrollExists(item.getBizId());
@@ -731,6 +748,8 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
             machineSettlementService.reversePayment(item.getBizId(), item.getAmount(), payment.getId());
         } else if (PaymentItemBizTypeEnum.MACHINE_SHIFT.getBizType().equals(bizType)) {
             machineShiftService.reversePayment(item.getBizId(), item.getAmount(), payment.getId());
+        } else if (PaymentItemBizTypeEnum.MEAL_RECORD.getBizType().equals(bizType)) {
+            mealRecordService.reversePayment(item.getBizId(), item.getAmount(), payment.getId());
         } else if (PaymentItemBizTypeEnum.TAX.getBizType().equals(bizType)
                 || PaymentItemBizTypeEnum.OTHER.getBizType().equals(bizType)) {
             projectCostService.reverseCostBySourceItem(DocumentBizTypeConstants.PAYMENT,
@@ -1012,6 +1031,7 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
         }
         boolean purchasePayment = PaymentTypeEnum.PURCHASE.getType().equals(reqVO.getPaymentType());
         boolean machinePayment = PaymentTypeEnum.MACHINE.getType().equals(reqVO.getPaymentType());
+        boolean mealPayment = PaymentTypeEnum.MEAL.getType().equals(reqVO.getPaymentType());
         Set<String> keys = new LinkedHashSet<>();
         List<ErpFinPaymentItemDO> items = new ArrayList<>(reqItems.size());
         for (PaymentItemSaveReqVO reqItem : reqItems) {
@@ -1031,11 +1051,15 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
             boolean machineItem = PaymentItemBizTypeEnum.MACHINE_SETTLEMENT.getBizType()
                     .equals(reqItem.getBizType())
                     || PaymentItemBizTypeEnum.MACHINE_SHIFT.getBizType().equals(reqItem.getBizType());
+            boolean mealItem = PaymentItemBizTypeEnum.MEAL_RECORD.getBizType().equals(reqItem.getBizType());
             if (purchasePayment != purchaseItem) {
                 throw exception(PAYMENT_PURCHASE_ITEM_TYPE_INVALID);
             }
             if (machinePayment != machineItem) {
                 throw exception(PAYMENT_MACHINE_ITEM_TYPE_INVALID);
+            }
+            if (mealPayment != mealItem) {
+                throw exception(PAYMENT_MEAL_ITEM_TYPE_INVALID);
             }
             // 2. 金额符号：仅采购退货允许负数，其余必须大于 0
             BigDecimal amount = scale(reqItem.getAmount());
@@ -1110,7 +1134,8 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
                 || PaymentItemBizTypeEnum.PAYROLL.getBizType().equals(bizType)
                 || PaymentItemBizTypeEnum.REIMBURSE.getBizType().equals(bizType)
                 || PaymentItemBizTypeEnum.MACHINE_SETTLEMENT.getBizType().equals(bizType)
-                || PaymentItemBizTypeEnum.MACHINE_SHIFT.getBizType().equals(bizType);
+                || PaymentItemBizTypeEnum.MACHINE_SHIFT.getBizType().equals(bizType)
+                || PaymentItemBizTypeEnum.MEAL_RECORD.getBizType().equals(bizType);
     }
 
     private SourceSnapshot resolveSource(String bizType, Long bizId, BigDecimal amount) {
@@ -1200,6 +1225,19 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
             }
             return new SourceSnapshot(payableAmount, paidAmount, shift.getProjectId(),
                     shift.getNo(), shift.getSupplierId(), projectIdSet(shift.getProjectId()));
+        }
+        if (PaymentItemBizTypeEnum.MEAL_RECORD.getBizType().equals(bizType)) {
+            ErpMealRecordDO mealRecord = mealRecordService.getMealRecordForUpdate(bizId);
+            if (!MealRecordStatusEnum.CONFIRMED.getStatus().equals(mealRecord.getStatus())) {
+                throw exception(PAYMENT_SOURCE_NOT_PAYABLE, bizType, bizId);
+            }
+            BigDecimal payableAmount = scale(mealRecord.getTotalAmount());
+            BigDecimal paidAmount = scale(mealRecord.getPaidAmount());
+            if (payableAmount.subtract(paidAmount).signum() <= 0) {
+                throw exception(PAYMENT_SOURCE_NOT_PAYABLE, bizType, bizId);
+            }
+            return new SourceSnapshot(payableAmount, paidAmount, mealRecord.getProjectId(),
+                    mealRecord.getNo(), null, projectIdSet(mealRecord.getProjectId()));
         }
         if (PaymentItemBizTypeEnum.LOAN.getBizType().equals(bizType)) {
             ErpFinLoanDO loan = finLoanService.validateLoanExists(bizId);
@@ -1419,7 +1457,48 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
             }
         });
         fillMissingReimbursePayeeNames(result);
+        fillMissingMealPayeeNames(result);
         return result;
+    }
+
+    /**
+     * 对于餐费付款单，从关联餐费统计的 payeeName 回填收款方名称；未填时兜底展示为"餐费"。
+     */
+    private void fillMissingMealPayeeNames(List<PaymentRespVO> list) {
+        Set<Long> missingPaymentIds = convertSet(list, vo ->
+                StrUtil.isBlank(vo.getPayeeName())
+                        && PaymentTypeEnum.MEAL.getType().equals(vo.getPaymentType())
+                        ? vo.getId() : null);
+        if (CollUtil.isEmpty(missingPaymentIds)) {
+            return;
+        }
+        Map<Long, LinkedHashSet<String>> namesByPayment = new LinkedHashMap<>();
+        if (mealRecordMapper != null) {
+            List<ErpFinPaymentItemDO> items = paymentItemMapper.selectList(
+                    new LambdaQueryWrapper<ErpFinPaymentItemDO>()
+                            .in(ErpFinPaymentItemDO::getPaymentId, missingPaymentIds)
+                            .eq(ErpFinPaymentItemDO::getBizType, PaymentItemBizTypeEnum.MEAL_RECORD.getBizType())
+                            .orderByAsc(ErpFinPaymentItemDO::getId));
+            Set<Long> mealRecordIds = convertSet(items, ErpFinPaymentItemDO::getBizId);
+            if (CollUtil.isNotEmpty(mealRecordIds)) {
+                Map<Long, ErpMealRecordDO> recordMap = convertMap(
+                        mealRecordMapper.selectBatchIds(mealRecordIds), ErpMealRecordDO::getId);
+                for (ErpFinPaymentItemDO item : items) {
+                    ErpMealRecordDO record = recordMap.get(item.getBizId());
+                    if (record != null && StrUtil.isNotBlank(record.getPayeeName())) {
+                        namesByPayment.computeIfAbsent(item.getPaymentId(), key -> new LinkedHashSet<>())
+                                .add(record.getPayeeName().trim());
+                    }
+                }
+            }
+        }
+        for (PaymentRespVO vo : list) {
+            if (StrUtil.isBlank(vo.getPayeeName())
+                    && PaymentTypeEnum.MEAL.getType().equals(vo.getPaymentType())) {
+                LinkedHashSet<String> names = namesByPayment.get(vo.getId());
+                vo.setPayeeName(CollUtil.isNotEmpty(names) ? String.join("、", names) : "餐费");
+            }
+        }
     }
 
     /**

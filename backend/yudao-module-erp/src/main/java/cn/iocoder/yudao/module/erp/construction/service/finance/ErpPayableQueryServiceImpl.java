@@ -14,6 +14,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPay
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimbursePurchaseInDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpMealRecordDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpTeamDO;
@@ -27,6 +28,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentM
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimbursePurchaseInMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealRecordMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementItemMapper;
@@ -34,6 +36,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSett
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineShiftMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineSettlementStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineShiftStatusEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.MealTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayeeTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayrollScopeTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayrollStatusEnum;
@@ -102,6 +105,7 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
     private static final String STAGE_IN_TRANSIT = "IN_TRANSIT";
     private static final String STAGE_PAID = "PAID";
     private static final String STAGE_ALL = "ALL";
+    private static final String SOURCE_GROUP_MEAL = "MEAL";
 
     private static final Set<String> SOURCE_TYPES = Set.of(
             PaymentItemBizTypeEnum.PURCHASE_IN.getBizType(),
@@ -110,8 +114,10 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
             PaymentItemBizTypeEnum.REIMBURSE.getBizType(),
             PaymentItemBizTypeEnum.MACHINE_SETTLEMENT.getBizType(),
             PaymentItemBizTypeEnum.MACHINE_SHIFT.getBizType(),
+            PaymentItemBizTypeEnum.MEAL_RECORD.getBizType(),
             SOURCE_GROUP_PURCHASE,
-            SOURCE_GROUP_MACHINE);
+            SOURCE_GROUP_MACHINE,
+            SOURCE_GROUP_MEAL);
 
     @Resource
     private ErpPurchaseInMapper purchaseInMapper;
@@ -133,6 +139,8 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
     private ErpMachineSettlementItemMapper machineSettlementItemMapper;
     @Resource
     private ErpMachineShiftMapper machineShiftMapper;
+    @Resource
+    private ErpMealRecordMapper mealRecordMapper;
     @Resource
     private ErpProjectService projectService;
     @Resource
@@ -321,6 +329,14 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
             addAmount(result, shift.getProjectId(),
                     scale(shift.getAmount()).subtract(scale(shift.getPaidAmount())));
         }
+        // 6. 餐费统计：确认即进应付；按项目直接归集
+        if (mealRecordMapper != null) {
+            List<ErpMealRecordDO> mealRecords = mealRecordMapper.selectListConfirmedByProjectIds(projectIds);
+            for (ErpMealRecordDO mealRecord : mealRecords) {
+                addAmount(result, mealRecord.getProjectId(),
+                        scale(mealRecord.getTotalAmount()).subtract(scale(mealRecord.getPaidAmount())));
+            }
+        }
         return new UnpaidByProjectResult(result, estimatedProjectIds);
     }
 
@@ -358,6 +374,11 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
                 || SOURCE_GROUP_MACHINE.equals(sourceType)
                 || PaymentItemBizTypeEnum.MACHINE_SHIFT.getBizType().equals(sourceType)) {
             rows.addAll(buildMachineShiftRows(projectId));
+        }
+        if (sourceType == null
+                || SOURCE_GROUP_MEAL.equals(sourceType)
+                || PaymentItemBizTypeEnum.MEAL_RECORD.getBizType().equals(sourceType)) {
+            rows.addAll(buildMealRecordRows(projectId));
         }
         // 1. 供应商/收款方筛选
         if (supplierId != null) {
@@ -606,6 +627,24 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
                         shift.getWorkDate(), shift.getProjectId(), UNASSIGNED_PROJECT_NAME,
                         PayeeTypeEnum.SUPPLIER.getType(), shift.getSupplierId(),
                         scale(shift.getAmount()), scale(shift.getPaidAmount()), false))
+                .toList();
+    }
+
+    private List<PayableRespVO> buildMealRecordRows(Long projectId) {
+        if (mealRecordMapper == null) {
+            return Collections.emptyList();
+        }
+        return mealRecordMapper.selectPayableList(projectId).stream()
+                .map(record -> {
+                    PayableRespVO row = buildRow(
+                            PaymentItemBizTypeEnum.MEAL_RECORD.getBizType(), record.getId(), record.getNo(),
+                            record.getMealDate(), record.getProjectId(), UNASSIGNED_PROJECT_NAME,
+                            PayeeTypeEnum.OTHER.getType(), null,
+                            scale(record.getTotalAmount()), scale(record.getPaidAmount()), false);
+                    row.setSourceTypeName("餐费统计（" + MealTypeEnum.getNameByType(record.getMealType()) + "）");
+                    row.setPayeeName(StrUtil.blankToDefault(StrUtil.trimToNull(record.getPayeeName()), "餐费"));
+                    return row;
+                })
                 .toList();
     }
 
@@ -982,6 +1021,9 @@ public class ErpPayableQueryServiceImpl implements ErpPayableQueryService {
         }
         if (PaymentItemBizTypeEnum.MACHINE_SHIFT.getBizType().equals(sourceType)) {
             return "机械台班";
+        }
+        if (PaymentItemBizTypeEnum.MEAL_RECORD.getBizType().equals(sourceType)) {
+            return "餐费统计";
         }
         return sourceType;
     }

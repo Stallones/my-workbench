@@ -12,6 +12,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinOth
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinOwnerReceiptDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpMealRecordDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineShiftDO;
@@ -23,6 +24,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinOtherEnt
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinOwnerReceiptMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealRecordMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineShiftMapper;
@@ -92,6 +94,8 @@ public class ErpProjectCostServiceImpl implements ErpProjectCostService {
     private ErpFinOwnerReceiptMapper ownerReceiptMapper;
     @Resource
     private ErpFinInvoiceMapper finInvoiceMapper;
+    @Resource
+    private ErpMealRecordMapper mealRecordMapper;
 
     @Override
     public Long addCost(ProjectCostSaveReqVO createReqVO) {
@@ -372,6 +376,9 @@ public class ErpProjectCostServiceImpl implements ErpProjectCostService {
             case DocumentBizTypeConstants.FIN_INVOICE -> convertMap(
                     finInvoiceMapper.selectBatchIds(ids),
                     ErpFinInvoiceDO::getId, ErpFinInvoiceDO::getNo);
+            case DocumentBizTypeConstants.MEAL_RECORD -> mealRecordMapper == null ? Collections.emptyMap()
+                    : convertMap(mealRecordMapper.selectBatchIds(ids),
+                    ErpMealRecordDO::getId, ErpMealRecordDO::getNo);
             default -> Collections.emptyMap();
         };
     }

@@ -15,6 +15,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPay
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReceiptAllocationDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReceivableDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpMealRecordDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpTeamDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
@@ -25,6 +26,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentM
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReceiptAllocationMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReceivableMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealRecordMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.OwnerReceiptStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.OwnerReceiptTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayeeTypeEnum;
@@ -93,6 +95,8 @@ public class ErpCashSettlementServiceImpl implements ErpCashSettlementService {
     private ErpFinPaymentItemProjectMapper paymentItemProjectMapper;
     @Resource
     private ErpFinReimburseMapper reimburseMapper;
+    @Resource
+    private ErpMealRecordMapper mealRecordMapper;
     @Resource
     private ErpProjectService projectService;
     @Resource
@@ -337,6 +341,56 @@ public class ErpCashSettlementServiceImpl implements ErpCashSettlementService {
         }
         fillSourceSummaries(rows);
         fillMissingReimburseCounterpartyNames(rows);
+        fillMissingMealCounterpartyNames(rows);
+    }
+
+    /**
+     * 对于餐费付款单，从关联餐费统计的 payeeName 回填往来方名称；未填时兜底展示为"餐费"。
+     */
+    private void fillMissingMealCounterpartyNames(List<SettlementRow> rows) {
+        Set<Long> missingPaymentIds = rows.stream()
+                .map(SettlementRow::getVo)
+                .filter(vo -> DIRECTION_PAYMENT.equals(vo.getDirection())
+                        && StrUtil.isBlank(vo.getCounterpartyName())
+                        && PaymentTypeEnum.MEAL.getType().equals(vo.getBizType()))
+                .map(CashSettlementRespVO::getId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        if (CollUtil.isEmpty(missingPaymentIds)) {
+            return;
+        }
+        Map<Long, LinkedHashSet<String>> namesByPayment = new LinkedHashMap<>();
+        if (mealRecordMapper != null) {
+            List<ErpFinPaymentItemDO> items = paymentItemMapper.selectList(
+                    new LambdaQueryWrapperX<ErpFinPaymentItemDO>()
+                            .in(ErpFinPaymentItemDO::getPaymentId, missingPaymentIds)
+                            .eq(ErpFinPaymentItemDO::getBizType, PaymentItemBizTypeEnum.MEAL_RECORD.getBizType())
+                            .orderByAsc(ErpFinPaymentItemDO::getId));
+            Set<Long> mealRecordIds = items.stream()
+                    .map(ErpFinPaymentItemDO::getBizId)
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toCollection(LinkedHashSet::new));
+            if (CollUtil.isNotEmpty(mealRecordIds)) {
+                Map<Long, ErpMealRecordDO> recordMap = mealRecordMapper.selectBatchIds(mealRecordIds).stream()
+                        .collect(Collectors.toMap(ErpMealRecordDO::getId, item -> item, (first, second) -> first));
+                for (ErpFinPaymentItemDO item : items) {
+                    ErpMealRecordDO record = recordMap.get(item.getBizId());
+                    if (record != null && StrUtil.isNotBlank(record.getPayeeName())) {
+                        namesByPayment.computeIfAbsent(item.getPaymentId(), key -> new LinkedHashSet<>())
+                                .add(record.getPayeeName().trim());
+                    }
+                }
+            }
+        }
+        for (SettlementRow row : rows) {
+            CashSettlementRespVO vo = row.getVo();
+            if (DIRECTION_PAYMENT.equals(vo.getDirection())
+                    && StrUtil.isBlank(vo.getCounterpartyName())
+                    && PaymentTypeEnum.MEAL.getType().equals(vo.getBizType())) {
+                LinkedHashSet<String> names = namesByPayment.get(vo.getId());
+                vo.setCounterpartyName(CollUtil.isNotEmpty(names) ? String.join("、", names) : "餐费");
+            }
+        }
     }
 
     /**

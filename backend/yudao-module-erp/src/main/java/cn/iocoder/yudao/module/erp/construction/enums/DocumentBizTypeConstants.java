@@ -44,4 +44,7 @@ public interface DocumentBizTypeConstants {
     // ========== 财务管理优化：发票与税费 ==========
     String FIN_INVOICE = "FIN_INVOICE";
 
+    // ========== 劳务管理：餐费统计 ==========
+    String MEAL_RECORD = "MEAL_RECORD";
+
 }

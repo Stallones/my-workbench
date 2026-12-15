@@ -172,6 +172,10 @@ public class ErpNoRedisDAO {
      * 每日计量单编号前缀
      */
     public static final String DAILY_MEASURE_NO_PREFIX = "DJ";
+    /**
+     * 餐费统计单编号前缀
+     */
+    public static final String MEAL_RECORD_NO_PREFIX = "CF";
 
     private static final Map<String, String[]> PREFIX_TABLE_COLUMN_MAP = Map.ofEntries(
             Map.entry(PAYMENT_NO_PREFIX, new String[]{"erp_fin_payment", "no"}),
