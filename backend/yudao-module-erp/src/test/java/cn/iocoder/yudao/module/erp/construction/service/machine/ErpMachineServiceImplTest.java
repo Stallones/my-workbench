@@ -2,26 +2,20 @@ package cn.iocoder.yudao.module.erp.construction.service.machine;
 
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.machine.MachineCostSummaryReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.machine.MachineCostSummaryRespVO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinOtherEntryDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementItemDO;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinOtherEntryMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineShiftDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectCostDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseItemMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementItemMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineShiftMapper;
-import cn.iocoder.yudao.module.erp.construction.enums.MachineSettlementStatusEnum;
-import cn.iocoder.yudao.module.erp.construction.enums.ReimburseStatusEnum;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectCostMapper;
+import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
-import com.baomidou.mybatisplus.core.MybatisConfiguration;
-import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
-import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -34,13 +28,18 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
  * {@link ErpMachineServiceImpl} 单机成本汇总单元测试。
  *
- * 覆盖与项目成本台账（MACHINE）对账口径：月结按 settleDate 归属账期、
- * 报销按审批金额分摊、无项目报销跳过、无机械调整与 MACHINE 其他支出进入公共行。
+ * 覆盖以项目成本台账（MACHINE）为事实来源的对账口径：已确认台班、已过账月结、
+ * 已结清报销、MACHINE 其他支出均按台账原分录汇总；失活月结明细、未结清报销与
+ * 已反冲成本不计入；单机合计 + 公共兜底 = 台账 MACHINE 总成本。
  */
 @ExtendWith(MockitoExtension.class)
 class ErpMachineServiceImplTest {
@@ -48,28 +47,16 @@ class ErpMachineServiceImplTest {
     private static final Long PROJECT_ID = 1L;
     private static final Long MACHINE_ID = 10L;
 
-    static {
-        // LambdaQueryWrapper 需要提前初始化实体表信息
-        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""),
-                ErpFinReimburseDO.class);
-        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""),
-                ErpFinOtherEntryDO.class);
-    }
-
     @Mock
     private ErpMachineMapper machineMapper;
     @Mock
     private ErpMachineShiftMapper shiftMapper;
     @Mock
-    private ErpMachineSettlementMapper settlementMapper;
-    @Mock
     private ErpMachineSettlementItemMapper settlementItemMapper;
-    @Mock
-    private ErpFinReimburseMapper reimburseMapper;
     @Mock
     private ErpFinReimburseItemMapper reimburseItemMapper;
     @Mock
-    private ErpFinOtherEntryMapper otherEntryMapper;
+    private ErpProjectCostMapper projectCostMapper;
     @Mock
     private ErpMasterDataAdapter erpAdapter;
     @Mock
@@ -80,48 +67,29 @@ class ErpMachineServiceImplTest {
 
     @Test
     void getMachineCostSummary_shouldMatchProjectCostLedger() {
-        when(settlementMapper.selectListByStatuses(any())).thenReturn(List.of(
-                ErpMachineSettlementDO.builder()
-                        .id(1L)
-                        .status(MachineSettlementStatusEnum.CONFIRMED.getStatus())
-                        .periodYm("2026-10")
-                        // 跨月补结：period_ym=10 月但 settle_date=11 月，应按 11 月归属
-                        .settleDate(LocalDate.of(2026, 11, 2))
-                        .build()));
-        when(settlementItemMapper.selectListBySettlementIds(List.of(1L))).thenReturn(List.of(
-                settlementItem(11L, MACHINE_ID, "1200.000000"),
-                settlementItem(12L, null, "-200.000000")));
-        when(reimburseMapper.selectList(any())).thenReturn(List.of(
-                ErpFinReimburseDO.builder()
-                        .id(5L)
-                        // 单头无项目：明细项目优先，明细也无项目则跳过（与成本台账一致）
-                        .projectId(null)
-                        .reimburseDate(LocalDate.of(2026, 11, 10))
-                        .totalAmount(new BigDecimal("800.000000"))
-                        .approvedAmount(new BigDecimal("500.000000"))
-                        .status(ReimburseStatusEnum.APPROVED.getStatus())
-                        .build()));
-        when(reimburseItemMapper.selectListByReimburseIds(any())).thenReturn(List.of(
-                reimburseItem(51L, 5L, PROJECT_ID, MACHINE_ID, "800.000000"),
-                // 明细与单头均无项目归属的油修报销不写成本，汇总也应跳过
-                reimburseItem(52L, 5L, null, MACHINE_ID, "300.000000")));
-        when(otherEntryMapper.selectList(any())).thenReturn(List.of(
-                ErpFinOtherEntryDO.builder()
-                        .id(61L)
+        when(projectCostMapper.selectListUnreversedByCostType(
+                eq(CostTypeEnum.MACHINE.getCostType()), eq(PROJECT_ID),
+                eq(LocalDate.of(2026, 11, 1)), eq(LocalDate.of(2026, 11, 30))))
+                .thenReturn(List.of(
+                        cost(1L, DocumentBizTypeConstants.MACHINE_SETTLEMENT, 1L, 11L, "1200.000000"),
+                        cost(2L, DocumentBizTypeConstants.MACHINE_SETTLEMENT, 1L, 12L, "-200.000000"),
+                        cost(3L, DocumentBizTypeConstants.MACHINE_SHIFT, 21L, 0L, "300.000000"),
+                        cost(4L, DocumentBizTypeConstants.REIMBURSE, 5L, 51L, "363.636364"),
+                        cost(5L, DocumentBizTypeConstants.REIMBURSE, 5L, 52L, "900.000000"),
+                        cost(6L, DocumentBizTypeConstants.OTHER_ENTRY, 61L, 0L, "100.000000")));
+        when(settlementItemMapper.selectBatchIds(any())).thenReturn(List.of(
+                settlementItem(11L, MACHINE_ID, "1200.000000", 1),
+                settlementItem(12L, null, "-200.000000", 1)));
+        when(shiftMapper.selectBatchIds(any())).thenReturn(List.of(
+                ErpMachineShiftDO.builder()
+                        .id(21L)
                         .projectId(PROJECT_ID)
-                        .entryDate(LocalDate.of(2026, 11, 15))
-                        .direction("OUT")
-                        .includeInCost(true)
-                        .costType("MACHINE")
-                        .amount(new BigDecimal("100.000000"))
+                        .machineId(MACHINE_ID)
                         .build()));
-        when(machineMapper.selectBatchIds(any())).thenReturn(List.of(
-                ErpMachineDO.builder()
-                        .id(MACHINE_ID)
-                        .no("JX001")
-                        .name("挖掘机")
-                        .ownershipType("LEASED")
-                        .build()));
+        when(reimburseItemMapper.selectBatchIds(any())).thenReturn(List.of(
+                reimburseItem(51L, MACHINE_ID, "800.000000"),
+                reimburseItem(52L, null, "900.000000")));
+        when(machineMapper.selectBatchIds(any())).thenReturn(List.of(machine()));
 
         MachineCostSummaryReqVO reqVO = new MachineCostSummaryReqVO();
         reqVO.setProjectId(PROJECT_ID);
@@ -132,23 +100,93 @@ class ErpMachineServiceImplTest {
         assertThat(rows).hasSize(2);
         MachineCostSummaryRespVO machineRow = rows.get(0);
         assertThat(machineRow.getMachineId()).isEqualTo(MACHINE_ID);
-        assertThat(machineRow.getSettlementAmount()).isEqualByComparingTo("1200.000000");
-        // 审批金额 500 按明细原始金额比例分摊：800/1100 -> 51 行 363.636364，52 行无项目跳过
+        // 月结 1200 + 已确认台班 300，均计入台班租金
+        assertThat(machineRow.getSettlementAmount()).isEqualByComparingTo("1500.000000");
         assertThat(machineRow.getReimburseAmount()).isEqualByComparingTo("363.636364");
         assertThat(machineRow.getOtherEntryAmount()).isEqualByComparingTo("0.000000");
-        assertThat(machineRow.getTotalAmount()).isEqualByComparingTo("1563.636364");
+        assertThat(machineRow.getTotalAmount()).isEqualByComparingTo("1863.636364");
         assertThat(machineRow.getPublicExpense()).isFalse();
 
         MachineCostSummaryRespVO publicRow = rows.get(1);
         assertThat(publicRow.getPublicExpense()).isTrue();
         assertThat(publicRow.getMachineName()).isEqualTo("未指定机械公共成本");
         assertThat(publicRow.getSettlementAmount()).isEqualByComparingTo("-200.000000");
-        assertThat(publicRow.getReimburseAmount()).isEqualByComparingTo("0.000000");
+        assertThat(publicRow.getReimburseAmount()).isEqualByComparingTo("900.000000");
         assertThat(publicRow.getOtherEntryAmount()).isEqualByComparingTo("100.000000");
-        assertThat(publicRow.getTotalAmount()).isEqualByComparingTo("-100.000000");
+        assertThat(publicRow.getTotalAmount()).isEqualByComparingTo("800.000000");
     }
 
-    private static ErpMachineSettlementItemDO settlementItem(Long id, Long machineId, String amount) {
+    @Test
+    void getMachineCostSummary_excludesInactiveSettlementItemAndEmptyLedgerReturnsPublicRow() {
+        when(projectCostMapper.selectListUnreversedByCostType(
+                eq(CostTypeEnum.MACHINE.getCostType()), isNull(), isNull(), isNull()))
+                .thenReturn(List.of(
+                        cost(1L, DocumentBizTypeConstants.MACHINE_SETTLEMENT, 1L, 11L, "1000.000000")));
+        when(settlementItemMapper.selectBatchIds(any())).thenReturn(List.of(
+                settlementItem(11L, MACHINE_ID, "1000.000000", 0)));
+
+        List<MachineCostSummaryRespVO> rows = machineService.getMachineCostSummary(null);
+
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0).getPublicExpense()).isTrue();
+        assertThat(rows.get(0).getTotalAmount()).isEqualByComparingTo("0.000000");
+        verify(machineMapper, never()).selectBatchIds(any());
+    }
+
+    @Test
+    void getMachineCostSummary_mapsReimburseItemMachineIdToMachineRow() {
+        when(projectCostMapper.selectListUnreversedByCostType(any(), any(), any(), any()))
+                .thenReturn(List.of(
+                        cost(1L, DocumentBizTypeConstants.REIMBURSE, 5L, 51L, "200.000000"),
+                        cost(2L, DocumentBizTypeConstants.REIMBURSE, 5L, 52L, "300.000000")));
+        when(reimburseItemMapper.selectBatchIds(any())).thenReturn(List.of(
+                reimburseItem(51L, MACHINE_ID, "200.000000"),
+                reimburseItem(52L, null, "300.000000")));
+        when(machineMapper.selectBatchIds(any())).thenReturn(List.of(machine()));
+
+        MachineCostSummaryReqVO reqVO = new MachineCostSummaryReqVO();
+        reqVO.setProjectId(PROJECT_ID);
+        reqVO.setPeriodYm("2026-11");
+
+        List<MachineCostSummaryRespVO> rows = machineService.getMachineCostSummary(reqVO);
+
+        assertThat(rows).hasSize(2);
+        assertThat(rows.get(0).getMachineId()).isEqualTo(MACHINE_ID);
+        assertThat(rows.get(0).getReimburseAmount()).isEqualByComparingTo("200.000000");
+        assertThat(rows.get(1).getPublicExpense()).isTrue();
+        assertThat(rows.get(1).getReimburseAmount()).isEqualByComparingTo("300.000000");
+    }
+
+    @Test
+    void getMachineCostSummary_withoutPeriod_queriesAllBusinessDates() {
+        when(projectCostMapper.selectListUnreversedByCostType(
+                eq(CostTypeEnum.MACHINE.getCostType()), isNull(), isNull(), isNull()))
+                .thenReturn(List.of());
+
+        List<MachineCostSummaryRespVO> rows = machineService.getMachineCostSummary(new MachineCostSummaryReqVO());
+
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0).getPublicExpense()).isTrue();
+        verify(projectCostMapper).selectListUnreversedByCostType("MACHINE", null, null, null);
+    }
+
+    private static ErpProjectCostDO cost(Long id, String sourceType, Long sourceId,
+                                          Long sourceItemId, String amount) {
+        return ErpProjectCostDO.builder()
+                .id(id)
+                .projectId(PROJECT_ID)
+                .costType(CostTypeEnum.MACHINE.getCostType())
+                .sourceType(sourceType)
+                .sourceId(sourceId)
+                .sourceItemId(sourceItemId)
+                .amount(new BigDecimal(amount))
+                .direction(1)
+                .postingVersion(0)
+                .build();
+    }
+
+    private static ErpMachineSettlementItemDO settlementItem(Long id, Long machineId, String amount,
+                                                              Integer isActive) {
         return ErpMachineSettlementItemDO.builder()
                 .id(id)
                 .settlementId(1L)
@@ -156,19 +194,27 @@ class ErpMachineServiceImplTest {
                 .projectId(PROJECT_ID)
                 .machineId(machineId)
                 .amount(new BigDecimal(amount))
-                .isActive(1)
+                .isActive(isActive)
                 .build();
     }
 
-    private static ErpFinReimburseItemDO reimburseItem(Long id, Long reimburseId, Long projectId,
-                                                       Long machineId, String amount) {
+    private static ErpFinReimburseItemDO reimburseItem(Long id, Long machineId, String amount) {
         return ErpFinReimburseItemDO.builder()
                 .id(id)
-                .reimburseId(reimburseId)
-                .projectId(projectId)
+                .reimburseId(5L)
+                .projectId(PROJECT_ID)
                 .machineId(machineId)
                 .expenseCategory("MACHINE_FUEL")
                 .amount(new BigDecimal(amount))
+                .build();
+    }
+
+    private static ErpMachineDO machine() {
+        return ErpMachineDO.builder()
+                .id(MACHINE_ID)
+                .no("JX001")
+                .name("挖掘机")
+                .ownershipType("LEASED")
                 .build();
     }
 

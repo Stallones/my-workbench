@@ -42,6 +42,7 @@ public class ErpPurchaseCatalogServiceImpl implements ErpPurchaseCatalogService 
     private static final String SOURCE_MANUAL = "MANUAL";
     private static final String SOURCE_ORDER_AUTO = "ORDER_AUTO";
     private static final int STATUS_ENABLE = 0;
+    private static final int STATUS_DISABLE = 1;
 
     @Resource
     private ErpPurchaseCatalogMapper purchaseCatalogMapper;
@@ -211,6 +212,16 @@ public class ErpPurchaseCatalogServiceImpl implements ErpPurchaseCatalogService 
     public ErpPurchaseCatalogDO upsertForPurchaseOrder(Long supplierId, String category, String name,
                                                        String spec, String unit, BigDecimal refUnitPrice,
                                                        String invoiceType, BigDecimal taxPercent) {
+        return upsertForPurchaseOrder(supplierId, category, name, spec, unit,
+                refUnitPrice, invoiceType, taxPercent, false);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ErpPurchaseCatalogDO upsertForPurchaseOrder(Long supplierId, String category, String name,
+                                                       String spec, String unit, BigDecimal refUnitPrice,
+                                                       String invoiceType, BigDecimal taxPercent,
+                                                       boolean deferFinancialSync) {
         validateSupplier(supplierId);
         String normalizedName = normalizeName(name);
         String normalizedSpec = normalizeSpec(spec);
@@ -221,6 +232,11 @@ public class ErpPurchaseCatalogServiceImpl implements ErpPurchaseCatalogService 
         ErpPurchaseCatalogDO existing = purchaseCatalogMapper
                 .selectBySupplierIdAndNameAndSpecAndUnit(supplierId, normalizedName, normalizedSpec, normalizedUnit);
         if (existing != null) {
+            if (deferFinancialSync) {
+                validateDeferredCatalogReusable(existing);
+                // 未审批的外部订单不得改写既有物料参考价、票税与分类
+                return existing;
+            }
             // 复用现有清单：刷新最新参考价/票税；分类仅在原值为空/OTHER 时补充
             ErpPurchaseCatalogDO updateObj = new ErpPurchaseCatalogDO().setId(existing.getId())
                     .setRefUnitPrice(refUnitPrice)
@@ -240,13 +256,14 @@ public class ErpPurchaseCatalogServiceImpl implements ErpPurchaseCatalogService 
                 .setSpec(normalizedSpec)
                 .setUnit(normalizedUnit)
                 .setSupplierId(supplierId)
-                .setRefUnitPrice(nullToZero(refUnitPrice))
-                .setDefaultInvoiceType(ErpInvoiceTypeEnum.defaultType(normalizedInvoiceType))
-                .setDefaultTaxPercent(nullToZero(taxPercent))
+                .setRefUnitPrice(deferFinancialSync ? BigDecimal.ZERO : nullToZero(refUnitPrice))
+                .setDefaultInvoiceType(deferFinancialSync
+                        ? ErpInvoiceTypeEnum.NONE.getType() : ErpInvoiceTypeEnum.defaultType(normalizedInvoiceType))
+                .setDefaultTaxPercent(deferFinancialSync ? BigDecimal.ZERO : nullToZero(taxPercent))
                 .setCumulativeCount(BigDecimal.ZERO)
                 .setCumulativeAmount(BigDecimal.ZERO)
                 .setSourceType(SOURCE_ORDER_AUTO)
-                .setStatus(STATUS_ENABLE);
+                .setStatus(deferFinancialSync ? STATUS_DISABLE : STATUS_ENABLE);
         try {
             purchaseCatalogMapper.insert(catalog);
             return catalog;
@@ -256,6 +273,9 @@ public class ErpPurchaseCatalogServiceImpl implements ErpPurchaseCatalogService 
                     .selectBySupplierIdAndNameAndSpecAndUnit(supplierId, normalizedName, normalizedSpec, normalizedUnit);
             if (concurrent == null) {
                 throw ex;
+            }
+            if (deferFinancialSync) {
+                validateDeferredCatalogReusable(concurrent);
             }
             return concurrent;
         }
@@ -273,14 +293,18 @@ public class ErpPurchaseCatalogServiceImpl implements ErpPurchaseCatalogService 
         if (catalog == null) {
             return;
         }
-        purchaseCatalogMapper.updateById(new ErpPurchaseCatalogDO()
+        ErpPurchaseCatalogDO updateObj = new ErpPurchaseCatalogDO()
                 .setId(catalogId)
                 .setRefUnitPrice(refUnitPrice)
                 .setDefaultInvoiceType(invoiceType)
                 .setDefaultTaxPercent(taxPercent)
                 .setLastPurchaseDate(purchaseDate)
                 .setCumulativeCount(nullToZero(catalog.getCumulativeCount()).add(nullToZero(count)))
-                .setCumulativeAmount(nullToZero(catalog.getCumulativeAmount()).add(nullToZero(amount))));
+                .setCumulativeAmount(nullToZero(catalog.getCumulativeAmount()).add(nullToZero(amount)));
+        if (shouldEnableOnFirstApprove(catalog)) {
+            updateObj.setStatus(STATUS_ENABLE);
+        }
+        purchaseCatalogMapper.updateById(updateObj);
     }
 
     @Override
@@ -339,6 +363,29 @@ public class ErpPurchaseCatalogServiceImpl implements ErpPurchaseCatalogService 
         if (status != null && status != 0 && status != 1) {
             throw exception(PURCHASE_CATALOG_STATUS_INVALID, status);
         }
+    }
+
+    /**
+     * 外部订单首次审批时启用此前由系统停用、且尚未发生过采购的自动沉淀目录；
+     * 人工目录与有过采购历史的目录均不自动启用。
+     */
+    private static boolean shouldEnableOnFirstApprove(ErpPurchaseCatalogDO catalog) {
+        return SOURCE_ORDER_AUTO.equals(catalog.getSourceType())
+                && Integer.valueOf(STATUS_DISABLE).equals(catalog.getStatus())
+                && nullToZero(catalog.getCumulativeCount()).signum() == 0
+                && nullToZero(catalog.getCumulativeAmount()).signum() == 0
+                && catalog.getLastPurchaseDate() == null;
+    }
+
+    /**
+     * 外部待审核订单仅可复用启用目录，或系统创建且尚未发生过采购的 ORDER_AUTO 待确认目录。
+     */
+    private static void validateDeferredCatalogReusable(ErpPurchaseCatalogDO catalog) {
+        if (Integer.valueOf(STATUS_ENABLE).equals(catalog.getStatus())
+                || shouldEnableOnFirstApprove(catalog)) {
+            return;
+        }
+        throw exception(PURCHASE_CATALOG_DISABLED, catalog.getId());
     }
 
     private static String normalizeName(String name) {

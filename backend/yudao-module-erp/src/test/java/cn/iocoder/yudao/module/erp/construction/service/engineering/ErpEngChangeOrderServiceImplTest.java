@@ -444,6 +444,25 @@ class ErpEngChangeOrderServiceImplTest {
         assertThat(workerCaptor.getValue().getAmount()).isEqualByComparingTo("240.00");
     }
 
+    @Test
+    void createChangeOrder_negativeTotalAmount_throws() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(ErpContractDO.builder()
+                .id(CONTRACT_ID).projectId(PROJECT_ID)
+                .contractType(ContractTypeEnum.OWNER.getType())
+                .status(ContractStatusEnum.EFFECTIVE.getStatus()).build());
+        EngChangeOrderSaveReqVO reqVO = new EngChangeOrderSaveReqVO();
+        reqVO.setProjectId(PROJECT_ID);
+        reqVO.setContractId(CONTRACT_ID);
+        reqVO.setOccurDate(LocalDate.of(2026, 11, 23));
+        reqVO.setWorkContent("现场配合");
+        reqVO.setTotalAmount(new BigDecimal("-1"));
+
+        assertThatThrownBy(() -> changeOrderService.createChangeOrder(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", CHANGE_ORDER_ITEM_INVALID.getCode());
+        verify(changeOrderMapper, never()).insert(any(ErpEngChangeOrderDO.class));
+    }
+
     private static EngChangeOrderSaveReqVO changeOrderReq() {
         EngChangeOrderSaveReqVO reqVO = new EngChangeOrderSaveReqVO();
         reqVO.setProjectId(PROJECT_ID);

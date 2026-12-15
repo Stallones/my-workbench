@@ -694,6 +694,9 @@ public class ErpWorkLogServiceImpl implements ErpWorkLogService {
     // ========== 金额计算 ==========
 
     private void fillPayAmount(ErpWorkLogItemDO item, BigDecimal dailyWage, BigDecimal overtimeMultiplier) {
+        if (overtimeMultiplier == null || overtimeMultiplier.signum() <= 0) {
+            throw exception(WORK_LOG_ITEM_OVERTIME_MULTIPLIER_INVALID, overtimeMultiplier);
+        }
         BigDecimal wage = dailyWage.setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
         BigDecimal multiplier = overtimeMultiplier.setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
         // 小时单价快照 = 日工价 / 9（6 位 HALF_UP）

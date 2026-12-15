@@ -1,14 +1,9 @@
 package cn.iocoder.yudao.module.mcp.tool;
 
 import cn.iocoder.yudao.framework.security.core.service.SecurityFrameworkService;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinAttachmentDO;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAttachmentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
-import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
-import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
+import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.order.ErpPurchaseOrderSaveReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseOrderDO;
-import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseOrderItemDO;
-import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInMapper;
 import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
 import cn.iocoder.yudao.module.erp.service.purchase.ErpPurchaseCatalogService;
 import cn.iocoder.yudao.module.erp.service.purchase.ErpPurchaseInService;
@@ -34,7 +29,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -44,7 +38,7 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 /**
- * 验收测试 4：目标 3 — 采购 BigDecimal 核算阻断、待审核入库单（status=10）生成与送货单原图挂载
+ * 验收测试 4：目标 3 — 采购 BigDecimal 核算阻断、待审核采购订单（status=10）生成与送货单首图挂载
  */
 @ExtendWith(MockitoExtension.class)
 class PurchaseAndStockToolTest {
@@ -57,15 +51,11 @@ class PurchaseAndStockToolTest {
     @Mock
     private ErpPurchaseInService purchaseInService;
     @Mock
-    private ErpPurchaseInMapper purchaseInMapper;
-    @Mock
     private ErpPurchaseCatalogService purchaseCatalogService;
     @Mock
     private ErpStockLedgerService stockLedgerService;
     @Mock
     private ErpProjectWarehouseMapper projectWarehouseMapper;
-    @Mock
-    private ErpFinAttachmentMapper finAttachmentMapper;
     @Mock
     private FileService fileService;
     @Mock
@@ -91,11 +81,9 @@ class PurchaseAndStockToolTest {
         purchaseAndStockTool = new PurchaseAndStockTool(
                 purchaseOrderService,
                 purchaseInService,
-                purchaseInMapper,
                 purchaseCatalogService,
                 stockLedgerService,
                 projectWarehouseMapper,
-                finAttachmentMapper,
                 mediaIngestService,
                 idempotencyService,
                 securityFrameworkService);
@@ -125,18 +113,16 @@ class PurchaseAndStockToolTest {
 
         assertThat(result.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
         assertThat(result.getSummary()).contains("1850.00").contains("1900.00");
-        verify(purchaseOrderService, never()).createPurchaseOrder(any());
-        verify(purchaseInService, never()).createPurchaseIn(any());
-        verifyNoInteractions(fileService, finAttachmentMapper);
+        verifyNoInteractions(purchaseOrderService, purchaseInService, fileService);
     }
 
     @Test
-    void preparePurchaseAndIn_createsDraftPurchaseInAndAttachesProofImage() throws Exception {
+    void preparePurchaseAndIn_createsPendingPurchaseOrderAndWritesFirstImageToFileUrl() throws Exception {
         Path deliveryNote = allowedMediaDir.resolve("delivery.jpg");
         byte[] bytes = new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, 0x22};
         Files.write(deliveryNote, bytes);
-        String imgUrl = "http://127.0.0.1:48080/admin-api/infra/file/4/get/ai-mcp/PURCHASE_IN/delivery.jpg";
-        when(fileService.createFile(eq(bytes), eq("delivery.jpg"), eq("ai-mcp/PURCHASE_IN"), eq("image/jpeg")))
+        String imgUrl = "http://127.0.0.1:48080/admin-api/infra/file/4/get/ai-mcp/PURCHASE_ORDER/delivery.jpg";
+        when(fileService.createFile(eq(bytes), eq("delivery.jpg"), eq("ai-mcp/PURCHASE_ORDER"), eq("image/jpeg")))
                 .thenReturn(imgUrl);
         FileDO fileDO = new FileDO();
         fileDO.setId(8801L);
@@ -144,8 +130,7 @@ class PurchaseAndStockToolTest {
         when(fileMapper.selectList(any())).thenReturn(List.of(fileDO));
 
         when(idempotencyService.getCachedResult(anyString(), any())).thenReturn(Optional.empty());
-        when(purchaseOrderService.createPurchaseOrder(any())).thenReturn(301L);
-        when(purchaseInMapper.selectListByOrderId(301L)).thenReturn(Collections.emptyList());
+        when(purchaseOrderService.createPurchaseOrder(any(ErpPurchaseOrderSaveReqVO.class), eq(true))).thenReturn(301L);
 
         ErpPurchaseOrderDO orderDO = new ErpPurchaseOrderDO();
         orderDO.setId(301L);
@@ -154,27 +139,10 @@ class PurchaseAndStockToolTest {
         orderDO.setContractId(0L);
         orderDO.setWarehouseId(200L);
         orderDO.setInvoiceType("NONE");
+        orderDO.setStatus(ErpAuditStatus.PROCESS.getStatus());
         orderDO.setDiscountPercent(BigDecimal.ZERO);
+        orderDO.setTotalPrice(new BigDecimal("1850.00"));
         when(purchaseOrderService.getPurchaseOrder(301L)).thenReturn(orderDO);
-        when(purchaseOrderService.getPurchaseOrderItemListByOrderId(301L)).thenReturn(List.of(
-                ErpPurchaseOrderItemDO.builder()
-                        .id(3011L).orderId(301L).catalogId(88L).itemName("镀锌铁丝")
-                        .spec("DN12").unit("捆").count(new BigDecimal("10"))
-                        .purchasePrice(new BigDecimal("150.00")).taxPercent(BigDecimal.ZERO).build(),
-                ErpPurchaseOrderItemDO.builder()
-                        .id(3012L).orderId(301L).catalogId(89L).itemName("焊条")
-                        .spec("J422").unit("箱").count(new BigDecimal("2"))
-                        .purchasePrice(new BigDecimal("175.00")).taxPercent(BigDecimal.ZERO).build()
-        ));
-        when(purchaseInService.createPurchaseIn(any())).thenReturn(1088L);
-
-        ErpPurchaseInDO draftIn = new ErpPurchaseInDO();
-        draftIn.setId(1088L);
-        draftIn.setNo("CGRK20261127001");
-        draftIn.setProjectId(1024L);
-        draftIn.setStatus(ErpAuditStatus.PROCESS.getStatus());
-        draftIn.setTotalPrice(new BigDecimal("1850.00"));
-        when(purchaseInService.getPurchaseIn(1088L)).thenReturn(draftIn);
 
         List<PurchaseAndStockTool.PurchaseLineItem> lines = List.of(
                 PurchaseAndStockTool.PurchaseLineItem.builder()
@@ -192,20 +160,24 @@ class PurchaseAndStockToolTest {
 
         assertThat(result.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
         assertThat(result.getConfirmToken()).isNull();
-        assertThat(result.getBizRef().getBizType()).isEqualTo(DocumentBizTypeConstants.PURCHASE_IN);
-        assertThat(result.getBizRef().getBizId()).isEqualTo(1088L);
+        assertThat(result.getBizRef().getBizType()).isEqualTo("PURCHASE_ORDER");
+        assertThat(result.getBizRef().getBizId()).isEqualTo(301L);
+        assertThat(result.getBizRef().getBizNo()).isEqualTo("CGDD20261127001");
         @SuppressWarnings("unchecked")
         Map<String, Object> data = (Map<String, Object>) result.getData();
+        assertThat(data.get("orderId")).isEqualTo(301L);
+        assertThat(data.get("orderNo")).isEqualTo("CGDD20261127001");
         assertThat(data.get("status")).isEqualTo(ErpAuditStatus.PROCESS.getStatus());
-        verify(purchaseOrderService).updatePurchaseOrderStatus(301L, ErpAuditStatus.APPROVE.getStatus());
-        // 停在待审核入库态（status=10），不自动审核入库
-        verify(purchaseInService, never()).updatePurchaseInStatus(anyLong(), anyInt());
+        assertThat(data.get("fileUrl")).isEqualTo(imgUrl);
 
-        ArgumentCaptor<ErpFinAttachmentDO> attCaptor = ArgumentCaptor.forClass(ErpFinAttachmentDO.class);
-        verify(finAttachmentMapper).insert(attCaptor.capture());
-        assertThat(attCaptor.getValue().getBizType()).isEqualTo(DocumentBizTypeConstants.PURCHASE_IN);
-        assertThat(attCaptor.getValue().getBizId()).isEqualTo(1088L);
-        assertThat(attCaptor.getValue().getFileUrl()).isEqualTo(imgUrl);
+        ArgumentCaptor<ErpPurchaseOrderSaveReqVO> orderCaptor = ArgumentCaptor.forClass(ErpPurchaseOrderSaveReqVO.class);
+        verify(purchaseOrderService).createPurchaseOrder(orderCaptor.capture(), eq(true));
+        assertThat(orderCaptor.getValue().getFileUrl()).isEqualTo(imgUrl);
+        assertThat(orderCaptor.getValue().getItems()).hasSize(2);
+
+        // 仅创建待审核采购订单，不自动审批、不自动生成入库单
+        verify(purchaseOrderService, never()).updatePurchaseOrderStatus(anyLong(), anyInt());
+        verifyNoInteractions(purchaseInService);
     }
 
 }

@@ -92,7 +92,7 @@ resources:
   - code: WORKER
     label: 工人档案
     module: LABOR
-    summary: 分页查询与搜索工人主数据；支持单条/批量新增（默认停用态20）与修改
+    summary: 分页查询与搜索工人主数据；支持单条/批量新增（默认停用态20）与维护基础资料
     readable: true
     writable: true
     financialReadOnly: false
@@ -108,6 +108,8 @@ resources:
     rules:
       - 支持 1 条或多条写入；按行独立写入，不整批事务回滚
       - status 不在可写字段白名单内，新建由服务端强制设为停用(20)
+      - 日工价、个税类型与银行卡信息属于财务敏感字段，外部写入白名单不开放，请人工在工人档案页面维护
+      - workTypeId 会间接决定默认日工价，仅允许 CREATE 设置；UPDATE 不得改工种
       - 传 workTypeId 前请先查询 WORK_TYPE 获取合法工种编号及默认日工价
     readFilters:
       - { name: keyword, type: string, desc: "工人姓名或口语别名" }
@@ -119,18 +121,13 @@ resources:
     writeFields:
       - { name: id, type: long, updateOnly: true, requiredMode: UPDATE_ONLY, desc: "工人ID（仅 UPDATE 时传）" }
       - { name: name, type: string, required: true, requiredMode: REQUIRED, desc: "工人姓名" }
-      - { name: idCard, type: string, requiredMode: CREATE_REQUIRED, desc: "身份证号（CREATE 必填且唯一；UPDATE 留空表示不修改）" }
+      - { name: idCard, type: string, requiredMode: CREATE_REQUIRED, createOnly: true, desc: "身份证号（仅 CREATE 可传且必须唯一；UPDATE 不得修改实名身份信息）" }
       - { name: mobile, type: string, desc: "手机号" }
-      - { name: workTypeId, type: long, desc: "工种ID（先查 WORK_TYPE）" }
-      - { name: defaultDailyWage, type: decimal, desc: "默认日工价（元/天；留空或 0 回退工种默认日工价）" }
-      - { name: bankName, type: string, desc: "开户行" }
-      - { name: bankAccount, type: string, desc: "银行卡号" }
-      - { name: bankAccountName, type: string, desc: "银行户名" }
-      - { name: taxType, type: string, enumValues: ["NONE", "SALARY", "LABOR"], desc: "扣税方式（默认 NONE）：NONE 不扣税 / SALARY 工资薪金 / LABOR 劳务报酬" }
+      - { name: workTypeId, type: long, createOnly: true, desc: "工种ID（仅 CREATE 可传，先查 WORK_TYPE；UPDATE 不得通过改工种间接改变默认日工价）" }
       - { name: entryDate, type: string, desc: "进场日期 yyyy-MM-dd" }
       - { name: leaveDate, type: string, desc: "退场日期 yyyy-MM-dd" }
       - { name: remark, type: string, desc: "备注" }
-    writeExample: '{"name":"张三","idCard":"321102199001011234","mobile":"13800138000","defaultDailyWage":320}'
+    writeExample: '{"name":"张三","idCard":"321102199001011234","mobile":"13800138000"}'
 
   - code: TEAM
     label: 施工班组
@@ -149,6 +146,7 @@ resources:
       "20": "停用"
     rules:
       - status 不在可写字段白名单内，新建由服务端强制设为停用(20)
+      - workTypeId 会间接决定默认日工价，仅允许 CREATE 设置；UPDATE 不得改工种
     readFilters:
       - { name: keyword, type: string, desc: "班组名称或口语别名" }
       - { name: status, type: integer, enumValues: ["0", "20"], desc: "状态：0 正常 / 20 停用" }
@@ -158,7 +156,7 @@ resources:
       - { name: id, type: long, updateOnly: true, requiredMode: UPDATE_ONLY, desc: "班组ID（仅 UPDATE 时传）" }
       - { name: name, type: string, required: true, requiredMode: REQUIRED, desc: "班组名称" }
       - { name: projectId, type: long, desc: "归属项目ID" }
-      - { name: workTypeId, type: long, desc: "工种ID" }
+      - { name: workTypeId, type: long, createOnly: true, desc: "工种ID（仅 CREATE 可传；UPDATE 不得通过改工种间接改变默认日工价）" }
       - { name: leaderWorkerId, type: long, desc: "班组长工人ID" }
       - { name: remark, type: string, desc: "备注" }
     writeExample: '{"name":"管道安装二班","projectId":2}'
@@ -180,6 +178,7 @@ resources:
       "1": "停用"
     rules:
       - status 不在可写字段白名单内，新建由服务端强制设为停用(1)
+      - 税号、默认税率与银行账户信息属于财务敏感字段，外部写入白名单不开放，请人工在供应商页面维护
     readFilters:
       - { name: keyword, type: string, desc: "供应商名称关键字" }
       - { name: supplierType, type: string, enumValues: ["MATERIAL", "MACHINE", "BOTH"], desc: "供应商类型" }
@@ -193,18 +192,13 @@ resources:
       - { name: mobile, type: string, desc: "手机号" }
       - { name: telephone, type: string, desc: "座机" }
       - { name: email, type: string, desc: "电子邮箱" }
-      - { name: taxNo, type: string, desc: "税号" }
-      - { name: taxPercent, type: decimal, desc: "默认税率(0~100)" }
-      - { name: bankName, type: string, desc: "开户行" }
-      - { name: bankAccount, type: string, desc: "开户账号" }
-      - { name: bankAddress, type: string, desc: "开户地址" }
       - { name: remark, type: string, desc: "备注" }
-    writeExample: '{"name":"顺达建材商行","contact":"李经理","mobile":"13900001111","taxPercent":13}'
+    writeExample: '{"name":"顺达建材商行","contact":"李经理","mobile":"13900001111"}'
 
   - code: CATALOG
     label: 采购材料目录
     module: PURCHASE
-    summary: 分页查询采购材料目录；支持新增（默认启用态0）与修改
+    summary: 分页查询采购材料目录；支持新增（外部新增默认停用态1）与维护基础资料
     readable: true
     writable: true
     financialReadOnly: false
@@ -212,12 +206,13 @@ resources:
     writeActions: [CREATE, UPDATE, UPSERT]
     createPermissions: [erp:purchase-catalog:create]
     updatePermissions: [erp:purchase-catalog:update]
-    defaultStatusHint: 新建物料目录默认置为启用状态(0)
+    defaultStatusHint: 外部新建物料目录默认置为停用状态(1)，需人工在物料清单页面确认参考价与票税后启用
     statusEnum:
       "0": "启用"
       "1": "停用"
     rules:
-      - 必须提供 supplierId 与 unit；新建默认启用(0)
+      - CREATE 必须提供 supplierId 与 unit 且默认停用(1)；UPDATE 不得更换供应商或计量单位
+      - 参考价、默认票种与默认税率属于财务敏感字段，外部写入白名单不开放，请人工在物料清单页面维护
     readFilters:
       - { name: keyword, type: string, desc: "材料名称或记忆别名" }
       - { name: status, type: integer, enumValues: ["0", "1"], desc: "状态：0 启用 / 1 停用" }
@@ -227,20 +222,17 @@ resources:
     writeFields:
       - { name: id, type: long, updateOnly: true, requiredMode: UPDATE_ONLY, desc: "目录ID（仅 UPDATE 时传）" }
       - { name: name, type: string, required: true, requiredMode: REQUIRED, desc: "材料名称" }
-      - { name: supplierId, type: long, required: true, requiredMode: REQUIRED, desc: "供应商ID" }
-      - { name: unit, type: string, required: true, requiredMode: REQUIRED, desc: "计量单位" }
+      - { name: supplierId, type: long, required: true, requiredMode: REQUIRED, createOnly: true, desc: "供应商ID（仅 CREATE 可传）" }
+      - { name: unit, type: string, required: true, requiredMode: REQUIRED, createOnly: true, desc: "计量单位（仅 CREATE 可传）" }
       - { name: category, type: string, enumValues: ["PIPE_FITTING", "VALVE_FLANGE", "WELDING_CONSUMABLE", "FASTENER_GASKET", "ANTICORROSION_INSULATION", "ELECTRIC_INSTRUMENT", "HARDWARE_PPE", "OTHER"], desc: "材料分类（默认 OTHER）：PIPE_FITTING 管材管件 / VALVE_FLANGE 阀门法兰 / WELDING_CONSUMABLE 焊材耗材 / FASTENER_GASKET 紧固件垫片 / ANTICORROSION_INSULATION 防腐保温 / ELECTRIC_INSTRUMENT 电气仪表 / HARDWARE_PPE 五金劳保 / OTHER 其他" }
       - { name: spec, type: string, desc: "规格型号" }
-      - { name: refUnitPrice, type: decimal, desc: "参考未税单价（元）" }
-      - { name: defaultInvoiceType, type: string, enumValues: ["NONE", "NORMAL", "SPECIAL"], desc: "默认票种（默认 NONE）：NONE 无票/收据 / NORMAL 增值税普票 / SPECIAL 增值税专票" }
-      - { name: defaultTaxPercent, type: decimal, desc: "默认税率(0~100)" }
       - { name: remark, type: string, desc: "备注" }
-    writeExample: '{"name":"镀锌铁丝","supplierId":2,"unit":"kg","spec":"DN12","refUnitPrice":12.5}'
+    writeExample: '{"name":"镀锌铁丝","supplierId":2,"unit":"kg","spec":"DN12"}'
 
   - code: MACHINE
     label: 机械档案
     module: MACHINE
-    summary: 分页查询机械台账；支持新增（默认停用态1）与修改
+    summary: 分页查询机械台账；支持新增（默认停用态1）与维护基础资料
     readable: true
     writable: true
     financialReadOnly: false
@@ -254,7 +246,9 @@ resources:
       "1": "停用"
     rules:
       - status 不在可写字段白名单内，新建由服务端强制设为停用(1)
-      - ownershipType=LEASED(外租)时必须提供启用供应商 supplierId；OWNED(自有)时禁止传 supplierId 且日租/含油/含修自动置零/否；计费单位固定为 DAY
+      - ownershipType=LEASED(外租)时必须提供启用供应商 supplierId；OWNED(自有)时禁止传 supplierId；计费单位固定为 DAY
+      - ownershipType 与 supplierId 仅允许在 CREATE 时传入，UPDATE 不得修改归属与收款对象
+      - 日租单价、含油、含修属于财务计费字段，外部写入白名单不开放，请人工在机械档案页面维护
     readFilters:
       - { name: keyword, type: string, desc: "机械名称关键字" }
       - { name: status, type: integer, enumValues: ["0", "1"], desc: "状态：0 启用 / 1 停用" }
@@ -266,13 +260,10 @@ resources:
       - { name: name, type: string, required: true, requiredMode: REQUIRED, desc: "机械名称" }
       - { name: model, type: string, desc: "规格型号" }
       - { name: plateOrSerial, type: string, desc: "车牌号/机身编号" }
-      - { name: ownershipType, type: string, enumValues: ["LEASED", "OWNED"], desc: "归属类型：LEASED 外租 / OWNED 自有" }
-      - { name: supplierId, type: long, requiredMode: CONDITIONAL, desc: "出租供应商ID（ownershipType=LEASED 时必填；OWNED 时禁止传入）" }
-      - { name: defaultDailyRate, type: decimal, desc: "默认日租单价（元/天，仅外租机械生效，自有机械强制置 0）" }
-      - { name: fuelIncluded, type: boolean, desc: "是否含油费（仅外租机械生效，自有机械固定 false）" }
-      - { name: repairIncluded, type: boolean, desc: "是否含维修费（仅外租机械生效，自有机械固定 false）" }
+      - { name: ownershipType, type: string, createOnly: true, enumValues: ["LEASED", "OWNED"], desc: "归属类型：LEASED 外租 / OWNED 自有（仅 CREATE 可传）" }
+      - { name: supplierId, type: long, createOnly: true, requiredMode: CONDITIONAL, desc: "出租供应商ID（仅 CREATE 可传；ownershipType=LEASED 时必填，OWNED 时禁止传入）" }
       - { name: remark, type: string, desc: "备注" }
-    writeExample: '{"name":"200型挖掘机","model":"PC200-8","ownershipType":"LEASED","supplierId":2,"defaultDailyRate":1200}'
+    writeExample: '{"name":"200型挖掘机","model":"PC200-8","ownershipType":"LEASED","supplierId":2}'
 
   - code: CHECKIN_CANDIDATE
     label: 每日打卡候选人
@@ -349,21 +340,25 @@ resources:
     rules:
       - 传了 ocrAmount 且与 amount 不一致时，若未传 confirmAmountMismatch=true，将返回 NEED_CONFIRM 拦截
       - status 不在可写字段内，AI 无权审批或标记已付款
-      - 当前报销单已移除支付渠道与报销人类型字段；向用户收集单条或批量报销清单时，仅需：报销人姓名(claimantName)、消费日期(expenseDate，默认今天)、费用类别(expenseCategory，预设7类)、金额(amount)、摘要/事由(summary)，以及可选的随工资发放(payWithSalary)与备注(remark)
+      - 当前报销单已移除支付渠道与报销人类型字段；向用户收集单条或批量报销清单时，仅需：报销人姓名(claimantName)或工人编号(claimantId，二选一)、消费日期(expenseDate，默认今天)、费用类别(expenseCategory，预设7类)、金额(amount)、摘要/事由(summary)，以及可选的关联机械(machineId)、随工资发放(payWithSalary)与备注(remark)
+      - 若同时传入 claimantId 与 claimantName，姓名必须与系统工人档案一致；仅传 claimantId 时自动回填工人姓名
+      - 油料/机械维修报销可传 machineId 关联具体机械；若所选机械租金已含油/含修，默认拦截，确需覆盖必须传 allowIncludedOverride=true 且在 remark 填写覆盖原因
       - 支付截图/票据(receiptImagePaths)建草稿时可选，但在报销页面人工审批前必须上传凭证图片
       - payWithSalary=true(随工资发放)仅在报销人匹配为系统工人且指定 projectId 时允许
     readFilters:
       - { name: claimantName, type: string, desc: "报销人姓名（模糊）" }
       - { name: status, type: integer, enumValues: ["0", "10", "20"], desc: "0 待审批 / 10 已审批待付 / 20 已付款" }
-      - { name: expenseCategory, type: string, enumValues: ["MEAL", "HOTEL", "PURCHASE_ADVANCE", "REPAIR", "FUEL", "TRAVEL", "OTHER"], desc: "费用类别（V57 预设7类）：MEAL 吃饭 / HOTEL 住宿 / PURCHASE_ADVANCE 采购 / REPAIR 机械 / FUEL 加油 / TRAVEL 路费 / OTHER 其他" }
+      - { name: expenseCategory, type: string, enumValues: ["MEAL", "HOTEL", "PURCHASE_ADVANCE", "REPAIR", "FUEL", "TRAVEL", "OTHER"], desc: "费用类别（V57 预设7类）：MEAL 吃饭 / HOTEL 住宿 / PURCHASE_ADVANCE 采购 / REPAIR 机械维修或机械用油 / FUEL 车辆加油 / TRAVEL 路费 / OTHER 其他" }
       - { name: startDate, type: string, desc: "消费开始日期 yyyy-MM-dd" }
       - { name: endDate, type: string, desc: "消费结束日期 yyyy-MM-dd" }
     writeFields:
       - { name: projectId, type: long, desc: "项目ID（为空表示公司公共费用）" }
       - { name: expenseDate, type: string, desc: "实际消费日期 yyyy-MM-dd，留空默认今天" }
-      - { name: claimantName, type: string, required: true, requiredMode: REQUIRED, desc: "报销人姓名（必填；若与系统工人姓名精确匹配则自动关联为工人，否则按其他人员记账）" }
+      - { name: claimantName, type: string, requiredMode: CONDITIONAL, desc: "报销人姓名（与 claimantId 至少填一项；与系统工人姓名精确匹配则自动关联为工人，否则按其他人员记账；传 claimantId 时可按档案回填）" }
       - { name: claimantId, type: long, desc: "可选，已知系统工人ID时传入以精确关联工人" }
-      - { name: expenseCategory, type: string, enumValues: ["MEAL", "HOTEL", "PURCHASE_ADVANCE", "REPAIR", "FUEL", "TRAVEL", "OTHER"], desc: "费用类别（预设7类，默认 OTHER）：MEAL 吃饭 / HOTEL 住宿 / PURCHASE_ADVANCE 采购 / REPAIR 机械 / FUEL 加油 / TRAVEL 路费 / OTHER 其他" }
+      - { name: expenseCategory, type: string, enumValues: ["MEAL", "HOTEL", "PURCHASE_ADVANCE", "REPAIR", "FUEL", "TRAVEL", "OTHER"], desc: "费用类别（预设7类，默认 OTHER）：MEAL 吃饭 / HOTEL 住宿 / PURCHASE_ADVANCE 采购 / REPAIR 机械维修或机械用油 / FUEL 车辆加油 / TRAVEL 路费 / OTHER 其他" }
+      - { name: machineId, type: long, desc: "关联机械ID（油料/机械维修报销可选；为空表示公共/未指定机械）" }
+      - { name: allowIncludedOverride, type: boolean, desc: "所选机械租金已含油/含修时是否显式覆盖（默认 false；true 时必须在 remark 填写原因）" }
       - { name: amount, type: decimal, required: true, requiredMode: REQUIRED, desc: "报销金额（元，必须大于 0）" }
       - { name: ocrAmount, type: decimal, desc: "截图识别金额（用于与 amount 交叉核对）" }
       - { name: summary, type: string, required: true, requiredMode: REQUIRED, desc: "摘要/事由" }
@@ -417,20 +412,22 @@ resources:
   - code: PURCHASE_IN
     label: 采购入库单
     module: PURCHASE
-    summary: 分页查询采购入库单；核算生成已审核采购订单与待审核入库单（status=10）
+    summary: 分页查询采购入库单；提交采购清单仅创建待审核采购订单（status=10）
     readable: true
     writable: true
     financialReadOnly: false
     readPermissions: [erp:purchase-in:query]
     writeActions: [CREATE]
-    createPermissions: [erp:purchase-order:create, erp:purchase-order:update-status, erp:purchase-in:create]
-    defaultStatusHint: 采购入库单停在待审核入库状态(status=10)，需人工在采购入库页面审核入库
+    createPermissions: [erp:purchase-order:create]
+    defaultStatusHint: 仅创建待审核采购订单(status=10)，不自动审批、不生成采购入库单；需人工在采购订单页面审核后再办理入库
     statusEnum:
       "10": "待审核入库"
       "20": "已审核入库"
     rules:
       - 服务端按 BigDecimal 逐行核算并与行 declaredLineTotal / 总 declaredTotal 比对，偏差超 0.01 元直接拒绝建单
-      - 仅生成待审核入库单(status=10) 并挂载送货单原图，不自动审核入库
+      - 仅生成待审核采购订单(status=10)，不自动审批订单、不生成采购入库单、不触发采购清单累计量与最近采购日回写
+      - 订单未审批前不改写既有采购清单参考价、票种与税率；按名称自动沉淀的新物料清单默认停用(1)，需人工确认后启用
+      - 送货单原图首图写入采购订单 fileUrl，供人工审核时核对
     readFilters:
       - { name: keyword, type: string, desc: "采购入库单号关键字" }
       - { name: status, type: integer, enumValues: ["10", "20"], desc: "入库状态：10 待审核入库 / 20 已审核入库" }

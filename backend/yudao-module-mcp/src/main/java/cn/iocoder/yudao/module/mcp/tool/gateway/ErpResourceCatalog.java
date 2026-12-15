@@ -159,6 +159,9 @@ public class ErpResourceCatalog {
             if ("CREATE".equals(act) && fieldSpec.isUpdateOnly() && rawVal != null) {
                 errors.add(String.format("字段 `%s` 仅允许在 UPDATE 操作时传入", key));
             }
+            if ("UPDATE".equals(act) && fieldSpec.isCreateOnly() && rawVal != null) {
+                errors.add(String.format("字段 `%s` 仅允许在 CREATE 操作时传入", key));
+            }
             if (isPresent(rawVal) && CollUtil.isNotEmpty(fieldSpec.getEnumValues()) && !matchesEnum(fieldSpec.getEnumValues(), rawVal)) {
                 errors.add(String.format("字段 `%s` 取值 `%s` 不在枚举范围内（允许：%s）",
                         key, rawVal, String.join(", ", fieldSpec.getEnumValues())));
@@ -199,6 +202,12 @@ public class ErpResourceCatalog {
                                 continue;
                             }
                             Object childVal = itemMap.get(k);
+                            if ("CREATE".equals(act) && childSpec.isUpdateOnly() && childVal != null) {
+                                errors.add(String.format("%s[%d].%s 仅允许在 UPDATE 操作时传入", nestedKey, i, fieldName));
+                            }
+                            if ("UPDATE".equals(act) && childSpec.isCreateOnly() && childVal != null) {
+                                errors.add(String.format("%s[%d].%s 仅允许在 CREATE 操作时传入", nestedKey, i, fieldName));
+                            }
                             if (isPresent(childVal) && CollUtil.isNotEmpty(childSpec.getEnumValues())
                                     && !matchesEnum(childSpec.getEnumValues(), childVal)) {
                                 errors.add(String.format("%s[%d].%s 取值 `%s` 不在枚举范围内（允许：%s）",
@@ -227,7 +236,7 @@ public class ErpResourceCatalog {
         conv.put("queryFilters", "filtersJson 同时支持 JSON 对象与 JSON 字符串；空过滤主数据默认进入 LIST 分页浏览模式，不会误报 AMBIGUOUS；传 mode='SEARCH' 可强制消歧");
         conv.put("pagination", "所有列表资源统一使用 data.items + data.total + data.pageNo + data.pageSize；pageSize 默认 20，最大 100");
         conv.put("validateAction", "erp_write 传 action='VALIDATE' 可执行 dry-run 字段/必填/枚举/算术校验，不落库");
-        conv.put("idempotency", "传入 idempotencyKey 后，对 CREATE / UPDATE / UPSERT（含单条与批量）生效，24h 内重复请求不重复写库，直接返回首次缓存结果（status='IDEMPOTENT_HIT'，保留原 bizRef 与 ISO 日期 data，刷新当前 traceId）；VALIDATE 不缓存");
+        conv.put("idempotency", "CREATE / UPDATE / UPSERT / MEMORY 写操作必须传入 idempotencyKey（最长 128 字符、不得含控制字符），并绑定调用者、资源、动作、项目与完整记录参数；同一请求在 7 天内重复提交直接返回首次成功结果（status='IDEMPOTENT_HIT'，保留原 bizRef 与 ISO 日期 data，刷新当前 traceId）；同键改参数返回冲突错误，处理中并发重复请求会被拒绝；明确未写入的校验失败会释放幂等键；执行异常且可能已落库的行返回 AMBIGUOUS，严禁换新键直接重试；VALIDATE 可传可不传且不占用幂等键");
         conv.put("errorHandling", "失败响应统一返回 status、errorCode（如 VALIDATION_ERROR / FORBIDDEN / ERP_<code>）、summary（不含内部异常类名）、bizRef、traceId 与 serverDate");
         conv.put("batchWrite", "多行数组按行独立直写，无跨行事务回滚；部分行失败时保留已成功行，并返回 data.successCount / failedCount / createdIds / rowResults / rowErrors");
         conv.put("cancelPolicy", "安全红线禁止 AI 删除或作废单据；如草稿需撤销请在 UI 页面人工处理");
@@ -334,7 +343,7 @@ public class ErpResourceCatalog {
         for (ErpResourceSpec.FieldSpec f : fields) {
             String enumText = CollUtil.isNotEmpty(f.getEnumValues()) ? String.join("/", f.getEnumValues()) : "-";
             if (includeFlags) {
-                String constraint = formatRequiredConstraint(resolveRequiredMode(f));
+                String constraint = formatRequiredConstraint(f);
                 sb.append("| `").append(f.getName()).append("` | ")
                         .append(StrUtil.blankToDefault(f.getType(), "string")).append(" | ")
                         .append(constraint).append(" | ")
@@ -407,6 +416,7 @@ public class ErpResourceCatalog {
                 fs.setName(asString(map.get("name")));
                 fs.setType(asString(map.get("type")));
                 fs.setRequired(asBoolean(map.get("required")));
+                fs.setCreateOnly(asBoolean(map.get("createOnly")));
                 fs.setUpdateOnly(asBoolean(map.get("updateOnly")));
                 String mode = asString(map.get("requiredMode"));
                 if (StrUtil.isBlank(mode)) {
@@ -414,6 +424,8 @@ public class ErpResourceCatalog {
                         mode = "REQUIRED";
                     } else if (fs.isUpdateOnly()) {
                         mode = "UPDATE_ONLY";
+                    } else if (fs.isCreateOnly()) {
+                        mode = "CREATE_ONLY";
                     } else {
                         mode = "OPTIONAL";
                     }
@@ -442,14 +454,20 @@ public class ErpResourceCatalog {
         return "OPTIONAL";
     }
 
-    private String formatRequiredConstraint(String mode) {
-        return switch (mode) {
+    private String formatRequiredConstraint(ErpResourceSpec.FieldSpec f) {
+        String mode = resolveRequiredMode(f);
+        String constraint = switch (mode) {
             case "REQUIRED" -> "必填";
             case "CREATE_REQUIRED" -> "CREATE必填";
             case "CONDITIONAL" -> "条件必填";
+            case "CREATE_ONLY" -> "仅CREATE";
             case "UPDATE_ONLY" -> "仅UPDATE";
             default -> "可选";
         };
+        if (f.isCreateOnly() && !"CREATE_ONLY".equals(mode)) {
+            constraint = constraint + "（仅CREATE）";
+        }
+        return constraint;
     }
 
     private boolean isPresent(Object rawVal) {

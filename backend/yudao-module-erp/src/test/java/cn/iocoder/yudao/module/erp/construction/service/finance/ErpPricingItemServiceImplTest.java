@@ -34,6 +34,7 @@ import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_CONTRACT_IN_LOCKED_FIELDS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_CUSTOM_FIELDS_REQUIRED;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_IN_USE;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_NOT_BELONG_CONTRACT;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_STANDARD_FIELDS_REQUIRED;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_STANDARD_SPEC_DUPLICATE;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -74,6 +75,30 @@ class ErpPricingItemServiceImplTest {
 
     @InjectMocks
     private ErpPricingItemServiceImpl pricingItemService;
+
+    @Test
+    void validatePricingItemUsable_legacyContractlessItem_cannotCrossProject() {
+        ErpPricingItemDO item = ErpPricingItemDO.builder()
+                .id(901L).projectId(PROJECT_ID).contractId(0L)
+                .status(CommonStatusEnum.ENABLE.getStatus()).build();
+        when(pricingItemMapper.selectById(901L)).thenReturn(item);
+
+        assertThatThrownBy(() -> pricingItemService.validatePricingItemUsable(
+                901L, PROJECT_ID + 1, CONTRACT_ID))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PRICING_ITEM_NOT_BELONG_CONTRACT.getCode());
+    }
+
+    @Test
+    void validatePricingItemUsable_globalItem_canBeUsedAcrossProjects() {
+        ErpPricingItemDO item = ErpPricingItemDO.builder()
+                .id(902L).projectId(0L).contractId(0L)
+                .status(CommonStatusEnum.ENABLE.getStatus()).build();
+        when(pricingItemMapper.selectById(902L)).thenReturn(item);
+
+        assertThat(pricingItemService.validatePricingItemUsable(
+                902L, PROJECT_ID, CONTRACT_ID)).isSameAs(item);
+    }
 
     @Test
     void createPricingItem_contractOutAutoGeneratesCodeAndAmount() {

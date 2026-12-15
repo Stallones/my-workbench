@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.mcp.tool;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinReimburseService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpWorkerService;
@@ -28,6 +29,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -86,7 +88,7 @@ class ReimburseToolTest {
                 "FUEL",
                 new BigDecimal("280.00"),
                 new BigDecimal("250.00"),
-                "挖掘机加柴油",
+                "工地皮卡加油",
                 "WECHAT",
                 null,
                 false,
@@ -132,7 +134,7 @@ class ReimburseToolTest {
                 "FUEL",
                 new BigDecimal("280.00"),
                 new BigDecimal("250.00"),
-                "挖掘机加柴油",
+                "工地皮卡加油",
                 "WECHAT",
                 List.of(receiptImg.toString()),
                 true,
@@ -213,6 +215,84 @@ class ReimburseToolTest {
         assertThat(captor.getValue().getClaimantType()).isEqualTo("WORKER");
         assertThat(captor.getValue().getClaimantId()).isEqualTo(88L);
         assertThat(captor.getValue().getReimburseDate()).isEqualTo(java.time.LocalDate.of(2026, 12, 5));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void createReimburseDraft_withMachineAndOverride_forwardsMachineFields() {
+        when(reimburseService.createReimburse(any())).thenReturn(903L);
+        ReimburseRespVO created = new ReimburseRespVO();
+        created.setId(903L);
+        created.setNo("BX20261205002");
+        created.setStatus(0);
+        when(reimburseService.getReimburse(903L)).thenReturn(created);
+
+        McpToolResult result = reimburseTool.erpCreateReimburseDraft(
+                1024L, "2026-12-05", "刘工", null, null,
+                "FUEL", new BigDecimal("280.00"), null, "挖掘机加油",
+                null, false, null, false, 88L, true,
+                "租赁合同约定油费另计", null);
+
+        assertThat(result.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
+        ArgumentCaptor<ReimburseSaveReqVO> captor = ArgumentCaptor.forClass(ReimburseSaveReqVO.class);
+        verify(reimburseService).createReimburse(captor.capture());
+        ReimburseSaveReqVO savedReq = captor.getValue();
+        assertThat(savedReq.getMachineId()).isEqualTo(88L);
+        assertThat(savedReq.getAllowIncludedOverride()).isTrue();
+        assertThat(savedReq.getRemark()).isEqualTo("租赁合同约定油费另计");
+        Map<String, Object> data = (Map<String, Object>) result.getData();
+        assertThat(data.get("machineId")).isEqualTo(88L);
+        assertThat(data.get("allowIncludedOverride")).isEqualTo(true);
+    }
+
+    @Test
+    void createReimburseDraft_nonPositiveMachineId_returnsValidationError() {
+        McpToolResult result = reimburseTool.erpCreateReimburseDraft(
+                1024L, "2026-12-05", "刘工", null, null,
+                "FUEL", new BigDecimal("280.00"), null, "挖掘机加油",
+                null, false, null, false, 0L, false, null, null);
+
+        assertThat(result.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
+        assertThat(result.getSummary()).contains("machineId");
+        verify(reimburseService, never()).createReimburse(any());
+    }
+
+    @Test
+    void createReimburseDraft_workerClaimantNameMismatch_returnsValidationError() {
+        when(workerService.validateWorkerExists(88L)).thenReturn(
+                ErpWorkerDO.builder().id(88L).name("张三").build());
+
+        McpToolResult result = reimburseTool.erpCreateReimburseDraft(
+                1024L, "2026-12-05", "李四", "WORKER", 88L,
+                "MEAL", new BigDecimal("100.00"), null, "加班餐",
+                null, false, null, false, null, null);
+
+        assertThat(result.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
+        assertThat(result.getSummary()).contains("不一致");
+        verify(reimburseService, never()).createReimburse(any());
+    }
+
+    @Test
+    void createReimburseDraft_claimantIdWithoutName_backfillsWorkerName() {
+        when(workerService.validateWorkerExists(88L)).thenReturn(
+                ErpWorkerDO.builder().id(88L).name("张三").build());
+        when(reimburseService.createReimburse(any())).thenReturn(904L);
+        ReimburseRespVO created = new ReimburseRespVO();
+        created.setId(904L);
+        created.setNo("BX20261205003");
+        created.setStatus(0);
+        when(reimburseService.getReimburse(904L)).thenReturn(created);
+
+        McpToolResult result = reimburseTool.erpCreateReimburseDraft(
+                1024L, "2026-12-05", null, null, 88L,
+                "MEAL", new BigDecimal("100.00"), null, "加班餐",
+                null, false, null, false, null, null);
+
+        assertThat(result.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
+        ArgumentCaptor<ReimburseSaveReqVO> captor = ArgumentCaptor.forClass(ReimburseSaveReqVO.class);
+        verify(reimburseService).createReimburse(captor.capture());
+        assertThat(captor.getValue().getClaimantName()).isEqualTo("张三");
+        assertThat(captor.getValue().getClaimantId()).isEqualTo(88L);
     }
 
 }

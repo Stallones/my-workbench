@@ -88,7 +88,7 @@ public class AiVisionExtractServiceImpl implements AiVisionExtractService {
             {
               "expenseDate": "消费或付款日期，格式必须为 yyyy-MM-dd，无法识别填 null",
               "amount": 实付总金额（纯数字，不含货币符号；无法识别填 null）,
-              "expenseCategory": "费用分类，必须严格从以下 7 个枚举值中选一：MEAL(吃饭/餐饮)、HOTEL(住宿/酒店)、PURCHASE_ADVANCE(零星采购垫付)、REPAIR(机械/维修)、FUEL(加油/油费)、TRAVEL(路费/车船高速通行)、OTHER(其他)",
+              "expenseCategory": "费用分类，必须严格从以下 7 个枚举值中选一：MEAL(吃饭/餐饮)、HOTEL(住宿/酒店)、PURCHASE_ADVANCE(零星采购垫付)、REPAIR(机械维修/机械用油)、FUEL(车辆或一般加油/油费)、TRAVEL(路费/车船高速通行)、OTHER(其他)",
               "summary": "简明扼要的报销摘要/事由，20字以内",
               "merchantName": "商户或收款方名称，无法识别填 null",
               "paymentChannel": "支付渠道，如微信支付/支付宝/银行卡/现金，无法识别填 null",

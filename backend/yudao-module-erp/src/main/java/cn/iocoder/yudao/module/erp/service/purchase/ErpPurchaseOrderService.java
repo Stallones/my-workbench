@@ -29,6 +29,15 @@ public interface ErpPurchaseOrderService {
     Long createPurchaseOrder(@Valid ErpPurchaseOrderSaveReqVO createReqVO);
 
     /**
+     * 创建采购订单，可延后采购清单的财务口径同步
+     *
+     * @param createReqVO 创建信息
+     * @param deferCatalogFinancialSync true 时未审批订单不改写既有采购清单参考价/票税，新建采购清单默认停用
+     * @return 编号
+     */
+    Long createPurchaseOrder(@Valid ErpPurchaseOrderSaveReqVO createReqVO, boolean deferCatalogFinancialSync);
+
+    /**
      * 更新采购订单
      *
      * @param updateReqVO 更新信息

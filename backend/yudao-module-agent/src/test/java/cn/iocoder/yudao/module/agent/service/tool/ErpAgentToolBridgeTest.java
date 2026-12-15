@@ -152,7 +152,7 @@ class ErpAgentToolBridgeTest {
                             Map.of("items", List.of(w), "total", 1, "pageNo", 1, "pageSize", 5));
                 });
 
-        when(erpGatewayTool.erpWrite(eq("WORKER"), eq("UPDATE"), eq(2L), any(), isNull()))
+        when(erpGatewayTool.erpWrite(eq("WORKER"), eq("UPDATE"), eq(2L), any(), anyString()))
                 .thenThrow(new ServiceException(1030001000, "工人不存在"));
 
         ErpAgentToolBridge bridge = buildBridge(2L);
@@ -171,10 +171,21 @@ class ErpAgentToolBridgeTest {
                 objectMapper.writeValueAsString(Map.of("resource", "WORKER", "filtersJson", "{\"keyword\": \"张三\"}", "pageNo", 1, "pageSize", 5)),
                 queryTool.getParameters()));
         assertNull(ToolValidator.validateInput(
-                objectMapper.writeValueAsString(Map.of("resource", "WORKER", "action", "UPDATE", "recordsJson", Map.of("id", 999L, "name", "不存在"))),
+                objectMapper.writeValueAsString(Map.of(
+                        "resource", "WORKER", "action", "UPDATE",
+                        "recordsJson", Map.of("id", 999L, "name", "不存在"),
+                        "idempotencyKey", "idem-agent-update")),
                 writeTool.getParameters()));
         assertNull(ToolValidator.validateInput(
-                objectMapper.writeValueAsString(Map.of("resource", "WORKER", "action", "CREATE", "recordsJson", List.of(Map.of("name", "李四", "idCard", "321")))),
+                objectMapper.writeValueAsString(Map.of(
+                        "resource", "WORKER", "action", "CREATE",
+                        "recordsJson", List.of(Map.of("name", "李四", "idCard", "321")),
+                        "idempotencyKey", "idem-agent-create")),
+                writeTool.getParameters()));
+        assertNotNull(ToolValidator.validateInput(
+                objectMapper.writeValueAsString(Map.of(
+                        "resource", "WORKER", "action", "UPDATE",
+                        "recordsJson", Map.of("id", 999L, "name", "不存在"))),
                 writeTool.getParameters()));
         assertNotNull(ToolValidator.validateInput(
                 objectMapper.writeValueAsString(Map.of("resource", "WORKER", "filtersJson", 12345)),
@@ -188,7 +199,10 @@ class ErpAgentToolBridgeTest {
                 .input(Map.of("resource", "WORKER", "filtersJson", "{\"status\":20}", "pageNo", 1, "pageSize", 5))
                 .build()).block();
         ToolResultBlock errBlock = writeTool.callAsync(ToolCallParam.builder()
-                .input(Map.of("resource", "WORKER", "action", "UPDATE", "recordsJson", Map.of("id", 999L, "name", "不存在")))
+                .input(Map.of(
+                        "resource", "WORKER", "action", "UPDATE",
+                        "recordsJson", Map.of("id", 999L, "name", "不存在"),
+                        "idempotencyKey", "idem-agent-missing-worker"))
                 .build()).block();
 
         String json1 = ((TextBlock) block1.getOutput().get(0)).getText();

@@ -53,6 +53,12 @@ public class ReimburseSaveReqVO {
     @Schema(description = "费用类别：FUEL/PURCHASE_ADVANCE/WORKER_TRAVEL/MEAL/REPAIR/OFFICE/OTHER", example = "FUEL")
     private String expenseCategory;
 
+    @Schema(description = "关联机械编号（快捷报销油料/维修可选；为空表示公共/未指定机械）", example = "8192")
+    private Long machineId;
+
+    @Schema(description = "含油/含修冲突时是否显式覆盖（快捷报销）", example = "false")
+    private Boolean allowIncludedOverride;
+
     @Schema(description = "摘要/事由", example = "工程车加油")
     private String summary;
 

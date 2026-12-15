@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.mcp.framework.support;
 
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worker.WorkerRespVO;
 import com.fasterxml.jackson.databind.JsonNode;
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -18,11 +19,15 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
+import static cn.iocoder.yudao.module.mcp.enums.McpErrorCodeConstants.MCP_IDEMPOTENCY_IN_PROGRESS;
+import static cn.iocoder.yudao.module.mcp.enums.McpErrorCodeConstants.MCP_IDEMPOTENCY_KEY_INVALID;
+import static cn.iocoder.yudao.module.mcp.enums.McpErrorCodeConstants.MCP_IDEMPOTENCY_KEY_CONFLICT;
 
 /**
  * 幂等缓存服务单元测试：ISO 日期序列化、IDEMPOTENT_HIT 状态与 bizNo 归一化
@@ -46,6 +51,11 @@ class McpIdempotencyServiceTest {
             store.put(inv.getArgument(0, String.class), inv.getArgument(1, String.class));
             return null;
         }).when(valueOperations).set(anyString(), anyString(), any(Duration.class));
+        lenient().when(valueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class)))
+                .thenAnswer(inv -> store.putIfAbsent(
+                        inv.getArgument(0, String.class), inv.getArgument(1, String.class)) == null);
+        lenient().when(stringRedisTemplate.delete(anyString()))
+                .thenAnswer(inv -> store.remove(inv.getArgument(0, String.class)) != null);
         idempotencyService = new McpIdempotencyService(stringRedisTemplate);
     }
 
@@ -88,6 +98,103 @@ class McpIdempotencyServiceTest {
 
         String reserialized = McpIsoJsonSupport.toJson(hit);
         assertThat(reserialized).contains("\"entryDate\":\"2026-11-28\"");
+    }
+
+    @Test
+    void reservation_sameFingerprint_returnsCompletedResultWithoutReexecution() {
+        String fingerprint = McpIdempotencyService.requestFingerprint("reimburse-100");
+        McpIdempotencyService.ReservationClaim claim =
+                idempotencyService.claimReservation("erp_write", "idem-fin-1", fingerprint);
+        assertThat(claim.hit()).isFalse();
+        assertThat(claim.reservationToken()).isNotBlank();
+
+        McpToolResult result = McpToolResult.ok("已创建报销草稿",
+                new McpToolResult.BizRef("REIMBURSE", 88L, "BX001"), Map.of("id", 88L));
+        idempotencyService.completeReservation("erp_write", "idem-fin-1", fingerprint,
+                claim.reservationToken(), result);
+
+        McpAuditContext.clear();
+        McpIdempotencyService.ReservationClaim replay =
+                idempotencyService.claimReservation("erp_write", "idem-fin-1", fingerprint);
+        assertThat(replay.hit()).isTrue();
+        assertThat(replay.reservationToken()).isNull();
+        assertThat(replay.cachedResult().getStatus()).isEqualTo(McpToolResult.STATUS_IDEMPOTENT_HIT);
+        assertThat(replay.cachedResult().getBizRef().getBizId()).isEqualTo(88L);
+    }
+
+    @Test
+    void reservation_sameKeyDifferentFingerprint_throwsConflict() {
+        String first = McpIdempotencyService.requestFingerprint("payload-a");
+        String second = McpIdempotencyService.requestFingerprint("payload-b");
+        idempotencyService.claimReservation("erp_write", "idem-fin-2", first);
+
+        assertThatThrownBy(() -> idempotencyService.claimReservation(
+                "erp_write", "idem-fin-2", second))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", MCP_IDEMPOTENCY_KEY_CONFLICT.getCode());
+    }
+
+    @Test
+    void reservation_keyLongerThanAuditColumn_rejectedBeforeWrite() {
+        String fingerprint = McpIdempotencyService.requestFingerprint("payload-a");
+
+        assertThatThrownBy(() -> idempotencyService.claimReservation(
+                "erp_write", "x".repeat(129), fingerprint))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", MCP_IDEMPOTENCY_KEY_INVALID.getCode());
+        assertThat(store).isEmpty();
+    }
+
+    @Test
+    void reservation_controlCharacterInKey_rejectedBeforeAuditWrite() {
+        String fingerprint = McpIdempotencyService.requestFingerprint("payload-a");
+
+        assertThatThrownBy(() -> idempotencyService.claimReservation(
+                "erp_write", "idem\u0000-fin", fingerprint))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", MCP_IDEMPOTENCY_KEY_INVALID.getCode());
+        assertThat(store).isEmpty();
+    }
+
+    @Test
+    void reservation_completedRequestWithDifferentFingerprint_throwsConflict() {
+        String first = McpIdempotencyService.requestFingerprint("payload-a");
+        String second = McpIdempotencyService.requestFingerprint("payload-b");
+        McpIdempotencyService.ReservationClaim claim =
+                idempotencyService.claimReservation("erp_write", "idem-fin-5", first);
+        idempotencyService.completeReservation("erp_write", "idem-fin-5", first,
+                claim.reservationToken(), McpToolResult.ok("已完成", Map.of("id", 1L)));
+
+        assertThatThrownBy(() -> idempotencyService.claimReservation(
+                "erp_write", "idem-fin-5", second))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", MCP_IDEMPOTENCY_KEY_CONFLICT.getCode());
+    }
+
+    @Test
+    void reservation_sameKeyWhileProcessing_rejectsConcurrentRequest() {
+        String fingerprint = McpIdempotencyService.requestFingerprint("payload-a");
+        idempotencyService.claimReservation("erp_write", "idem-fin-3", fingerprint);
+
+        assertThatThrownBy(() -> idempotencyService.claimReservation(
+                "erp_write", "idem-fin-3", fingerprint))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", MCP_IDEMPOTENCY_IN_PROGRESS.getCode());
+    }
+
+    @Test
+    void reservation_releasedAfterNonWriteAllowsRetryWithSameKey() {
+        String fingerprint = McpIdempotencyService.requestFingerprint("payload-a");
+        McpIdempotencyService.ReservationClaim first =
+                idempotencyService.claimReservation("erp_write", "idem-fin-4", fingerprint);
+
+        idempotencyService.releaseReservation("erp_write", "idem-fin-4", fingerprint,
+                first.reservationToken());
+
+        McpIdempotencyService.ReservationClaim retry =
+                idempotencyService.claimReservation("erp_write", "idem-fin-4", fingerprint);
+        assertThat(retry.hit()).isFalse();
+        assertThat(retry.reservationToken()).isNotBlank().isNotEqualTo(first.reservationToken());
     }
 
 }

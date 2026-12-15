@@ -38,6 +38,7 @@ public class ErpResourceSpec {
         private String name;
         private String type;
         private boolean required;
+        private boolean createOnly;
         private boolean updateOnly;
         /**
          * 约束模式：REQUIRED / CREATE_REQUIRED / CONDITIONAL / UPDATE_ONLY / OPTIONAL

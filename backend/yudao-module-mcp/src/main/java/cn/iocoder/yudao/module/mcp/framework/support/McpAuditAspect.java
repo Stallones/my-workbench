@@ -41,7 +41,9 @@ import java.util.*;
 public class McpAuditAspect {
 
     private static final Set<String> SENSITIVE_KEYS = Set.of(
-            "password", "apikey", "api_key", "secret", "token", "authorization", "cryptokey"
+            "password", "apikey", "api_key", "secret", "token", "authorization", "cryptokey",
+            "bankaccount", "bank_account", "idcard", "id_card", "mobile", "phone",
+            "taxno", "tax_no", "taxpayer", "accountno", "account_no", "cardno", "card_no"
     );
 
     private final ErpAiMcpLogService mcpLogService;
@@ -151,7 +153,7 @@ public class McpAuditAspect {
                         .bizNo(StrUtil.emptyToDefault(bizNo, ""))
                         .requestArgs(sanitizedArgs)
                         .responseSummary(responseSummary)
-                        .responseData(responseData)
+                        .responseData(sanitizeValue("responseData", responseData))
                         .warnings(mergedWarnings)
                         .mediaFileIds(new ArrayList<>(ctx.getMediaFileIds()))
                         .mediaUrls(new ArrayList<>(ctx.getMediaUrls()))
@@ -256,6 +258,17 @@ public class McpAuditAspect {
         if (isSensitiveKey(key)) {
             return "***";
         }
+        if (value instanceof Collection<?> collection) {
+            return collection.stream().map(item -> sanitizeValue("", item)).toList();
+        }
+        if (value.getClass().isArray()) {
+            int length = java.lang.reflect.Array.getLength(value);
+            List<Object> sanitized = new ArrayList<>(length);
+            for (int i = 0; i < length; i++) {
+                sanitized.add(sanitizeValue("", java.lang.reflect.Array.get(value, i)));
+            }
+            return sanitized;
+        }
         if (value instanceof Map<?, ?> rawMap) {
             Map<String, Object> sanitized = new LinkedHashMap<>();
             for (Map.Entry<?, ?> entry : rawMap.entrySet()) {
@@ -265,13 +278,25 @@ public class McpAuditAspect {
             return sanitized;
         }
         if (value instanceof String s) {
+            String trimmed = s.trim();
+            if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+                try {
+                    Object parsed = JsonUtils.parseObject(s, Object.class);
+                    if (parsed instanceof Map<?, ?> || parsed instanceof Collection<?>) {
+                        return sanitizeValue("", parsed);
+                    }
+                } catch (Exception ignored) {
+                    // 非合法 JSON 继续按普通字符串记录，避免因脱敏导致审计失败
+                }
+            }
             return StrUtil.maxLength(s, 2000);
         }
-        if (value instanceof Number || value instanceof Boolean || value instanceof Collection<?>) {
+        if (value instanceof Number || value instanceof Boolean) {
             return value;
         }
         try {
-            return JsonUtils.parseObject(JsonUtils.toJsonString(value), Object.class);
+            Object converted = JsonUtils.parseObject(JsonUtils.toJsonString(value), Object.class);
+            return sanitizeValue("", converted);
         } catch (Exception e) {
             return StrUtil.maxLength(String.valueOf(value), 2000);
         }

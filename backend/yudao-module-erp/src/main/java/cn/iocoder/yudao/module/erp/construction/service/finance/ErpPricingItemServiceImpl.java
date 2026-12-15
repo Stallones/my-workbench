@@ -532,6 +532,11 @@ public class ErpPricingItemServiceImpl implements ErpPricingItemService {
         if (!CommonStatusEnum.isEnable(item.getStatus())) {
             throw exception(PRICING_ITEM_DISABLED, id);
         }
+        if (projectId != null && item.getProjectId() != null
+                && !Objects.equals(item.getProjectId(), 0L)
+                && !Objects.equals(item.getProjectId(), projectId)) {
+            throw exception(PRICING_ITEM_NOT_BELONG_CONTRACT, id);
+        }
         if (item.getContractId() != null && item.getContractId() != 0) {
             if (contractId == null) {
                 if (!Objects.equals(item.getProjectId(), 0L)

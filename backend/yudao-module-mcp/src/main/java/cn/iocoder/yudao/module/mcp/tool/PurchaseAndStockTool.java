@@ -5,20 +5,15 @@ import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.number.MoneyUtils;
 import cn.iocoder.yudao.framework.security.core.service.SecurityFrameworkService;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinAttachmentDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectWarehouseDO;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAttachmentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
-import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInPageReqVO;
-import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInSaveReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.order.ErpPurchaseOrderPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.order.ErpPurchaseOrderSaveReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpProjectStockPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpStockSummaryRespVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.*;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockDO;
-import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInMapper;
 import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
 import cn.iocoder.yudao.module.erp.enums.purchase.ErpInvoiceTypeEnum;
 import cn.iocoder.yudao.module.erp.service.purchase.ErpPurchaseCatalogService;
@@ -39,21 +34,20 @@ import java.time.LocalDateTime;
 import java.util.*;
 
 /**
- * Group D：采购下单、待审核入库与库存查询内部执行器
+ * Group D：采购下单与库存查询内部执行器
  */
 @Component
 @RequiredArgsConstructor
 public class PurchaseAndStockTool {
 
     private static final BigDecimal TOLERANCE = new BigDecimal("0.01");
+    private static final String PURCHASE_ORDER_BIZ_TYPE = "PURCHASE_ORDER";
 
     private final ErpPurchaseOrderService purchaseOrderService;
     private final ErpPurchaseInService purchaseInService;
-    private final ErpPurchaseInMapper purchaseInMapper;
     private final ErpPurchaseCatalogService purchaseCatalogService;
     private final ErpStockLedgerService stockLedgerService;
     private final ErpProjectWarehouseMapper projectWarehouseMapper;
-    private final ErpFinAttachmentMapper finAttachmentMapper;
     private final McpMediaIngestService mediaIngestService;
     private final McpIdempotencyService idempotencyService;
     private final SecurityFrameworkService securityFrameworkService;
@@ -235,14 +229,14 @@ public class PurchaseAndStockTool {
 
         // 2. 核算通过后再入库送货单原图，避免校验拦截产生孤儿文件
         List<McpMediaIngestService.IngestedMedia> ingestedImages = mediaIngestService.ingestBatch(
-                listImagePaths, DocumentBizTypeConstants.PURCHASE_IN);
+                listImagePaths, PURCHASE_ORDER_BIZ_TYPE);
         String mainFileUrl = CollUtil.isNotEmpty(ingestedImages) ? ingestedImages.get(0).getFileUrl() : null;
 
         String resolvedInvoiceType = normalizedInvoiceType != null
                 ? normalizedInvoiceType
                 : (hasTax ? ErpInvoiceTypeEnum.NORMAL.getType() : ErpInvoiceTypeEnum.NONE.getType());
 
-        // 3. 创建采购订单 -> 审批订单(20) -> 确保存在待入库单(10)
+        // 3. 仅创建待审核采购订单(status=10)，审批、目录价回写与入库办理全部交由人工页面操作
         ErpPurchaseOrderSaveReqVO orderReq = new ErpPurchaseOrderSaveReqVO();
         orderReq.setProjectId(projectId);
         orderReq.setContractId(0L);
@@ -258,42 +252,21 @@ public class PurchaseAndStockTool {
         orderReq.setRemark(StrUtil.trimToNull(remark));
         orderReq.setItems(orderReqItems);
 
-        Long orderId = purchaseOrderService.createPurchaseOrder(orderReq);
-        purchaseOrderService.updatePurchaseOrderStatus(orderId, ErpAuditStatus.APPROVE.getStatus());
+        Long orderId = purchaseOrderService.createPurchaseOrder(orderReq, true);
+        ErpPurchaseOrderDO order = purchaseOrderService.getPurchaseOrder(orderId);
+        BigDecimal liveTotal = order != null && order.getTotalPrice() != null
+                ? order.getTotalPrice() : computedTotal;
+        String orderNo = order != null ? StrUtil.nullToEmpty(order.getNo()) : "";
+        Integer orderStatus = order != null && order.getStatus() != null
+                ? order.getStatus() : ErpAuditStatus.PROCESS.getStatus();
 
-        // 兼容真实服务（approve 自动生成 1:1 草稿）与 Mock 测试（手动调 createPurchaseIn）
-        Long purchaseInId = ensureDraftPurchaseIn(orderId, projectId, resolvedWarehouseId,
-                parsedOrderTime, parsedArrivalDate, normalizedTruckNo, mainFileUrl, remark, resolvedInvoiceType);
-
-        // 4. 全图同步写入 erp_fin_attachment(bizType="PURCHASE_IN")
-        if (CollUtil.isNotEmpty(ingestedImages) && finAttachmentMapper != null) {
-            for (McpMediaIngestService.IngestedMedia media : ingestedImages) {
-                ErpFinAttachmentDO att = ErpFinAttachmentDO.builder()
-                        .bizType(DocumentBizTypeConstants.PURCHASE_IN)
-                        .bizId(purchaseInId)
-                        .fileId(media.getFileId())
-                        .fileUrl(media.getFileUrl())
-                        .fileName(media.getFileName())
-                        .fileSize(media.getFileSize())
-                        .build();
-                finAttachmentMapper.insert(att);
-            }
-        }
-
-        // 5. 读取实时入库单并直接返回待审核入库单（status=10），由人工在采购入库页面二次确认审核
-        ErpPurchaseInDO purchaseIn = purchaseInService.getPurchaseIn(purchaseInId);
-        BigDecimal liveTotal = purchaseIn != null && purchaseIn.getTotalPrice() != null
-                ? purchaseIn.getTotalPrice() : computedTotal;
-        String purchaseInNo = purchaseIn != null ? StrUtil.nullToEmpty(purchaseIn.getNo()) : "";
-
-        McpAuditContext.setBizRef(DocumentBizTypeConstants.PURCHASE_IN, purchaseInId, purchaseInNo);
-        McpToolResult.BizRef bizRef = new McpToolResult.BizRef(DocumentBizTypeConstants.PURCHASE_IN, purchaseInId, purchaseInNo);
+        McpAuditContext.setBizRef(PURCHASE_ORDER_BIZ_TYPE, orderId, orderNo);
+        McpToolResult.BizRef bizRef = new McpToolResult.BizRef(PURCHASE_ORDER_BIZ_TYPE, orderId, orderNo);
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("orderId", orderId);
-        data.put("purchaseInId", purchaseInId);
-        data.put("purchaseInNo", purchaseInNo);
-        data.put("status", purchaseIn != null ? purchaseIn.getStatus() : ErpAuditStatus.PROCESS.getStatus());
+        data.put("orderNo", orderNo);
+        data.put("status", orderStatus);
         data.put("totalCount", totalCount);
         data.put("totalProductPrice", totalProductPrice);
         data.put("totalTaxPrice", totalTaxPrice);
@@ -303,8 +276,8 @@ public class PurchaseAndStockTool {
         data.put("mediaUrls", ingestedImages.stream().map(McpMediaIngestService.IngestedMedia::getFileUrl).toList());
 
         McpToolResult result = McpToolResult.ok(
-                String.format("已生成采购订单及待入库单 %s（共 %d 行，服务端核算合计 %s 元，当前为待审核入库状态 status=10，请前往采购入库页面审核入库）",
-                        StrUtil.blankToDefault(purchaseInNo, "#" + purchaseInId),
+                String.format("已创建待审核采购订单 %s（共 %d 行，服务端核算合计 %s 元，当前为待审核状态 status=10，请前往采购订单页面人工审核后再办理入库）",
+                        StrUtil.blankToDefault(orderNo, "#" + orderId),
                         verificationLines.size(),
                         liveTotal.toPlainString()),
                 bizRef,
@@ -500,56 +473,6 @@ public class PurchaseAndStockTool {
         }
         List<ErpProjectWarehouseDO> list = projectWarehouseMapper.selectListByProjectId(projectId);
         return CollUtil.isNotEmpty(list) ? list.get(0).getWarehouseId() : null;
-    }
-
-    private Long ensureDraftPurchaseIn(Long orderId, Long projectId, Long warehouseId,
-                                       LocalDateTime inTime, java.time.LocalDate arrivalDate, String truckNo,
-                                       String mainFileUrl, String remark, String invoiceType) {
-        if (purchaseInMapper != null) {
-            List<ErpPurchaseInDO> existingIns = purchaseInMapper.selectListByOrderId(orderId);
-            if (CollUtil.isNotEmpty(existingIns)) {
-                ErpPurchaseInDO existing = existingIns.get(0);
-                if (StrUtil.isNotBlank(mainFileUrl) && StrUtil.isBlank(existing.getFileUrl())) {
-                    purchaseInMapper.updateById(new ErpPurchaseInDO().setId(existing.getId()).setFileUrl(mainFileUrl));
-                }
-                return existing.getId();
-            }
-        }
-        ErpPurchaseOrderDO order = purchaseOrderService.getPurchaseOrder(orderId);
-        List<ErpPurchaseOrderItemDO> orderItems = purchaseOrderService.getPurchaseOrderItemListByOrderId(orderId);
-
-        ErpPurchaseInSaveReqVO inReq = new ErpPurchaseInSaveReqVO();
-        inReq.setProjectId(order != null && order.getProjectId() != null ? order.getProjectId() : projectId);
-        inReq.setContractId(order != null && order.getContractId() != null ? order.getContractId() : 0L);
-        inReq.setWarehouseId(order != null && order.getWarehouseId() != null ? order.getWarehouseId() : warehouseId);
-        inReq.setInTime(inTime);
-        inReq.setArrivalDate(arrivalDate);
-        inReq.setTruckNo(truckNo);
-        inReq.setOrderId(orderId);
-        inReq.setDiscountPercent(order != null && order.getDiscountPercent() != null ? order.getDiscountPercent() : BigDecimal.ZERO);
-        inReq.setInvoiceType(order != null && StrUtil.isNotBlank(order.getInvoiceType()) ? order.getInvoiceType() : invoiceType);
-        inReq.setFileUrl(mainFileUrl);
-        inReq.setRemark(StrUtil.trimToNull(remark));
-
-        List<ErpPurchaseInSaveReqVO.Item> inItems = new ArrayList<>();
-        if (CollUtil.isNotEmpty(orderItems)) {
-            for (ErpPurchaseOrderItemDO oi : orderItems) {
-                ErpPurchaseInSaveReqVO.Item item = new ErpPurchaseInSaveReqVO.Item();
-                item.setOrderItemId(oi.getId());
-                item.setWarehouseId(inReq.getWarehouseId());
-                item.setCatalogId(oi.getCatalogId());
-                item.setSpec(oi.getSpec());
-                item.setUnit(oi.getUnit());
-                item.setPurchasePrice(oi.getPurchasePrice() != null ? oi.getPurchasePrice() : oi.getProductPrice());
-                item.setProductPrice(item.getPurchasePrice());
-                item.setCount(oi.getCount());
-                item.setTaxPercent(oi.getTaxPercent());
-                item.setRemark(oi.getRemark());
-                inItems.add(item);
-            }
-        }
-        inReq.setItems(inItems);
-        return purchaseInService.createPurchaseIn(inReq);
     }
 
 }

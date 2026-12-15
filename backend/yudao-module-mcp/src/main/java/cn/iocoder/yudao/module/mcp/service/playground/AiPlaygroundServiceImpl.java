@@ -534,6 +534,7 @@ public class AiPlaygroundServiceImpl implements AiPlaygroundService {
         String catalogIndex = resourceCatalog != null ? "\n\n" + resourceCatalog.renderIndexMarkdown() : "";
         String sysPrompt = "你是工程施工 ERP 本地 AI 助手，运行在链路测试台中。系统仅暴露 3 个 MCP 工具：`erp_schema`（查阅资源操作手册与字段白名单）、`erp_query`（统一只读查询）、`erp_write`（统一直接写入单条或批量记录）。"
                 + "请先按需调用 `erp_schema` 查看目标资源可写字段再执行写入；"
+                + "每次 `erp_write` 必须提供唯一 `idempotencyKey`，超时重试复用原键与相同参数，修改参数或新建业务换新键；"
                 + "主数据新建默认停用、业务单据默认草稿/待审批（采购入库停在待审核入库 status=10），均由人工在页面二次确认；"
                 + "收到打卡合照时严禁视觉识别人头，直接传递本地图片路径给 `erp_write(WORK_LOG)`；"
                 + "报销金额与截图金额不一致需等待用户明确回复确认后再提交。用户输入 0 可展示快捷测试菜单。"

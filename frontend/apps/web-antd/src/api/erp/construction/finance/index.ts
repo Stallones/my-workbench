@@ -143,6 +143,8 @@ export namespace ErpConstructionFinanceApi {
     claimantId?: number;
     claimantName?: string;
     expenseCategory?: string;
+    machineId?: number; // 关联机械编号（油料/维修报销可选，空表示公共/未指定机械）
+    allowIncludedOverride?: boolean; // 所选机械租金已含油/含修时是否显式覆盖（需在 remark 填写原因）
     summary?: string;
     amount?: number;
     originalPayChannel?: string;

@@ -201,13 +201,13 @@ public class ErpAgentToolBridge {
         props.put("recordsJson", recordsProp);
         props.put("idempotencyKey", Map.of(
                 "type", "string",
-                "description", "可选幂等键（同工具同键 24h 内不重复建单，直接返回原单结果）"
+                "description", "幂等键（必填；同一业务意图的超时重试必须复用原键，修改参数或新建业务必须生成新键）"
         ));
 
         Map<String, Object> schema = new LinkedHashMap<>();
         schema.put("type", "object");
         schema.put("properties", props);
-        schema.put("required", List.of("resource", "recordsJson"));
+        schema.put("required", List.of("resource", "recordsJson", "idempotencyKey"));
         schema.put("additionalProperties", false);
 
         return new BridgeAgentTool(

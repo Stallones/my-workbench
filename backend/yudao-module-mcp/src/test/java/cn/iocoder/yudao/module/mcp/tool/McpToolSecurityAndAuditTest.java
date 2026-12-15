@@ -10,6 +10,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMap
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
 import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngChangeOrderService;
 import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngDailyMeasureService;
+import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpConstructionLogService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinReceivableService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinReimburseService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPayableQueryService;
@@ -265,6 +266,11 @@ class McpToolSecurityAndAuditTest {
         }
 
         @Bean
+        ErpConstructionLogService erpConstructionLogService() {
+            return mock(ErpConstructionLogService.class);
+        }
+
+        @Bean
         ErpContractMapper erpContractMapper() {
             return mock(ErpContractMapper.class);
         }
@@ -376,6 +382,8 @@ class McpToolSecurityAndAuditTest {
     void writeReimburseSuccess_logsExactlyOnceWithAccurateModuleAndBizRef() {
         when(ss.hasPermission(anyString())).thenReturn(true);
         when(idempotencyService.getCachedResult(anyString(), any())).thenReturn(Optional.empty());
+        when(idempotencyService.claimReservation(anyString(), anyString(), anyString()))
+                .thenReturn(McpIdempotencyService.ReservationClaim.acquired("tok-audit"));
         when(mediaIngestService.ingestBatch(any(), anyString())).thenReturn(Collections.emptyList());
         when(reimburseService.createReimburse(any(ReimburseSaveReqVO.class))).thenReturn(501L);
 
@@ -384,7 +392,7 @@ class McpToolSecurityAndAuditTest {
                 "CREATE",
                 1024L,
                 McpIsoJsonSupport.toJsonNode("{\"claimantName\":\"张三\",\"amount\":328.5,\"summary\":\"加班餐\"}"),
-                null);
+                "idem-audit-reimburse-success");
 
         assertThat(result.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
         assertThat(result.getTraceId()).startsWith("mcp-");
@@ -406,7 +414,8 @@ class McpToolSecurityAndAuditTest {
 
         // 字段校验失败响应也必须包含独立 traceId / serverDate / bizRef（且 bizNo 为 null 而非 ""）
         McpToolResult badResult = erpGatewayTool.erpWrite(
-                "WORKER", "CREATE", null, McpIsoJsonSupport.toJsonNode("{\"name\":\"张三\",\"status\":0}"), null);
+                "WORKER", "CREATE", null, McpIsoJsonSupport.toJsonNode("{\"name\":\"张三\",\"status\":0}"),
+                "idem-audit-worker-invalid");
         assertThat(badResult.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
         assertThat(badResult.getErrorCode()).isEqualTo("VALIDATION_ERROR");
         assertThat(badResult.getTraceId()).startsWith("mcp-");
@@ -415,6 +424,30 @@ class McpToolSecurityAndAuditTest {
         assertThat(badResult.getBizRef()).isNotNull();
         assertThat(badResult.getBizRef().getBizType()).isEqualTo("WORKER");
         assertThat(badResult.getBizRef().getBizNo()).isNull();
+    }
+
+    @Test
+    void writeJsonStringRequest_masksSensitiveFieldsBeforeAuditPersistence() {
+        when(ss.hasPermission(anyString())).thenReturn(true);
+
+        McpToolResult result = erpGatewayTool.erpWrite(
+                "WORKER", "CREATE", null,
+                McpIsoJsonSupport.toJsonNode(
+                        "[{\"name\":\"张三\",\"idCard\":\"321102199001011234\","
+                                + "\"mobile\":\"13800138000\",\"bankAccount\":\"6222020200112233445\"}]"),
+                "idem-audit-sensitive-string");
+
+        assertThat(result.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
+        ArgumentCaptor<ErpAiMcpLogDO> logCaptor = ArgumentCaptor.forClass(ErpAiMcpLogDO.class);
+        verify(mcpLogService).recordLogInNewTx(logCaptor.capture());
+        String requestArgs = McpIsoJsonSupport.toJson(logCaptor.getValue().getRequestArgs());
+        assertThat(requestArgs)
+                .contains("\"idCard\":\"***\"")
+                .contains("\"mobile\":\"***\"")
+                .contains("\"bankAccount\":\"***\"")
+                .doesNotContain("321102199001011234")
+                .doesNotContain("13800138000")
+                .doesNotContain("6222020200112233445");
     }
 
 }

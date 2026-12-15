@@ -310,24 +310,11 @@ public class ErpGatewayTool {
             Long projectId,
             @ToolParam(description = "待写入记录，同时支持 JSON 对象、JSON 对象数组或 JSON 字符串（1~100 条）")
             JsonNode recordsJson,
-            @ToolParam(required = false, description = "可选幂等键（同工具同键 24h 内不重复建单，直接返回原单结果）")
+            @ToolParam(required = false, description = "幂等键（非 VALIDATE 写操作必填，最长 128 字符且不得包含控制字符；同工具同键绑定请求参数，重复提交返回原单结果，同键改参数或并发重复会被拒绝）")
             String idempotencyKey) {
         String act = StrUtil.blankToDefault(action, "CREATE").trim().toUpperCase(Locale.ROOT);
         boolean validateOnly = "VALIDATE".equals(act);
 
-        if (!validateOnly) {
-            Optional<McpToolResult> cached = McpToolSupport.getCached(idempotencyService, "erp_write", idempotencyKey);
-            if (cached.isPresent()) {
-                if (StrUtil.isNotBlank(resource)) {
-                    ErpResourceSpec hitSpec = catalog.get(resource.trim().toUpperCase(Locale.ROOT));
-                    if (hitSpec != null) {
-                        McpAuditContext.setModule(hitSpec.getModule());
-                    }
-                }
-                McpAuditContext.setActionType("WRITE");
-                return cached.get();
-            }
-        }
         if (StrUtil.isBlank(resource)) {
             return McpToolResult.validationError("写入资源 resource 不能为空，请先调用 erp_schema 查看目录");
         }
@@ -389,6 +376,10 @@ public class ErpGatewayTool {
         if (validateOnly) {
             return executeValidateDryRun(spec, res, projectId, rows);
         }
+        if (StrUtil.isBlank(idempotencyKey)) {
+            return McpToolResult.validationError(
+                    "非 VALIDATE 写操作必须提供 idempotencyKey，用于防止超时重试或并发请求重复建单");
+        }
 
         // 单条请求透传业务工具的完整语义（包括 NEED_CONFIRM / AMBIGUOUS / VALIDATION_ERROR / bizRef）
         if (rows.size() == 1) {
@@ -400,8 +391,17 @@ public class ErpGatewayTool {
             if (!rowErrors.isEmpty()) {
                 return McpToolResult.validationError(String.join("；", rowErrors));
             }
+            WriteReservation reservation = reserveWriteIfRequested(res, act, projectId, rows, idempotencyKey);
+            if (reservation != null && reservation.hit()) {
+                return reservation.cachedResult();
+            }
             McpToolResult singleResult = executeSingleWrite(res, rowAct, projectId, row, null);
-            return McpToolSupport.cacheAndReturn(idempotencyService, "erp_write", idempotencyKey, singleResult);
+            return finishWriteReservation(reservation, singleResult, false);
+        }
+
+        WriteReservation reservation = reserveWriteIfRequested(res, act, projectId, rows, idempotencyKey);
+        if (reservation != null && reservation.hit()) {
+            return reservation.cachedResult();
         }
 
         // 多条请求逐行独立直接写入（无批次事务回滚，允许部分成功）
@@ -409,6 +409,8 @@ public class ErpGatewayTool {
         List<Map<String, Object>> rowResults = new ArrayList<>(rows.size());
         List<Map<String, Object>> rowErrors = new ArrayList<>();
         int failedCount = 0;
+        int ambiguousCount = 0;
+        boolean runtimeFailure = false;
         String firstBizNo = null;
         Long effectiveProjectId = projectId;
 
@@ -455,9 +457,13 @@ public class ErpGatewayTool {
                 throw denied;
             } catch (RuntimeException ex) {
                 failedCount++;
-                String msg = StrUtil.blankToDefault(ex.getMessage(), "行写入失败");
+                ambiguousCount++;
+                runtimeFailure = true;
+                String msg = "执行异常，写入结果不确定："
+                        + StrUtil.blankToDefault(ex.getMessage(), "系统异常")
+                        + "；严禁换新幂等键直接重试，请先按业务字段人工核对";
                 rowErrors.add(errorEntry(rowIndex, msg));
-                rowResults.add(failedRowItem(rowIndex, msg));
+                rowResults.add(ambiguousRowItem(rowIndex, msg));
             }
         }
 
@@ -472,18 +478,30 @@ public class ErpGatewayTool {
         data.put("totalCount", rows.size());
         data.put("successCount", successCount);
         data.put("failedCount", failedCount);
+        data.put("ambiguousCount", ambiguousCount);
         data.put("createdIds", createdIds);
         data.put("rowResults", rowResults);
         data.put("rowErrors", rowErrors);
 
         if (successCount == 0) {
-            return McpToolResult.builder()
+            if (ambiguousCount > 0) {
+                McpToolResult ambiguousResult = McpToolResult.builder()
+                        .status(McpToolResult.STATUS_AMBIGUOUS)
+                        .errorCode("AMBIGUOUS")
+                        .summary(String.format("批量写入结果不确定（%s）：共 %d 行，%d 行执行异常且可能已落库；严禁换新幂等键重试，请先人工核对",
+                                res, rows.size(), ambiguousCount))
+                        .data(data)
+                        .build();
+                return finishWriteReservation(reservation, ambiguousResult, true);
+            }
+            McpToolResult failedResult = McpToolResult.builder()
                     .status(McpToolResult.STATUS_VALIDATION_ERROR)
                     .errorCode("VALIDATION_ERROR")
                     .summary(String.format("批量写入失败（%s）：共 %d 行，全部 %d 行未通过校验或写入失败",
                             res, rows.size(), failedCount))
                     .data(data)
                     .build();
+            return finishWriteReservation(reservation, failedResult, runtimeFailure);
         }
 
         Long firstId = createdIds.isEmpty() ? null : createdIds.get(0);
@@ -494,7 +512,12 @@ public class ErpGatewayTool {
         McpToolResult.BizRef bizRef = new McpToolResult.BizRef(spec.getCode(), firstId, bizNo);
 
         List<String> warnings = new ArrayList<>();
-        if (failedCount > 0) {
+        if (ambiguousCount > 0) {
+            String warn = String.format("部分行写入后发生异常，结果不确定：成功 %d 条，结果不确定 %d 条。严禁换新幂等键重试，请先人工核对",
+                    successCount, ambiguousCount);
+            warnings.add(warn);
+            McpAuditContext.addWarning(warn);
+        } else if (failedCount > 0) {
             String warn = String.format("部分行未写入：成功 %d 条，失败 %d 条", successCount, failedCount);
             warnings.add(warn);
             McpAuditContext.addWarning(warn);
@@ -506,7 +529,102 @@ public class ErpGatewayTool {
                 bizRef,
                 data,
                 warnings);
-        return McpToolSupport.cacheAndReturn(idempotencyService, "erp_write", idempotencyKey, result);
+        if (ambiguousCount > 0) {
+            result.setStatus(McpToolResult.STATUS_AMBIGUOUS);
+            result.setErrorCode("AMBIGUOUS");
+            result.setSummary(String.format("批量写入部分成功且结果不确定（%s）：成功 %d 条，结果不确定 %d 条；严禁换新幂等键重试，请先人工核对",
+                    res, successCount, ambiguousCount));
+        }
+        return finishWriteReservation(reservation, result, ambiguousCount > 0);
+    }
+
+    private WriteReservation reserveWriteIfRequested(String resource,
+                                                     String action,
+                                                     Long projectId,
+                                                     List<Map<String, Object>> rows,
+                                                     String rawIdempotencyKey) {
+        String idempotencyKey = StrUtil.trimToNull(rawIdempotencyKey);
+        if (idempotencyKey == null || idempotencyService == null) {
+            return null;
+        }
+        String fingerprint = buildWriteFingerprint(resource, action, projectId, rows);
+        McpIdempotencyService.ReservationClaim claim =
+                idempotencyService.claimReservation("erp_write", idempotencyKey, fingerprint);
+        if (claim.hit()) {
+            McpToolResult cached = claim.cachedResult();
+            if (cached != null && cached.getBizRef() != null) {
+                McpToolResult.BizRef ref = cached.getBizRef();
+                McpAuditContext.setBizRef(ref.getBizType(), ref.getBizId(), ref.getBizNo());
+            }
+            return new WriteReservation(idempotencyKey, fingerprint, claim);
+        }
+        return new WriteReservation(idempotencyKey, fingerprint, claim);
+    }
+
+    private McpToolResult finishWriteReservation(WriteReservation reservation,
+                                                 McpToolResult result,
+                                                 boolean ambiguousFailure) {
+        if (reservation == null || result == null || reservation.claim() == null) {
+            return result;
+        }
+        if (McpToolResult.STATUS_OK.equals(result.getStatus())
+                || McpToolResult.STATUS_NEED_CONFIRM.equals(result.getStatus())) {
+            idempotencyService.completeReservation("erp_write", reservation.idempotencyKey(),
+                    reservation.fingerprint(), reservation.claim().reservationToken(), result);
+        } else if (!ambiguousFailure) {
+            idempotencyService.releaseReservation("erp_write", reservation.idempotencyKey(),
+                    reservation.fingerprint(), reservation.claim().reservationToken());
+        }
+        return result;
+    }
+
+    private String buildWriteFingerprint(String resource,
+                                         String action,
+                                         Long projectId,
+                                         List<Map<String, Object>> rows) {
+        Map<String, Object> payload = new TreeMap<>();
+        payload.put("action", action);
+        payload.put("projectId", projectId);
+        payload.put("records", canonicalizeWriteValue(rows));
+        payload.put("resource", resource);
+        try {
+            return McpIdempotencyService.requestFingerprint(objectMapper.writeValueAsString(payload));
+        } catch (Exception ex) {
+            throw new IllegalArgumentException("幂等请求指纹序列化失败：" + ex.getMessage(), ex);
+        }
+    }
+
+    private Object canonicalizeWriteValue(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            Map<String, Object> sorted = new TreeMap<>();
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                if (entry.getKey() != null) {
+                    sorted.put(String.valueOf(entry.getKey()), canonicalizeWriteValue(entry.getValue()));
+                }
+            }
+            return sorted;
+        }
+        if (value instanceof Collection<?> collection) {
+            List<Object> list = new ArrayList<>(collection.size());
+            for (Object item : collection) {
+                list.add(canonicalizeWriteValue(item));
+            }
+            return list;
+        }
+        return value;
+    }
+
+    private record WriteReservation(String idempotencyKey,
+                                    String fingerprint,
+                                    McpIdempotencyService.ReservationClaim claim) {
+
+        boolean hit() {
+            return claim != null && claim.hit();
+        }
+
+        McpToolResult cachedResult() {
+            return claim != null ? claim.cachedResult() : null;
+        }
     }
 
     private McpToolResult executeSingleWrite(String res,
@@ -574,6 +692,8 @@ public class ErpGatewayTool {
                     McpToolSupport.toBoolean(row.get("payWithSalary")),
                     toStringList(row.get("receiptImagePaths")),
                     McpToolSupport.toBoolean(row.get("confirmAmountMismatch")),
+                    McpToolSupport.toLong(row.get("machineId")),
+                    McpToolSupport.toBoolean(row.get("allowIncludedOverride")),
                     McpToolSupport.toStr(row.get("remark")),
                     idempotencyKey);
             case "PURCHASE_IN" -> purchaseAndStockTool.erpPreparePurchaseAndIn(
@@ -789,6 +909,10 @@ public class ErpGatewayTool {
                 if (StrUtil.isBlank(McpToolSupport.toStr(row.get("claimantName"))) && McpToolSupport.toLong(row.get("claimantId")) == null) {
                     errors.add("claimantName 与 claimantId 不能同时为空");
                 }
+                Long machineId = McpToolSupport.toLong(row.get("machineId"));
+                if (machineId != null && machineId <= 0) {
+                    errors.add("关联机械编号 machineId 必须大于 0");
+                }
                 Long effectiveProjectId = McpToolSupport.toLong(row.get("projectId"));
                 if (effectiveProjectId == null) {
                     effectiveProjectId = defaultProjectId;
@@ -798,13 +922,16 @@ public class ErpGatewayTool {
                 }
             }
             case "MACHINE" -> {
-                String ownershipType = StrUtil.blankToDefault(McpToolSupport.toStr(row.get("ownershipType")), "LEASED")
-                        .trim().toUpperCase(Locale.ROOT);
-                Long supId = McpToolSupport.toLong(row.get("supplierId"));
-                if ("LEASED".equals(ownershipType) && supId == null) {
-                    errors.add("外租机械（ownershipType=LEASED）必须提供出租供应商 supplierId");
-                } else if ("OWNED".equals(ownershipType) && supId != null) {
-                    errors.add("自有机械（ownershipType=OWNED）不允许指定供应商 supplierId");
+                // ownershipType / supplierId 仅允许在 CREATE 传入；UPDATE 保留机械原归属，不重复校验
+                if ("CREATE".equals(rowAct)) {
+                    String ownershipType = StrUtil.blankToDefault(McpToolSupport.toStr(row.get("ownershipType")), "LEASED")
+                            .trim().toUpperCase(Locale.ROOT);
+                    Long supId = McpToolSupport.toLong(row.get("supplierId"));
+                    if ("LEASED".equals(ownershipType) && supId == null) {
+                        errors.add("外租机械（ownershipType=LEASED）必须提供出租供应商 supplierId");
+                    } else if ("OWNED".equals(ownershipType) && supId != null) {
+                        errors.add("自有机械（ownershipType=OWNED）不允许指定供应商 supplierId");
+                    }
                 }
             }
             case "MACHINE_SHIFT" -> {
@@ -1081,6 +1208,14 @@ public class ErpGatewayTool {
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("rowIndex", rowIndex);
         item.put("status", "FAILED");
+        item.put("message", message);
+        return item;
+    }
+
+    private Map<String, Object> ambiguousRowItem(int rowIndex, String message) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("rowIndex", rowIndex);
+        item.put("status", McpToolResult.STATUS_AMBIGUOUS);
         item.put("message", message);
         return item;
     }

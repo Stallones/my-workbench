@@ -39,5 +39,11 @@ public interface McpErrorCodeConstants {
     ErrorCode MCP_CONFIRM_TOKEN_INVALID = new ErrorCode(1_031_122_008, "确认令牌无效或已过期");
     ErrorCode MCP_CONFIRM_FINGERPRINT_MISMATCH = new ErrorCode(1_031_122_009, "待确认单据数据已发生变化，请重新核对确认");
     ErrorCode MCP_LOG_NOT_EXISTS = new ErrorCode(1_031_122_010, "MCP 审计日志不存在");
+    ErrorCode MCP_IDEMPOTENCY_KEY_REQUIRED = new ErrorCode(1_031_122_011, "写操作必须传入幂等键 idempotencyKey");
+    ErrorCode MCP_IDEMPOTENCY_IN_PROGRESS = new ErrorCode(1_031_122_012, "同一幂等键的请求正在处理中，请稍后使用相同参数重试");
+    ErrorCode MCP_IDEMPOTENCY_KEY_CONFLICT = new ErrorCode(1_031_122_013, "同一幂等键已绑定其他请求参数，请更换幂等键");
+    ErrorCode MCP_IDEMPOTENCY_STATE_INVALID = new ErrorCode(1_031_122_014, "幂等记录状态异常，请更换幂等键并人工核对原请求结果");
+    ErrorCode MCP_IDEMPOTENCY_KEY_INVALID = new ErrorCode(1_031_122_015,
+            "幂等键 idempotencyKey 长度不能超过 128 个字符且不能包含控制字符");
 
 }

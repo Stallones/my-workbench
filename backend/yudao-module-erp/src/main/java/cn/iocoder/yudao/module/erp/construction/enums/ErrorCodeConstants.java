@@ -105,6 +105,7 @@ public interface ErrorCodeConstants {
     ErrorCode WORK_LOG_ATTACHMENT_NOT_EXISTS = new ErrorCode(1_031_014_018, "记工附件不存在");
     ErrorCode WORK_LOG_ATTACHMENT_STATUS_INVALID = new ErrorCode(1_031_014_019, "记工单({})当前状态不允许新增/删除附件");
     ErrorCode WORK_LOG_ATTACHMENT_BIZ_REQUIRED = new ErrorCode(1_031_014_020, "记工附件必须指定记工单");
+    ErrorCode WORK_LOG_ITEM_OVERTIME_MULTIPLIER_INVALID = new ErrorCode(1_031_014_021, "记工明细加班倍率({})必须大于 0");
 
     // ========== 工资（1-031-015-000） ==========
     ErrorCode PAYROLL_NOT_EXISTS = new ErrorCode(1_031_015_000, "工资单不存在");
@@ -187,6 +188,7 @@ public interface ErrorCodeConstants {
     ErrorCode REIMBURSE_BATCH_APPROVE_EMPTY = new ErrorCode(1_031_050_044, "批量审批的报销单不能为空");
     ErrorCode REIMBURSE_BATCH_APPROVE_STATUS = new ErrorCode(1_031_050_045, "报销单({})不是待审批状态，无法批量审批");
     ErrorCode REIMBURSE_BATCH_APPROVE_MACHINE_CONFLICT = new ErrorCode(1_031_050_046, "报销单({})存在机械租金含油/含修冲突：{}，请先处理后再批量审批");
+    ErrorCode REIMBURSE_CLAIMANT_NAME_MISMATCH = new ErrorCode(1_031_050_047, "报销人姓名({})与所选{}档案({})的姓名({})不一致");
 
     // ========== 付款（1-031-060-000） ==========
     ErrorCode PAYMENT_NOT_EXISTS = new ErrorCode(1_031_060_000, "付款单不存在");

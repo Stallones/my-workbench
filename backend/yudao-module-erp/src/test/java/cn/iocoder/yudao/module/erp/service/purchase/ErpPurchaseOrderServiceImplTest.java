@@ -37,6 +37,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.PURCHASE_CATALOG_DISABLED;
 import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.PURCHASE_ORDER_PROCESS_FAIL_IN_APPROVED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -115,6 +116,49 @@ class ErpPurchaseOrderServiceImplTest {
         assertThat(order.getTotalCount()).isEqualByComparingTo("0");
         assertThat(order.getTotalPrice()).isEqualByComparingTo("0");
         verify(purchaseOrderItemMapper, never()).insertBatch(anyList());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void create_externalPendingOrder_defersCatalogFinancialSync() {
+        when(noRedisDAO.generate(ErpNoRedisDAO.PURCHASE_ORDER_NO_PREFIX)).thenReturn("CGDD0002");
+        when(projectWarehouseMapper.selectByProjectIdAndWarehouseId(PROJECT_ID, WAREHOUSE_ID))
+                .thenReturn(new ErpProjectWarehouseDO());
+        when(purchaseCatalogService.upsertForPurchaseOrder(eq(SUPPLIER_ID), eq("PIPE_FITTING"),
+                eq("焊条"), eq("J422"), eq("kg"), eq(new BigDecimal("5.50")),
+                eq(ErpInvoiceTypeEnum.SPECIAL.getType()), eq(new BigDecimal("13")), eq(true)))
+                .thenReturn(new ErpPurchaseCatalogDO().setId(55L).setCode("CGQD0001")
+                        .setName("焊条").setSpec("J422").setUnit("kg").setStatus(1));
+        when(purchaseOrderMapper.insert(any(ErpPurchaseOrderDO.class))).thenAnswer(invocation -> {
+            ErpPurchaseOrderDO order = invocation.getArgument(0);
+            order.setId(ORDER_ID);
+            return 1;
+        });
+
+        ErpPurchaseOrderSaveReqVO reqVO = buildOrderReqVO();
+        ErpPurchaseOrderSaveReqVO.Item item = new ErpPurchaseOrderSaveReqVO.Item();
+        item.setCategory("PIPE_FITTING");
+        item.setItemName(" 焊条 ");
+        item.setSpec("J422");
+        item.setUnit(" kg ");
+        item.setPurchasePrice(new BigDecimal("5.50"));
+        item.setTaxPercent(new BigDecimal("13"));
+        item.setCount(new BigDecimal("10"));
+        reqVO.setItems(List.of(item));
+
+        Long id = purchaseOrderService.createPurchaseOrder(reqVO, true);
+
+        assertThat(id).isEqualTo(ORDER_ID);
+        verify(purchaseCatalogService).upsertForPurchaseOrder(eq(SUPPLIER_ID), eq("PIPE_FITTING"),
+                eq("焊条"), eq("J422"), eq("kg"), eq(new BigDecimal("5.50")),
+                eq(ErpInvoiceTypeEnum.SPECIAL.getType()), eq(new BigDecimal("13")), eq(true));
+        ArgumentCaptor<ErpPurchaseOrderDO> orderCaptor = ArgumentCaptor.forClass(ErpPurchaseOrderDO.class);
+        verify(purchaseOrderMapper).insert(orderCaptor.capture());
+        assertThat(orderCaptor.getValue().getStatus()).isEqualTo(ErpAuditStatus.PROCESS.getStatus());
+        assertThat(orderCaptor.getValue().getTotalPrice()).isEqualByComparingTo("62.15");
+        ArgumentCaptor<List<ErpPurchaseOrderItemDO>> itemsCaptor = ArgumentCaptor.forClass(List.class);
+        verify(purchaseOrderItemMapper).insertBatch(itemsCaptor.capture());
+        assertThat(itemsCaptor.getValue().get(0).getCatalogId()).isEqualTo(55L);
     }
 
     @Test
@@ -289,6 +333,131 @@ class ErpPurchaseOrderServiceImplTest {
         assertThat(orderCaptor.getValue().getTotalProductPrice()).isEqualByComparingTo("100.00");
         assertThat(orderCaptor.getValue().getTotalTaxPrice()).isEqualByComparingTo("13.00");
         assertThat(orderCaptor.getValue().getTotalPrice()).isEqualByComparingTo("113.00");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void updateOrder_withItems_allowsExistingDisabledOrderAutoCatalog() {
+        ErpPurchaseOrderDO order = buildOrder(10, "CGDD0001");
+        ErpPurchaseOrderItemDO existing = new ErpPurchaseOrderItemDO()
+                .setId(1L).setOrderId(ORDER_ID).setCatalogId(55L);
+        when(purchaseOrderMapper.selectByIdForUpdate(ORDER_ID)).thenReturn(order);
+        when(purchaseOrderItemMapper.selectListByOrderId(ORDER_ID)).thenReturn(List.of(existing));
+        when(projectWarehouseMapper.selectByProjectIdAndWarehouseId(PROJECT_ID, WAREHOUSE_ID))
+                .thenReturn(new ErpProjectWarehouseDO());
+        doThrow(ServiceExceptionUtil.exception(PURCHASE_CATALOG_DISABLED, 55L))
+                .when(purchaseCatalogService).validatePurchaseCatalogUsable(55L);
+        when(purchaseCatalogService.getPurchaseCatalog(55L))
+                .thenReturn(new ErpPurchaseCatalogDO().setId(55L).setSupplierId(SUPPLIER_ID)
+                        .setCode("CGQD0001").setName("焊条").setSpec("J422").setUnit("kg")
+                        .setSourceType("ORDER_AUTO").setStatus(1));
+
+        ErpPurchaseOrderSaveReqVO reqVO = buildOrderReqVO();
+        reqVO.setId(ORDER_ID);
+        ErpPurchaseOrderSaveReqVO.Item reqItem = new ErpPurchaseOrderSaveReqVO.Item();
+        reqItem.setCatalogId(55L);
+        reqItem.setCount(new BigDecimal("10"));
+        reqItem.setPurchasePrice(new BigDecimal("5.50"));
+        reqItem.setTaxPercent(new BigDecimal("13"));
+        reqVO.setItems(List.of(reqItem));
+
+        purchaseOrderService.updatePurchaseOrder(reqVO);
+
+        verify(purchaseOrderItemMapper).deleteByOrderId(ORDER_ID);
+        ArgumentCaptor<List<ErpPurchaseOrderItemDO>> itemsCaptor = ArgumentCaptor.forClass(List.class);
+        verify(purchaseOrderItemMapper).insertBatch(itemsCaptor.capture());
+        assertThat(itemsCaptor.getValue()).hasSize(1);
+        assertThat(itemsCaptor.getValue().get(0).getCatalogId()).isEqualTo(55L);
+        assertThat(itemsCaptor.getValue().get(0).getItemName()).isEqualTo("焊条");
+    }
+
+    @Test
+    void updateOrder_withItems_rejectsNewDisabledCatalog() {
+        ErpPurchaseOrderDO order = buildOrder(10, "CGDD0001");
+        ErpPurchaseOrderItemDO existing = new ErpPurchaseOrderItemDO()
+                .setId(1L).setOrderId(ORDER_ID).setCatalogId(55L);
+        when(purchaseOrderMapper.selectByIdForUpdate(ORDER_ID)).thenReturn(order);
+        when(purchaseOrderItemMapper.selectListByOrderId(ORDER_ID)).thenReturn(List.of(existing));
+        when(projectWarehouseMapper.selectByProjectIdAndWarehouseId(PROJECT_ID, WAREHOUSE_ID))
+                .thenReturn(new ErpProjectWarehouseDO());
+        doThrow(ServiceExceptionUtil.exception(PURCHASE_CATALOG_DISABLED, 66L))
+                .when(purchaseCatalogService).validatePurchaseCatalogUsable(66L);
+
+        ErpPurchaseOrderSaveReqVO reqVO = buildOrderReqVO();
+        reqVO.setId(ORDER_ID);
+        ErpPurchaseOrderSaveReqVO.Item reqItem = new ErpPurchaseOrderSaveReqVO.Item();
+        reqItem.setCatalogId(66L);
+        reqItem.setCount(BigDecimal.ONE);
+        reqItem.setPurchasePrice(new BigDecimal("5.00"));
+        reqVO.setItems(List.of(reqItem));
+
+        assertThatThrownBy(() -> purchaseOrderService.updatePurchaseOrder(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PURCHASE_CATALOG_DISABLED.getCode());
+        verify(purchaseCatalogService, never()).getPurchaseCatalog(66L);
+        verify(purchaseOrderItemMapper, never()).deleteByOrderId(ORDER_ID);
+        verify(purchaseOrderItemMapper, never()).insertBatch(anyList());
+    }
+
+    @Test
+    void updateOrder_withItems_rejectsManuallyDisabledExistingCatalog() {
+        ErpPurchaseOrderDO order = buildOrder(10, "CGDD0001");
+        ErpPurchaseOrderItemDO existing = new ErpPurchaseOrderItemDO()
+                .setId(1L).setOrderId(ORDER_ID).setCatalogId(55L);
+        when(purchaseOrderMapper.selectByIdForUpdate(ORDER_ID)).thenReturn(order);
+        when(purchaseOrderItemMapper.selectListByOrderId(ORDER_ID)).thenReturn(List.of(existing));
+        when(projectWarehouseMapper.selectByProjectIdAndWarehouseId(PROJECT_ID, WAREHOUSE_ID))
+                .thenReturn(new ErpProjectWarehouseDO());
+        doThrow(ServiceExceptionUtil.exception(PURCHASE_CATALOG_DISABLED, 55L))
+                .when(purchaseCatalogService).validatePurchaseCatalogUsable(55L);
+        when(purchaseCatalogService.getPurchaseCatalog(55L))
+                .thenReturn(new ErpPurchaseCatalogDO().setId(55L).setSupplierId(SUPPLIER_ID)
+                        .setSourceType("MANUAL").setStatus(1));
+
+        ErpPurchaseOrderSaveReqVO reqVO = buildOrderReqVO();
+        reqVO.setId(ORDER_ID);
+        ErpPurchaseOrderSaveReqVO.Item reqItem = new ErpPurchaseOrderSaveReqVO.Item();
+        reqItem.setCatalogId(55L);
+        reqItem.setCount(BigDecimal.ONE);
+        reqItem.setPurchasePrice(new BigDecimal("5.00"));
+        reqVO.setItems(List.of(reqItem));
+
+        assertThatThrownBy(() -> purchaseOrderService.updatePurchaseOrder(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PURCHASE_CATALOG_DISABLED.getCode());
+        verify(purchaseOrderItemMapper, never()).deleteByOrderId(ORDER_ID);
+        verify(purchaseOrderItemMapper, never()).insertBatch(anyList());
+    }
+
+    @Test
+    void updateOrderItem_withExistingDisabledOrderAutoCatalog_succeeds() {
+        ErpPurchaseOrderDO order = buildOrder(10, "CGDD0001");
+        ErpPurchaseOrderItemDO oldItem = new ErpPurchaseOrderItemDO()
+                .setId(1L).setOrderId(ORDER_ID).setCatalogId(55L);
+        when(purchaseOrderMapper.selectByIdForUpdate(ORDER_ID)).thenReturn(order);
+        when(purchaseOrderItemMapper.selectById(1L)).thenReturn(oldItem);
+        when(purchaseOrderItemMapper.selectListByOrderId(ORDER_ID)).thenReturn(List.of(oldItem));
+        when(purchaseOrderMapper.selectById(ORDER_ID)).thenReturn(order);
+        doThrow(ServiceExceptionUtil.exception(PURCHASE_CATALOG_DISABLED, 55L))
+                .when(purchaseCatalogService).validatePurchaseCatalogUsable(55L);
+        when(purchaseCatalogService.getPurchaseCatalog(55L))
+                .thenReturn(new ErpPurchaseCatalogDO().setId(55L).setSupplierId(SUPPLIER_ID)
+                        .setCode("CGQD0001").setName("焊条").setSpec("J422").setUnit("kg")
+                        .setSourceType("ORDER_AUTO").setStatus(1));
+
+        ErpPurchaseOrderItemSaveReqVO reqVO = new ErpPurchaseOrderItemSaveReqVO()
+                .setId(1L).setOrderId(ORDER_ID).setCatalogId(55L)
+                .setCount(new BigDecimal("12"))
+                .setPurchasePrice(new BigDecimal("5.50"))
+                .setTaxPercent(new BigDecimal("13"));
+
+        purchaseOrderService.updatePurchaseOrderItem(reqVO);
+
+        ArgumentCaptor<ErpPurchaseOrderItemDO> captor = ArgumentCaptor.forClass(ErpPurchaseOrderItemDO.class);
+        verify(purchaseOrderItemMapper).updateById(captor.capture());
+        assertThat(captor.getValue().getCatalogId()).isEqualTo(55L);
+        assertThat(captor.getValue().getCount()).isEqualByComparingTo("12");
+        assertThat(captor.getValue().getItemName()).isEqualTo("焊条");
     }
 
     @Test

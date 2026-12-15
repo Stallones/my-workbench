@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.erp.service.purchase;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.ObjectUtil;
 import cn.hutool.core.util.StrUtil;
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.number.MoneyUtils;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
@@ -54,6 +55,9 @@ import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.*;
 @Validated
 public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
 
+    private static final String SOURCE_ORDER_AUTO = "ORDER_AUTO";
+    private static final int STATUS_DISABLE = 1;
+
     @Resource
     private ErpPurchaseOrderMapper purchaseOrderMapper;
     @Resource
@@ -79,6 +83,12 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long createPurchaseOrder(ErpPurchaseOrderSaveReqVO createReqVO) {
+        return createPurchaseOrder(createReqVO, false);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Long createPurchaseOrder(ErpPurchaseOrderSaveReqVO createReqVO, boolean deferCatalogFinancialSync) {
         Long contractId = normalizeContractId(createReqVO.getContractId());
         // 1.1 校验项目现场仓
         validateProjectWarehouse(createReqVO.getProjectId(), createReqVO.getWarehouseId());
@@ -107,7 +117,7 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
                         reqItem.getCategory(), reqItem.getItemName(),
                         reqItem.getSpec(), reqItem.getUnit(), reqItem.getCount(),
                         reqItem.getPurchasePrice(), reqItem.getTaxPercent(), reqItem.getRemark(),
-                        usedCatalogIds));
+                        usedCatalogIds, Collections.emptySet(), deferCatalogFinancialSync));
             }
         }
         calculateTotalPrice(purchaseOrder, purchaseOrderItems);
@@ -133,8 +143,10 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
             throw exception(PURCHASE_ORDER_UPDATE_FAIL_APPROVE, purchaseOrder.getNo());
         }
         boolean replaceItems = updateReqVO.getItems() != null;
-        List<ErpPurchaseOrderItemDO> existingItems = replaceItems ? null
-                : purchaseOrderItemMapper.selectListByOrderId(updateReqVO.getId());
+        List<ErpPurchaseOrderItemDO> storedItems =
+                purchaseOrderItemMapper.selectListByOrderId(updateReqVO.getId());
+        List<ErpPurchaseOrderItemDO> existingItems = replaceItems ? null : storedItems;
+        Set<Long> existingCatalogIds = convertSet(storedItems, ErpPurchaseOrderItemDO::getCatalogId);
         // 1.2 仅更新主表（items == null）且已有明细时，锁定项目/合同/现场仓/供应商
         if (!replaceItems && CollUtil.isNotEmpty(existingItems)
                 && (!Objects.equals(purchaseOrder.getProjectId(), updateReqVO.getProjectId())
@@ -166,7 +178,7 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
                         reqItem.getCategory(), reqItem.getItemName(),
                         reqItem.getSpec(), reqItem.getUnit(), reqItem.getCount(),
                         reqItem.getPurchasePrice(), reqItem.getTaxPercent(), reqItem.getRemark(),
-                        usedCatalogIds));
+                        usedCatalogIds, existingCatalogIds, false));
             }
             purchaseOrderItemMapper.deleteByOrderId(updateReqVO.getId());
             if (CollUtil.isNotEmpty(newItems)) {
@@ -276,7 +288,7 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
         ErpPurchaseOrderItemDO item = buildOrderItem(order, reqVO.getCatalogId(),
                 reqVO.getCategory(), reqVO.getItemName(), reqVO.getSpec(), reqVO.getUnit(),
                 reqVO.getCount(), reqVO.getPurchasePrice(), reqVO.getTaxPercent(), reqVO.getRemark(),
-                usedCatalogIds);
+                usedCatalogIds, Collections.emptySet(), false);
         item.setOrderId(order.getId());
         purchaseOrderItemMapper.insert(item);
         recalculateOrderTotals(order.getId());
@@ -295,13 +307,14 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
         Set<Long> usedCatalogIds = convertSet(
                 purchaseOrderItemMapper.selectListByOrderId(order.getId()),
                 ErpPurchaseOrderItemDO::getCatalogId);
+        Set<Long> existingCatalogIds = new HashSet<>(usedCatalogIds);
         if (oldItem.getCatalogId() != null) {
             usedCatalogIds.remove(oldItem.getCatalogId());
         }
         ErpPurchaseOrderItemDO item = buildOrderItem(order, reqVO.getCatalogId(),
                 reqVO.getCategory(), reqVO.getItemName(), reqVO.getSpec(), reqVO.getUnit(),
                 reqVO.getCount(), reqVO.getPurchasePrice(), reqVO.getTaxPercent(), reqVO.getRemark(),
-                usedCatalogIds);
+                usedCatalogIds, existingCatalogIds, false);
         item.setId(oldItem.getId());
         item.setOrderId(order.getId());
         purchaseOrderItemMapper.updateById(item);
@@ -327,14 +340,16 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
     private ErpPurchaseOrderItemDO buildOrderItem(ErpPurchaseOrderDO order, Long catalogId,
                                                   String category, String itemName, String spec, String unit,
                                                   BigDecimal count, BigDecimal purchasePrice, BigDecimal taxPercent,
-                                                  String remark, Set<Long> usedCatalogIds) {
+                                                  String remark, Set<Long> usedCatalogIds,
+                                                  Set<Long> existingOrderCatalogIds,
+                                                  boolean deferCatalogFinancialSync) {
         // 1. 数量校验
         if (count == null || count.signum() <= 0) {
             throw exception(PURCHASE_ORDER_ITEM_COUNT_INVALID);
         }
         // 2. 指定物料清单时校验存在并启用；否则按手填字段匹配/沉淀
         ErpPurchaseCatalogDO catalog = catalogId != null
-                ? purchaseCatalogService.validatePurchaseCatalogUsable(catalogId) : null;
+                ? resolveOrderItemCatalog(catalogId, existingOrderCatalogIds) : null;
         String name;
         String normalizedSpec;
         String normalizedUnit;
@@ -363,10 +378,14 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
         // 4. 物料清单沉淀/跨供应商复用
         ErpPurchaseCatalogDO targetCatalog = catalog;
         if (targetCatalog == null || !Objects.equals(targetCatalog.getSupplierId(), order.getSupplierId())) {
-            targetCatalog = purchaseCatalogService.upsertForPurchaseOrder(
-                    order.getSupplierId(), normalizedCategory, name, normalizedSpec,
-                    normalizedUnit, price,
-                    catalog != null ? catalog.getDefaultInvoiceType() : order.getInvoiceType(), tax);
+            String invoiceType = catalog != null ? catalog.getDefaultInvoiceType() : order.getInvoiceType();
+            targetCatalog = deferCatalogFinancialSync
+                    ? purchaseCatalogService.upsertForPurchaseOrder(
+                            order.getSupplierId(), normalizedCategory, name, normalizedSpec,
+                            normalizedUnit, price, invoiceType, tax, true)
+                    : purchaseCatalogService.upsertForPurchaseOrder(
+                            order.getSupplierId(), normalizedCategory, name, normalizedSpec,
+                            normalizedUnit, price, invoiceType, tax);
         }
         if (!usedCatalogIds.add(targetCatalog.getId())) {
             throw exception(PURCHASE_ORDER_ITEM_BOQ_DUPLICATE, targetCatalog.getId());
@@ -389,6 +408,28 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
         item.setProductId(null);
         item.setProductUnitId(null);
         return item;
+    }
+
+    /**
+     * 待审核订单编辑时，允许沿用本单已有的停用 ORDER_AUTO 目录；
+     * 新选目录或人工停用目录仍按停用校验拦截。
+     */
+    private ErpPurchaseCatalogDO resolveOrderItemCatalog(Long catalogId, Set<Long> existingOrderCatalogIds) {
+        try {
+            return purchaseCatalogService.validatePurchaseCatalogUsable(catalogId);
+        } catch (ServiceException ex) {
+            if (!Objects.equals(PURCHASE_CATALOG_DISABLED.getCode(), ex.getCode())
+                    || !existingOrderCatalogIds.contains(catalogId)) {
+                throw ex;
+            }
+            ErpPurchaseCatalogDO catalog = purchaseCatalogService.getPurchaseCatalog(catalogId);
+            if (catalog != null
+                    && SOURCE_ORDER_AUTO.equals(catalog.getSourceType())
+                    && Integer.valueOf(STATUS_DISABLE).equals(catalog.getStatus())) {
+                return catalog;
+            }
+            throw ex;
+        }
     }
 
     private ErpPurchaseOrderDO validateOrderEditable(Long orderId) {

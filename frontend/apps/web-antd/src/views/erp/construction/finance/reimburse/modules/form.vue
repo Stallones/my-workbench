@@ -28,7 +28,11 @@ import { $t } from '#/locales';
 import { applyDefaultProjectToForm } from '#/views/erp/construction/shared/use-default-project';
 
 import { toDateString } from '../../owner-constants';
-import { getExpenseCategoryOptions, useReimburseFormSchema } from '../data';
+import {
+  getExpenseCategoryOptions,
+  isMachineExpenseCategory,
+  useReimburseFormSchema,
+} from '../data';
 
 interface ReimburseFormData {
   defaultClaimantName?: string;
@@ -228,6 +232,14 @@ const [Form, formApi] = useVbenForm({
     ) {
       void setValuesSilently({ payWithSalary: false });
     }
+    if (
+      values.allowIncludedOverride &&
+      ((changedFields.includes('machineId') && !values.machineId) ||
+        (changedFields.includes('expenseCategory') &&
+          !isMachineExpenseCategory(values.expenseCategory)))
+    ) {
+      void setValuesSilently({ allowIncludedOverride: false });
+    }
   },
 });
 
@@ -268,13 +280,27 @@ const [Modal, modalApi] = useVbenModal({
       message.error('金额必须大于 0');
       return;
     }
+    const expenseCategory =
+      config.value.fixedExpenseCategory ??
+      values.expenseCategory ??
+      formData.value?.expenseCategory ??
+      'OTHER';
+    const rawMachineId = Number(values.machineId);
+    const machineId =
+      isMachineExpenseCategory(expenseCategory) &&
+      Number.isFinite(rawMachineId) &&
+      rawMachineId > 0
+        ? rawMachineId
+        : undefined;
+    const allowIncludedOverride = Boolean(
+      machineId && values.allowIncludedOverride,
+    );
+    if (allowIncludedOverride && !String(values.remark ?? '').trim()) {
+      message.error('覆盖机械含油/含修冲突时必须在备注中填写原因');
+      return;
+    }
     modalApi.lock();
     try {
-      const expenseCategory =
-        config.value.fixedExpenseCategory ??
-        values.expenseCategory ??
-        formData.value?.expenseCategory ??
-        'OTHER';
       const data: ErpConstructionFinanceApi.ReimburseSaveReq = {
         expenseDate: values.expenseDate,
         claimantType,
@@ -282,6 +308,8 @@ const [Modal, modalApi] = useVbenModal({
         claimantName,
         projectId: values.projectId,
         expenseCategory,
+        machineId,
+        allowIncludedOverride,
         summary: values.summary,
         amount: values.amount,
         proofImages: [...proofImages.value],
@@ -337,6 +365,8 @@ const [Modal, modalApi] = useVbenModal({
           claimantName: data?.defaultClaimantName ?? '',
           expenseDate: dayjs().format('YYYY-MM-DD'),
           expenseCategory: data?.fixedExpenseCategory ?? 'OTHER',
+          machineId: undefined,
+          allowIncludedOverride: false,
           payWithSalary: Boolean(data?.defaultPayWithSalary),
           projectId: data?.unassignedProject
             ? undefined
@@ -355,6 +385,7 @@ const [Modal, modalApi] = useVbenModal({
     try {
       const detail = await getReimburse(data.id);
       formData.value = detail;
+      const primaryItem = detail.items?.[0];
       initializing.value = true;
       await formApi.setValues({
         ...detail,
@@ -364,10 +395,12 @@ const [Modal, modalApi] = useVbenModal({
           toDateString(detail.reimburseDate) ??
           dayjs().format('YYYY-MM-DD'),
         expenseCategory: detail.expenseCategory ?? 'OTHER',
+        machineId: primaryItem?.machineId ?? undefined,
+        allowIncludedOverride: Boolean(primaryItem?.allowIncludedOverride),
         summary: detail.summary,
         amount: detail.amount,
         payWithSalary: Boolean(detail.payWithSalary),
-        remark: detail.remark,
+        remark: detail.remark || primaryItem?.remark || '',
       });
       const attached = await getReimburseAttachmentList(data.id);
       legacyAttachments.value = attached.filter(
@@ -409,7 +442,7 @@ const [Modal, modalApi] = useVbenModal({
     <div
       class="mx-3 mb-2 rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
     >
-      流水账式录入：选日期、填报销人、选分类、写摘要和金额即可。零星采购直接选「采购」，零星机械维修/加油选「机械/加油」，审批后统一进入应付台账付款。
+      流水账式录入：选日期、填报销人、选分类、写摘要和金额即可。零星采购选「采购」，机械维修/机械用油选「机械」，车辆或一般加油选「加油/车辆」，审批后统一进入应付台账付款。
     </div>
     <Form class="mx-3" />
     <div class="mx-3 mt-2">

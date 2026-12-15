@@ -575,6 +575,9 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
         if (reqVO.getHourlyRate() != null && reqVO.getHourlyRate().signum() < 0) {
             throw exception(CHANGE_ORDER_ITEM_INVALID, "工时单价不能为负");
         }
+        if (reqVO.getTotalAmount() != null && reqVO.getTotalAmount().signum() < 0) {
+            throw exception(CHANGE_ORDER_ITEM_INVALID, "签证金额不能为负");
+        }
 
         BigDecimal effectiveWorkerCount = reqVO.getWorkerCount() != null
                 ? reqVO.getWorkerCount().setScale(MONEY_SCALE, RoundingMode.HALF_UP)

@@ -8,6 +8,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjec
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.apache.ibatis.annotations.Mapper;
 
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -157,6 +158,30 @@ public interface ErpProjectCostMapper extends BaseMapperX<ErpProjectCostDO> {
                 .eq(ErpProjectCostDO::getSourceItemId, sourceItemId)
                 .isNull(ErpProjectCostDO::getReversalOf)
                 .notInSql(ErpProjectCostDO::getId, ACTIVE_REVERSAL_OF_SQL));
+    }
+
+    /**
+     * 查询指定成本类型下尚未被反冲的原业务分录，可按项目与业务日期过滤
+     *
+     * 用于单机成本汇总等以项目成本台账为准的统计：反冲分录的 reversal_of 指向原分录，
+     * 排除已存在有效反向分录的原分录即可得到当前生效的成本金额（amount 已带正负号）。
+     *
+     * @param costType  成本类型
+     * @param projectId 项目编号，为空统计全部项目
+     * @param startDate 业务日期起（含），为空不限
+     * @param endDate   业务日期止（含），为空不限
+     * @return 尚未被反冲的原业务分录列表
+     */
+    default List<ErpProjectCostDO> selectListUnreversedByCostType(String costType, Long projectId,
+                                                                  LocalDate startDate, LocalDate endDate) {
+        LambdaQueryWrapperX<ErpProjectCostDO> wrapper = new LambdaQueryWrapperX<>();
+        wrapper.eq(ErpProjectCostDO::getCostType, costType)
+                .isNull(ErpProjectCostDO::getReversalOf)
+                .notInSql(ErpProjectCostDO::getId, ACTIVE_REVERSAL_OF_SQL);
+        wrapper.eqIfPresent(ErpProjectCostDO::getProjectId, projectId)
+                .geIfPresent(ErpProjectCostDO::getBusinessDate, startDate)
+                .leIfPresent(ErpProjectCostDO::getBusinessDate, endDate);
+        return selectList(wrapper);
     }
 
     /**

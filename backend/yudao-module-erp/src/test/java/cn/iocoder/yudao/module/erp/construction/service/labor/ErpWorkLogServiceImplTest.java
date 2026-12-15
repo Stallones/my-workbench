@@ -153,6 +153,24 @@ class ErpWorkLogServiceImplTest {
     }
 
     @Test
+    void createWorkLog_nonPositiveOvertimeMultiplier_throws() {
+        for (BigDecimal multiplier : List.of(BigDecimal.ZERO, new BigDecimal("-1.5"))) {
+            WorkLogSaveReqVO reqVO = buildCreateReqVO(buildItemReq(11L, "FULL", null,
+                    new BigDecimal("2")));
+            reqVO.getItems().get(0).setOvertimeMultiplier(multiplier);
+            when(workerService.getWorkerList(anyCollection())).thenReturn(List.of(
+                    buildWorker(11L, "300", WORK_TYPE_ID)));
+            when(workTypeService.validateWorkTypeExists(WORK_TYPE_ID)).thenReturn(buildWorkType(350));
+
+            assertThatThrownBy(() -> workLogService.createWorkLog(reqVO))
+                    .isInstanceOf(ServiceException.class)
+                    .hasFieldOrPropertyWithValue(
+                            "code", WORK_LOG_ITEM_OVERTIME_MULTIPLIER_INVALID.getCode());
+            verify(workLogItemMapper, never()).insert(any(ErpWorkLogItemDO.class));
+        }
+    }
+
+    @Test
     void createWorkLog_noWorkerDailyWage_fallsBackToWorkTypeDefault350() {
         WorkLogSaveReqVO reqVO = buildCreateReqVO(buildItemReq(11L, "FULL", null, null));
         when(workerService.getWorkerList(anyCollection())).thenReturn(List.of(
@@ -871,6 +889,26 @@ class ErpWorkLogServiceImplTest {
         assertThatThrownBy(() -> workLogService.updateWorkLogItem(updateReqVO))
                 .isInstanceOf(ServiceException.class)
                 .hasFieldOrPropertyWithValue("code", WORK_LOG_ITEM_DAILY_WAGE_INVALID.getCode());
+        verify(workLogItemMapper, never()).updateById(any(ErpWorkLogItemDO.class));
+    }
+
+    @Test
+    void updateWorkLogItem_negativeOvertimeMultiplier_throws() {
+        ErpWorkLogItemDO item = buildItem(5L, 11L, "350.000000");
+        item.setDailyWage(new BigDecimal("350"));
+        when(workLogItemMapper.selectById(5L)).thenReturn(item);
+        when(workLogMapper.selectByIdForUpdate(WORK_LOG_ID))
+                .thenReturn(buildWorkLog(WorkLogStatusEnum.DRAFT.getStatus()));
+        WorkLogItemUpdateReqVO updateReqVO = new WorkLogItemUpdateReqVO();
+        updateReqVO.setId(5L);
+        updateReqVO.setOvertimeHours(BigDecimal.ONE);
+        updateReqVO.setOvertimeMultiplier(new BigDecimal("-0.5"));
+        updateReqVO.setAttendanceType("FULL");
+
+        assertThatThrownBy(() -> workLogService.updateWorkLogItem(updateReqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue(
+                        "code", WORK_LOG_ITEM_OVERTIME_MULTIPLIER_INVALID.getCode());
         verify(workLogItemMapper, never()).updateById(any(ErpWorkLogItemDO.class));
     }
 

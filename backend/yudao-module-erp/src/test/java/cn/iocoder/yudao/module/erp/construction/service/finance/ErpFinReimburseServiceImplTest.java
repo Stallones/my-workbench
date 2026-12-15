@@ -66,6 +66,9 @@ import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_SOURCE_NOT_PAYABLE;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REIMBURSE_APPROVE_ATTACHMENT_REQUIRED;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REIMBURSE_BATCH_APPROVE_STATUS;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REIMBURSE_CLAIMANT_NAME_MISMATCH;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REIMBURSE_MACHINE_COST_INCLUDED_CONFLICT;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REIMBURSE_MACHINE_OVERRIDE_REASON_REQUIRED;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REIMBURSE_APPROVE_FAIL_STATUS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REIMBURSE_ATTACHMENT_STATUS_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REIMBURSE_APPROVED_AMOUNT_INVALID;
@@ -417,23 +420,26 @@ class ErpFinReimburseServiceImplTest {
     }
 
     @Test
-    void approveReimburse_machineIncludedFuel_allowsApprovalUnder3A() {
+    void approveReimburse_machineIncludedFuelWithoutOverride_throwsConflict() {
         ErpFinReimburseDO reimburse = reimburseDraft(new BigDecimal("300.000000"));
         when(reimburseMapper.selectByIdForUpdate(REIMBURSE_ID)).thenReturn(reimburse);
         ErpFinReimburseItemDO fuelItem = reimburseItem(1L, "MACHINE_FUEL", "300.000000", 1L);
         fuelItem.setMachineId(88L);
         when(reimburseItemMapper.selectListByReimburseId(REIMBURSE_ID))
                 .thenReturn(List.of(fuelItem));
-        when(reimburseMapper.update(isNull(), any())).thenReturn(1);
+        when(machineService.getMachineList(any())).thenReturn(List.of(
+                machine(88L, "挖掘机", true, false)));
 
-        reimburseService.approveReimburse(approveReq("300.00", "0"));
-
-        verify(reimburseMapper).update(isNull(), any());
+        assertThatThrownBy(() -> reimburseService.approveReimburse(approveReq("300.00", "0")))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        REIMBURSE_MACHINE_COST_INCLUDED_CONFLICT.getCode());
+        verify(reimburseMapper, never()).update(isNull(), any());
         verifyNoInteractions(projectCostService);
     }
 
     @Test
-    void approveReimburse_machineIncludedRepairWithoutReason_allowsApprovalUnder3A() {
+    void approveReimburse_machineIncludedRepairOverrideWithoutReason_throws() {
         ErpFinReimburseDO reimburse = reimburseDraft(new BigDecimal("300.000000"));
         when(reimburseMapper.selectByIdForUpdate(REIMBURSE_ID)).thenReturn(reimburse);
         ErpFinReimburseItemDO repairItem = reimburseItem(1L, "MACHINE_REPAIR", "300.000000", 1L);
@@ -441,11 +447,14 @@ class ErpFinReimburseServiceImplTest {
         repairItem.setAllowIncludedOverride(true);
         when(reimburseItemMapper.selectListByReimburseId(REIMBURSE_ID))
                 .thenReturn(List.of(repairItem));
-        when(reimburseMapper.update(isNull(), any())).thenReturn(1);
+        when(machineService.getMachineList(any())).thenReturn(List.of(
+                machine(88L, "挖掘机", false, true)));
 
-        reimburseService.approveReimburse(approveReq("300.00", "0"));
-
-        verify(reimburseMapper).update(isNull(), any());
+        assertThatThrownBy(() -> reimburseService.approveReimburse(approveReq("300.00", "0")))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        REIMBURSE_MACHINE_OVERRIDE_REASON_REQUIRED.getCode());
+        verify(reimburseMapper, never()).update(isNull(), any());
         verifyNoInteractions(projectCostService);
     }
 
@@ -459,6 +468,8 @@ class ErpFinReimburseServiceImplTest {
         fuelItem.setRemark("临时租用不包油，按实际油费报销");
         when(reimburseItemMapper.selectListByReimburseId(REIMBURSE_ID))
                 .thenReturn(List.of(fuelItem));
+        when(machineService.getMachineList(any())).thenReturn(List.of(
+                machine(88L, "挖掘机", true, false)));
         when(reimburseMapper.update(isNull(), any())).thenReturn(1);
 
         reimburseService.approveReimburse(approveReq("300.00", "0"));
@@ -539,6 +550,27 @@ class ErpFinReimburseServiceImplTest {
         reimburseService.applyPayment(REIMBURSE_ID, new BigDecimal("400.000000"), 88L);
 
         verify(reimburseMapper).update(isNull(), any());
+    }
+
+    @Test
+    void applyPayment_vehicleFuelUsesMachineAssociationForCostType() {
+        ErpFinReimburseDO reimburse = reimburseDraft(new BigDecimal("300.000000"));
+        reimburse.setStatus(ReimburseStatusEnum.APPROVED.getStatus());
+        reimburse.setApprovedAmount(new BigDecimal("300.000000"));
+        when(reimburseMapper.selectByIdForUpdate(REIMBURSE_ID)).thenReturn(reimburse);
+        when(reimburseItemMapper.selectListByReimburseId(REIMBURSE_ID)).thenReturn(List.of(
+                reimburseItem(1L, "FUEL", "100.000000", 1L, null),
+                reimburseItem(2L, "FUEL", "200.000000", 1L, 88L)));
+        when(reimburseMapper.update(isNull(), any())).thenReturn(1);
+
+        reimburseService.applyPayment(REIMBURSE_ID, new BigDecimal("300.000000"), 88L);
+
+        ArgumentCaptor<ProjectCostSaveReqVO> costCaptor =
+                ArgumentCaptor.forClass(ProjectCostSaveReqVO.class);
+        verify(projectCostService, times(2)).repostCost(costCaptor.capture());
+        assertThat(costCaptor.getAllValues())
+                .extracting(ProjectCostSaveReqVO::getCostType)
+                .containsExactly("EXPENSE", "MACHINE");
     }
 
     @Test
@@ -864,7 +896,7 @@ class ErpFinReimburseServiceImplTest {
     }
 
     @Test
-    void batchApproveReimburse_machineIncludedFuel_succeedsUnder3A() {
+    void batchApproveReimburse_machineIncludedFuelWithoutOverride_throwsConflict() {
         ErpFinReimburseDO draft = reimburseDraft(new BigDecimal("300.000000"));
         when(reimburseMapper.selectById(REIMBURSE_ID)).thenReturn(draft);
         when(reimburseMapper.selectByIdForUpdate(REIMBURSE_ID)).thenReturn(draft);
@@ -873,54 +905,50 @@ class ErpFinReimburseServiceImplTest {
         fuelItem.setMachineId(88L);
         when(reimburseItemMapper.selectListByReimburseId(REIMBURSE_ID))
                 .thenReturn(List.of(fuelItem));
-        when(reimburseMapper.update(isNull(), any())).thenReturn(1);
+        when(machineService.getMachineList(any())).thenReturn(List.of(
+                machine(88L, "挖掘机", true, false)));
         ReimburseBatchApproveReqVO reqVO = new ReimburseBatchApproveReqVO();
         reqVO.setIds(List.of(REIMBURSE_ID));
 
-        reimburseService.batchApproveReimburse(reqVO);
-
-        verify(reimburseMapper).update(isNull(), any());
+        assertThatThrownBy(() -> reimburseService.batchApproveReimburse(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        REIMBURSE_MACHINE_COST_INCLUDED_CONFLICT.getCode());
+        verify(reimburseMapper, never()).update(isNull(), any());
     }
 
     @Test
-    void createReimburse_fuelAliasWithIncludedMachine_succeedsUnder3A() {
-        when(noRedisDAO.generate(anyString())).thenReturn("BX20261118000001");
-        doAnswer(invocation -> {
-            ErpFinReimburseDO reimburse = invocation.getArgument(0);
-            reimburse.setId(REIMBURSE_ID);
-            return 1;
-        }).when(reimburseMapper).insert(any(ErpFinReimburseDO.class));
+    void createReimburse_fuelAliasWithIncludedMachineWithoutOverride_throwsConflict() {
         ReimburseSaveReqVO reqVO = buildSaveReqVO(false);
         ReimburseItemSaveReqVO fuelItem = item("FUEL", "100.00", null, null);
         fuelItem.setMachineId(88L);
         reqVO.setItems(List.of(fuelItem));
         when(machineService.getMachineList(any())).thenReturn(List.of(
-                ErpMachineDO.builder()
-                        .id(88L)
-                        .name("挖掘机")
-                        .fuelIncluded(true)
-                        .repairIncluded(false)
-                        .build()));
+                machine(88L, "挖掘机", true, false)));
 
-        Long id = reimburseService.createReimburse(reqVO);
-
-        assertThat(id).isEqualTo(REIMBURSE_ID);
-        verify(reimburseMapper).insert(any(ErpFinReimburseDO.class));
+        assertThatThrownBy(() -> reimburseService.createReimburse(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        REIMBURSE_MACHINE_COST_INCLUDED_CONFLICT.getCode());
+        verifyNoInteractions(reimburseMapper, reimburseItemMapper);
     }
 
     @Test
-    void approveReimburse_repairAliasWithIncludedMachine_succeedsUnder3A() {
+    void approveReimburse_repairAliasWithIncludedMachineWithoutOverride_throwsConflict() {
         ErpFinReimburseDO reimburse = reimburseDraft(new BigDecimal("300.000000"));
         when(reimburseMapper.selectByIdForUpdate(REIMBURSE_ID)).thenReturn(reimburse);
         ErpFinReimburseItemDO repairItem = reimburseItem(1L, "REPAIR", "300.000000", 1L);
         repairItem.setMachineId(88L);
         when(reimburseItemMapper.selectListByReimburseId(REIMBURSE_ID))
                 .thenReturn(List.of(repairItem));
-        when(reimburseMapper.update(isNull(), any())).thenReturn(1);
+        when(machineService.getMachineList(any())).thenReturn(List.of(
+                machine(88L, "挖掘机", false, true)));
 
-        reimburseService.approveReimburse(approveReq("300.00", "0"));
-
-        verify(reimburseMapper).update(isNull(), any());
+        assertThatThrownBy(() -> reimburseService.approveReimburse(approveReq("300.00", "0")))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        REIMBURSE_MACHINE_COST_INCLUDED_CONFLICT.getCode());
+        verify(reimburseMapper, never()).update(isNull(), any());
         verifyNoInteractions(projectCostService);
     }
 
@@ -965,12 +993,6 @@ class ErpFinReimburseServiceImplTest {
         verify(projectCostService).repostCost(costCaptor.capture());
         assertThat(costCaptor.getValue().getCostType()).isEqualTo("MATERIAL");
         assertThat(costCaptor.getValue().getAmount()).isEqualByComparingTo("180.000000");
-    }
-
-    @Test
-    void resolveCostType_fuelAndRepairAliasesMapToMachine() {
-        assertThat(ErpFinReimburseServiceImpl.resolveCostType("FUEL")).isEqualTo("MACHINE");
-        assertThat(ErpFinReimburseServiceImpl.resolveCostType("REPAIR")).isEqualTo("MACHINE");
     }
 
     // ========== 构造辅助 ==========
@@ -1028,6 +1050,145 @@ class ErpFinReimburseServiceImplTest {
         verify(attachmentMapper).insert(attachmentCaptor.capture());
         assertThat(attachmentCaptor.getValue().getFileUrl())
                 .isEqualTo("https://example.com/fuel.png");
+    }
+
+    @Test
+    void createReimburse_quickEntryWithMachineIdAndOverride_persistsMachineFields() {
+        when(noRedisDAO.generate(anyString())).thenReturn("BX20261118000001");
+        doAnswer(invocation -> {
+            ErpFinReimburseDO reimburse = invocation.getArgument(0);
+            reimburse.setId(REIMBURSE_ID);
+            return 1;
+        }).when(reimburseMapper).insert(any(ErpFinReimburseDO.class));
+        when(machineService.getMachineList(any())).thenReturn(List.of(
+                machine(88L, "挖掘机", true, false)));
+        ReimburseSaveReqVO reqVO = new ReimburseSaveReqVO();
+        reqVO.setClaimantType("OTHER");
+        reqVO.setClaimantName("李四");
+        reqVO.setProjectId(1L);
+        reqVO.setExpenseDate(LocalDate.of(2026, 11, 10));
+        reqVO.setExpenseCategory("FUEL");
+        reqVO.setMachineId(88L);
+        reqVO.setAllowIncludedOverride(true);
+        reqVO.setSummary("挖掘机加油");
+        reqVO.setRemark("租赁合同约定油费另计");
+        reqVO.setAmount(new BigDecimal("200.00"));
+
+        Long id = reimburseService.createReimburse(reqVO);
+
+        assertThat(id).isEqualTo(REIMBURSE_ID);
+        ArgumentCaptor<ErpFinReimburseItemDO> itemCaptor =
+                ArgumentCaptor.forClass(ErpFinReimburseItemDO.class);
+        verify(reimburseItemMapper).insert(itemCaptor.capture());
+        ErpFinReimburseItemDO savedItem = itemCaptor.getValue();
+        assertThat(savedItem.getMachineId()).isEqualTo(88L);
+        assertThat(savedItem.getAllowIncludedOverride()).isTrue();
+        assertThat(savedItem.getRemark()).isEqualTo("租赁合同约定油费另计");
+    }
+
+    @Test
+    void createReimburse_quickEntryWithIncludedMachineWithoutOverride_throwsConflict() {
+        when(machineService.getMachineList(any())).thenReturn(List.of(
+                machine(88L, "挖掘机", true, false)));
+        ReimburseSaveReqVO reqVO = new ReimburseSaveReqVO();
+        reqVO.setClaimantType("OTHER");
+        reqVO.setClaimantName("李四");
+        reqVO.setProjectId(1L);
+        reqVO.setExpenseDate(LocalDate.of(2026, 11, 10));
+        reqVO.setExpenseCategory("FUEL");
+        reqVO.setMachineId(88L);
+        reqVO.setSummary("挖掘机加油");
+        reqVO.setAmount(new BigDecimal("200.00"));
+
+        assertThatThrownBy(() -> reimburseService.createReimburse(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        REIMBURSE_MACHINE_COST_INCLUDED_CONFLICT.getCode());
+        verifyNoInteractions(reimburseMapper, reimburseItemMapper);
+    }
+
+    @Test
+    void createReimburse_workerClaimantNameMismatch_throws() {
+        when(workerService.validateWorkerExists(WORKER_ID)).thenReturn(
+                ErpWorkerDO.builder().id(WORKER_ID).name("张三").build());
+        ReimburseSaveReqVO reqVO = new ReimburseSaveReqVO();
+        reqVO.setClaimantType("WORKER");
+        reqVO.setClaimantId(WORKER_ID);
+        reqVO.setClaimantName("李四");
+        reqVO.setProjectId(1L);
+        reqVO.setExpenseDate(LocalDate.of(2026, 11, 10));
+        reqVO.setExpenseCategory("TRAVEL");
+        reqVO.setSummary("返程车费");
+        reqVO.setAmount(new BigDecimal("120.00"));
+
+        assertThatThrownBy(() -> reimburseService.createReimburse(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        REIMBURSE_CLAIMANT_NAME_MISMATCH.getCode());
+        verifyNoInteractions(reimburseMapper, reimburseItemMapper);
+    }
+
+    @Test
+    void createReimburse_workerClaimantBlankName_backfillsArchiveName() {
+        when(workerService.validateWorkerExists(WORKER_ID)).thenReturn(
+                ErpWorkerDO.builder().id(WORKER_ID).name("张三").build());
+        when(noRedisDAO.generate(anyString())).thenReturn("BX20261118000001");
+        doAnswer(invocation -> {
+            ErpFinReimburseDO reimburse = invocation.getArgument(0);
+            reimburse.setId(REIMBURSE_ID);
+            return 1;
+        }).when(reimburseMapper).insert(any(ErpFinReimburseDO.class));
+        ReimburseSaveReqVO reqVO = new ReimburseSaveReqVO();
+        reqVO.setClaimantType("WORKER");
+        reqVO.setClaimantId(WORKER_ID);
+        reqVO.setProjectId(1L);
+        reqVO.setExpenseDate(LocalDate.of(2026, 11, 10));
+        reqVO.setExpenseCategory("TRAVEL");
+        reqVO.setSummary("返程车费");
+        reqVO.setAmount(new BigDecimal("120.00"));
+
+        reimburseService.createReimburse(reqVO);
+
+        ArgumentCaptor<ErpFinReimburseDO> headerCaptor =
+                ArgumentCaptor.forClass(ErpFinReimburseDO.class);
+        verify(reimburseMapper).insert(headerCaptor.capture());
+        assertThat(headerCaptor.getValue().getClaimantName()).isEqualTo("张三");
+        assertThat(headerCaptor.getValue().getClaimantId()).isEqualTo(WORKER_ID);
+        ArgumentCaptor<ErpFinReimburseItemDO> itemCaptor =
+                ArgumentCaptor.forClass(ErpFinReimburseItemDO.class);
+        verify(reimburseItemMapper).insert(itemCaptor.capture());
+        assertThat(itemCaptor.getValue().getWorkerId()).isEqualTo(WORKER_ID);
+    }
+
+    @Test
+    void createReimburse_otherClaimantIdZero_ignoresNonPositiveId() {
+        when(noRedisDAO.generate(anyString())).thenReturn("BX20261118000001");
+        doAnswer(invocation -> {
+            ErpFinReimburseDO reimburse = invocation.getArgument(0);
+            reimburse.setId(REIMBURSE_ID);
+            return 1;
+        }).when(reimburseMapper).insert(any(ErpFinReimburseDO.class));
+        ReimburseSaveReqVO reqVO = new ReimburseSaveReqVO();
+        reqVO.setClaimantType("OTHER");
+        reqVO.setClaimantId(0L);
+        reqVO.setClaimantName("外部人员");
+        reqVO.setProjectId(1L);
+        reqVO.setExpenseDate(LocalDate.of(2026, 11, 10));
+        reqVO.setExpenseCategory("MEAL");
+        reqVO.setSummary("临时用餐");
+        reqVO.setAmount(new BigDecimal("50.00"));
+
+        reimburseService.createReimburse(reqVO);
+
+        ArgumentCaptor<ErpFinReimburseDO> headerCaptor =
+                ArgumentCaptor.forClass(ErpFinReimburseDO.class);
+        verify(reimburseMapper).insert(headerCaptor.capture());
+        ErpFinReimburseDO header = headerCaptor.getValue();
+        assertThat(header.getClaimantType()).isEqualTo("OTHER");
+        assertThat(header.getClaimantId()).isNull();
+        assertThat(header.getApplicantId()).isZero();
+        assertThat(header.getClaimantName()).isEqualTo("外部人员");
+        verifyNoInteractions(workerService, teamService, adminUserService);
     }
 
     @Test
@@ -1266,14 +1427,30 @@ class ErpFinReimburseServiceImplTest {
 
     private static ErpFinReimburseItemDO reimburseItem(Long id, String category, String amount,
                                                        Long projectId) {
+        return reimburseItem(id, category, amount, projectId, null);
+    }
+
+    private static ErpFinReimburseItemDO reimburseItem(Long id, String category, String amount,
+                                                       Long projectId, Long machineId) {
         return ErpFinReimburseItemDO.builder()
                 .id(id)
                 .reimburseId(REIMBURSE_ID)
                 .projectId(projectId)
+                .machineId(machineId)
                 .costCodeId(0L)
                 .expenseCategory(category)
                 .amount(new BigDecimal(amount))
                 .taxAmount(BigDecimal.ZERO)
+                .build();
+    }
+
+    private static ErpMachineDO machine(Long id, String name,
+                                        boolean fuelIncluded, boolean repairIncluded) {
+        return ErpMachineDO.builder()
+                .id(id)
+                .name(name)
+                .fuelIncluded(fuelIncluded)
+                .repairIncluded(repairIncluded)
                 .build();
     }
 

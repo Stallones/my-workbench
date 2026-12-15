@@ -17,12 +17,14 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DuplicateKeyException;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 
 import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.PURCHASE_CATALOG_CATEGORY_INVALID;
+import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.PURCHASE_CATALOG_DISABLED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -149,6 +151,173 @@ class ErpPurchaseCatalogServiceImplTest {
     }
 
     @Test
+    void upsertForPurchaseOrder_deferredSync_leavesExistingCatalogUntouched() {
+        ErpPurchaseCatalogDO existing = new ErpPurchaseCatalogDO().setId(10L)
+                .setName("焊条").setSpec("").setUnit("kg").setCategory("OTHER")
+                .setRefUnitPrice(new BigDecimal("8.00"))
+                .setDefaultInvoiceType(ErpInvoiceTypeEnum.SPECIAL.getType())
+                .setDefaultTaxPercent(new BigDecimal("13"))
+                .setStatus(0);
+        when(purchaseCatalogMapper.selectBySupplierIdAndNameAndSpecAndUnit(1L, "焊条", "", "kg"))
+                .thenReturn(existing);
+
+        ErpPurchaseCatalogDO result = catalogService.upsertForPurchaseOrder(1L, "PIPE_FITTING",
+                "焊条", null, "kg", new BigDecimal("6.00"),
+                ErpInvoiceTypeEnum.NORMAL.getType(), new BigDecimal("3"), true);
+
+        assertThat(result).isSameAs(existing);
+        verify(purchaseCatalogMapper, never()).updateById(any(ErpPurchaseCatalogDO.class));
+        verify(purchaseCatalogMapper, never()).insert(any(ErpPurchaseCatalogDO.class));
+    }
+
+    @Test
+    void upsertForPurchaseOrder_deferredSync_allowsFirstPurchaseDisabledOrderAutoCatalog() {
+        ErpPurchaseCatalogDO existing = new ErpPurchaseCatalogDO().setId(10L)
+                .setName("焊条").setSpec("").setUnit("kg").setCategory("OTHER")
+                .setSourceType("ORDER_AUTO")
+                .setStatus(1)
+                .setCumulativeCount(BigDecimal.ZERO)
+                .setCumulativeAmount(BigDecimal.ZERO);
+        when(purchaseCatalogMapper.selectBySupplierIdAndNameAndSpecAndUnit(1L, "焊条", "", "kg"))
+                .thenReturn(existing);
+
+        ErpPurchaseCatalogDO result = catalogService.upsertForPurchaseOrder(1L, "PIPE_FITTING",
+                "焊条", null, "kg", new BigDecimal("6.00"),
+                ErpInvoiceTypeEnum.NORMAL.getType(), new BigDecimal("3"), true);
+
+        assertThat(result).isSameAs(existing);
+        verify(purchaseCatalogMapper, never()).updateById(any(ErpPurchaseCatalogDO.class));
+        verify(purchaseCatalogMapper, never()).insert(any(ErpPurchaseCatalogDO.class));
+    }
+
+    @Test
+    void upsertForPurchaseOrder_deferredSync_rejectsDisabledManualCatalog() {
+        ErpPurchaseCatalogDO existing = new ErpPurchaseCatalogDO().setId(10L)
+                .setName("焊条").setSpec("").setUnit("kg").setCategory("OTHER")
+                .setSourceType("MANUAL")
+                .setStatus(1)
+                .setCumulativeCount(BigDecimal.ZERO)
+                .setCumulativeAmount(BigDecimal.ZERO);
+        when(purchaseCatalogMapper.selectBySupplierIdAndNameAndSpecAndUnit(1L, "焊条", "", "kg"))
+                .thenReturn(existing);
+
+        assertThatThrownBy(() -> catalogService.upsertForPurchaseOrder(1L, "PIPE_FITTING",
+                "焊条", null, "kg", new BigDecimal("6.00"),
+                ErpInvoiceTypeEnum.NORMAL.getType(), new BigDecimal("3"), true))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PURCHASE_CATALOG_DISABLED.getCode());
+        verify(purchaseCatalogMapper, never()).updateById(any(ErpPurchaseCatalogDO.class));
+        verify(purchaseCatalogMapper, never()).insert(any(ErpPurchaseCatalogDO.class));
+    }
+
+    @Test
+    void upsertForPurchaseOrder_deferredSync_rejectsDisabledOrderAutoWithHistory() {
+        ErpPurchaseCatalogDO existing = new ErpPurchaseCatalogDO().setId(10L)
+                .setName("焊条").setSpec("").setUnit("kg").setCategory("OTHER")
+                .setSourceType("ORDER_AUTO")
+                .setStatus(1)
+                .setCumulativeCount(new BigDecimal("5"))
+                .setCumulativeAmount(new BigDecimal("50"))
+                .setLastPurchaseDate(LocalDate.of(2026, 11, 21));
+        when(purchaseCatalogMapper.selectBySupplierIdAndNameAndSpecAndUnit(1L, "焊条", "", "kg"))
+                .thenReturn(existing);
+
+        assertThatThrownBy(() -> catalogService.upsertForPurchaseOrder(1L, "PIPE_FITTING",
+                "焊条", null, "kg", new BigDecimal("6.00"),
+                ErpInvoiceTypeEnum.NORMAL.getType(), new BigDecimal("3"), true))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PURCHASE_CATALOG_DISABLED.getCode());
+        verify(purchaseCatalogMapper, never()).updateById(any(ErpPurchaseCatalogDO.class));
+        verify(purchaseCatalogMapper, never()).insert(any(ErpPurchaseCatalogDO.class));
+    }
+
+    @Test
+    void upsertForPurchaseOrder_deferredSync_concurrentFirstPurchaseOrderAuto_allowed() {
+        ErpPurchaseCatalogDO concurrent = new ErpPurchaseCatalogDO().setId(11L)
+                .setSourceType("ORDER_AUTO")
+                .setStatus(1)
+                .setCumulativeCount(BigDecimal.ZERO)
+                .setCumulativeAmount(BigDecimal.ZERO);
+        when(purchaseCatalogMapper.selectBySupplierIdAndNameAndSpecAndUnit(1L, "焊条", "", "kg"))
+                .thenReturn(null, concurrent);
+        when(noRedisDAO.generate(ErpNoRedisDAO.PURCHASE_CATALOG_NO_PREFIX)).thenReturn("CGQD0003");
+        when(purchaseCatalogMapper.insert(any(ErpPurchaseCatalogDO.class)))
+                .thenThrow(new DuplicateKeyException("duplicate"));
+
+        ErpPurchaseCatalogDO result = catalogService.upsertForPurchaseOrder(1L, "PIPE_FITTING",
+                "焊条", null, "kg", new BigDecimal("6.00"),
+                ErpInvoiceTypeEnum.NORMAL.getType(), new BigDecimal("3"), true);
+
+        assertThat(result).isSameAs(concurrent);
+        verify(purchaseCatalogMapper).insert(any(ErpPurchaseCatalogDO.class));
+        verify(purchaseCatalogMapper, never()).updateById(any(ErpPurchaseCatalogDO.class));
+    }
+
+    @Test
+    void upsertForPurchaseOrder_deferredSync_concurrentDisabledManualCatalog_throws() {
+        ErpPurchaseCatalogDO concurrent = new ErpPurchaseCatalogDO().setId(11L)
+                .setSourceType("MANUAL")
+                .setStatus(1)
+                .setCumulativeCount(BigDecimal.ZERO)
+                .setCumulativeAmount(BigDecimal.ZERO);
+        when(purchaseCatalogMapper.selectBySupplierIdAndNameAndSpecAndUnit(1L, "焊条", "", "kg"))
+                .thenReturn(null, concurrent);
+        when(noRedisDAO.generate(ErpNoRedisDAO.PURCHASE_CATALOG_NO_PREFIX)).thenReturn("CGQD0004");
+        when(purchaseCatalogMapper.insert(any(ErpPurchaseCatalogDO.class)))
+                .thenThrow(new DuplicateKeyException("duplicate"));
+
+        assertThatThrownBy(() -> catalogService.upsertForPurchaseOrder(1L, "PIPE_FITTING",
+                "焊条", null, "kg", new BigDecimal("6.00"),
+                ErpInvoiceTypeEnum.NORMAL.getType(), new BigDecimal("3"), true))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PURCHASE_CATALOG_DISABLED.getCode());
+        verify(purchaseCatalogMapper).insert(any(ErpPurchaseCatalogDO.class));
+        verify(purchaseCatalogMapper, never()).updateById(any(ErpPurchaseCatalogDO.class));
+    }
+
+    @Test
+    void upsertForPurchaseOrder_deferredSync_concurrentDisabledHistoricalCatalog_throws() {
+        ErpPurchaseCatalogDO concurrent = new ErpPurchaseCatalogDO().setId(11L)
+                .setSourceType("ORDER_AUTO")
+                .setStatus(1)
+                .setCumulativeCount(BigDecimal.ZERO)
+                .setCumulativeAmount(BigDecimal.ZERO)
+                .setLastPurchaseDate(LocalDate.of(2026, 11, 21));
+        when(purchaseCatalogMapper.selectBySupplierIdAndNameAndSpecAndUnit(1L, "焊条", "", "kg"))
+                .thenReturn(null, concurrent);
+        when(noRedisDAO.generate(ErpNoRedisDAO.PURCHASE_CATALOG_NO_PREFIX)).thenReturn("CGQD0005");
+        when(purchaseCatalogMapper.insert(any(ErpPurchaseCatalogDO.class)))
+                .thenThrow(new DuplicateKeyException("duplicate"));
+
+        assertThatThrownBy(() -> catalogService.upsertForPurchaseOrder(1L, "PIPE_FITTING",
+                "焊条", null, "kg", new BigDecimal("6.00"),
+                ErpInvoiceTypeEnum.NORMAL.getType(), new BigDecimal("3"), true))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PURCHASE_CATALOG_DISABLED.getCode());
+        verify(purchaseCatalogMapper).insert(any(ErpPurchaseCatalogDO.class));
+        verify(purchaseCatalogMapper, never()).updateById(any(ErpPurchaseCatalogDO.class));
+    }
+
+    @Test
+    void upsertForPurchaseOrder_deferredSync_createsDisabledCatalogWithNeutralFinancials() {
+        when(purchaseCatalogMapper.selectBySupplierIdAndNameAndSpecAndUnit(1L, "焊条", "", "kg"))
+                .thenReturn(null);
+        when(noRedisDAO.generate(ErpNoRedisDAO.PURCHASE_CATALOG_NO_PREFIX)).thenReturn("CGQD0002");
+
+        ErpPurchaseCatalogDO result = catalogService.upsertForPurchaseOrder(1L, "PIPE_FITTING",
+                "焊条", null, "kg", new BigDecimal("6.00"),
+                ErpInvoiceTypeEnum.SPECIAL.getType(), new BigDecimal("13"), true);
+
+        assertThat(result.getStatus()).isEqualTo(1);
+        assertThat(result.getRefUnitPrice()).isEqualByComparingTo("0");
+        assertThat(result.getDefaultInvoiceType()).isEqualTo(ErpInvoiceTypeEnum.NONE.getType());
+        assertThat(result.getDefaultTaxPercent()).isEqualByComparingTo("0");
+        assertThat(result.getSourceType()).isEqualTo("ORDER_AUTO");
+        verify(supplierService).validateSupplier(1L);
+        verify(purchaseCatalogMapper).insert(result);
+    }
+
+    @Test
     void approveWriteBack_accumulatesAndRollbackFloorsAtZero() {
         ErpPurchaseCatalogDO catalog = new ErpPurchaseCatalogDO().setId(10L)
                 .setCumulativeCount(new BigDecimal("10"))
@@ -168,6 +337,82 @@ class ErpPurchaseCatalogServiceImplTest {
         assertThat(update.getRefUnitPrice()).isEqualByComparingTo("6.00");
         assertThat(update.getDefaultInvoiceType()).isEqualTo(ErpInvoiceTypeEnum.SPECIAL.getType());
         assertThat(update.getDefaultTaxPercent()).isEqualByComparingTo("13");
+        assertThat(update.getStatus()).isNull();
+    }
+
+    @Test
+    void approveWriteBack_firstPurchaseDisabledOrderAuto_enablesCatalog() {
+        ErpPurchaseCatalogDO catalog = new ErpPurchaseCatalogDO().setId(10L)
+                .setSourceType("ORDER_AUTO")
+                .setStatus(1);
+        when(purchaseCatalogMapper.selectByIdForUpdate(10L)).thenReturn(catalog);
+
+        catalogService.applyOrderApproveWriteBack(10L, new BigDecimal("6.00"),
+                ErpInvoiceTypeEnum.SPECIAL.getType(), new BigDecimal("13"),
+                new BigDecimal("5"), new BigDecimal("33.90"), LocalDate.of(2026, 11, 21));
+
+        ArgumentCaptor<ErpPurchaseCatalogDO> captor = ArgumentCaptor.forClass(ErpPurchaseCatalogDO.class);
+        verify(purchaseCatalogMapper).updateById(captor.capture());
+        ErpPurchaseCatalogDO update = captor.getValue();
+        assertThat(update.getStatus()).isZero();
+        assertThat(update.getCumulativeCount()).isEqualByComparingTo("5");
+        assertThat(update.getCumulativeAmount()).isEqualByComparingTo("33.90");
+        assertThat(update.getLastPurchaseDate()).isEqualTo(LocalDate.of(2026, 11, 21));
+    }
+
+    @Test
+    void approveWriteBack_disabledManualCatalog_doesNotEnable() {
+        ErpPurchaseCatalogDO catalog = new ErpPurchaseCatalogDO().setId(10L)
+                .setSourceType("MANUAL")
+                .setStatus(1)
+                .setCumulativeCount(BigDecimal.ZERO)
+                .setCumulativeAmount(BigDecimal.ZERO);
+        when(purchaseCatalogMapper.selectByIdForUpdate(10L)).thenReturn(catalog);
+
+        catalogService.applyOrderApproveWriteBack(10L, new BigDecimal("6.00"),
+                ErpInvoiceTypeEnum.SPECIAL.getType(), new BigDecimal("13"),
+                new BigDecimal("5"), new BigDecimal("33.90"), LocalDate.of(2026, 11, 21));
+
+        ArgumentCaptor<ErpPurchaseCatalogDO> captor = ArgumentCaptor.forClass(ErpPurchaseCatalogDO.class);
+        verify(purchaseCatalogMapper).updateById(captor.capture());
+        assertThat(captor.getValue().getStatus()).isNull();
+    }
+
+    @Test
+    void approveWriteBack_disabledOrderAutoWithPurchaseDate_doesNotEnable() {
+        ErpPurchaseCatalogDO catalog = new ErpPurchaseCatalogDO().setId(10L)
+                .setSourceType("ORDER_AUTO")
+                .setStatus(1)
+                .setCumulativeCount(BigDecimal.ZERO)
+                .setCumulativeAmount(BigDecimal.ZERO)
+                .setLastPurchaseDate(LocalDate.of(2026, 11, 1));
+        when(purchaseCatalogMapper.selectByIdForUpdate(10L)).thenReturn(catalog);
+
+        catalogService.applyOrderApproveWriteBack(10L, new BigDecimal("6.00"),
+                ErpInvoiceTypeEnum.SPECIAL.getType(), new BigDecimal("13"),
+                new BigDecimal("5"), new BigDecimal("33.90"), LocalDate.of(2026, 11, 21));
+
+        ArgumentCaptor<ErpPurchaseCatalogDO> captor = ArgumentCaptor.forClass(ErpPurchaseCatalogDO.class);
+        verify(purchaseCatalogMapper).updateById(captor.capture());
+        assertThat(captor.getValue().getStatus()).isNull();
+    }
+
+    @Test
+    void approveWriteBack_disabledOrderAutoWithCumulativeHistory_doesNotEnable() {
+        ErpPurchaseCatalogDO catalog = new ErpPurchaseCatalogDO().setId(10L)
+                .setSourceType("ORDER_AUTO")
+                .setStatus(1)
+                .setCumulativeCount(BigDecimal.ONE)
+                .setCumulativeAmount(new BigDecimal("10"));
+        when(purchaseCatalogMapper.selectByIdForUpdate(10L)).thenReturn(catalog);
+
+        catalogService.applyOrderApproveWriteBack(10L, new BigDecimal("6.00"),
+                ErpInvoiceTypeEnum.SPECIAL.getType(), new BigDecimal("13"),
+                new BigDecimal("5"), new BigDecimal("33.90"), LocalDate.of(2026, 11, 21));
+
+        ArgumentCaptor<ErpPurchaseCatalogDO> captor = ArgumentCaptor.forClass(ErpPurchaseCatalogDO.class);
+        verify(purchaseCatalogMapper).updateById(captor.capture());
+        assertThat(captor.getValue().getStatus()).isNull();
     }
 
     @Test

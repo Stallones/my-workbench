@@ -45,7 +45,6 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburs
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimbursePurchaseInMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
-import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.enums.ExpenseCategoryEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.LoanOffsetBizTypeEnum;
@@ -159,6 +158,7 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         normalizeQuickFields(createReqVO);
         validateReimburseFields(createReqVO);
         List<ErpFinReimburseItemDO> items = resolveReimburseItems(createReqVO);
+        validateMachineIncludedConflicts(items);
         validatePayWithSalaryRules(createReqVO.getApplicantType(),
                 Boolean.TRUE.equals(createReqVO.getPayWithSalary()),
                 createReqVO.getProjectId(), items);
@@ -201,6 +201,7 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         normalizeQuickFields(updateReqVO);
         validateReimburseFields(updateReqVO);
         List<ErpFinReimburseItemDO> items = resolveReimburseItems(updateReqVO);
+        validateMachineIncludedConflicts(items);
         validatePayWithSalaryRules(updateReqVO.getApplicantType(),
                 Boolean.TRUE.equals(updateReqVO.getPayWithSalary()),
                 updateReqVO.getProjectId(), items);
@@ -481,6 +482,8 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         if (CollUtil.isEmpty(items)) {
             throw exception(REIMBURSE_ITEM_EMPTY);
         }
+        // 审批时重新校验含油/含修冲突：以落库的覆盖标记与原因备注为准
+        validateMachineIncludedConflicts(items);
         // 2.2 关联采购入库单：审批时复核可核销余额；已关联采购垫付的报销严禁再写项目成本
         List<ErpFinReimbursePurchaseInDO> purchaseLinks =
                 reimbursePurchaseInMapper.selectListByReimburseId(approveReqVO.getId());
@@ -987,7 +990,8 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
             if (reqItem.getProjectId() != null && !projectMap.containsKey(reqItem.getProjectId())) {
                 throw exception(PROJECT_NOT_EXISTS);
             }
-            // 3A 口径：关联机械可选且不再拦截含油/含修冲突，零星机械维修/加油直接入机械成本
+            // 3A 口径：关联机械可选，零星机械维修/机械用油直接入机械成本；含油/含修冲突由
+            // validateMachineIncludedConflicts 统一校验
             if (reqItem.getMachineId() != null && !machineMap.containsKey(reqItem.getMachineId())) {
                 throw exception(MACHINE_NOT_EXISTS);
             }
@@ -1105,24 +1109,6 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
     }
 
     /**
-     * 报销费用分类 → 项目成本类型映射。
-     *
-     * 机械油料/维修归 MACHINE，材料杂费归 MATERIAL，其余（车船、差旅、餐费、住宿、其他）归 EXPENSE。
-     * 随工资发放的报销也只在审批时按本规则写一次成本，工资单确认不重复写 reimburseAmount。
-     */
-    static String resolveCostType(String expenseCategory) {
-        if (isMachineFuelCategory(expenseCategory)
-                || isMachineRepairCategory(expenseCategory)) {
-            return CostTypeEnum.MACHINE.getCostType();
-        }
-        if (ExpenseCategoryEnum.MATERIAL_MISC.getCategory().equals(expenseCategory)
-                || ExpenseCategoryEnum.PURCHASE_ADVANCE.getCategory().equals(expenseCategory)) {
-            return CostTypeEnum.MATERIAL.getCostType();
-        }
-        return CostTypeEnum.EXPENSE.getCostType();
-    }
-
-    /**
      * 审批时重新校验油修防双计冲突：以落库的 allowIncludedOverride 为准，且必须保留覆盖原因。
      */
     private void validateMachineIncludedConflicts(List<ErpFinReimburseItemDO> items) {
@@ -1221,6 +1207,9 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         claimantType = StrUtil.isBlank(claimantType) ? ReimburseApplicantTypeEnum.OTHER.getType()
                 : claimantType.trim().toUpperCase();
         Long claimantId = reqVO.getClaimantId() != null ? reqVO.getClaimantId() : reqVO.getApplicantId();
+        if (claimantId != null && claimantId <= 0) {
+            claimantId = null;
+        }
         reqVO.setClaimantType(claimantType);
         reqVO.setClaimantId(claimantId);
         reqVO.setApplicantType(claimantType);
@@ -1267,28 +1256,57 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
     }
 
     /**
-     * 报销人姓名：自由输入优先；选择系统工人/班组/员工时按编号回填姓名。
+     * 报销人姓名：自由输入优先；选择系统工人/班组/员工时必须与档案姓名一致，缺省时按编号回填。
      */
     private String resolveClaimantName(String claimantType, Long claimantId, String claimantName) {
-        if (StrUtil.isNotBlank(claimantName)) {
-            return claimantName.trim();
+        String trimmedName = StrUtil.trimToNull(claimantName);
+        if (ReimburseApplicantTypeEnum.OTHER.getType().equals(claimantType)) {
+            if (trimmedName != null) {
+                return trimmedName;
+            }
+            throw exception(REIMBURSE_CLAIMANT_INVALID, claimantType, claimantId);
         }
         if (claimantId == null) {
+            if (trimmedName != null) {
+                return trimmedName;
+            }
             throw exception(REIMBURSE_CLAIMANT_INVALID, claimantType, null);
         }
         if (ReimburseApplicantTypeEnum.WORKER.getType().equals(claimantType)) {
             ErpWorkerDO worker = workerService.validateWorkerExists(claimantId);
-            return worker != null ? worker.getName() : null;
+            return resolveAndValidateClaimantName(claimantType, claimantId,
+                    worker != null ? worker.getName() : null, trimmedName);
         }
         if (ReimburseApplicantTypeEnum.TEAM.getType().equals(claimantType)) {
             ErpTeamDO team = teamService.validateTeamExists(claimantId);
-            return team != null ? team.getName() : null;
+            return resolveAndValidateClaimantName(claimantType, claimantId,
+                    team != null ? team.getName() : null, trimmedName);
         }
         if (ReimburseApplicantTypeEnum.EMPLOYEE.getType().equals(claimantType)) {
             AdminUserDO user = adminUserService.getUser(claimantId);
-            return user != null ? user.getNickname() : null;
+            return resolveAndValidateClaimantName(claimantType, claimantId,
+                    user != null ? user.getNickname() : null, trimmedName);
         }
         throw exception(REIMBURSE_CLAIMANT_INVALID, claimantType, claimantId);
+    }
+
+    /**
+     * 校验输入的报销人姓名与所选档案姓名一致；输入为空时回填档案姓名。
+     */
+    private static String resolveAndValidateClaimantName(String claimantType, Long claimantId,
+                                                          String archiveName, String inputName) {
+        if (StrUtil.isBlank(archiveName)) {
+            return inputName;
+        }
+        String normalizedArchiveName = archiveName.trim();
+        if (inputName == null) {
+            return normalizedArchiveName;
+        }
+        if (!StrUtil.equals(inputName, normalizedArchiveName)) {
+            throw exception(REIMBURSE_CLAIMANT_NAME_MISMATCH,
+                    inputName, claimantType, claimantId, normalizedArchiveName);
+        }
+        return inputName;
     }
 
     /**
@@ -1330,8 +1348,10 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
                 .amount(scale(reqVO.getAmount()))
                 .taxAmount(zero())
                 .workerId(workerId)
-                .allowIncludedOverride(false)
+                .machineId(reqVO.getMachineId())
+                .allowIncludedOverride(Boolean.TRUE.equals(reqVO.getAllowIncludedOverride()))
                 .description(reqVO.getSummary())
+                .remark(StrUtil.trimToNull(reqVO.getRemark()))
                 .build());
     }
 
@@ -1634,7 +1654,8 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
             }
             ProjectCostSaveReqVO costReqVO = new ProjectCostSaveReqVO();
             costReqVO.setProjectId(projectId);
-            costReqVO.setCostType(resolveCostType(item.getExpenseCategory()));
+            costReqVO.setCostType(ErpReimburseCostClassifier.resolveCostType(
+                    item.getExpenseCategory(), item.getMachineId()));
             costReqVO.setCostCodeId(item.getCostCodeId() != null ? item.getCostCodeId() : 0L);
             costReqVO.setSourceType(DocumentBizTypeConstants.REIMBURSE);
             costReqVO.setSourceId(reimburse.getId());

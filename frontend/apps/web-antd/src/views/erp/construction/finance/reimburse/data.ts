@@ -2,6 +2,7 @@ import type { VbenFormSchema } from '#/adapter/form';
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionFinanceApi } from '#/api/erp/construction/finance';
 
+import { getMachineSimpleList } from '#/api/erp/construction/machine';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 
 import { formatMoney, REIMBURSE_STATUS } from '../constants';
@@ -13,10 +14,21 @@ export const PRESET_EXPENSE_CATEGORY_OPTIONS = [
   { label: '住宿', value: 'HOTEL' },
   { label: '采购', value: 'PURCHASE_ADVANCE' },
   { label: '机械', value: 'REPAIR' },
-  { label: '加油', value: 'FUEL' },
+  { label: '加油/车辆', value: 'FUEL' },
   { label: '路费', value: 'TRAVEL' },
   { label: '其他', value: 'OTHER' },
 ];
+
+const MACHINE_EXPENSE_CATEGORIES = new Set([
+  'FUEL',
+  'MACHINE_FUEL',
+  'MACHINE_REPAIR',
+  'REPAIR',
+]);
+
+export function isMachineExpenseCategory(value?: null | string) {
+  return Boolean(value && MACHINE_EXPENSE_CATEGORIES.has(value));
+}
 
 /** 历史费用分类标签兜底（兼容已有历史单据展示） */
 const LEGACY_EXPENSE_CATEGORY_LABELS: Record<string, string> = {
@@ -237,6 +249,41 @@ export function useReimburseFormSchema(options?: {
       rules: 'selectRequired',
     },
     {
+      fieldName: 'machineId',
+      label: '关联机械',
+      component: 'ApiSelect',
+      dependencies: {
+        triggerFields: ['expenseCategory'],
+        show: (values) => isMachineExpenseCategory(values.expenseCategory),
+      },
+      componentProps: {
+        api: getMachineSimpleList,
+        labelField: 'name',
+        valueField: 'id',
+        allowClear: true,
+        showSearch: true,
+        placeholder: '可选：选择关联机械',
+      },
+      help: '可选：油料/维修费用关联具体机械，便于按机械归集成本',
+    },
+    {
+      fieldName: 'allowIncludedOverride',
+      label: '覆盖含油/含修冲突',
+      component: 'Switch',
+      dependencies: {
+        triggerFields: ['expenseCategory', 'machineId'],
+        show: (values) =>
+          Boolean(values.machineId) &&
+          isMachineExpenseCategory(values.expenseCategory),
+      },
+      defaultValue: false,
+      componentProps: {
+        checkedChildren: '确认覆盖',
+        unCheckedChildren: '默认拦截',
+      },
+      help: '所选机械租金已含油/含修时默认拦截；确需报销请开启并在备注中填写原因',
+    },
+    {
       fieldName: 'amount',
       label: '金额',
       component: 'InputNumber',
@@ -279,8 +326,17 @@ export function useReimburseFormSchema(options?: {
       fieldName: 'remark',
       label: '备注',
       component: 'Textarea',
+      dependencies: {
+        triggerFields: ['allowIncludedOverride', 'expenseCategory', 'machineId'],
+        rules: (values) =>
+          values.allowIncludedOverride &&
+          values.machineId &&
+          isMachineExpenseCategory(values.expenseCategory)
+            ? 'required'
+            : null,
+      },
       componentProps: {
-        placeholder: '备注（可选）',
+        placeholder: '备注（可选）；覆盖含油/含修冲突时必填原因',
         rows: 2,
       },
       formItemClass: 'col-span-2',

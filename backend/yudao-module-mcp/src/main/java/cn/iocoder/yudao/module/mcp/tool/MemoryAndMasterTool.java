@@ -372,24 +372,18 @@ public class MemoryAndMasterTool {
 
         Long resultId;
         String resultNo = StrUtil.trimToEmpty(code);
-        Object detail;
+        Map<String, Object> detail;
         switch (normalizedType) {
             case "WORKER" -> {
                 WorkerSaveReqVO reqVO = new WorkerSaveReqVO();
                 reqVO.setId(existingId);
                 reqVO.setName(trimmedName);
-                reqVO.setIdCard(McpToolSupport.toStr(extra.get("idCard")));
+                reqVO.setIdCard(isUpdate ? null : McpToolSupport.toStr(extra.get("idCard")));
                 reqVO.setMobile(McpToolSupport.toStr(extra.get("mobile")));
-                reqVO.setWorkTypeId(McpToolSupport.toLong(extra.get("workTypeId")));
-                reqVO.setDefaultDailyWage(McpToolSupport.toBigDecimal(extra.get("defaultDailyWage")));
-                reqVO.setBankName(McpToolSupport.toStr(extra.get("bankName")));
-                reqVO.setBankAccount(McpToolSupport.toStr(extra.get("bankAccount")));
-                reqVO.setBankAccountName(McpToolSupport.toStr(extra.get("bankAccountName")));
-                reqVO.setTaxType(McpToolSupport.toStr(extra.get("taxType")));
+                reqVO.setWorkTypeId(isUpdate ? null : McpToolSupport.toLong(extra.get("workTypeId")));
                 reqVO.setEntryDate(McpToolSupport.parseDate(McpToolSupport.toStr(extra.get("entryDate")), null));
                 reqVO.setLeaveDate(McpToolSupport.parseDate(McpToolSupport.toStr(extra.get("leaveDate")), null));
-                Integer requestedStatus = McpToolSupport.toInteger(extra.get("status"));
-                reqVO.setStatus(isUpdate ? requestedStatus : (requestedStatus != null ? requestedStatus : WorkerStatusEnum.DISABLED.getStatus()));
+                reqVO.setStatus(isUpdate ? null : WorkerStatusEnum.DISABLED.getStatus());
                 reqVO.setRemark(McpToolSupport.toStr(extra.get("remark")));
                 if (!isUpdate && StrUtil.isBlank(reqVO.getIdCard())) {
                     return McpToolResult.validationError("新增工人档案必须提供身份证号 idCard");
@@ -402,17 +396,22 @@ public class MemoryAndMasterTool {
                 }
                 WorkerRespVO vo = workerService.getWorkerVO(resultId);
                 resultNo = vo != null ? vo.getNo() : resultNo;
-                detail = vo != null ? vo : Map.of("id", resultId, "name", trimmedName);
+                detail = buildMasterDataSummary(
+                        resultId,
+                        vo != null ? StrUtil.blankToDefault(vo.getName(), trimmedName) : trimmedName,
+                        "no",
+                        vo != null ? vo.getNo() : null,
+                        vo != null ? vo.getStatus() : null,
+                        null);
             }
             case "TEAM" -> {
                 TeamSaveReqVO reqVO = new TeamSaveReqVO();
                 reqVO.setId(existingId);
                 reqVO.setName(trimmedName);
                 reqVO.setProjectId(McpToolSupport.toLong(extra.get("projectId")));
-                reqVO.setWorkTypeId(McpToolSupport.toLong(extra.get("workTypeId")));
+                reqVO.setWorkTypeId(isUpdate ? null : McpToolSupport.toLong(extra.get("workTypeId")));
                 reqVO.setLeaderWorkerId(McpToolSupport.toLong(extra.get("leaderWorkerId")));
-                Integer requestedStatus = McpToolSupport.toInteger(extra.get("status"));
-                reqVO.setStatus(isUpdate ? requestedStatus : (requestedStatus != null ? requestedStatus : WorkerStatusEnum.DISABLED.getStatus()));
+                reqVO.setStatus(isUpdate ? null : WorkerStatusEnum.DISABLED.getStatus());
                 reqVO.setRemark(McpToolSupport.toStr(extra.get("remark")));
                 if (reqVO.getProjectId() != null) {
                     McpAuditContext.setProjectId(reqVO.getProjectId());
@@ -425,7 +424,13 @@ public class MemoryAndMasterTool {
                 }
                 TeamRespVO vo = teamService.getTeamVO(resultId);
                 resultNo = vo != null ? vo.getNo() : resultNo;
-                detail = vo != null ? vo : Map.of("id", resultId, "name", trimmedName);
+                detail = buildMasterDataSummary(
+                        resultId,
+                        vo != null ? StrUtil.blankToDefault(vo.getName(), trimmedName) : trimmedName,
+                        "no",
+                        vo != null ? vo.getNo() : null,
+                        vo != null ? vo.getStatus() : null,
+                        null);
             }
             case "SUPPLIER" -> {
                 ErpSupplierSaveReqVO reqVO = new ErpSupplierSaveReqVO();
@@ -436,25 +441,17 @@ public class MemoryAndMasterTool {
                 reqVO.setMobile(McpToolSupport.toStr(extra.get("mobile")));
                 reqVO.setTelephone(McpToolSupport.toStr(extra.get("telephone")));
                 reqVO.setEmail(McpToolSupport.toStr(extra.get("email")));
-                reqVO.setTaxNo(McpToolSupport.toStr(extra.get("taxNo")));
-                reqVO.setTaxPercent(McpToolSupport.toBigDecimal(extra.get("taxPercent")));
-                reqVO.setBankName(McpToolSupport.toStr(extra.get("bankName")));
-                reqVO.setBankAccount(McpToolSupport.toStr(extra.get("bankAccount")));
-                reqVO.setBankAddress(McpToolSupport.toStr(extra.get("bankAddress")));
-                Integer requestedStatus = McpToolSupport.toInteger(extra.get("status"));
+                ErpSupplierDO existingSupplier = isUpdate ? supplierService.getSupplier(existingId) : null;
                 if (isUpdate) {
-                    Integer resolvedStatus = requestedStatus;
-                    if (resolvedStatus == null) {
-                        ErpSupplierDO existing = supplierService.getSupplier(existingId);
-                        resolvedStatus = existing != null && existing.getStatus() != null
-                                ? existing.getStatus()
-                                : CommonStatusEnum.DISABLE.getStatus();
-                    }
-                    reqVO.setStatus(resolvedStatus);
+                    reqVO.setStatus(existingSupplier != null && existingSupplier.getStatus() != null
+                            ? existingSupplier.getStatus()
+                            : CommonStatusEnum.DISABLE.getStatus());
+                    reqVO.setSort(existingSupplier != null && existingSupplier.getSort() != null
+                            ? existingSupplier.getSort() : 0);
                 } else {
-                    reqVO.setStatus(requestedStatus != null ? requestedStatus : CommonStatusEnum.DISABLE.getStatus());
+                    reqVO.setStatus(CommonStatusEnum.DISABLE.getStatus());
+                    reqVO.setSort(0);
                 }
-                reqVO.setSort(extra.get("sort") != null ? McpToolSupport.toInteger(extra.get("sort")) : 0);
                 reqVO.setRemark(McpToolSupport.toStr(extra.get("remark")));
                 if (isUpdate) {
                     supplierService.updateSupplier(reqVO);
@@ -463,23 +460,33 @@ public class MemoryAndMasterTool {
                     resultId = supplierService.createSupplier(reqVO);
                 }
                 ErpSupplierDO supplier = supplierService.getSupplier(resultId);
-                detail = supplier != null ? supplier : Map.of("id", resultId, "name", trimmedName);
+                detail = buildMasterDataSummary(
+                        resultId,
+                        supplier != null ? StrUtil.blankToDefault(supplier.getName(), trimmedName) : trimmedName,
+                        null,
+                        null,
+                        supplier != null ? supplier.getStatus() : null,
+                        null);
             }
             case "CATALOG" -> {
                 ErpPurchaseCatalogSaveReqVO reqVO = new ErpPurchaseCatalogSaveReqVO();
+                ErpPurchaseCatalogDO existingCatalog = isUpdate
+                        ? purchaseCatalogService.getPurchaseCatalog(existingId) : null;
                 reqVO.setId(existingId);
                 reqVO.setName(trimmedName);
-                reqVO.setCategory(McpToolSupport.toStr(extra.get("category")));
-                reqVO.setSpec(McpToolSupport.toStr(extra.get("spec")));
-                reqVO.setUnit(McpToolSupport.toStr(extra.get("unit")));
-                reqVO.setSupplierId(McpToolSupport.toLong(extra.get("supplierId")));
-                reqVO.setRefUnitPrice(McpToolSupport.toBigDecimal(extra.get("refUnitPrice")));
-                reqVO.setDefaultInvoiceType(McpToolSupport.toStr(extra.get("defaultInvoiceType")));
-                reqVO.setDefaultTaxPercent(McpToolSupport.toBigDecimal(extra.get("defaultTaxPercent")));
-                Integer requestedStatus = McpToolSupport.toInteger(extra.get("status"));
-                reqVO.setStatus(isUpdate
-                        ? requestedStatus
-                        : (requestedStatus != null ? requestedStatus : CommonStatusEnum.ENABLE.getStatus()));
+                reqVO.setCategory(extra.containsKey("category")
+                        ? McpToolSupport.toStr(extra.get("category"))
+                        : (existingCatalog != null ? existingCatalog.getCategory() : null));
+                reqVO.setSpec(extra.containsKey("spec")
+                        ? McpToolSupport.toStr(extra.get("spec"))
+                        : (existingCatalog != null ? existingCatalog.getSpec() : null));
+                reqVO.setUnit(isUpdate
+                        ? (existingCatalog != null ? existingCatalog.getUnit() : null)
+                        : McpToolSupport.toStr(extra.get("unit")));
+                reqVO.setSupplierId(isUpdate
+                        ? (existingCatalog != null ? existingCatalog.getSupplierId() : null)
+                        : McpToolSupport.toLong(extra.get("supplierId")));
+                reqVO.setStatus(isUpdate ? null : CommonStatusEnum.DISABLE.getStatus());
                 reqVO.setRemark(McpToolSupport.toStr(extra.get("remark")));
                 if (reqVO.getSupplierId() == null || StrUtil.isBlank(reqVO.getUnit())) {
                     return McpToolResult.validationError("采购物料目录必须提供 supplierId 和 unit");
@@ -492,25 +499,46 @@ public class MemoryAndMasterTool {
                 }
                 ErpPurchaseCatalogDO catalog = purchaseCatalogService.getPurchaseCatalog(resultId);
                 resultNo = catalog != null ? catalog.getCode() : resultNo;
-                detail = catalog != null ? catalog : Map.of("id", resultId, "name", trimmedName);
+                detail = buildMasterDataSummary(
+                        resultId,
+                        catalog != null ? StrUtil.blankToDefault(catalog.getName(), trimmedName) : trimmedName,
+                        "code",
+                        catalog != null ? catalog.getCode() : null,
+                        catalog != null ? catalog.getStatus() : null,
+                        null);
             }
             case "MACHINE" -> {
                 MachineSaveReqVO reqVO = new MachineSaveReqVO();
+                MachineRespVO existingMachine = null;
+                if (isUpdate) {
+                    existingMachine = machineService.getMachine(existingId);
+                    if (existingMachine == null) {
+                        return McpToolResult.validationError("机械档案不存在：" + existingId);
+                    }
+                }
                 reqVO.setId(existingId);
                 reqVO.setName(trimmedName);
-                reqVO.setModel(McpToolSupport.toStr(extra.get("model")));
-                reqVO.setPlateOrSerial(McpToolSupport.toStr(extra.get("plateOrSerial")));
-                reqVO.setOwnershipType(StrUtil.blankToDefault(McpToolSupport.toStr(extra.get("ownershipType")), "LEASED"));
-                reqVO.setSupplierId(McpToolSupport.toLong(extra.get("supplierId")));
-                reqVO.setBillingUnit(StrUtil.blankToDefault(McpToolSupport.toStr(extra.get("billingUnit")), "DAY"));
-                reqVO.setDefaultDailyRate(McpToolSupport.toBigDecimal(extra.get("defaultDailyRate")));
-                reqVO.setFuelIncluded(McpToolSupport.toBoolean(extra.get("fuelIncluded")));
-                reqVO.setRepairIncluded(McpToolSupport.toBoolean(extra.get("repairIncluded")));
-                Integer requestedStatus = McpToolSupport.toInteger(extra.get("status"));
-                reqVO.setStatus(isUpdate
-                        ? requestedStatus
-                        : (requestedStatus != null ? requestedStatus : MachineStatusEnum.DISABLE.getStatus()));
-                reqVO.setRemark(McpToolSupport.toStr(extra.get("remark")));
+                reqVO.setModel(extra.containsKey("model")
+                        ? McpToolSupport.toStr(extra.get("model"))
+                        : (existingMachine != null ? existingMachine.getModel() : null));
+                reqVO.setPlateOrSerial(extra.containsKey("plateOrSerial")
+                        ? McpToolSupport.toStr(extra.get("plateOrSerial"))
+                        : (existingMachine != null ? existingMachine.getPlateOrSerial() : null));
+                if (isUpdate) {
+                    reqVO.setOwnershipType(existingMachine.getOwnershipType());
+                    reqVO.setSupplierId(existingMachine.getSupplierId());
+                    reqVO.setBillingUnit(StrUtil.blankToDefault(existingMachine.getBillingUnit(), "DAY"));
+                    reqVO.setStatus(null);
+                } else {
+                    reqVO.setOwnershipType(StrUtil.blankToDefault(
+                            McpToolSupport.toStr(extra.get("ownershipType")), "LEASED"));
+                    reqVO.setSupplierId(McpToolSupport.toLong(extra.get("supplierId")));
+                    reqVO.setBillingUnit("DAY");
+                    reqVO.setStatus(MachineStatusEnum.DISABLE.getStatus());
+                }
+                reqVO.setRemark(extra.containsKey("remark")
+                        ? McpToolSupport.toStr(extra.get("remark"))
+                        : (existingMachine != null ? existingMachine.getRemark() : null));
                 if (isUpdate) {
                     machineService.updateMachine(reqVO);
                     resultId = existingId;
@@ -519,7 +547,16 @@ public class MemoryAndMasterTool {
                 }
                 MachineRespVO vo = machineService.getMachine(resultId);
                 resultNo = vo != null ? vo.getNo() : resultNo;
-                detail = vo != null ? vo : Map.of("id", resultId, "name", trimmedName);
+                String ownershipType = vo != null
+                        ? StrUtil.blankToDefault(vo.getOwnershipType(), reqVO.getOwnershipType())
+                        : reqVO.getOwnershipType();
+                detail = buildMasterDataSummary(
+                        resultId,
+                        vo != null ? StrUtil.blankToDefault(vo.getName(), trimmedName) : trimmedName,
+                        "no",
+                        vo != null ? vo.getNo() : null,
+                        vo != null ? vo.getStatus() : null,
+                        ownershipType);
             }
             default -> {
                 return McpToolResult.validationError("不支持的主数据类型：" + entityType);
@@ -533,6 +570,26 @@ public class MemoryAndMasterTool {
                 bizRef,
                 detail);
         return McpToolSupport.cacheAndReturn(idempotencyService, "erp_upsert_master_data", idempotencyKey, result);
+    }
+
+    private static Map<String, Object> buildMasterDataSummary(Long id, String name, String codeField,
+                                                             String codeValue, Integer status,
+                                                             String ownershipType) {
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("id", id);
+        if (StrUtil.isNotBlank(name)) {
+            summary.put("name", name);
+        }
+        if (StrUtil.isNotBlank(codeField) && StrUtil.isNotBlank(codeValue)) {
+            summary.put(codeField, codeValue);
+        }
+        if (status != null) {
+            summary.put("status", status);
+        }
+        if (StrUtil.isNotBlank(ownershipType)) {
+            summary.put("ownershipType", ownershipType);
+        }
+        return summary;
     }
 
     private List<MemoryMarkdownEngine.MemoryTableRow> findMemoryAliasMatches(String entityType, String kw, Long projectId) {

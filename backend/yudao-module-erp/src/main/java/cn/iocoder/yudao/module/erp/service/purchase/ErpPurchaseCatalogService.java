@@ -55,6 +55,17 @@ public interface ErpPurchaseCatalogService {
                                                 String invoiceType, BigDecimal taxPercent);
 
     /**
+     * 采购订单行沉淀/复用采购清单。
+     *
+     * @param deferFinancialSync true 时：已存在清单不刷新参考价/票税/分类；新建清单默认停用且参考价/税率归零，
+     *                           待人工确认或订单审批通过后再回写
+     */
+    ErpPurchaseCatalogDO upsertForPurchaseOrder(Long supplierId, String category, String name, String spec,
+                                                String unit, BigDecimal refUnitPrice,
+                                                String invoiceType, BigDecimal taxPercent,
+                                                boolean deferFinancialSync);
+
+    /**
      * 采购订单审批通过时回写采购清单：最新参考价、票税、最近采购日、累计量/额。
      */
     void applyOrderApproveWriteBack(Long catalogId, BigDecimal refUnitPrice, String invoiceType,

@@ -2,13 +2,13 @@ package cn.iocoder.yudao.module.mcp.tool.gateway;
 
 import cn.iocoder.yudao.module.erp.construction.enums.AttendanceTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.EngChangeTypeEnum;
-import cn.iocoder.yudao.module.erp.construction.enums.TaxTypeEnum;
 import cn.iocoder.yudao.module.erp.enums.purchase.ErpSupplierTypeEnum;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -43,8 +43,14 @@ class ErpResourceCatalogSyncTest {
                 .map(ErpResourceSpec.FieldSpec::getName)
                 .toList();
         assertThat(writeFieldNames)
-                .contains("claimantName", "payWithSalary", "expenseCategory")
+                .contains("claimantName", "payWithSalary", "expenseCategory",
+                        "machineId", "allowIncludedOverride")
                 .doesNotContain("originalPayChannel", "claimantType", "status");
+        ErpResourceSpec.FieldSpec claimantNameField = spec.getWriteFields().stream()
+                .filter(f -> "claimantName".equals(f.getName()))
+                .findFirst().orElseThrow();
+        assertThat(claimantNameField.isRequired()).isFalse();
+        assertThat(claimantNameField.getRequiredMode()).isEqualTo("CONDITIONAL");
 
         ErpResourceSpec.FieldSpec catWriteField = spec.getWriteFields().stream()
                 .filter(f -> "expenseCategory".equals(f.getName()))
@@ -81,16 +87,26 @@ class ErpResourceCatalogSyncTest {
                     .doesNotContain("code", "status");
         }
         ErpResourceSpec machine = catalog.get("MACHINE");
-        assertThat(machine.getWriteFields())
-                .extracting(ErpResourceSpec.FieldSpec::getName)
-                .doesNotContain("billingUnit");
+        assertThat(writeFieldNames(machine)).doesNotContain("billingUnit");
+
+        // 2.1 财务计费/资金敏感字段不得暴露给外部写入
+        assertThat(writeFieldNames(catalog.get("WORKER")))
+                .doesNotContain("defaultDailyWage", "taxType", "bankName", "bankAccount", "bankAccountName");
+        assertThat(writeFieldNames(catalog.get("SUPPLIER")))
+                .doesNotContain("taxNo", "taxPercent", "bankName", "bankAccount", "bankAddress");
+        assertThat(writeFieldNames(catalog.get("CATALOG")))
+                .doesNotContain("refUnitPrice", "defaultInvoiceType", "defaultTaxPercent");
+        assertThat(writeFieldNames(machine))
+                .doesNotContain("defaultDailyRate", "fuelIncluded", "repairIncluded");
+        assertThat(findWriteField(machine, "ownershipType").isCreateOnly()).isTrue();
+        assertThat(findWriteField(machine, "supplierId").isCreateOnly()).isTrue();
+        assertThat(findWriteField(catalog.get("WORKER"), "idCard").isCreateOnly()).isTrue();
+        assertThat(findWriteField(catalog.get("WORKER"), "workTypeId").isCreateOnly()).isTrue();
+        assertThat(findWriteField(catalog.get("TEAM"), "workTypeId").isCreateOnly()).isTrue();
+        assertThat(findWriteField(catalog.get("CATALOG"), "supplierId").isCreateOnly()).isTrue();
+        assertThat(findWriteField(catalog.get("CATALOG"), "unit").isCreateOnly()).isTrue();
 
         // 3. 枚举值对齐后端 Java Enum
-        ErpResourceSpec.FieldSpec taxType = catalog.get("WORKER").getWriteFields().stream()
-                .filter(f -> "taxType".equals(f.getName()))
-                .findFirst().orElseThrow();
-        assertThat(taxType.getEnumValues()).containsExactlyInAnyOrder(TaxTypeEnum.ARRAYS);
-
         ErpResourceSpec.FieldSpec supType = catalog.get("SUPPLIER").getWriteFields().stream()
                 .filter(f -> "supplierType".equals(f.getName()))
                 .findFirst().orElseThrow();
@@ -106,6 +122,10 @@ class ErpResourceCatalogSyncTest {
                 .filter(f -> "changeType".equals(f.getName()))
                 .findFirst().orElseThrow();
         assertThat(changeType.getEnumValues()).containsExactlyInAnyOrder(EngChangeTypeEnum.ARRAYS);
+
+        // 3.1 MCP 采购入口只应具备采购订单创建权限，不再自动审批订单或创建入库单
+        assertThat(catalog.get("PURCHASE_IN").getCreatePermissions())
+                .containsExactly("erp:purchase-order:create");
 
         // 4. V59 已下线作废状态的单据 statusEnum 不含已作废
         assertThat(catalog.get("MACHINE_SHIFT").getStatusEnum()).containsOnlyKeys("0", "10");
@@ -123,6 +143,62 @@ class ErpResourceCatalogSyncTest {
                 .filter(f -> "weatherTypes".equals(f.getName()))
                 .findFirst().orElseThrow();
         assertThat(weatherField.getEnumValues()).containsExactlyInAnyOrder("SUNNY", "CLOUDY", "RAINY", "SNOWY");
+    }
+
+    @Test
+    void externalMasterDataWrites_rejectFinancialSensitiveFieldsAndCreateOnlyMutations() {
+        Map<String, List<String>> sensitiveFields = Map.of(
+                "WORKER", List.of("defaultDailyWage", "taxType", "bankName", "bankAccount", "bankAccountName"),
+                "SUPPLIER", List.of("taxNo", "taxPercent", "bankName", "bankAccount", "bankAddress"),
+                "CATALOG", List.of("refUnitPrice", "defaultInvoiceType", "defaultTaxPercent"),
+                "MACHINE", List.of("defaultDailyRate", "fuelIncluded", "repairIncluded"));
+        for (Map.Entry<String, List<String>> entry : sensitiveFields.entrySet()) {
+            ErpResourceSpec spec = catalog.get(entry.getKey());
+            for (String field : entry.getValue()) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("id", 1L);
+                row.put("name", "外部写入测试");
+                row.put(field, "1");
+                List<String> errors = catalog.validateWriteFieldWhitelist(spec, "UPDATE", row);
+                assertThat(errors)
+                        .as("%s.%s should not be externally writable", entry.getKey(), field)
+                        .anyMatch(error -> error.contains(field) && error.contains("白名单"));
+            }
+        }
+
+        ErpResourceSpec machine = catalog.get("MACHINE");
+        for (String field : List.of("ownershipType", "supplierId")) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", 1L);
+            row.put("name", "外部写入测试");
+            row.put(field, "supplierId".equals(field) ? 2L : "OWNED");
+            List<String> errors = catalog.validateWriteFieldWhitelist(machine, "UPDATE", row);
+            assertThat(errors)
+                    .as("MACHINE.%s should be createOnly", field)
+                    .anyMatch(error -> error.contains(field) && error.contains("CREATE"));
+        }
+        Map<String, List<String>> createOnlyFields = Map.of(
+                "WORKER", List.of("workTypeId"),
+                "TEAM", List.of("workTypeId"),
+                "CATALOG", List.of("supplierId", "unit"));
+        for (Map.Entry<String, List<String>> createOnlyField : createOnlyFields.entrySet()) {
+            ErpResourceSpec spec = catalog.get(createOnlyField.getKey());
+            for (String field : createOnlyField.getValue()) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("id", 1L);
+                row.put("name", "外部写入测试");
+                row.put(field, "1");
+                List<String> errors = catalog.validateWriteFieldWhitelist(spec, "UPDATE", row);
+                assertThat(errors)
+                        .as("%s.%s should be createOnly", createOnlyField.getKey(), field)
+                        .anyMatch(error -> error.contains(field) && error.contains("CREATE"));
+            }
+        }
+
+        List<String> createErrors = catalog.validateWriteFieldWhitelist(
+                catalog.get("WORKER"), "CREATE",
+                Map.of("name", "张三", "idCard", "321102199001011234", "defaultDailyWage", 320));
+        assertThat(createErrors).anyMatch(error -> error.contains("defaultDailyWage") && error.contains("白名单"));
     }
 
     @Test
@@ -144,6 +220,19 @@ class ErpResourceCatalogSyncTest {
                     .as("writeExample of %s must pass catalog whitelist validation", spec.getCode())
                     .isEmpty();
         }
+    }
+
+    private static List<String> writeFieldNames(ErpResourceSpec spec) {
+        return spec.getWriteFields().stream()
+                .map(ErpResourceSpec.FieldSpec::getName)
+                .toList();
+    }
+
+    private static ErpResourceSpec.FieldSpec findWriteField(ErpResourceSpec spec, String fieldName) {
+        return spec.getWriteFields().stream()
+                .filter(field -> fieldName.equals(field.getName()))
+                .findFirst()
+                .orElseThrow();
     }
 
 }

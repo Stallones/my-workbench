@@ -9,6 +9,7 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reim
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worker.WorkerPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worker.WorkerRespVO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.enums.ExpenseCategoryEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ReimburseApplicantTypeEnum;
@@ -61,7 +62,7 @@ public class ReimburseTool {
             String idempotencyKey) {
         return erpCreateReimburseDraft(projectId, expenseDate, claimantName, claimantType, claimantId,
                 expenseCategory, amount, ocrAmount, summary, originalPayChannel, null,
-                receiptImagePaths, confirmAmountMismatch, remark, idempotencyKey);
+                receiptImagePaths, confirmAmountMismatch, null, null, remark, idempotencyKey);
     }
 
     public McpToolResult erpCreateReimburseDraft(
@@ -78,6 +79,29 @@ public class ReimburseTool {
             Boolean payWithSalary,
             List<String> receiptImagePaths,
             Boolean confirmAmountMismatch,
+            String remark,
+            String idempotencyKey) {
+        return erpCreateReimburseDraft(projectId, expenseDate, claimantName, claimantType, claimantId,
+                expenseCategory, amount, ocrAmount, summary, originalPayChannel, payWithSalary,
+                receiptImagePaths, confirmAmountMismatch, null, null, remark, idempotencyKey);
+    }
+
+    public McpToolResult erpCreateReimburseDraft(
+            Long projectId,
+            String expenseDate,
+            String claimantName,
+            String claimantType,
+            Long claimantId,
+            String expenseCategory,
+            BigDecimal amount,
+            BigDecimal ocrAmount,
+            String summary,
+            String originalPayChannel,
+            Boolean payWithSalary,
+            List<String> receiptImagePaths,
+            Boolean confirmAmountMismatch,
+            Long machineId,
+            Boolean allowIncludedOverride,
             String remark,
             String idempotencyKey) {
         Optional<McpToolResult> cached = McpToolSupport.getCached(idempotencyService, "erp_create_reimburse_draft", idempotencyKey);
@@ -103,7 +127,10 @@ public class ReimburseTool {
                 : expenseCategory.trim().toUpperCase(Locale.ROOT);
         if (!ACTIVE_PRESET_CATEGORIES.contains(normalizedCategory)) {
             return McpToolResult.validationError(
-                    "不支持的费用类别：" + expenseCategory + "（当前仅支持 V57 预设 7 类：MEAL 吃饭 / HOTEL 住宿 / PURCHASE_ADVANCE 采购 / REPAIR 机械 / FUEL 加油 / TRAVEL 路费 / OTHER 其他）");
+                    "不支持的费用类别：" + expenseCategory + "（当前仅支持 V57 预设 7 类：MEAL 吃饭 / HOTEL 住宿 / PURCHASE_ADVANCE 采购 / REPAIR 机械维修或机械用油 / FUEL 车辆加油 / TRAVEL 路费 / OTHER 其他）");
+        }
+        if (machineId != null && machineId <= 0) {
+            return McpToolResult.validationError("关联机械编号 machineId 必须大于 0");
         }
 
         String normalizedChannel = null;
@@ -138,7 +165,12 @@ public class ReimburseTool {
         }
 
         // 2. 自动解析报销人类型与随工资发放校验
-        ResolvedClaimant claimant = resolveClaimant(claimantType, claimantId, claimantName);
+        ResolvedClaimant claimant;
+        try {
+            claimant = resolveClaimant(claimantType, claimantId, claimantName);
+        } catch (IllegalArgumentException ex) {
+            return McpToolResult.validationError(ex.getMessage());
+        }
         boolean salaryFlag = Boolean.TRUE.equals(payWithSalary);
         if (salaryFlag) {
             if (projectId == null) {
@@ -178,6 +210,8 @@ public class ReimburseTool {
         reqVO.setClaimantId(claimant.claimantId());
         reqVO.setClaimantName(claimant.claimantName());
         reqVO.setExpenseCategory(normalizedCategory);
+        reqVO.setMachineId(machineId);
+        reqVO.setAllowIncludedOverride(Boolean.TRUE.equals(allowIncludedOverride));
         reqVO.setSummary(summary.trim());
         reqVO.setAmount(amount);
         reqVO.setExpenseDate(expDate);
@@ -205,6 +239,8 @@ public class ReimburseTool {
         data.put("amount", amount);
         data.put("ocrAmount", ocrAmount);
         data.put("expenseCategory", normalizedCategory);
+        data.put("machineId", machineId);
+        data.put("allowIncludedOverride", Boolean.TRUE.equals(allowIncludedOverride));
         data.put("payWithSalary", salaryFlag);
         data.put("proofImages", proofImages != null ? proofImages : Collections.emptyList());
 
@@ -289,16 +325,33 @@ public class ReimburseTool {
                     return new ResolvedClaimant(ReimburseApplicantTypeEnum.OTHER.getType(), null, trimmedName);
                 }
             }
+            if (rawId != null && ReimburseApplicantTypeEnum.WORKER.getType().equals(type)) {
+                return resolveWorkerClaimant(rawId, trimmedName);
+            }
             return new ResolvedClaimant(type, rawId, trimmedName);
         }
         if (rawId != null) {
-            return new ResolvedClaimant(ReimburseApplicantTypeEnum.WORKER.getType(), rawId, trimmedName);
+            return resolveWorkerClaimant(rawId, trimmedName);
         }
         Long matchedWorkerId = findSingleWorkerIdByName(trimmedName);
         if (matchedWorkerId != null) {
             return new ResolvedClaimant(ReimburseApplicantTypeEnum.WORKER.getType(), matchedWorkerId, trimmedName);
         }
         return new ResolvedClaimant(ReimburseApplicantTypeEnum.OTHER.getType(), null, trimmedName);
+    }
+
+    private ResolvedClaimant resolveWorkerClaimant(Long workerId, String rawName) {
+        ErpWorkerDO worker = workerService != null ? workerService.validateWorkerExists(workerId) : null;
+        String workerName = worker != null ? StrUtil.trimToNull(worker.getName()) : null;
+        if (workerName != null && rawName != null && !StrUtil.equals(rawName, workerName)) {
+            throw new IllegalArgumentException("报销人姓名「" + rawName + "」与 claimantId=" + workerId
+                    + " 对应工人「" + workerName + "」不一致，请核对后重试");
+        }
+        String effectiveName = rawName != null ? rawName : workerName;
+        if (StrUtil.isBlank(effectiveName)) {
+            throw new IllegalArgumentException("无法确定报销人姓名，请传入 claimantName 或有效的 claimantId");
+        }
+        return new ResolvedClaimant(ReimburseApplicantTypeEnum.WORKER.getType(), workerId, effectiveName);
     }
 
     private Long findSingleWorkerIdByName(String name) {
@@ -315,7 +368,7 @@ public class ReimburseTool {
                 return null;
             }
             List<WorkerRespVO> exact = page.getList().stream()
-                    .filter(w -> StrUtil.equalsIgnoreCase(w.getName(), name))
+                    .filter(w -> StrUtil.equals(StrUtil.trim(w.getName()), name))
                     .toList();
             return exact.size() == 1 ? exact.get(0).getId() : null;
         } catch (Exception ignored) {

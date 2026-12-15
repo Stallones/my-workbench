@@ -6,6 +6,8 @@ import cn.iocoder.yudao.framework.security.core.service.SecurityFrameworkService
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payable.PayableRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payable.PayableSummaryRespVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseRespVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worker.WorkerRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worker.WorkerSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worklog.WorkLogCheckInCandidateRespVO;
@@ -23,6 +25,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineShif
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.WorkerStatusEnum;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.machine.MachineSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.constructionlog.ConstructionLogRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.constructionlog.ConstructionLogSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpConstructionLogService;
@@ -44,10 +47,8 @@ import cn.iocoder.yudao.module.erp.construction.service.report.ErpProjectProfitR
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.catalog.ErpPurchaseCatalogSaveReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.supplier.ErpSupplierSaveReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseCatalogDO;
-import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseOrderDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
-import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInMapper;
 import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
 import cn.iocoder.yudao.module.erp.service.purchase.ErpPurchaseCatalogService;
 import cn.iocoder.yudao.module.erp.service.purchase.ErpPurchaseInService;
@@ -137,8 +138,6 @@ class ErpGatewayToolTest {
     @Mock
     private ErpPurchaseInService purchaseInService;
     @Mock
-    private ErpPurchaseInMapper purchaseInMapper;
-    @Mock
     private ErpStockLedgerService stockLedgerService;
     @Mock
     private ErpFinAttachmentMapper finAttachmentMapper;
@@ -182,8 +181,8 @@ class ErpGatewayToolTest {
         ReimburseTool reimburseTool = new ReimburseTool(
                 reimburseService, workerService, mediaIngestService, idempotencyService);
         PurchaseAndStockTool purchaseAndStockTool = new PurchaseAndStockTool(
-                purchaseOrderService, purchaseInService, purchaseInMapper, purchaseCatalogService,
-                stockLedgerService, projectWarehouseMapper, finAttachmentMapper,
+                purchaseOrderService, purchaseInService, purchaseCatalogService,
+                stockLedgerService, projectWarehouseMapper,
                 mediaIngestService, idempotencyService, ss);
         OwnerSuppliedTool ownerSuppliedTool = new OwnerSuppliedTool(
                 ownerSuppliedInService, ownerReturnService, pricingItemService, projectWarehouseMapper,
@@ -230,10 +229,21 @@ class ErpGatewayToolTest {
         String workerMd = (String) workerData.get("markdown");
         assertThat(workerMd)
                 .contains("idCard")
-                .contains("defaultDailyWage")
-                .contains("`no`");
+                .contains("`no`")
+                .doesNotContain("defaultDailyWage")
+                .doesNotContain("bankAccount")
+                .doesNotContain("taxType");
         String workerWriteSection = workerMd.substring(workerMd.indexOf("### `erp_write` 可写字段白名单"));
         assertThat(workerWriteSection).doesNotContain("| `status` | ");
+
+        McpToolResult machineDetail = gatewayTool.erpSchema(List.of("MACHINE"));
+        @SuppressWarnings("unchecked")
+        String machineMd = (String) ((Map<String, Object>) machineDetail.getData()).get("markdown");
+        assertThat(machineMd)
+                .contains("仅CREATE")
+                .doesNotContain("defaultDailyRate")
+                .doesNotContain("fuelIncluded")
+                .doesNotContain("repairIncluded");
 
         McpToolResult detailResult = gatewayTool.erpSchema(List.of("WORKER", "REIMBURSE"));
         assertThat(detailResult.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
@@ -252,6 +262,7 @@ class ErpGatewayToolTest {
         ErpResourceSpec reimburseSpec = catalog.get("REIMBURSE");
         assertThat(reimburseSpec.getWriteFields())
                 .extracting(ErpResourceSpec.FieldSpec::getName)
+                .contains("machineId", "allowIncludedOverride")
                 .doesNotContain("status");
     }
 
@@ -282,15 +293,31 @@ class ErpGatewayToolTest {
         // 1. 尝试篡改工人 status 或报销 paidAmount -> 字段白名单拦截 VALIDATION_ERROR
         McpToolResult workerStatusTamper = gatewayTool.erpWrite(
                 "WORKER", "CREATE", null,
-                McpIsoJsonSupport.toJsonNode("[{\"name\":\"张三\",\"idCard\":\"321102199001011234\",\"status\":0}]"), null);
+                McpIsoJsonSupport.toJsonNode("[{\"name\":\"张三\",\"idCard\":\"321102199001011234\",\"status\":0}]"),
+                "idem-status-tamper");
         assertThat(workerStatusTamper.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
         assertThat(workerStatusTamper.getSummary()).contains("status").contains("白名单");
 
         McpToolResult paidTamper = gatewayTool.erpWrite(
                 "REIMBURSE", "CREATE", 2L,
-                McpIsoJsonSupport.toJsonNode("{\"claimantName\":\"张三\",\"amount\":100,\"summary\":\"加班\",\"paidAmount\":100}"), null);
+                McpIsoJsonSupport.toJsonNode("{\"claimantName\":\"张三\",\"amount\":100,\"summary\":\"加班\",\"paidAmount\":100}"),
+                "idem-paid-tamper");
         assertThat(paidTamper.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
         assertThat(paidTamper.getSummary()).contains("paidAmount");
+
+        McpToolResult workerBankTamper = gatewayTool.erpWrite(
+                "WORKER", "UPDATE", null,
+                McpIsoJsonSupport.toJsonNode("{\"id\":1,\"name\":\"张三\",\"bankAccount\":\"6222020200112233445\"}"),
+                "idem-bank-tamper");
+        assertThat(workerBankTamper.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
+        assertThat(workerBankTamper.getSummary()).contains("bankAccount").contains("白名单");
+
+        McpToolResult machineOwnershipTamper = gatewayTool.erpWrite(
+                "MACHINE", "UPDATE", null,
+                McpIsoJsonSupport.toJsonNode("{\"id\":14,\"name\":\"挖掘机\",\"ownershipType\":\"OWNED\"}"),
+                "idem-ownership-tamper");
+        assertThat(machineOwnershipTamper.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
+        assertThat(machineOwnershipTamper.getSummary()).contains("ownershipType").contains("CREATE");
 
         // 2. 财务红线物理硬拦截 -> AccessDeniedException
         for (String forbiddenRes : List.of("FIN_PAYMENT", "OWNER_RECEIPT", "FIN_INVOICE", "PAYABLE", "FINANCE_OVERVIEW", "APPROVE_WORK_LOG")) {
@@ -301,46 +328,166 @@ class ErpGatewayToolTest {
 
     @Test
     void write_singleReimburseMismatchPreservesNeedConfirmAndPurchaseStopsAtStatus10() {
+        when(idempotencyService.claimReservation(anyString(), anyString(), anyString()))
+                .thenReturn(McpIdempotencyService.ReservationClaim.acquired("tok-single"));
+
         // 1. 单条报销金额不符 -> 透传 NEED_CONFIRM
         McpToolResult mismatch = gatewayTool.erpWrite(
                 "REIMBURSE", "CREATE", 2L,
                 McpIsoJsonSupport.toJsonNode("{\"claimantName\":\"张伟\",\"amount\":500,\"ocrAmount\":328.5,\"summary\":\"加班餐\"}"),
-                null);
+                "idem-reimburse-mismatch");
         assertThat(mismatch.getStatus()).isEqualTo(McpToolResult.STATUS_NEED_CONFIRM);
         verify(reimburseService, never()).createReimburse(any());
 
-        // 2. 单条采购入库 -> 直接生成待入库单 status=10（不签发 confirmToken，不自动审核入库）
+        // 2. 单条采购 -> 仅生成待审核采购订单 status=10（不自动审批、不生成入库单）
         when(projectWarehouseMapper.selectDefaultByProjectId(2L))
                 .thenReturn(ErpProjectWarehouseDO.builder().projectId(2L).warehouseId(20L).build());
-        when(purchaseOrderService.createPurchaseOrder(any())).thenReturn(301L);
+        when(purchaseOrderService.createPurchaseOrder(any(), eq(true))).thenReturn(301L);
         ErpPurchaseOrderDO orderDO = new ErpPurchaseOrderDO();
         orderDO.setId(301L);
+        orderDO.setNo("CGDD20261128001");
         orderDO.setProjectId(2L);
         orderDO.setContractId(0L);
         orderDO.setWarehouseId(20L);
         orderDO.setInvoiceType("NONE");
+        orderDO.setStatus(ErpAuditStatus.PROCESS.getStatus());
+        orderDO.setTotalPrice(new BigDecimal("1850.00"));
         when(purchaseOrderService.getPurchaseOrder(301L)).thenReturn(orderDO);
-        when(purchaseInService.createPurchaseIn(any())).thenReturn(901L);
-        ErpPurchaseInDO draftIn = new ErpPurchaseInDO();
-        draftIn.setId(901L);
-        draftIn.setNo("CGRK20261128001");
-        draftIn.setStatus(ErpAuditStatus.PROCESS.getStatus());
-        draftIn.setTotalPrice(new BigDecimal("1850.00"));
-        when(purchaseInService.getPurchaseIn(901L)).thenReturn(draftIn);
 
         McpToolResult purchaseRes = gatewayTool.erpWrite(
                 "PURCHASE_IN", "CREATE", 2L,
                 McpIsoJsonSupport.toJsonNode("[{\"supplierId\":2,\"declaredTotal\":1850,\"items\":[{\"itemName\":\"镀锌铁丝\",\"unit\":\"kg\",\"count\":100,\"purchasePrice\":12.5},{\"itemName\":\"膨胀螺栓\",\"unit\":\"盒\",\"count\":20,\"purchasePrice\":30}]}]"),
-                null);
+                "idem-purchase-create");
         assertThat(purchaseRes.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
         assertThat(purchaseRes.getConfirmToken()).isNull();
-        assertThat(purchaseRes.getBizRef().getBizNo()).isEqualTo("CGRK20261128001");
-        verify(purchaseOrderService).updatePurchaseOrderStatus(301L, ErpAuditStatus.APPROVE.getStatus());
-        verify(purchaseInService, never()).updatePurchaseInStatus(anyLong(), anyInt());
+        assertThat(purchaseRes.getBizRef().getBizType()).isEqualTo("PURCHASE_ORDER");
+        assertThat(purchaseRes.getBizRef().getBizId()).isEqualTo(301L);
+        assertThat(purchaseRes.getBizRef().getBizNo()).isEqualTo("CGDD20261128001");
+        verify(purchaseOrderService, never()).updatePurchaseOrderStatus(anyLong(), anyInt());
+        verifyNoInteractions(purchaseInService);
+    }
+
+    @Test
+    void write_idempotencyKey_claimsReservationWithFingerprintAndCompletesAfterSuccess() {
+        when(idempotencyService.claimReservation(eq("erp_write"), eq("idem-write-1"), anyString()))
+                .thenReturn(McpIdempotencyService.ReservationClaim.acquired("tok-1"));
+        when(workerService.getWorkerPage(any())).thenReturn(new PageResult<>(Collections.emptyList(), 0L));
+        when(reimburseService.createReimburse(any())).thenReturn(601L);
+        ReimburseRespVO created = new ReimburseRespVO();
+        created.setId(601L);
+        created.setNo("BX601");
+        created.setStatus(0);
+        when(reimburseService.getReimburse(601L)).thenReturn(created);
+
+        McpToolResult result = gatewayTool.erpWrite(
+                "REIMBURSE", "CREATE", 2L,
+                McpIsoJsonSupport.toJsonNode("{\"claimantName\":\"张三\",\"amount\":100,\"summary\":\"测试\"}"),
+                "idem-write-1");
+
+        assertThat(result.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
+        ArgumentCaptor<String> fingerprintCaptor = ArgumentCaptor.forClass(String.class);
+        verify(idempotencyService).claimReservation(eq("erp_write"), eq("idem-write-1"), fingerprintCaptor.capture());
+        assertThat(fingerprintCaptor.getValue()).hasSize(64);
+        verify(idempotencyService).completeReservation(eq("erp_write"), eq("idem-write-1"),
+                eq(fingerprintCaptor.getValue()), eq("tok-1"), eq(result));
+        verify(idempotencyService, never()).releaseReservation(anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void write_idempotencyHit_returnsCachedResultWithoutBusinessWrite() {
+        McpToolResult cached = McpToolResult.ok(
+                "幂等命中",
+                new McpToolResult.BizRef("REIMBURSE", 777L, "BX777"),
+                Map.of("id", 777L));
+        cached.setStatus(McpToolResult.STATUS_IDEMPOTENT_HIT);
+        when(idempotencyService.claimReservation(eq("erp_write"), eq("idem-hit-1"), anyString()))
+                .thenReturn(McpIdempotencyService.ReservationClaim.completed(cached));
+
+        McpToolResult result = gatewayTool.erpWrite(
+                "REIMBURSE", "CREATE", 2L,
+                McpIsoJsonSupport.toJsonNode("{\"claimantName\":\"张三\",\"amount\":100,\"summary\":\"测试\"}"),
+                "idem-hit-1");
+
+        assertThat(result).isSameAs(cached);
+        assertThat(result.getStatus()).isEqualTo(McpToolResult.STATUS_IDEMPOTENT_HIT);
+        verifyNoInteractions(reimburseService, workerService);
+        verify(idempotencyService, never()).completeReservation(
+                anyString(), anyString(), anyString(), anyString(), any());
+    }
+
+    @Test
+    void write_idempotencyFingerprint_bindsResourceActionProjectAndPayload() {
+        when(idempotencyService.claimReservation(eq("erp_write"), eq("idem-fp-1"), anyString()))
+                .thenReturn(McpIdempotencyService.ReservationClaim.acquired("tok-a"),
+                        McpIdempotencyService.ReservationClaim.acquired("tok-b"));
+        when(workerService.getWorkerPage(any())).thenReturn(new PageResult<>(Collections.emptyList(), 0L));
+        when(reimburseService.createReimburse(any())).thenReturn(701L, 702L);
+        when(reimburseService.getReimburse(anyLong())).thenAnswer(inv -> {
+            Long id = inv.getArgument(0);
+            ReimburseRespVO vo = new ReimburseRespVO();
+            vo.setId(id);
+            vo.setNo("BX" + id);
+            vo.setStatus(0);
+            return vo;
+        });
+
+        gatewayTool.erpWrite("REIMBURSE", "CREATE", 2L,
+                McpIsoJsonSupport.toJsonNode("{\"claimantName\":\"张三\",\"amount\":100,\"summary\":\"测试\"}"),
+                "idem-fp-1");
+        gatewayTool.erpWrite("REIMBURSE", "CREATE", 2L,
+                McpIsoJsonSupport.toJsonNode("{\"claimantName\":\"张三\",\"amount\":101,\"summary\":\"测试\"}"),
+                "idem-fp-1");
+
+        ArgumentCaptor<String> fingerprintCaptor = ArgumentCaptor.forClass(String.class);
+        verify(idempotencyService, times(2)).claimReservation(
+                eq("erp_write"), eq("idem-fp-1"), fingerprintCaptor.capture());
+        assertThat(fingerprintCaptor.getAllValues().get(0))
+                .isNotEqualTo(fingerprintCaptor.getAllValues().get(1));
+    }
+
+    @Test
+    void write_idempotencyKey_allRowsValidationFailedReleasesReservation() {
+        when(idempotencyService.claimReservation(eq("erp_write"), eq("idem-fail-1"), anyString()))
+                .thenReturn(McpIdempotencyService.ReservationClaim.acquired("tok-f"));
+
+        McpToolResult result = gatewayTool.erpWrite(
+                "WORKER", "CREATE", 2L,
+                McpIsoJsonSupport.toJsonNode("[{\"name\":\"甲\"},{\"name\":\"乙\"}]"),
+                "idem-fail-1");
+
+        assertThat(result.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
+        verify(idempotencyService).releaseReservation(eq("erp_write"), eq("idem-fail-1"), anyString(), eq("tok-f"));
+        verify(idempotencyService, never()).completeReservation(
+                anyString(), anyString(), anyString(), anyString(), any());
+    }
+
+    @Test
+    void write_missingIdempotencyKey_rejectsRealWriteWithoutMutatingBusinessData() {
+        McpToolResult result = gatewayTool.erpWrite(
+                "REIMBURSE", "CREATE", 2L,
+                McpIsoJsonSupport.toJsonNode("{\"claimantName\":\"张三\",\"amount\":100,\"summary\":\"测试\"}"),
+                null);
+
+        assertThat(result.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
+        assertThat(result.getSummary()).contains("idempotencyKey");
+        verifyNoInteractions(reimburseService, workerService, idempotencyService);
+    }
+
+    @Test
+    void validate_reimburseClaimantIdOnly_passesConditionalSchema() {
+        McpToolResult result = gatewayTool.erpWrite(
+                "REIMBURSE", "VALIDATE", 2L,
+                McpIsoJsonSupport.toJsonNode("{\"claimantId\":88,\"amount\":100,\"summary\":\"加班餐\"}"),
+                null);
+
+        assertThat(result.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
+        assertThat(result.getSummary()).contains("预校验通过");
     }
 
     @Test
     void write_batchWorkersAndSuppliersForceDisabledStatusAndAllowPartialSuccess() {
+        when(idempotencyService.claimReservation(anyString(), anyString(), anyString()))
+                .thenReturn(McpIdempotencyService.ReservationClaim.acquired("tok-batch"));
         when(workerService.createWorker(any(WorkerSaveReqVO.class))).thenReturn(1001L);
         WorkerRespVO workerResp = new WorkerRespVO();
         workerResp.setId(1001L);
@@ -351,29 +498,39 @@ class ErpGatewayToolTest {
         // 批次 2 行：第 1 行成功并强制停用(20)，第 2 行缺 idCard 失败，不回滚第 1 行
         String workerBatchJson = """
                 [
-                  {"name":"张三","idCard":"321102199001011234","defaultDailyWage":320},
+                  {"name":"张三","idCard":"321102199001011234","mobile":"13800138000"},
                   {"name":"缺证工人"}
                 ]
                 """;
-        McpToolResult batchWorkerRes = gatewayTool.erpWrite("WORKER", "CREATE", 2L, McpIsoJsonSupport.toJsonNode(workerBatchJson), null);
+        McpToolResult batchWorkerRes = gatewayTool.erpWrite(
+                "WORKER", "CREATE", 2L, McpIsoJsonSupport.toJsonNode(workerBatchJson),
+                "idem-worker-batch");
         assertThat(batchWorkerRes.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
         assertThat(batchWorkerRes.getWarnings()).hasSize(1);
 
         ArgumentCaptor<WorkerSaveReqVO> workerCaptor = ArgumentCaptor.forClass(WorkerSaveReqVO.class);
         verify(workerService, times(1)).createWorker(workerCaptor.capture());
         assertThat(workerCaptor.getValue().getStatus()).isEqualTo(WorkerStatusEnum.DISABLED.getStatus());
+        assertThat(workerCaptor.getValue().getDefaultDailyWage()).isNull();
+        assertThat(workerCaptor.getValue().getBankAccount()).isNull();
+        assertThat(workerCaptor.getValue().getTaxType()).isNull();
 
         // 供应商新建走 createSupplier 且强制停用(1)
         when(supplierService.createSupplier(any(ErpSupplierSaveReqVO.class))).thenReturn(2001L);
         when(supplierService.getSupplier(2001L)).thenReturn(new ErpSupplierDO());
-        McpToolResult supRes = gatewayTool.erpWrite("SUPPLIER", "CREATE", null, McpIsoJsonSupport.toJsonNode("{\"name\":\"新建材\"}"), null);
+        McpToolResult supRes = gatewayTool.erpWrite(
+                "SUPPLIER", "CREATE", null, McpIsoJsonSupport.toJsonNode("{\"name\":\"新建材\"}"),
+                "idem-supplier-create");
         assertThat(supRes.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
 
         ArgumentCaptor<ErpSupplierSaveReqVO> supCaptor = ArgumentCaptor.forClass(ErpSupplierSaveReqVO.class);
         verify(supplierService).createSupplier(supCaptor.capture());
         assertThat(supCaptor.getValue().getStatus()).isEqualTo(CommonStatusEnum.DISABLE.getStatus());
+        assertThat(supCaptor.getValue().getTaxNo()).isNull();
+        assertThat(supCaptor.getValue().getTaxPercent()).isNull();
+        assertThat(supCaptor.getValue().getBankAccount()).isNull();
 
-        // 物料清单新建走 createPurchaseCatalog 且默认启用(0)
+        // 物料清单新建走 createPurchaseCatalog 且外部新增默认停用(1)
         when(purchaseCatalogService.createPurchaseCatalog(any())).thenReturn(3001L);
         when(purchaseCatalogService.getPurchaseCatalog(3001L)).thenReturn(new ErpPurchaseCatalogDO());
         McpToolResult catalogRes = gatewayTool.erpWrite(
@@ -381,17 +538,22 @@ class ErpGatewayToolTest {
                 "CREATE",
                 null,
                 McpIsoJsonSupport.toJsonNode("{\"name\":\"开平板\",\"supplierId\":1,\"unit\":\"t\"}"),
-                null);
+                "idem-catalog-create");
         assertThat(catalogRes.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
 
         ArgumentCaptor<ErpPurchaseCatalogSaveReqVO> catalogCaptor =
                 ArgumentCaptor.forClass(ErpPurchaseCatalogSaveReqVO.class);
         verify(purchaseCatalogService).createPurchaseCatalog(catalogCaptor.capture());
-        assertThat(catalogCaptor.getValue().getStatus()).isEqualTo(CommonStatusEnum.ENABLE.getStatus());
+        assertThat(catalogCaptor.getValue().getStatus()).isEqualTo(CommonStatusEnum.DISABLE.getStatus());
+        assertThat(catalogCaptor.getValue().getRefUnitPrice()).isNull();
+        assertThat(catalogCaptor.getValue().getDefaultTaxPercent()).isNull();
+        assertThat(catalogCaptor.getValue().getDefaultInvoiceType()).isNull();
     }
 
     @Test
     void write_batchMachineShiftAccumulatesAndRejectsExcessRowsWithoutRollback() {
+        when(idempotencyService.claimReservation(anyString(), anyString(), anyString()))
+                .thenReturn(McpIdempotencyService.ReservationClaim.acquired("tok-shift"));
         MachineRespVO m = new MachineRespVO();
         m.setId(14L);
         m.setDefaultDailyRate(new BigDecimal("1200"));
@@ -424,7 +586,9 @@ class ErpGatewayToolTest {
                   {"machineId":14,"shiftDays":0.6,"workDate":"2026-11-28"}
                 ]
                 """;
-        McpToolResult res = gatewayTool.erpWrite("MACHINE_SHIFT", "CREATE", 2L, McpIsoJsonSupport.toJsonNode(shiftBatch), null);
+        McpToolResult res = gatewayTool.erpWrite(
+                "MACHINE_SHIFT", "CREATE", 2L, McpIsoJsonSupport.toJsonNode(shiftBatch),
+                "idem-shift-batch");
         assertThat(res.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
         @SuppressWarnings("unchecked")
         Map<String, Object> data = (Map<String, Object>) res.getData();
@@ -438,7 +602,8 @@ class ErpGatewayToolTest {
         }
         McpToolResult overRes = gatewayTool.erpWrite(
                 "WORKER", "CREATE", null,
-                McpIsoJsonSupport.toJsonNode(overLimit), null);
+                McpIsoJsonSupport.toJsonNode(overLimit),
+                "idem-worker-over-limit");
         assertThat(overRes.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
         assertThat(overRes.getSummary()).contains("100");
     }
@@ -584,18 +749,21 @@ class ErpGatewayToolTest {
     @Test
     @SuppressWarnings("unchecked")
     void write_enforcesSyncedWhitelistForReimburseWorkLogMachineAndSupportsBatchReimburse() {
+        when(idempotencyService.claimReservation(anyString(), anyString(), anyString()))
+                .thenReturn(McpIdempotencyService.ReservationClaim.acquired("tok-whitelist"));
+
         // 1. REIMBURSE 传入已下线字段 originalPayChannel / claimantType -> 被白名单拦截
         McpToolResult retiredPayChannel = gatewayTool.erpWrite(
                 "REIMBURSE", "CREATE", 2L,
                 McpIsoJsonSupport.toJsonNode("{\"expenseDate\":\"2026-12-05\",\"claimantName\":\"张三\",\"expenseCategory\":\"MEAL\",\"amount\":328.5,\"summary\":\"加班工作餐\",\"originalPayChannel\":\"WECHAT\"}"),
-                null);
+                "idem-retired-pay-channel");
         assertThat(retiredPayChannel.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
         assertThat(retiredPayChannel.getSummary()).contains("originalPayChannel");
 
         McpToolResult retiredClaimantType = gatewayTool.erpWrite(
                 "REIMBURSE", "CREATE", 2L,
                 McpIsoJsonSupport.toJsonNode("{\"expenseDate\":\"2026-12-05\",\"claimantName\":\"张三\",\"claimantType\":\"WORKER\",\"expenseCategory\":\"MEAL\",\"amount\":100,\"summary\":\"加班餐\"}"),
-                null);
+                "idem-retired-claimant-type");
         assertThat(retiredClaimantType.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
         assertThat(retiredClaimantType.getSummary()).contains("claimantType");
 
@@ -603,17 +771,24 @@ class ErpGatewayToolTest {
         McpToolResult badAttendance = gatewayTool.erpWrite(
                 "WORK_LOG", "CREATE", 2L,
                 McpIsoJsonSupport.toJsonNode("{\"overrides\":[{\"workerName\":\"张三\",\"attendanceType\":\"OVERTIME\",\"overtimeHours\":3}]}"),
-                null);
+                "idem-retired-attendance");
         assertThat(badAttendance.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
         assertThat(badAttendance.getSummary()).contains("OVERTIME");
 
         // 3. MACHINE 外租缺 supplierId 在 VALIDATE 预校验被拦截
         McpToolResult badMachineDryRun = gatewayTool.erpWrite(
                 "MACHINE", "VALIDATE", null,
-                McpIsoJsonSupport.toJsonNode("{\"name\":\"200型挖掘机\",\"ownershipType\":\"LEASED\",\"defaultDailyRate\":1200}"),
+                McpIsoJsonSupport.toJsonNode("{\"name\":\"200型挖掘机\",\"ownershipType\":\"LEASED\"}"),
                 null);
         assertThat(badMachineDryRun.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
         assertThat(badMachineDryRun.getSummary()).contains("supplierId");
+
+        // 3.1 MACHINE UPDATE 预校验不再误报缺 supplierId（归属与供应商仅 CREATE 可传）
+        McpToolResult machineUpdateDryRun = gatewayTool.erpWrite(
+                "MACHINE", "VALIDATE", null,
+                McpIsoJsonSupport.toJsonNode("{\"id\":14,\"name\":\"200型挖掘机改名\"}"),
+                null);
+        assertThat(machineUpdateDryRun.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
 
         // 4. 无支付渠道、无报销人类型的批量报销清单直接写入成功（status=0 待审批）
         when(workerService.getWorkerPage(any())).thenReturn(new PageResult<>(Collections.emptyList(), 0L));
@@ -631,22 +806,120 @@ class ErpGatewayToolTest {
         String batchReimburseJson = """
                 [
                   {"expenseDate":"2026-12-05","claimantName":"张三","expenseCategory":"MEAL","amount":328.5,"summary":"加班工作餐"},
-                  {"expenseDate":"2026-12-04","claimantName":"李四","expenseCategory":"FUEL","amount":800,"summary":"工地皮卡加油"},
+                  {"expenseDate":"2026-12-04","claimantName":"李四","expenseCategory":"FUEL","amount":800,"summary":"工地皮卡加油","machineId":88,"allowIncludedOverride":true,"remark":"租赁合同约定不含油"},
                   {"expenseDate":"2026-12-03","claimantName":"王五","expenseCategory":"PURCHASE_ADVANCE","amount":1250,"summary":"垫付水泥款"}
                 ]
                 """;
-        McpToolResult batchRes = gatewayTool.erpWrite("REIMBURSE", "CREATE", 2L, McpIsoJsonSupport.toJsonNode(batchReimburseJson), null);
+        McpToolResult batchRes = gatewayTool.erpWrite(
+                "REIMBURSE", "CREATE", 2L, McpIsoJsonSupport.toJsonNode(batchReimburseJson),
+                "idem-reimburse-batch");
         assertThat(batchRes.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
         Map<String, Object> batchData = (Map<String, Object>) batchRes.getData();
         assertThat(batchData.get("successCount")).isEqualTo(3);
         assertThat(batchData.get("failedCount")).isEqualTo(0);
         assertThat((List<Long>) batchData.get("createdIds")).containsExactly(501L, 502L, 503L);
-        verify(reimburseService, times(3)).createReimburse(any());
+        ArgumentCaptor<ReimburseSaveReqVO> reimburseCaptor =
+                ArgumentCaptor.forClass(ReimburseSaveReqVO.class);
+        verify(reimburseService, times(3)).createReimburse(reimburseCaptor.capture());
+        List<ReimburseSaveReqVO> savedReimburseReqs = reimburseCaptor.getAllValues();
+        assertThat(savedReimburseReqs.get(1).getMachineId()).isEqualTo(88L);
+        assertThat(savedReimburseReqs.get(1).getAllowIncludedOverride()).isTrue();
+        assertThat(savedReimburseReqs.get(1).getRemark()).isEqualTo("租赁合同约定不含油");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void write_batchRuntimeFailure_marksAmbiguousAndKeepsIdempotencyReservation() {
+        when(idempotencyService.claimReservation(anyString(), anyString(), anyString()))
+                .thenReturn(McpIdempotencyService.ReservationClaim.acquired("tok-ambiguous"));
+        when(workerService.getWorkerPage(any())).thenReturn(new PageResult<>(Collections.emptyList(), 0L));
+        when(reimburseService.createReimburse(any())).thenReturn(701L, 702L);
+        when(reimburseService.getReimburse(anyLong())).thenAnswer(inv -> {
+            Long id = inv.getArgument(0);
+            if (id == 702L) {
+                throw new IllegalStateException("创建后回查失败");
+            }
+            ReimburseRespVO vo = new ReimburseRespVO();
+            vo.setId(id);
+            vo.setNo("BX" + id);
+            vo.setStatus(0);
+            return vo;
+        });
+
+        String batchReimburseJson = """
+                [
+                  {"expenseDate":"2026-12-05","claimantName":"张三","expenseCategory":"MEAL","amount":100,"summary":"第一笔"},
+                  {"expenseDate":"2026-12-04","claimantName":"李四","expenseCategory":"OTHER","amount":200,"summary":"结果不确定"}
+                ]
+                """;
+        McpToolResult result = gatewayTool.erpWrite(
+                "REIMBURSE", "CREATE", 2L, McpIsoJsonSupport.toJsonNode(batchReimburseJson),
+                "idem-reimburse-ambiguous");
+
+        assertThat(result.getStatus()).isEqualTo(McpToolResult.STATUS_AMBIGUOUS);
+        assertThat(result.getSummary()).contains("严禁换新幂等键重试");
+        Map<String, Object> data = (Map<String, Object>) result.getData();
+        assertThat(data.get("successCount")).isEqualTo(1);
+        assertThat(data.get("failedCount")).isEqualTo(1);
+        assertThat(data.get("ambiguousCount")).isEqualTo(1);
+        List<Map<String, Object>> rowResults = (List<Map<String, Object>>) data.get("rowResults");
+        assertThat(rowResults).extracting(item -> item.get("status"))
+                .containsExactly("OK", McpToolResult.STATUS_AMBIGUOUS);
+        assertThat(result.getWarnings()).singleElement().asString().contains("严禁换新幂等键重试");
+        verify(idempotencyService, never()).completeReservation(
+                anyString(), anyString(), anyString(), anyString(), any());
+        verify(idempotencyService, never()).releaseReservation(
+                anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void write_machineUpdate_preservesOwnershipBillingAndStatus() {
+        when(idempotencyService.claimReservation(anyString(), anyString(), anyString()))
+                .thenReturn(McpIdempotencyService.ReservationClaim.acquired("tok-machine-update"));
+        MachineRespVO existing = new MachineRespVO();
+        existing.setId(14L);
+        existing.setNo("JX001");
+        existing.setName("200型挖掘机");
+        existing.setModel("PC200-8");
+        existing.setPlateOrSerial("苏A12345");
+        existing.setOwnershipType("LEASED");
+        existing.setSupplierId(2L);
+        existing.setBillingUnit("DAY");
+        existing.setDefaultDailyRate(new BigDecimal("1200"));
+        existing.setFuelIncluded(true);
+        existing.setRepairIncluded(true);
+        existing.setStatus(1);
+        existing.setRemark("原备注");
+        when(machineService.getMachine(14L)).thenReturn(existing);
+
+        McpToolResult res = gatewayTool.erpWrite(
+                "MACHINE", "UPDATE", null,
+                McpIsoJsonSupport.toJsonNode("{\"id\":14,\"name\":\"200型挖掘机改名\",\"remark\":\"新备注\"}"),
+                "idem-machine-update");
+        assertThat(res.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
+
+        ArgumentCaptor<MachineSaveReqVO> captor = ArgumentCaptor.forClass(MachineSaveReqVO.class);
+        verify(machineService).updateMachine(captor.capture());
+        MachineSaveReqVO vo = captor.getValue();
+        assertThat(vo.getId()).isEqualTo(14L);
+        assertThat(vo.getName()).isEqualTo("200型挖掘机改名");
+        assertThat(vo.getModel()).isEqualTo("PC200-8");
+        assertThat(vo.getPlateOrSerial()).isEqualTo("苏A12345");
+        assertThat(vo.getOwnershipType()).isEqualTo("LEASED");
+        assertThat(vo.getSupplierId()).isEqualTo(2L);
+        assertThat(vo.getBillingUnit()).isEqualTo("DAY");
+        assertThat(vo.getStatus()).isNull();
+        assertThat(vo.getDefaultDailyRate()).isNull();
+        assertThat(vo.getFuelIncluded()).isNull();
+        assertThat(vo.getRepairIncluded()).isNull();
+        assertThat(vo.getRemark()).isEqualTo("新备注");
     }
 
     @Test
     @SuppressWarnings("unchecked")
     void constructionLog_supportsAiWriteAndQueryViaGateway() {
+        when(idempotencyService.claimReservation(anyString(), anyString(), anyString()))
+                .thenReturn(McpIdempotencyService.ReservationClaim.acquired("tok-construction-log"));
         when(constructionLogService.createConstructionLog(any())).thenReturn(777L);
         ConstructionLogRespVO saved = new ConstructionLogRespVO();
         saved.setId(777L);
@@ -661,7 +934,9 @@ class ErpGatewayToolTest {
         when(constructionLogService.getConstructionLog(777L)).thenReturn(saved);
 
         String writeJson = "{\"projectId\":2,\"logDate\":\"2026-12-09\",\"workerCount\":12,\"managerCount\":3,\"weatherTypes\":[\"SUNNY\",\"CLOUDY\"],\"tempMin\":\"18\",\"tempMax\":\"24\",\"todayWorkSummary\":\"主立柱切割完成\"}";
-        McpToolResult writeRes = gatewayTool.erpWrite("CONSTRUCTION_LOG", "CREATE", 2L, McpIsoJsonSupport.toJsonNode(writeJson), null);
+        McpToolResult writeRes = gatewayTool.erpWrite(
+                "CONSTRUCTION_LOG", "CREATE", 2L, McpIsoJsonSupport.toJsonNode(writeJson),
+                "idem-construction-log");
         assertThat(writeRes.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
         Map<String, Object> writeData = (Map<String, Object>) writeRes.getData();
         assertThat(writeData.get("constructionLogId")).isEqualTo(777L);
