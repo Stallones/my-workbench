@@ -136,4 +136,29 @@ public interface ErpWorkLogMapper extends BaseMapperX<ErpWorkLogDO> {
         return selectList(wrapper);
     }
 
+    static LambdaQueryWrapper<ErpWorkLogDO> buildAttendanceMatrixQuery(Long projectId,
+                                                                       LocalDate begin, LocalDate end) {
+        return new LambdaQueryWrapperX<ErpWorkLogDO>()
+                .eq(ErpWorkLogDO::getProjectId, projectId)
+                .isNull(ErpWorkLogDO::getTeamId)
+                .ne(ErpWorkLogDO::getStatus, WorkLogStatusEnum.VOIDED.getStatus())
+                .between(ErpWorkLogDO::getWorkDate, begin, end);
+    }
+
+    default List<ErpWorkLogDO> selectListForAttendanceMatrix(Long projectId,
+                                                             LocalDate begin, LocalDate end) {
+        return selectList(buildAttendanceMatrixQuery(projectId, begin, end)
+                .orderByAsc(ErpWorkLogDO::getWorkDate)
+                .orderByAsc(ErpWorkLogDO::getId));
+    }
+
+    default LocalDate selectLatestDateForAttendanceMatrix(Long projectId,
+                                                          LocalDate begin, LocalDate end) {
+        ErpWorkLogDO workLog = selectOne(buildAttendanceMatrixQuery(projectId, begin, end)
+                .select(ErpWorkLogDO::getWorkDate)
+                .orderByDesc(ErpWorkLogDO::getWorkDate)
+                .last("LIMIT 1"));
+        return workLog != null ? workLog.getWorkDate() : null;
+    }
+
 }

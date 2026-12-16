@@ -33,7 +33,9 @@ const emit = defineEmits<{
 }>();
 
 export interface ReimburseTreeSelection {
+  claimantId?: number;
   claimantName?: string;
+  claimantType?: string;
   mode: 'all' | 'claimant' | 'project';
   projectId?: number;
   projectName?: string;
@@ -42,7 +44,9 @@ export interface ReimburseTreeSelection {
 
 interface ReimburseTreeNode {
   children?: ReimburseTreeNode[];
+  claimantId?: number;
   claimantName?: string;
+  claimantType?: string;
   count: number;
   isLeaf?: boolean;
   key: string;
@@ -127,12 +131,16 @@ function buildTreeNodes(
       : `project:${project.projectId}`;
     const children: ReimburseTreeNode[] = (project.children ?? []).map(
       (child) => ({
-        key: `${projKey}:claimant:${child.claimantName}`,
+        key: child.claimantId
+          ? `${projKey}:claimant:${child.claimantType}:id:${child.claimantId}`
+          : `${projKey}:claimant:${child.claimantType}:name:${child.claimantName}`,
         level: 'claimant',
         isLeaf: true,
         projectId: project.projectId,
         projectName: project.projectName,
         unassignedProject: project.unassignedProject,
+        claimantType: child.claimantType,
+        claimantId: child.claimantId,
         claimantName: child.claimantName,
         count: child.count,
         searchText: `${project.projectName} ${child.claimantName}`,
@@ -208,6 +216,8 @@ function toSelection(node?: ReimburseTreeNode): ReimburseTreeSelection {
       projectId: node.projectId,
       projectName: node.projectName,
       unassignedProject: node.unassignedProject,
+      claimantType: node.claimantType,
+      claimantId: node.claimantId,
       claimantName: node.claimantName,
     };
   }

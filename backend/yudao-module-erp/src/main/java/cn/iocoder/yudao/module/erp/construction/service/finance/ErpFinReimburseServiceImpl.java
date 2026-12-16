@@ -318,33 +318,8 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
                 ? reimburseMapper.selectListForTree(reqVO)
                 : reimburseMapper.selectListForTree();
 
-        // 1. 收集缺失 claimantName 的历史单据，批量解析报销人姓名
-        List<ErpFinReimburseDO> needNameRows = rows.stream()
-                .filter(row -> StrUtil.isBlank(row.getClaimantName()))
-                .toList();
-        Map<Long, ErpWorkerDO> workerMap = Collections.emptyMap();
-        Map<Long, ErpTeamDO> teamMap = Collections.emptyMap();
-        Map<Long, AdminUserDO> employeeMap = Collections.emptyMap();
-        if (CollUtil.isNotEmpty(needNameRows)) {
-            Set<Long> workerIds = convertSet(needNameRows, row ->
-                    ReimburseApplicantTypeEnum.WORKER.getType().equals(row.getApplicantType())
-                            ? row.getApplicantId() : null);
-            if (CollUtil.isNotEmpty(workerIds)) {
-                workerMap = convertMap(workerService.getWorkerList(workerIds), ErpWorkerDO::getId);
-            }
-            Set<Long> teamIds = convertSet(needNameRows, row ->
-                    ReimburseApplicantTypeEnum.TEAM.getType().equals(row.getApplicantType())
-                            ? row.getApplicantId() : null);
-            if (CollUtil.isNotEmpty(teamIds)) {
-                teamMap = convertMap(teamService.getTeamList(teamIds), ErpTeamDO::getId);
-            }
-            Set<Long> employeeIds = convertSet(needNameRows, row ->
-                    ReimburseApplicantTypeEnum.EMPLOYEE.getType().equals(row.getApplicantType())
-                            ? row.getApplicantId() : null);
-            if (CollUtil.isNotEmpty(employeeIds)) {
-                employeeMap = convertMap(adminUserService.getUserList(employeeIds), AdminUserDO::getId);
-            }
-        }
+        // 1. 关联档案以 type + id 为准，始终读取当前档案姓名；落库姓名只作自由输入或档案失联兜底
+        ClaimantLookup claimantLookup = loadClaimantLookup(rows);
 
         // 2. 预置项目一级节点，保证新建/筛选时所有启用项目均可见
         Map<Long, String> projectNameMap = new LinkedHashMap<>();
@@ -366,25 +341,28 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
             }
         }
 
-        Map<Long, Map<String, ClaimantAgg>> projectClaimants = new LinkedHashMap<>();
+        Map<Long, Map<ClaimantKey, ClaimantAgg>> projectClaimants = new LinkedHashMap<>();
         for (Long projectId : projectNameMap.keySet()) {
             projectClaimants.put(projectId, new LinkedHashMap<>());
         }
-        Map<String, ClaimantAgg> unassignedClaimants = new LinkedHashMap<>();
+        Map<ClaimantKey, ClaimantAgg> unassignedClaimants = new LinkedHashMap<>();
 
         for (ErpFinReimburseDO row : rows) {
-            String claimantName = resolveTreeClaimantName(row, workerMap, teamMap, employeeMap);
+            ClaimantRef claimant = toClaimantRef(row);
+            String claimantName = resolveClaimantDisplayName(claimant, claimantLookup, "未命名");
             BigDecimal rowAmount = row.getAmount() != null ? scale(row.getAmount()) : scale(row.getTotalAmount());
-            Map<String, ClaimantAgg> targetMap = row.getProjectId() == null
+            Map<ClaimantKey, ClaimantAgg> targetMap = row.getProjectId() == null
                     ? unassignedClaimants
                     : projectClaimants.computeIfAbsent(row.getProjectId(), key -> new LinkedHashMap<>());
-            ClaimantAgg agg = targetMap.computeIfAbsent(claimantName, key -> new ClaimantAgg());
+            ClaimantKey key = ClaimantKey.of(claimant, claimantName);
+            ClaimantAgg agg = targetMap.computeIfAbsent(key,
+                    ignored -> new ClaimantAgg(claimant.type(), claimant.id(), claimantName));
             agg.count += 1;
             agg.totalAmount = agg.totalAmount.add(rowAmount);
         }
 
         List<ReimburseTreeRespVO> result = new ArrayList<>();
-        for (Map.Entry<Long, Map<String, ClaimantAgg>> entry : projectClaimants.entrySet()) {
+        for (Map.Entry<Long, Map<ClaimantKey, ClaimantAgg>> entry : projectClaimants.entrySet()) {
             Long projectId = entry.getKey();
             String projectName = projectNameMap.getOrDefault(projectId, "#" + projectId);
             result.add(buildTreeProjectNode(projectId, projectName, false, entry.getValue()));
@@ -395,44 +373,19 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         return result;
     }
 
-    private static String resolveTreeClaimantName(ErpFinReimburseDO row,
-                                                  Map<Long, ErpWorkerDO> workerMap,
-                                                  Map<Long, ErpTeamDO> teamMap,
-                                                  Map<Long, AdminUserDO> employeeMap) {
-        if (StrUtil.isNotBlank(row.getClaimantName())) {
-            return row.getClaimantName().trim();
-        }
-        if (ReimburseApplicantTypeEnum.WORKER.getType().equals(row.getApplicantType())) {
-            ErpWorkerDO worker = workerMap.get(row.getApplicantId());
-            if (worker != null && StrUtil.isNotBlank(worker.getName())) {
-                return worker.getName().trim();
-            }
-        } else if (ReimburseApplicantTypeEnum.TEAM.getType().equals(row.getApplicantType())) {
-            ErpTeamDO team = teamMap.get(row.getApplicantId());
-            if (team != null && StrUtil.isNotBlank(team.getName())) {
-                return team.getName().trim();
-            }
-        } else if (ReimburseApplicantTypeEnum.EMPLOYEE.getType().equals(row.getApplicantType())) {
-            AdminUserDO user = employeeMap.get(row.getApplicantId());
-            if (user != null && StrUtil.isNotBlank(user.getNickname())) {
-                return user.getNickname().trim();
-            }
-        }
-        return "未命名";
-    }
-
     private static ReimburseTreeRespVO buildTreeProjectNode(Long projectId, String projectName,
                                                               boolean unassignedProject,
-                                                              Map<String, ClaimantAgg> claimants) {
+                                                              Map<ClaimantKey, ClaimantAgg> claimants) {
         long count = 0;
         BigDecimal totalAmount = BigDecimal.ZERO;
         List<ReimburseTreeRespVO.ClaimantNode> children = new ArrayList<>(claimants.size());
-        for (Map.Entry<String, ClaimantAgg> childEntry : claimants.entrySet()) {
-            ClaimantAgg agg = childEntry.getValue();
+        for (ClaimantAgg agg : claimants.values()) {
             count += agg.count;
             totalAmount = totalAmount.add(agg.totalAmount);
             children.add(ReimburseTreeRespVO.ClaimantNode.builder()
-                    .claimantName(childEntry.getKey())
+                    .claimantType(agg.claimantType)
+                    .claimantId(agg.claimantId)
+                    .claimantName(agg.claimantName)
                     .count(agg.count)
                     .totalAmount(agg.totalAmount.setScale(2, RoundingMode.HALF_UP))
                     .build());
@@ -447,9 +400,106 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
                 .build();
     }
 
+    private static ClaimantRef toClaimantRef(ErpFinReimburseDO row) {
+        String type = StrUtil.blankToDefault(row.getClaimantType(), row.getApplicantType());
+        type = StrUtil.isBlank(type) ? ReimburseApplicantTypeEnum.OTHER.getType()
+                : type.trim().toUpperCase();
+        Long id = row.getClaimantId() != null ? row.getClaimantId() : row.getApplicantId();
+        if (id != null && id <= 0) {
+            id = null;
+        }
+        boolean archiveReference = ReimburseApplicantTypeEnum.WORKER.getType().equals(type)
+                || ReimburseApplicantTypeEnum.TEAM.getType().equals(type)
+                || ReimburseApplicantTypeEnum.EMPLOYEE.getType().equals(type);
+        if (!archiveReference) {
+            id = null;
+        }
+        return new ClaimantRef(type, id, StrUtil.trimToNull(row.getClaimantName()));
+    }
+
+    private ClaimantLookup loadClaimantLookup(Collection<ErpFinReimburseDO> rows) {
+        Set<Long> workerIds = new LinkedHashSet<>();
+        Set<Long> teamIds = new LinkedHashSet<>();
+        Set<Long> employeeIds = new LinkedHashSet<>();
+        for (ErpFinReimburseDO row : rows) {
+            ClaimantRef claimant = toClaimantRef(row);
+            if (claimant.id() == null) {
+                continue;
+            }
+            if (ReimburseApplicantTypeEnum.WORKER.getType().equals(claimant.type())) {
+                workerIds.add(claimant.id());
+            } else if (ReimburseApplicantTypeEnum.TEAM.getType().equals(claimant.type())) {
+                teamIds.add(claimant.id());
+            } else if (ReimburseApplicantTypeEnum.EMPLOYEE.getType().equals(claimant.type())) {
+                employeeIds.add(claimant.id());
+            }
+        }
+        List<ErpWorkerDO> workers = workerIds.isEmpty() ? Collections.emptyList()
+                : workerService.getWorkerList(workerIds);
+        List<ErpTeamDO> teams = teamIds.isEmpty() ? Collections.emptyList()
+                : teamService.getTeamList(teamIds);
+        List<AdminUserDO> employees = employeeIds.isEmpty() ? Collections.emptyList()
+                : adminUserService.getUserList(employeeIds);
+        return new ClaimantLookup(
+                workers == null ? Collections.emptyMap() : convertMap(workers, ErpWorkerDO::getId),
+                teams == null ? Collections.emptyMap() : convertMap(teams, ErpTeamDO::getId),
+                employees == null ? Collections.emptyMap() : convertMap(employees, AdminUserDO::getId));
+    }
+
+    private static String resolveClaimantDisplayName(ClaimantRef claimant, ClaimantLookup lookup,
+                                                     String emptyName) {
+        String archiveName = null;
+        if (claimant.id() != null) {
+            if (ReimburseApplicantTypeEnum.WORKER.getType().equals(claimant.type())) {
+                ErpWorkerDO worker = lookup.workers().get(claimant.id());
+                archiveName = worker != null ? worker.getName() : null;
+            } else if (ReimburseApplicantTypeEnum.TEAM.getType().equals(claimant.type())) {
+                ErpTeamDO team = lookup.teams().get(claimant.id());
+                archiveName = team != null ? team.getName() : null;
+            } else if (ReimburseApplicantTypeEnum.EMPLOYEE.getType().equals(claimant.type())) {
+                AdminUserDO employee = lookup.employees().get(claimant.id());
+                archiveName = employee != null ? employee.getNickname() : null;
+            }
+        }
+        if (StrUtil.isNotBlank(archiveName)) {
+            return archiveName.trim();
+        }
+        if (StrUtil.isNotBlank(claimant.fallbackName())) {
+            return claimant.fallbackName();
+        }
+        return emptyName;
+    }
+
     private static final class ClaimantAgg {
+        private final String claimantType;
+        private final Long claimantId;
+        private final String claimantName;
         private long count = 0;
         private BigDecimal totalAmount = BigDecimal.ZERO;
+
+        private ClaimantAgg(String claimantType, Long claimantId, String claimantName) {
+            this.claimantType = claimantType;
+            this.claimantId = claimantId;
+            this.claimantName = claimantName;
+        }
+    }
+
+    private record ClaimantRef(String type, Long id, String fallbackName) {
+    }
+
+    private record ClaimantKey(String type, Long id, String freeTextName) {
+
+        private static ClaimantKey of(ClaimantRef claimant, String displayName) {
+            if (claimant.id() != null) {
+                return new ClaimantKey(claimant.type(), claimant.id(), null);
+            }
+            return new ClaimantKey(claimant.type(), null, displayName);
+        }
+    }
+
+    private record ClaimantLookup(Map<Long, ErpWorkerDO> workers,
+                                  Map<Long, ErpTeamDO> teams,
+                                  Map<Long, AdminUserDO> employees) {
     }
 
     @Override
@@ -2003,21 +2053,7 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         Map<Long, ErpProjectDO> projectMap = convertMap(
                 projectService.getProjectList(convertSet(list, ErpFinReimburseDO::getProjectId)),
                 ErpProjectDO::getId);
-        Set<Long> workerIds = convertSet(list, reimburse ->
-                ReimburseApplicantTypeEnum.WORKER.getType().equals(reimburse.getApplicantType())
-                        ? reimburse.getApplicantId() : null);
-        Map<Long, ErpWorkerDO> workerMap = CollUtil.isEmpty(workerIds) ? Collections.emptyMap()
-                : convertMap(workerService.getWorkerList(workerIds), ErpWorkerDO::getId);
-        Set<Long> teamIds = convertSet(list, reimburse ->
-                ReimburseApplicantTypeEnum.TEAM.getType().equals(reimburse.getApplicantType())
-                        ? reimburse.getApplicantId() : null);
-        Map<Long, ErpTeamDO> teamMap = CollUtil.isEmpty(teamIds) ? Collections.emptyMap()
-                : convertMap(teamService.getTeamList(teamIds), ErpTeamDO::getId);
-        Set<Long> employeeIds = convertSet(list, reimburse ->
-                ReimburseApplicantTypeEnum.EMPLOYEE.getType().equals(reimburse.getApplicantType())
-                        ? reimburse.getApplicantId() : null);
-        Map<Long, AdminUserDO> employeeMap = CollUtil.isEmpty(employeeIds) ? Collections.emptyMap()
-                : convertMap(adminUserService.getUserList(employeeIds), AdminUserDO::getId);
+        ClaimantLookup claimantLookup = loadClaimantLookup(list);
         // 采购垫付关联批量加载：报销单 -> 关联行 -> 入库单 -> 供应商
         List<ErpFinReimbursePurchaseInDO> links = reimbursePurchaseInMapper.selectListByReimburseIds(
                 convertSet(list, ErpFinReimburseDO::getId));
@@ -2066,34 +2102,17 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
             }
         }
         return BeanUtils.toBean(list, ReimburseRespVO.class, vo -> {
+            ErpFinReimburseDO source = reimburseMap.get(vo.getId());
             ErpProjectDO project = projectMap.get(vo.getProjectId());
             if (project != null) {
                 vo.setProjectName(project.getName());
             }
-            if (ReimburseApplicantTypeEnum.WORKER.getType().equals(vo.getApplicantType())) {
-                ErpWorkerDO worker = workerMap.get(vo.getApplicantId());
-                if (worker != null) {
-                    vo.setApplicantName(worker.getName());
-                }
-            } else if (ReimburseApplicantTypeEnum.TEAM.getType().equals(vo.getApplicantType())) {
-                ErpTeamDO team = teamMap.get(vo.getApplicantId());
-                if (team != null) {
-                    vo.setApplicantName(team.getName());
-                }
-            } else if (ReimburseApplicantTypeEnum.EMPLOYEE.getType().equals(vo.getApplicantType())) {
-                AdminUserDO employee = employeeMap.get(vo.getApplicantId());
-                if (employee != null) {
-                    vo.setApplicantName(employee.getNickname());
-                }
+            if (source != null) {
+                String claimantName = resolveClaimantDisplayName(
+                        toClaimantRef(source), claimantLookup, "");
+                vo.setClaimantName(claimantName);
+                vo.setApplicantName(claimantName);
             }
-            // 报销人姓名：快捷单落库姓名优先；历史单据回退申请人姓名，并反向补齐 applicantName
-            if (StrUtil.isBlank(vo.getClaimantName())) {
-                vo.setClaimantName(vo.getApplicantName());
-            }
-            if (StrUtil.isBlank(vo.getApplicantName())) {
-                vo.setApplicantName(vo.getClaimantName());
-            }
-            ErpFinReimburseDO source = reimburseMap.get(vo.getId());
             vo.setProofImages(source != null ? parseProofImages(source.getProofImages())
                     : Collections.emptyList());
             List<ReimbursePurchaseInRespVO> purchaseIns = new ArrayList<>();

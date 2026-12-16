@@ -667,4 +667,10 @@ public interface ErrorCodeConstants {
     ErrorCode MEAL_RECORD_OVER_PAID = new ErrorCode(1_031_117_014, "餐费记录({})付款金额超过未付余额({})");
     ErrorCode MEAL_RECORD_REVERSE_AMOUNT_INVALID = new ErrorCode(1_031_117_015, "餐费记录({})回滚付款金额({})超过已付金额({})");
 
+    // ========== 考勤就餐汇总矩阵（1-031-118-000） ==========
+    ErrorCode ATTENDANCE_MEAL_MATRIX_PROJECT_PERIOD_MISSING = new ErrorCode(1_031_118_000, "项目({})未配置开工日期或竣工日期，无法查询考勤就餐汇总矩阵");
+    ErrorCode ATTENDANCE_MEAL_MATRIX_PROJECT_PERIOD_INVALID = new ErrorCode(1_031_118_001, "项目({})开工日期({})晚于竣工日期({})");
+    ErrorCode ATTENDANCE_MEAL_MATRIX_MONTH_INVALID = new ErrorCode(1_031_118_002, "查询月份({})格式不合法，应为 yyyy-MM");
+    ErrorCode ATTENDANCE_MEAL_MATRIX_MONTH_OUT_OF_RANGE = new ErrorCode(1_031_118_003, "查询月份({})超出可查询月份范围（{} 至 {}）");
+
 }

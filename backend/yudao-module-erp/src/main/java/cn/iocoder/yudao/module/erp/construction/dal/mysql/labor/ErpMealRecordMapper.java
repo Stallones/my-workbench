@@ -68,6 +68,22 @@ public interface ErpMealRecordMapper extends BaseMapperX<ErpMealRecordDO> {
                 .orderByAsc(ErpMealRecordDO::getId));
     }
 
+    static LambdaQueryWrapper<ErpMealRecordDO> buildLatestDateQuery(Long projectId,
+                                                                    LocalDate startDate, LocalDate endDate) {
+        return new LambdaQueryWrapperX<ErpMealRecordDO>()
+                .select(ErpMealRecordDO::getMealDate)
+                .eq(ErpMealRecordDO::getProjectId, projectId)
+                .between(ErpMealRecordDO::getMealDate, startDate, endDate)
+                .orderByDesc(ErpMealRecordDO::getMealDate)
+                .last("LIMIT 1");
+    }
+
+    default LocalDate selectLatestDateByProjectAndDateRange(Long projectId,
+                                                            LocalDate startDate, LocalDate endDate) {
+        ErpMealRecordDO record = selectOne(buildLatestDateQuery(projectId, startDate, endDate));
+        return record != null ? record.getMealDate() : null;
+    }
+
     default ErpMealRecordDO selectLatestByProjectAndType(Long projectId, String mealType) {
         return selectOne(new LambdaQueryWrapperX<ErpMealRecordDO>()
                 .eq(ErpMealRecordDO::getProjectId, projectId)

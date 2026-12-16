@@ -1341,6 +1341,44 @@ class ErpFinReimburseServiceImplTest {
     }
 
     @Test
+    void getReimburseTree_archiveRenameAndDuplicateNames_usesCurrentNameAndStableIdentity() {
+        ErpProjectDO project = new ErpProjectDO();
+        project.setId(1L);
+        project.setName("一号项目");
+        when(projectService.getProjectSimpleList()).thenReturn(List.of(project));
+
+        ErpFinReimburseDO first = ErpFinReimburseDO.builder()
+                .id(1L).projectId(1L)
+                .claimantType("WORKER").claimantId(11L).claimantName("张三")
+                .amount(new BigDecimal("100.00")).build();
+        ErpFinReimburseDO sameWorkerAfterRename = ErpFinReimburseDO.builder()
+                .id(2L).projectId(1L)
+                .claimantType("WORKER").claimantId(11L).claimantName("张三丰")
+                .amount(new BigDecimal("50.00")).build();
+        ErpFinReimburseDO sameNameDifferentWorker = ErpFinReimburseDO.builder()
+                .id(3L).projectId(1L)
+                .claimantType("WORKER").claimantId(12L).claimantName("王五")
+                .amount(new BigDecimal("80.00")).build();
+        when(reimburseMapper.selectListForTree())
+                .thenReturn(List.of(first, sameWorkerAfterRename, sameNameDifferentWorker));
+        when(workerService.getWorkerList(anyCollection())).thenReturn(List.of(
+                ErpWorkerDO.builder().id(11L).name("王五").build(),
+                ErpWorkerDO.builder().id(12L).name("王五").build()));
+
+        List<ReimburseTreeRespVO> tree = reimburseService.getReimburseTree();
+
+        List<ReimburseTreeRespVO.ClaimantNode> claimants = tree.get(0).getChildren();
+        assertThat(claimants).hasSize(2);
+        assertThat(claimants.get(0).getClaimantName()).isEqualTo("王五");
+        assertThat(claimants.get(0).getClaimantType()).isEqualTo("WORKER");
+        assertThat(claimants.get(0).getClaimantId()).isEqualTo(11L);
+        assertThat(claimants.get(0).getCount()).isEqualTo(2L);
+        assertThat(claimants.get(1).getClaimantName()).isEqualTo("王五");
+        assertThat(claimants.get(1).getClaimantId()).isEqualTo(12L);
+        assertThat(claimants.get(1).getCount()).isEqualTo(1L);
+    }
+
+    @Test
     void returnReimburse_approvedUnpaid_revertsToDraftAndReverses() {
         ErpFinReimburseDO approved = reimburseDraft(new BigDecimal("200.00"));
         approved.setStatus(ReimburseStatusEnum.APPROVED.getStatus());
@@ -1605,6 +1643,23 @@ class ErpFinReimburseServiceImplTest {
         ReimburseRespVO vo = page.getList().get(0);
         assertThat(vo.getPendingPaymentAmount()).isEqualByComparingTo("230.000000");
         assertThat(vo.getPendingPaymentNos()).containsExactly("FK20261214000001");
+    }
+
+    @Test
+    void getReimburse_archiveRename_usesCurrentClaimantName() {
+        ErpFinReimburseDO reimburse = reimburseDraft(new BigDecimal("230.00"));
+        reimburse.setClaimantType("WORKER");
+        reimburse.setClaimantId(WORKER_ID);
+        reimburse.setClaimantName("张三");
+        when(reimburseMapper.selectById(REIMBURSE_ID)).thenReturn(reimburse);
+        when(reimburseItemMapper.selectListByReimburseId(REIMBURSE_ID)).thenReturn(List.of());
+        when(workerService.getWorkerList(anyCollection())).thenReturn(List.of(
+                ErpWorkerDO.builder().id(WORKER_ID).name("张三丰").build()));
+
+        ReimburseRespVO result = reimburseService.getReimburse(REIMBURSE_ID);
+
+        assertThat(result.getClaimantName()).isEqualTo("张三丰");
+        assertThat(result.getApplicantName()).isEqualTo("张三丰");
     }
 
 }

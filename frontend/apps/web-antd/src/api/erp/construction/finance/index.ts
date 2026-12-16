@@ -110,6 +110,8 @@ export namespace ErpConstructionFinanceApi {
 
   /** 报销左侧树 - 报销人二级节点 */
   export interface ReimburseTreeClaimant {
+    claimantType: string;
+    claimantId?: number;
     claimantName: string;
     count: number;
     totalAmount: number;

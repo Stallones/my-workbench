@@ -6,6 +6,7 @@ import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worker.WorkerPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.enums.WorkerStatusEnum;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Select;
 
@@ -66,6 +67,19 @@ public interface ErpWorkerMapper extends BaseMapperX<ErpWorkerDO> {
                 .and(wrapper -> wrapper.isNull(ErpWorkerDO::getLeaveDate)
                         .or().ge(ErpWorkerDO::getLeaveDate, workDate))
                 .orderByAsc(ErpWorkerDO::getId));
+    }
+
+    static LambdaQueryWrapper<ErpWorkerDO> buildAttendanceMatrixQuery(LocalDate startDate,
+                                                                      LocalDate endDate) {
+        return new LambdaQueryWrapperX<ErpWorkerDO>()
+                .isNotNull(ErpWorkerDO::getEntryDate)
+                .le(ErpWorkerDO::getEntryDate, endDate)
+                .and(wrapper -> wrapper.isNull(ErpWorkerDO::getLeaveDate)
+                        .or().ge(ErpWorkerDO::getLeaveDate, startDate));
+    }
+
+    default List<ErpWorkerDO> selectListForAttendanceMatrix(LocalDate startDate, LocalDate endDate) {
+        return selectList(buildAttendanceMatrixQuery(startDate, endDate));
     }
 
 }

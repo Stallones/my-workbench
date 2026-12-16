@@ -73,6 +73,15 @@ public interface ErpWorkLogItemMapper extends BaseMapperX<ErpWorkLogItemDO> {
                 .orderByAsc(ErpWorkLogItemDO::getId));
     }
 
+    default List<ErpWorkLogItemDO> selectListByLogIds(Collection<Long> logIds) {
+        if (CollUtil.isEmpty(logIds)) {
+            return Collections.emptyList();
+        }
+        return selectList(new LambdaQueryWrapperX<ErpWorkLogItemDO>()
+                .in(ErpWorkLogItemDO::getLogId, logIds)
+                .orderByAsc(ErpWorkLogItemDO::getId));
+    }
+
     /**
      * 逻辑删除指定记工单的全部明细
      *

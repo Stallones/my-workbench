@@ -31,8 +31,8 @@ public interface ErpFinReimburseMapper extends BaseMapperX<ErpFinReimburseDO> {
                                 + "AND i.expense_category = {0} AND i.deleted = 0",
                         reqVO.getExpenseCategory())
                 .likeIfPresent(ErpFinReimburseDO::getNo, reqVO.getNo())
-                .eqIfPresent(ErpFinReimburseDO::getApplicantType, reqVO.getApplicantType())
-                .eqIfPresent(ErpFinReimburseDO::getApplicantId, reqVO.getApplicantId())
+                .eqIfPresent(ErpFinReimburseDO::getClaimantType, reqVO.getApplicantType())
+                .eqIfPresent(ErpFinReimburseDO::getClaimantId, reqVO.getApplicantId())
                 .exists(reqVO.getPurchaseInId() != null,
                         "SELECT 1 FROM erp_fin_reimburse_purchase_in rp "
                                 + "WHERE rp.reimburse_id = erp_fin_reimburse.id "

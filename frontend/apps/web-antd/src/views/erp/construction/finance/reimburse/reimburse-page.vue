@@ -285,7 +285,14 @@ const [Grid, gridApi] = useVbenVxeGrid({
                     : treeSelection.value.projectId,
                   unassignedProject:
                     treeSelection.value.unassignedProject || undefined,
-                  claimantNameExact: treeSelection.value.claimantName,
+                  ...(treeSelection.value.mode === 'claimant'
+                    ? treeSelection.value.claimantId
+                      ? {
+                          applicantType: treeSelection.value.claimantType,
+                          applicantId: treeSelection.value.claimantId,
+                        }
+                      : { claimantNameExact: treeSelection.value.claimantName }
+                    : {}),
                 };
           return await getReimbursePage({
             pageNo: page.currentPage,

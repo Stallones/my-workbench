@@ -121,3 +121,49 @@ docker exec -it -e PGPASSWORD="$DB_PASSWORD" prod-postgres psql -U "$DB_USERNAME
    - 重新运行 `deploy/scripts/prod-deploy.sh`。
 3. **开启 Spring Boot Admin / Druid（不建议线上开放）**：默认已关闭 `springdoc`、`knife4j` 与未鉴权 `Druid` 监控页；如确有临时排查需求，可通过 `docker logs prod-workbench-backend` 查看日志或通过 `docker exec` 在容器内探测 `127.0.0.1:48080`。
 4. **应用内模型连接宿主机本地 AI 网关**：由于后端运行在 Docker 容器内，模型配置里的 Base URL **不能填写 `127.0.0.1`**，请改用 `http://host.docker.internal:<端口>/v1`（例如本地 `magpie` 3425 端口填 `http://host.docker.internal:3425/v1`）。
+
+## 5. 生产不变量与故障背景
+
+### 5.1 自包含运行环境
+
+1. **中文字体随镜像发布**：`deploy/Dockerfile.backend` 内置 `fonts-arphic-uming` 与 `fonts-wqy-zenhei`，并设置 `ERP_CONSTRUCTION_LOG_PDF_FONT_PATH`。`ErpConstructionLogPdfService` 将字体文件一次性读入内存并复用 `BaseFont`，避免通过 WSL2 的 `/mnt/c/Windows/Fonts` 挂载进行大量随机读取。禁止在 Compose 中重新挂载宿主机字体目录。
+2. **PDF/图像处理使用纯 Java**：合同预览使用 Apache PDFBox 并启用 `-Djava.awt.headless=true`；后端 JRE 镜像不包含 Python/LibreOffice，禁止用 `ProcessBuilder` 重新引入外部进程依赖。
+3. **容器内使用服务发现**：容器内 `127.0.0.1` 指向容器自身，访问 PostgreSQL、MinIO、Redis 等依赖必须使用 Compose 服务名或进程内 Bean；只有访问宿主机服务时使用 `host.docker.internal`。
+
+### 5.2 私有对象存储
+
+1. 生产 MinIO 桶保持私有。上传与直传在私有访问模式下统一落库并返回同源代理相对路径：
+   `/admin-api/infra/file/{configId}/get/{encodedPath}`。该路径不会因预签名过期而失效，也不会把长签名写入长度受限的业务列。
+2. `infra_file_config.domain` 同时参与 URL 校验和 `S3Presigner.endpointOverride(...)`，必须保留可用的绝对地址；不要把数据库中的 `domain` 改成相对路径。
+3. 修改 `infra_file_config` 后，先运行 `deploy/scripts/prod-seed-minio-config.sh` 清理 Redis 中的 `file_config*` 缓存，再重启 `prod-workbench-backend` 刷新 JVM 内的 `FileClient` 缓存。
+4. 从 URL 反推文件名时，先剥离 `?` 与 `#`，再做 URL 解码并截断到列宽以内，保留扩展名。
+
+### 5.3 PostgreSQL、Flyway 与并发写入
+
+1. `application-prod.yaml` 保持 `pool-prepared-statements: false`，避免 PostgreSQL 协议下复用已关闭预编译语句导致登录隔次失败。
+2. 生产 Flyway 保持 `validate-on-migrate: true`、`out-of-order: false`。已发布到 `main`/生产的 `V*__*.sql` 不得修改或改名，所有变更新增更高版本。
+3. 使用 MyBatis-Plus 的 `mapper.update(entity, updateWrapper)` 时，不得对实体中可能非空的列再无条件 `.set(...)`；否则 PostgreSQL 会拒绝同一列重复赋值。需要用 wrapper 清空字段时，应加 `entity.getX() == null` 条件。
+4. 数据库唯一索引、CHECK 与外键是最终约束，应用层校验只能提供更友好的错误提示。涉及 PostgreSQL 行为的改动必须运行 `ErpP0PostgresIntegrationTest`，不能以测试被跳过作为验证通过。
+
+### 5.4 外部 `/mcp` 入口
+
+1. 站内 AI 助手与识图走 `/admin-api/**` 进程内调用。
+2. 外部客户端通过 `prod-gateway` 的 `/mcp` 访问；网关需要关闭 `proxy_buffering`，`yudao.mcp.allowed-client-ips` 放行实际容器网络来源。
+3. 安全过滤器按连接层 `remoteAddr` 校验来源并检查 `Authorization: Bearer ${ERP_MCP_API_KEY}`，不信任 `X-Forwarded-For`。同时保留 `ASYNC` 派发下的认证行为。
+
+### 5.5 迁移与上线后验收
+
+跨机器迁移顺序：
+
+1. 在原机器执行备份（PostgreSQL dump 与 MinIO 桶镜像）。
+2. 在新机器启动 `prod-infra`，重新生成独立凭据，并恢复数据库与对象。
+3. 运行 `prod-seed-minio-config.sh` 与 `prod-deploy.sh`。
+4. 如库中存在历史域名或绝对文件地址，按当前同源代理格式订正。
+
+发布/迁移后至少检查：
+
+1. 生产相关容器均为 `healthy`，后端日志没有 `ERROR` 或未处理异常。
+2. 中文施工日志 PDF 可秒级预览、导出且字体正常。
+3. 含中文文件名的图片可上传并保存业务单据，文件通过 `/admin-api/infra/file/...` 以 `200 inline` 打开，同时 MinIO 直连仍不可匿名访问。
+4. 一份多页中文合同 PDF 可正确识别页数并预览。
+5. AI 模型连通；连接宿主机服务时使用 `host.docker.internal` 或公网可达地址。

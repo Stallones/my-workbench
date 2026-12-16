@@ -40,6 +40,12 @@ public class ReimburseTreeRespVO {
     @AllArgsConstructor
     public static class ClaimantNode {
 
+        @Schema(description = "报销人类型：WORKER/TEAM/EMPLOYEE/OTHER", example = "WORKER")
+        private String claimantType;
+
+        @Schema(description = "报销人编号；自由输入时为空", example = "2048")
+        private Long claimantId;
+
         @Schema(description = "报销人姓名", example = "张三")
         private String claimantName;
 
