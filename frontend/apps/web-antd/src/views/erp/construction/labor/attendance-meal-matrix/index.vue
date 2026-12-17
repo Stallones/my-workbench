@@ -177,6 +177,9 @@ const projectPeriodText = computed(() => {
   if (start && end) {
     return `${start} ~ ${end}`;
   }
+  if (start) {
+    return `${start} ~ 至今`;
+  }
   return start || end || '';
 });
 

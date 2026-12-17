@@ -37,7 +37,7 @@ import java.util.List;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.ATTENDANCE_MEAL_MATRIX_MONTH_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.ATTENDANCE_MEAL_MATRIX_MONTH_OUT_OF_RANGE;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.ATTENDANCE_MEAL_MATRIX_PROJECT_PERIOD_INVALID;
-import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.ATTENDANCE_MEAL_MATRIX_PROJECT_PERIOD_MISSING;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.ATTENDANCE_MEAL_MATRIX_PROJECT_START_DATE_MISSING;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -361,13 +361,43 @@ class ErpAttendanceMealMatrixServiceImplTest {
     }
 
     @Test
+    void getMonthlyMatrix_whenProjectHasNoEndDate_queriesOpenEndedLatestRecords() {
+        LocalDate rangeStart = LocalDate.of(2026, 11, 1);
+        LocalDate rangeEnd = LocalDate.of(2026, 11, 30);
+        when(projectService.validateProjectExists(PROJECT_ID)).thenReturn(project(PROJECT_START, null));
+        when(workLogMapper.selectLatestDateForAttendanceMatrix(PROJECT_ID, PROJECT_START, null))
+                .thenReturn(LocalDate.of(2026, 11, 4));
+        when(mealRecordMapper.selectLatestDateByProjectAndDateRange(PROJECT_ID, PROJECT_START, null))
+                .thenReturn(LocalDate.of(2026, 11, 3));
+        when(workerMapper.selectListForAttendanceMatrix(rangeStart, rangeEnd)).thenReturn(List.of());
+        when(workLogMapper.selectListForAttendanceMatrix(PROJECT_ID, rangeStart, rangeEnd))
+                .thenReturn(List.of());
+        when(mealRecordMapper.selectListByMonth(PROJECT_ID, rangeStart, rangeEnd))
+                .thenReturn(List.of());
+
+        AttendanceMealMatrixRespVO resp = attendanceMealMatrixService.getMonthlyMatrix(PROJECT_ID, null);
+
+        assertThat(resp.getProjectStartDate()).isEqualTo(PROJECT_START);
+        assertThat(resp.getProjectEndDate()).isNull();
+        assertThat(resp.getSelectedMonth()).isEqualTo("2026-11");
+        assertThat(resp.getFirstMonth()).isEqualTo("2026-10");
+        assertThat(resp.getLastMonth()).isEqualTo("2026-11");
+        assertThat(resp.getRangeStartDate()).isEqualTo(rangeStart);
+        assertThat(resp.getRangeEndDate()).isEqualTo(rangeEnd);
+        assertThat(resp.getHasRecords()).isTrue();
+        assertThat(resp.getDays()).hasSize(30);
+        verify(workLogMapper).selectLatestDateForAttendanceMatrix(PROJECT_ID, PROJECT_START, null);
+        verify(mealRecordMapper).selectLatestDateByProjectAndDateRange(PROJECT_ID, PROJECT_START, null);
+    }
+
+    @Test
     void getMonthlyMatrix_whenProjectPeriodMissingOrInvalid_throwsClearError() {
         when(projectService.validateProjectExists(PROJECT_ID))
                 .thenReturn(project(null, PROJECT_END));
 
         assertThatThrownBy(() -> attendanceMealMatrixService.getMonthlyMatrix(PROJECT_ID, null))
                 .isInstanceOf(ServiceException.class)
-                .hasFieldOrPropertyWithValue("code", ATTENDANCE_MEAL_MATRIX_PROJECT_PERIOD_MISSING.getCode());
+                .hasFieldOrPropertyWithValue("code", ATTENDANCE_MEAL_MATRIX_PROJECT_START_DATE_MISSING.getCode());
 
         when(projectService.validateProjectExists(PROJECT_ID))
                 .thenReturn(project(PROJECT_END, PROJECT_START));

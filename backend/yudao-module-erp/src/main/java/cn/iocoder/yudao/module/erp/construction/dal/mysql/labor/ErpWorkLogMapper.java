@@ -139,10 +139,11 @@ public interface ErpWorkLogMapper extends BaseMapperX<ErpWorkLogDO> {
     static LambdaQueryWrapper<ErpWorkLogDO> buildAttendanceMatrixQuery(Long projectId,
                                                                        LocalDate begin, LocalDate end) {
         return new LambdaQueryWrapperX<ErpWorkLogDO>()
+                .leIfPresent(ErpWorkLogDO::getWorkDate, end)
                 .eq(ErpWorkLogDO::getProjectId, projectId)
                 .isNull(ErpWorkLogDO::getTeamId)
                 .ne(ErpWorkLogDO::getStatus, WorkLogStatusEnum.VOIDED.getStatus())
-                .between(ErpWorkLogDO::getWorkDate, begin, end);
+                .ge(ErpWorkLogDO::getWorkDate, begin);
     }
 
     default List<ErpWorkLogDO> selectListForAttendanceMatrix(Long projectId,

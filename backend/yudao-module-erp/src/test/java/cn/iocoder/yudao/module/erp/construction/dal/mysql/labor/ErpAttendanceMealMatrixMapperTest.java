@@ -35,11 +35,25 @@ class ErpAttendanceMealMatrixMapperTest {
                 .contains("project_id")
                 .containsIgnoringCase("team_id IS NULL")
                 .contains("status <>")
-                .containsIgnoringCase("work_date BETWEEN");
+                .containsIgnoringCase("work_date >=")
+                .containsIgnoringCase("work_date <=");
         assertThat(wrapper.getParamNameValuePairs())
                 .containsValue(PROJECT_ID)
                 .containsValue(START_DATE)
                 .containsValue(END_DATE);
+    }
+
+    @Test
+    void buildAttendanceMatrixQuery_withoutEndDateHasNoUpperBound() {
+        LambdaQueryWrapper<ErpWorkLogDO> wrapper =
+                ErpWorkLogMapper.buildAttendanceMatrixQuery(PROJECT_ID, START_DATE, null);
+
+        assertThat(wrapper.getSqlSegment())
+                .containsIgnoringCase("work_date >=")
+                .doesNotContain("<=");
+        assertThat(wrapper.getParamNameValuePairs())
+                .containsValue(PROJECT_ID)
+                .containsValue(START_DATE);
     }
 
     @Test
@@ -64,12 +78,27 @@ class ErpAttendanceMealMatrixMapperTest {
 
         assertThat(wrapper.getSqlSegment())
                 .contains("project_id")
-                .containsIgnoringCase("meal_date BETWEEN")
+                .containsIgnoringCase("meal_date >=")
+                .containsIgnoringCase("meal_date <=")
                 .doesNotContain("status");
         assertThat(wrapper.getParamNameValuePairs())
                 .containsValue(PROJECT_ID)
                 .containsValue(START_DATE)
                 .containsValue(END_DATE);
+    }
+
+    @Test
+    void buildLatestDateQueryForMeal_withoutEndDateHasNoUpperBound() {
+        LambdaQueryWrapper<ErpMealRecordDO> wrapper =
+                ErpMealRecordMapper.buildLatestDateQuery(PROJECT_ID, START_DATE, null);
+
+        assertThat(wrapper.getSqlSegment())
+                .contains("project_id")
+                .containsIgnoringCase("meal_date >=")
+                .doesNotContain("<=");
+        assertThat(wrapper.getParamNameValuePairs())
+                .containsValue(PROJECT_ID)
+                .containsValue(START_DATE);
     }
 
 }

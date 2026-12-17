@@ -47,7 +47,7 @@ import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionU
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.ATTENDANCE_MEAL_MATRIX_MONTH_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.ATTENDANCE_MEAL_MATRIX_MONTH_OUT_OF_RANGE;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.ATTENDANCE_MEAL_MATRIX_PROJECT_PERIOD_INVALID;
-import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.ATTENDANCE_MEAL_MATRIX_PROJECT_PERIOD_MISSING;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.ATTENDANCE_MEAL_MATRIX_PROJECT_START_DATE_MISSING;
 
 @Service
 @Validated
@@ -80,10 +80,10 @@ public class ErpAttendanceMealMatrixServiceImpl implements ErpAttendanceMealMatr
         ErpProjectDO project = projectService.validateProjectExists(projectId);
         LocalDate projectStartDate = project.getStartDate();
         LocalDate projectEndDate = project.getEndDate();
-        if (projectStartDate == null || projectEndDate == null) {
-            throw exception(ATTENDANCE_MEAL_MATRIX_PROJECT_PERIOD_MISSING, projectId);
+        if (projectStartDate == null) {
+            throw exception(ATTENDANCE_MEAL_MATRIX_PROJECT_START_DATE_MISSING, projectId);
         }
-        if (projectStartDate.isAfter(projectEndDate)) {
+        if (projectEndDate != null && projectStartDate.isAfter(projectEndDate)) {
             throw exception(ATTENDANCE_MEAL_MATRIX_PROJECT_PERIOD_INVALID,
                     projectId, projectStartDate, projectEndDate);
         }
