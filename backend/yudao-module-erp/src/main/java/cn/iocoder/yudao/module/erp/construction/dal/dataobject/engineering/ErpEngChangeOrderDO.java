@@ -87,6 +87,10 @@ public class ErpEngChangeOrderDO extends BaseDO {
      */
     private String confirmedBy;
     /**
+     * 确认人用户编号
+     */
+    private Long confirmUserId;
+    /**
      * 备注
      */
     private String remark;

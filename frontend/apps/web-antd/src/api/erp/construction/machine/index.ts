@@ -116,6 +116,7 @@ export namespace ErpConstructionMachineApi {
     settlementId?: number; // 历史月结单编号；V53 后不再主动生成
     settlementNo?: string; // 历史月结单号
     confirmTime?: string;
+    confirmUserId?: number;
     confirmedBy?: string;
     remark?: string;
     createTime?: string;
@@ -224,6 +225,7 @@ export namespace ErpConstructionMachineApi {
     status?: number; // 0 草稿 / 10 已确认 / 15 部分付款 / 20 已付清 / 40 已作废
     statusName?: string;
     confirmTime?: string;
+    confirmUserId?: number;
     confirmedBy?: string;
     remark?: string;
     createTime?: string;

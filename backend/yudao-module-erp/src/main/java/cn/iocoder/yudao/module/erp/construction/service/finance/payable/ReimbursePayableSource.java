@@ -144,9 +144,8 @@ public class ReimbursePayableSource implements PayableSource {
                     reimburse.getApprovedAmount(), reimburse.getLoanOffsetAmount());
             BigDecimal paidAmount = scale(reimburse.getPaidAmount());
             String payeeType = StrUtil.blankToDefault(
-                    reimburse.getClaimantType(), reimburse.getApplicantType());
-            Long rawPayeeId = reimburse.getClaimantId() != null
-                    ? reimburse.getClaimantId() : reimburse.getApplicantId();
+                    reimburse.getClaimantType(), PayeeTypeEnum.OTHER.getType());
+            Long rawPayeeId = reimburse.getClaimantId();
             Long payeeId = (PayeeTypeEnum.OTHER.getType().equals(payeeType)
                     || rawPayeeId == null || rawPayeeId <= 0) ? null : rawPayeeId;
             String claimantName = StrUtil.trimToNull(reimburse.getClaimantName());

@@ -324,9 +324,6 @@ const [Modal, modalApi] = useVbenModal({
           fileName: item.fileName,
           fileSize: item.fileSize,
         })),
-        // 兼容历史字段
-        applicantType: claimantType,
-        applicantId: claimantId ?? 0,
         reimburseDate: values.expenseDate,
       };
       if (formData.value?.id) {

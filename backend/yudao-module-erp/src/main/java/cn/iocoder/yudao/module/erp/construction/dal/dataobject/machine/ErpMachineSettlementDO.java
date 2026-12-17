@@ -79,6 +79,10 @@ public class ErpMachineSettlementDO extends BaseDO {
      */
     private LocalDateTime confirmTime;
     /**
+     * 确认人用户编号
+     */
+    private Long confirmUserId;
+    /**
      * 确认人
      */
     private String confirmedBy;

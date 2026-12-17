@@ -26,6 +26,7 @@ import cn.iocoder.yudao.module.erp.construction.enums.ContractStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.EngDailyMeasureStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MeasurementWorkCategoryEnum;
+import cn.iocoder.yudao.module.erp.construction.service.common.ErpConfirmUserSupport;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockDO;
@@ -40,6 +41,7 @@ import cn.iocoder.yudao.module.erp.service.stock.ErpWarehouseService;
 import cn.iocoder.yudao.module.erp.service.stock.bo.ErpStockPostCmd;
 import cn.iocoder.yudao.module.erp.service.stock.bo.ErpStockPostItem;
 import cn.iocoder.yudao.module.erp.service.stock.bo.ErpStockReverseCmd;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -63,7 +65,6 @@ import java.util.Set;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertMap;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertSet;
-import static cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils.getLoginUserNickname;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.*;
 
 /**
@@ -104,6 +105,8 @@ public class ErpEngDailyMeasureServiceImpl implements ErpEngDailyMeasureService 
     private ErpFinMeasurementMapper measurementMapper;
     @Resource
     private ErpNoRedisDAO noRedisDAO;
+    @Resource
+    private ErpConfirmUserSupport confirmUserSupport;
 
     @Override
     public List<EngDailyMeasureSelectableStockRespVO> getSelectableOwnerStockList(Long projectId, Long warehouseId) {
@@ -268,10 +271,12 @@ public class ErpEngDailyMeasureServiceImpl implements ErpEngDailyMeasureService 
                     .items(postItems)
                     .build());
         }
+        ErpConfirmUserSupport.ConfirmStamp confirmStamp = confirmUserSupport.currentStamp();
         order.setStatus(EngDailyMeasureStatusEnum.CONFIRMED.getStatus());
         order.setStockPostingVersion(nextPostingVersion);
-        order.setConfirmTime(LocalDateTime.now());
-        order.setConfirmedBy(StrUtil.blankToDefault(getLoginUserNickname(), ""));
+        order.setConfirmTime(confirmStamp.confirmTime());
+        order.setConfirmUserId(confirmStamp.userId());
+        order.setConfirmedBy(confirmStamp.nickname());
         dailyMeasureMapper.updateById(order);
     }
 
@@ -289,10 +294,20 @@ public class ErpEngDailyMeasureServiceImpl implements ErpEngDailyMeasureService 
             throw exception(DAILY_MEASURE_UNCONFIRM_FAIL_STATUS, id);
         }
         reverseStockIfPosted(order);
-        order.setStatus(EngDailyMeasureStatusEnum.DRAFT.getStatus());
-        order.setConfirmTime(null);
-        order.setConfirmedBy("");
-        dailyMeasureMapper.updateById(order);
+        int updated = dailyMeasureMapper.update(null,
+                new LambdaUpdateWrapper<ErpEngDailyMeasureDO>()
+                        .eq(ErpEngDailyMeasureDO::getId, id)
+                        .eq(ErpEngDailyMeasureDO::getStatus,
+                                EngDailyMeasureStatusEnum.CONFIRMED.getStatus())
+                        .isNull(ErpEngDailyMeasureDO::getMeasurementId)
+                        .set(ErpEngDailyMeasureDO::getStatus,
+                                EngDailyMeasureStatusEnum.DRAFT.getStatus())
+                        .set(ErpEngDailyMeasureDO::getConfirmTime, null)
+                        .set(ErpEngDailyMeasureDO::getConfirmUserId, null)
+                        .set(ErpEngDailyMeasureDO::getConfirmedBy, ""));
+        if (updated == 0) {
+            throw exception(DAILY_MEASURE_UNCONFIRM_FAIL_STATUS, id);
+        }
     }
 
     @Override
@@ -637,6 +652,11 @@ public class ErpEngDailyMeasureServiceImpl implements ErpEngDailyMeasureService 
         measurementIds.remove(null);
         Map<Long, ErpFinMeasurementDO> measurementMap = measurementIds.isEmpty() ? Collections.emptyMap()
                 : convertMap(measurementMapper.selectBatchIds(measurementIds), ErpFinMeasurementDO::getId);
+        Set<Long> confirmUserIds = new HashSet<>(convertSet(list,
+                ErpEngDailyMeasureDO::getConfirmUserId));
+        confirmUserIds.remove(null);
+        Map<Long, String> confirmUserNicknameMap = confirmUserSupport
+                .resolveUserNicknameMap(confirmUserIds);
 
         Set<Long> orderIds = convertSet(list, ErpEngDailyMeasureDO::getId);
         Map<Long, List<ErpEngDailyMeasureItemDO>> itemMap = new HashMap<>();
@@ -649,6 +669,9 @@ public class ErpEngDailyMeasureServiceImpl implements ErpEngDailyMeasureService 
         List<EngDailyMeasureRespVO> result = new ArrayList<>(list.size());
         for (ErpEngDailyMeasureDO order : list) {
             EngDailyMeasureRespVO vo = BeanUtils.toBean(order, EngDailyMeasureRespVO.class);
+            vo.setConfirmUserId(order.getConfirmUserId());
+            vo.setConfirmedBy(confirmUserSupport.resolveDisplayConfirmedBy(
+                    order.getConfirmUserId(), order.getConfirmedBy(), confirmUserNicknameMap));
             vo.setStatusName(resolveStatusName(order.getStatus()));
             ErpProjectDO project = projectMap.get(order.getProjectId());
             if (project != null) {

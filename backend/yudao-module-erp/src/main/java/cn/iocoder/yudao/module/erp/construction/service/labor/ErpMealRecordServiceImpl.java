@@ -22,6 +22,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkLogI
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkTypeDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpArchiveLookupMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealRecordItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealRecordMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkLogItemMapper;
@@ -98,6 +99,8 @@ public class ErpMealRecordServiceImpl implements ErpMealRecordService {
     private PaymentReservationQuery paymentReservationQuery;
     @Resource
     private ErpNoRedisDAO noRedisDAO;
+    @Resource
+    private ErpArchiveLookupMapper archiveLookupMapper;
 
     @Override
     public List<MealRecordCandidateRespVO> getCandidates(Long projectId, LocalDate mealDate) {
@@ -519,7 +522,6 @@ public class ErpMealRecordServiceImpl implements ErpMealRecordService {
             BigDecimal amount = scale(unitPrice.multiply(BigDecimal.valueOf(portions)));
             result.add(ErpMealRecordItemDO.builder()
                     .workerId(workerId)
-                    .workerName(StrUtil.blankToDefault(worker.getName(), ""))
                     .workTypeId(worker.getWorkTypeId())
                     .mealPortions(portions)
                     .unitPrice(unitPrice)
@@ -550,23 +552,23 @@ public class ErpMealRecordServiceImpl implements ErpMealRecordService {
             vo.setItems(Collections.emptyList());
             return vo;
         }
-        Map<Long, ErpWorkerDO> workerMap = convertMap(
-                workerService.getWorkerList(convertSet(items, ErpMealRecordItemDO::getWorkerId)),
-                ErpWorkerDO::getId);
-        Map<Long, ErpWorkTypeDO> workTypeMap = convertMap(
-                workTypeService.getWorkTypeList(convertSet(items, ErpMealRecordItemDO::getWorkTypeId)),
-                ErpWorkTypeDO::getId);
+        Map<Long, ErpArchiveLookupMapper.ArchiveNameRow> workerMap = convertMap(
+                archiveLookupMapper.selectWorkersIncludingDeleted(
+                        convertSet(items, ErpMealRecordItemDO::getWorkerId)),
+                ErpArchiveLookupMapper.ArchiveNameRow::getId);
+        Map<Long, ErpArchiveLookupMapper.ArchiveNameRow> workTypeMap = convertMap(
+                archiveLookupMapper.selectWorkTypesIncludingDeleted(
+                        convertSet(items, ErpMealRecordItemDO::getWorkTypeId)),
+                ErpArchiveLookupMapper.ArchiveNameRow::getId);
         List<MealRecordItemRespVO> itemVOs = BeanUtils.toBean(items, MealRecordItemRespVO.class, itemVO -> {
-            ErpWorkerDO worker = workerMap.get(itemVO.getWorkerId());
+            ErpArchiveLookupMapper.ArchiveNameRow worker = workerMap.get(itemVO.getWorkerId());
             if (worker != null) {
                 itemVO.setWorkerNo(worker.getNo());
-                if (StrUtil.isBlank(itemVO.getWorkerName())) {
-                    itemVO.setWorkerName(worker.getName());
-                }
+                itemVO.setWorkerName(StrUtil.nullToEmpty(worker.getName()));
             }
-            ErpWorkTypeDO workType = workTypeMap.get(itemVO.getWorkTypeId());
+            ErpArchiveLookupMapper.ArchiveNameRow workType = workTypeMap.get(itemVO.getWorkTypeId());
             if (workType != null) {
-                itemVO.setWorkTypeName(workType.getName());
+                itemVO.setWorkTypeName(StrUtil.nullToEmpty(workType.getName()));
             }
         });
         vo.setItems(itemVOs);

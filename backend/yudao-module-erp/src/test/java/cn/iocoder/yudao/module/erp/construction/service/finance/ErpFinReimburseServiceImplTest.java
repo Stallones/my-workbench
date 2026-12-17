@@ -22,6 +22,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinRei
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpArchiveLookupMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollMapper;
@@ -105,6 +106,8 @@ class ErpFinReimburseServiceImplTest {
 
     @Mock
     private ErpFinReimburseMapper reimburseMapper;
+    @Mock
+    private ErpArchiveLookupMapper archiveLookupMapper;
     @Mock
     private ErpFinReimburseItemMapper reimburseItemMapper;
     @Mock
@@ -205,7 +208,7 @@ class ErpFinReimburseServiceImplTest {
     @Test
     void createReimburse_payWithSalaryNonWorker_throws() {
         ReimburseSaveReqVO reqVO = buildSaveReqVO(true);
-        reqVO.setApplicantType("TEAM");
+        reqVO.setClaimantType("TEAM");
         reqVO.setItems(List.of(item("WORKER_TRAVEL", "100.00", WORKER_ID, 1L)));
 
         assertThatThrownBy(() -> reimburseService.createReimburse(reqVO))
@@ -822,8 +825,8 @@ class ErpFinReimburseServiceImplTest {
         ErpFinReimburseDO second = reimburseDraft(new BigDecimal("200.000000"));
         second.setId(REIMBURSE_ID + 1);
         second.setNo("BX20261118000002");
-        second.setApplicantType("TEAM");
-        second.setApplicantId(22L);
+        second.setClaimantType("TEAM");
+        second.setClaimantId(22L);
         when(reimburseMapper.selectById(REIMBURSE_ID)).thenReturn(first);
         when(reimburseMapper.selectById(REIMBURSE_ID + 1)).thenReturn(second);
         when(reimburseMapper.selectByIdForUpdate(REIMBURSE_ID)).thenReturn(first);
@@ -1014,8 +1017,8 @@ class ErpFinReimburseServiceImplTest {
                 ArgumentCaptor.forClass(ErpFinReimburseDO.class);
         verify(reimburseMapper).insert(headerCaptor.capture());
         ErpFinReimburseDO header = headerCaptor.getValue();
-        assertThat(header.getApplicantType()).isEqualTo("OTHER");
-        assertThat(header.getApplicantId()).isZero();
+        assertThat(header.getClaimantType()).isEqualTo("OTHER");
+        assertThat(header.getClaimantId()).isNull();
         assertThat(header.getClaimantName()).isEqualTo("李四");
         assertThat(header.getExpenseCategory()).isEqualTo("FUEL");
         assertThat(header.getExpenseDate()).isEqualTo(LocalDate.of(2026, 11, 10));
@@ -1168,7 +1171,7 @@ class ErpFinReimburseServiceImplTest {
         ErpFinReimburseDO header = headerCaptor.getValue();
         assertThat(header.getClaimantType()).isEqualTo("OTHER");
         assertThat(header.getClaimantId()).isNull();
-        assertThat(header.getApplicantId()).isZero();
+        assertThat(header.getClaimantId()).isNull();
         assertThat(header.getClaimantName()).isEqualTo("外部人员");
         verifyNoInteractions(workerService, teamService, adminUserService);
     }
@@ -1265,15 +1268,13 @@ class ErpFinReimburseServiceImplTest {
         ErpFinReimburseDO r2 = ErpFinReimburseDO.builder()
                 .id(2L).projectId(1L).claimantName("张三").amount(new BigDecimal("50.50")).build();
         ErpFinReimburseDO r3 = ErpFinReimburseDO.builder()
-                .id(3L).projectId(1L).applicantType("WORKER").applicantId(WORKER_ID)
+                .id(3L).projectId(1L).claimantType("WORKER").claimantId(WORKER_ID)
                 .totalAmount(new BigDecimal("200.00")).build();
         ErpFinReimburseDO r4 = ErpFinReimburseDO.builder()
                 .id(4L).projectId(null).claimantName("王五").amount(new BigDecimal("80.00")).build();
         when(reimburseMapper.selectListForTree()).thenReturn(List.of(r1, r2, r3, r4));
-        ErpWorkerDO worker = new ErpWorkerDO();
-        worker.setId(WORKER_ID);
-        worker.setName("李四");
-        when(workerService.getWorkerList(any())).thenReturn(List.of(worker));
+        when(archiveLookupMapper.selectWorkersIncludingDeleted(anyCollection()))
+                .thenReturn(List.of(archiveRow(WORKER_ID, "李四")));
 
         List<ReimburseTreeRespVO> tree = reimburseService.getReimburseTree();
         assertThat(tree).hasSize(3);
@@ -1318,9 +1319,8 @@ class ErpFinReimburseServiceImplTest {
                 .amount(new BigDecimal("80.00")).build();
         when(reimburseMapper.selectListForTree())
                 .thenReturn(List.of(first, sameWorkerAfterRename, sameNameDifferentWorker));
-        when(workerService.getWorkerList(anyCollection())).thenReturn(List.of(
-                ErpWorkerDO.builder().id(11L).name("王五").build(),
-                ErpWorkerDO.builder().id(12L).name("王五").build()));
+        when(archiveLookupMapper.selectWorkersIncludingDeleted(anyCollection())).thenReturn(List.of(
+                archiveRow(11L, "王五"), archiveRow(12L, "王五")));
 
         List<ReimburseTreeRespVO> tree = reimburseService.getReimburseTree();
 
@@ -1359,8 +1359,8 @@ class ErpFinReimburseServiceImplTest {
 
     private static ReimburseSaveReqVO buildSaveReqVO(boolean payWithSalary) {
         ReimburseSaveReqVO reqVO = new ReimburseSaveReqVO();
-        reqVO.setApplicantType("WORKER");
-        reqVO.setApplicantId(WORKER_ID);
+        reqVO.setClaimantType("WORKER");
+        reqVO.setClaimantId(WORKER_ID);
         reqVO.setProjectId(1L);
         reqVO.setReimburseDate(REIMBURSE_DATE);
         reqVO.setPayWithSalary(payWithSalary);
@@ -1390,8 +1390,8 @@ class ErpFinReimburseServiceImplTest {
                 .id(REIMBURSE_ID)
                 .no("BX20261118000001")
                 .projectId(1L)
-                .applicantType("WORKER")
-                .applicantId(WORKER_ID)
+                .claimantType("WORKER")
+                .claimantId(WORKER_ID)
                 .reimburseDate(REIMBURSE_DATE)
                 .totalAmount(totalAmount)
                 .approvedAmount(BigDecimal.ZERO)
@@ -1400,6 +1400,35 @@ class ErpFinReimburseServiceImplTest {
                 .payWithSalary(false)
                 .status(ReimburseStatusEnum.DRAFT.getStatus())
                 .build();
+    }
+
+    private static ErpFinReimburseDO approvedReimburse(Long id, String claimantName) {
+        ErpFinReimburseDO reimburse = reimburseDraft(new BigDecimal("100.00"));
+        reimburse.setId(id);
+        reimburse.setClaimantName(claimantName);
+        reimburse.setStatus(ReimburseStatusEnum.APPROVED.getStatus());
+        reimburse.setApprovedAmount(new BigDecimal("100.000000"));
+        return reimburse;
+    }
+
+    private static ErpFinReimburseDO paidReimburse(Long id, String claimantName) {
+        ErpFinReimburseDO reimburse = approvedReimburse(id, claimantName);
+        reimburse.setStatus(ReimburseStatusEnum.PAID.getStatus());
+        reimburse.setPaidAmount(new BigDecimal("100.000000"));
+        reimburse.setSettledTime(LocalDateTime.of(2026, 11, 20, 10, 0));
+        return reimburse;
+    }
+
+    private static ErpArchiveLookupMapper.ArchiveNameRow archiveRow(Long id, String name) {
+        return archiveRow(id, name, 0);
+    }
+
+    private static ErpArchiveLookupMapper.ArchiveNameRow archiveRow(Long id, String name, int deleted) {
+        ErpArchiveLookupMapper.ArchiveNameRow row = new ErpArchiveLookupMapper.ArchiveNameRow();
+        row.setId(id);
+        row.setName(name);
+        row.setDeleted(deleted);
+        return row;
     }
 
     private static ErpFinReimburseItemDO reimburseItem(Long id, String amount, Long projectId) {
@@ -1459,8 +1488,6 @@ class ErpFinReimburseServiceImplTest {
     @SuppressWarnings("unchecked")
     void updateReimburse_quickModeNonNullFields_noDuplicateSqlSet() {
         ErpFinReimburseDO draft = reimburseDraft(new BigDecimal("100"));
-        draft.setApplicantType("OTHER");
-        draft.setApplicantId(0L);
         draft.setClaimantType("OTHER");
         draft.setClaimantId(null);
         draft.setClaimantName("swj");
@@ -1478,8 +1505,6 @@ class ErpFinReimburseServiceImplTest {
         reqVO.setClaimantType("WORKER");
         reqVO.setClaimantId(WORKER_ID);
         reqVO.setClaimantName("史文俊");
-        reqVO.setApplicantType("WORKER");
-        reqVO.setApplicantId(WORKER_ID);
         reqVO.setExpenseDate(REIMBURSE_DATE);
         reqVO.setReimburseDate(REIMBURSE_DATE);
         reqVO.setExpenseCategory("TRAVEL");
@@ -1520,8 +1545,6 @@ class ErpFinReimburseServiceImplTest {
         reqVO.setProjectId(null);
         reqVO.setClaimantType("OTHER");
         reqVO.setClaimantId(null);
-        reqVO.setApplicantType("OTHER");
-        reqVO.setApplicantId(null);
         reqVO.setClaimantName("swj");
         reqVO.setExpenseDate(REIMBURSE_DATE);
         reqVO.setReimburseDate(REIMBURSE_DATE);
@@ -1569,7 +1592,8 @@ class ErpFinReimburseServiceImplTest {
         approved.setStatus(ReimburseStatusEnum.APPROVED.getStatus());
         approved.setApprovedAmount(new BigDecimal("230.00"));
         approved.setClaimantName("胡永斌");
-        when(reimburseMapper.selectPage(any(ReimbursePageReqVO.class)))
+        when(reimburseMapper.selectPage(any(ReimbursePageReqVO.class),
+                any(ErpFinReimburseMapper.ClaimantSearch.class)))
                 .thenReturn(new PageResult<>(List.of(approved), 1L));
         when(projectService.getProjectList(anyCollection())).thenReturn(List.of());
         when(purchaseAdvanceService.buildPurchaseInRespVOMap(any())).thenReturn(Map.of());
@@ -1594,13 +1618,158 @@ class ErpFinReimburseServiceImplTest {
         reimburse.setClaimantName("张三");
         when(reimburseMapper.selectById(REIMBURSE_ID)).thenReturn(reimburse);
         when(reimburseItemMapper.selectListByReimburseId(REIMBURSE_ID)).thenReturn(List.of());
-        when(workerService.getWorkerList(anyCollection())).thenReturn(List.of(
-                ErpWorkerDO.builder().id(WORKER_ID).name("张三丰").build()));
+        when(archiveLookupMapper.selectWorkersIncludingDeleted(anyCollection()))
+                .thenReturn(List.of(archiveRow(WORKER_ID, "张三丰")));
 
         ReimburseRespVO result = reimburseService.getReimburse(REIMBURSE_ID);
 
         assertThat(result.getClaimantName()).isEqualTo("张三丰");
         assertThat(result.getApplicantName()).isEqualTo("张三丰");
+    }
+
+    @Test
+    void getReimburse_deletedEmployee_usesLastArchiveNickname() {
+        ErpFinReimburseDO reimburse = reimburseDraft(new BigDecimal("230.00"));
+        reimburse.setClaimantType("EMPLOYEE");
+        reimburse.setClaimantId(3L);
+        reimburse.setClaimantName("旧昵称");
+        when(reimburseMapper.selectById(REIMBURSE_ID)).thenReturn(reimburse);
+        when(reimburseItemMapper.selectListByReimburseId(REIMBURSE_ID)).thenReturn(List.of());
+        when(archiveLookupMapper.selectSystemUsersIncludingDeleted(anyCollection()))
+                .thenReturn(List.of(archiveRow(3L, "最后昵称", 1)));
+
+        ReimburseRespVO result = reimburseService.getReimburse(REIMBURSE_ID);
+
+        assertThat(result.getClaimantName()).isEqualTo("最后昵称");
+        assertThat(result.getApplicantName()).isEqualTo("最后昵称");
+    }
+
+    @Test
+    void getReimbursePage_claimantName_resolvesArchiveIdsIncludingDeleted() {
+        ReimbursePageReqVO reqVO = new ReimbursePageReqVO();
+        reqVO.setClaimantName(" 张 ");
+        when(archiveLookupMapper.selectWorkerIdsByNameLikeIncludingDeleted("张"))
+                .thenReturn(List.of(11L));
+        when(archiveLookupMapper.selectTeamIdsByNameLikeIncludingDeleted("张"))
+                .thenReturn(List.of(21L));
+        when(archiveLookupMapper.selectSystemUserIdsByNicknameLikeIncludingDeleted("张"))
+                .thenReturn(List.of(31L));
+        when(reimburseMapper.selectPage(eq(reqVO), any(ErpFinReimburseMapper.ClaimantSearch.class)))
+                .thenReturn(new PageResult<ErpFinReimburseDO>(List.of(), 0L));
+
+        reimburseService.getReimbursePage(reqVO);
+
+        ArgumentCaptor<ErpFinReimburseMapper.ClaimantSearch> captor =
+                ArgumentCaptor.forClass(ErpFinReimburseMapper.ClaimantSearch.class);
+        verify(reimburseMapper).selectPage(eq(reqVO), captor.capture());
+        assertThat(captor.getValue().workerIds()).containsExactly(11L);
+        assertThat(captor.getValue().teamIds()).containsExactly(21L);
+        assertThat(captor.getValue().employeeIds()).containsExactly(31L);
+        assertThat(captor.getValue().overflow()).isFalse();
+    }
+
+    @Test
+    void getReimbursePage_claimantNameOverLimit_usesOverflowExistsSearch() {
+        ReimbursePageReqVO reqVO = new ReimbursePageReqVO();
+        reqVO.setClaimantName("张");
+        when(archiveLookupMapper.selectWorkerIdsByNameLikeIncludingDeleted("张"))
+                .thenReturn(java.util.Collections.nCopies(2001, 11L));
+        when(reimburseMapper.selectPage(eq(reqVO), any(ErpFinReimburseMapper.ClaimantSearch.class)))
+                .thenReturn(new PageResult<ErpFinReimburseDO>(List.of(), 0L));
+
+        reimburseService.getReimbursePage(reqVO);
+
+        ArgumentCaptor<ErpFinReimburseMapper.ClaimantSearch> captor =
+                ArgumentCaptor.forClass(ErpFinReimburseMapper.ClaimantSearch.class);
+        verify(reimburseMapper).selectPage(eq(reqVO), captor.capture());
+        assertThat(captor.getValue().overflow()).isTrue();
+        assertThat(captor.getValue().workerIds()).isEmpty();
+    }
+
+    @Test
+    void sameClaimant_sameWorkerIdAfterRename_returnsTrue() {
+        ErpFinReimburseDO first = reimburseDraft(new BigDecimal("100.00"));
+        first.setClaimantName("张三");
+        ErpFinReimburseDO renamed = reimburseDraft(new BigDecimal("200.00"));
+        renamed.setClaimantName("张三丰");
+
+        assertThat(ErpFinReimburseServiceImpl.sameClaimant(first, renamed)).isTrue();
+    }
+
+    @Test
+    void buildPageQuery_claimantName_onlyMatchesCurrentArchiveIdsAndFreeTextRows() {
+        ReimbursePageReqVO reqVO = new ReimbursePageReqVO();
+        reqVO.setClaimantName("新名字");
+        ErpFinReimburseMapper.ClaimantSearch search =
+                new ErpFinReimburseMapper.ClaimantSearch(List.of(11L), List.of(), List.of(), false);
+
+        var wrapper = ErpFinReimburseMapper.buildPageQuery(reqVO, search);
+
+        assertThat(wrapper.getSqlSegment())
+                .contains("claimant_type")
+                .contains("claimant_id")
+                .contains("claimant_id IS NULL")
+                .contains("claimant_name");
+        assertThat(wrapper.getParamNameValuePairs().values())
+                .anySatisfy(value -> assertThat(value).isEqualTo("%新名字%"));
+    }
+
+    @Test
+    void buildPageQuery_claimantNameOverflow_neverFallsBackToStoredIdRowName() {
+        ReimbursePageReqVO reqVO = new ReimbursePageReqVO();
+        reqVO.setClaimantName("张");
+        ErpFinReimburseMapper.ClaimantSearch search =
+                new ErpFinReimburseMapper.ClaimantSearch(
+                        List.of(), List.of(), List.of(), true);
+
+        String sql = ErpFinReimburseMapper.buildPageQuery(reqVO, search).getSqlSegment();
+
+        assertThat(sql)
+                .contains("EXISTS")
+                .contains("erp_worker")
+                .contains("erp_team")
+                .contains("system_users")
+                .contains("claimant_id IS NULL");
+    }
+
+    @Test
+    void buildPageQuery_claimantNameExact_appliesOnlyToFreeTextRows() {
+        ReimbursePageReqVO reqVO = new ReimbursePageReqVO();
+        reqVO.setClaimantNameExact("外部人员");
+
+        String sql = ErpFinReimburseMapper.buildPageQuery(
+                reqVO, ErpFinReimburseMapper.ClaimantSearch.empty()).getSqlSegment();
+
+        assertThat(sql)
+                .contains("claimant_id IS NULL")
+                .contains("claimant_name =");
+    }
+
+    @Test
+    void batchSettle_sameWorkerAfterRename_succeeds() {
+        long secondId = REIMBURSE_ID + 1;
+        ErpFinReimburseDO first = approvedReimburse(REIMBURSE_ID, "张三");
+        ErpFinReimburseDO second = approvedReimburse(secondId, "张三丰");
+        ErpFinReimburseDO firstPaid = paidReimburse(REIMBURSE_ID, "张三");
+        ErpFinReimburseDO secondPaid = paidReimburse(secondId, "张三丰");
+        when(reimburseMapper.selectByIdForUpdate(REIMBURSE_ID)).thenReturn(first);
+        when(reimburseMapper.selectByIdForUpdate(secondId)).thenReturn(second);
+        when(reimburseMapper.selectById(REIMBURSE_ID)).thenReturn(first, firstPaid);
+        when(reimburseMapper.selectById(secondId)).thenReturn(second, secondPaid);
+
+        ReimburseBatchSettleReqVO reqVO = new ReimburseBatchSettleReqVO();
+        reqVO.setIds(List.of(REIMBURSE_ID, secondId));
+        reqVO.setSettlementMode("ACCOUNT");
+        reqVO.setAccountId(9L);
+        reqVO.setSettleDate(LocalDate.of(2026, 11, 20));
+
+        reimburseService.batchSettleReimburse(reqVO);
+
+        ArgumentCaptor<cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payment.PaymentSaveReqVO>
+                paymentCaptor = ArgumentCaptor.forClass(
+                cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payment.PaymentSaveReqVO.class);
+        verify(paymentService).createAndPostPayment(paymentCaptor.capture());
+        assertThat(paymentCaptor.getValue().getItems()).hasSize(2);
     }
 
 }

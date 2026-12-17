@@ -1,8 +1,11 @@
 package cn.iocoder.yudao.module.erp.construction.service.machine;
 
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostOffsetSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.settlement.MachineSettlementPageReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.settlement.MachineSettlementRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.settlement.MachineSettlementItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.settlement.MachineSettlementSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineDO;
@@ -22,10 +25,12 @@ import cn.iocoder.yudao.module.erp.construction.enums.MachineSettlementStatusEnu
 import cn.iocoder.yudao.module.erp.construction.enums.MachineShiftStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.payable.PaymentReservationQuery;
+import cn.iocoder.yudao.module.erp.construction.service.common.ErpConfirmUserSupport;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
@@ -39,8 +44,10 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SETTLEMENT_ADJUST_MACHINE_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SETTLEMENT_ALREADY_PAID_CANNOT_VOID;
@@ -77,6 +84,7 @@ class ErpMachineSettlementServiceImplTest {
     private static final Long PROJECT_ID = 1500L;
     private static final Long SUPPLIER_ID = 1600L;
     private static final LocalDate WORK_DATE = LocalDate.of(2026, 11, 10);
+    private static final LocalDateTime CONFIRM_TIME = LocalDateTime.of(2026, 11, 11, 9, 30);
 
     static {
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""),
@@ -105,6 +113,8 @@ class ErpMachineSettlementServiceImplTest {
     private ErpProjectCostService projectCostService;
     @Mock
     private PaymentReservationQuery paymentReservationQuery;
+    @Mock
+    private ErpConfirmUserSupport confirmUserSupport;
 
     @InjectMocks
     private ErpMachineSettlementServiceImpl settlementService;
@@ -219,6 +229,8 @@ class ErpMachineSettlementServiceImplTest {
         when(settlementItemMapper.selectActiveListBySettlementId(SETTLEMENT_ID))
                 .thenReturn(List.of(shiftItem, adjustItem));
         when(settlementMapper.update(isNull(), any())).thenReturn(1);
+        when(confirmUserSupport.currentStamp())
+                .thenReturn(new ErpConfirmUserSupport.ConfirmStamp(901L, "李四", CONFIRM_TIME));
 
         settlementService.confirmSettlement(SETTLEMENT_ID);
 
@@ -237,6 +249,34 @@ class ErpMachineSettlementServiceImplTest {
         verify(projectCostService).addOffsetCost(offsetCaptor.capture());
         assertThat(offsetCaptor.getValue().getSourceItemId()).isEqualTo(2L);
         assertThat(offsetCaptor.getValue().getAmount()).isEqualByComparingTo("200.000000");
+
+        ArgumentCaptor<LambdaUpdateWrapper<ErpMachineSettlementDO>> wrapperCaptor =
+                ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(settlementMapper).update(isNull(), wrapperCaptor.capture());
+        assertThat(wrapperCaptor.getValue().getParamNameValuePairs().values())
+                .contains(901L, "李四", CONFIRM_TIME);
+    }
+
+    @Test
+    void getSettlementPage_resolvesLatestConfirmUserNickname() {
+        ErpMachineSettlementDO settlement = settlement(
+                MachineSettlementStatusEnum.CONFIRMED.getStatus(), "1200.000000", "0.000000");
+        settlement.setConfirmUserId(901L);
+        settlement.setConfirmedBy("旧昵称");
+        when(settlementMapper.selectPage(any(MachineSettlementPageReqVO.class)))
+                .thenReturn(new PageResult<>(List.of(settlement), 1L));
+        when(erpAdapter.getSupplierMap(any())).thenReturn(Map.of());
+        when(projectService.getProjectList(any())).thenReturn(List.of());
+        when(confirmUserSupport.resolveUserNicknameMap(any()))
+                .thenReturn(Map.of(901L, "新昵称"));
+        when(confirmUserSupport.resolveDisplayConfirmedBy(901L, "旧昵称", Map.of(901L, "新昵称")))
+                .thenReturn("新昵称");
+
+        PageResult<MachineSettlementRespVO> result =
+                settlementService.getSettlementPage(new MachineSettlementPageReqVO());
+
+        assertThat(result.getList().get(0).getConfirmUserId()).isEqualTo(901L);
+        assertThat(result.getList().get(0).getConfirmedBy()).isEqualTo("新昵称");
     }
 
     @Test

@@ -8,9 +8,11 @@ import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.erp.controller.admin.finance.vo.account.ErpAccountPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.finance.vo.account.ErpAccountSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.enums.AccountTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpMasterDataReferenceMapper;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpAccountDO;
 import cn.iocoder.yudao.module.erp.dal.mysql.finance.ErpAccountMapper;
 import jakarta.annotation.Resource;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
@@ -32,6 +34,8 @@ public class ErpAccountServiceImpl implements ErpAccountService {
 
     @Resource
     private ErpAccountMapper accountMapper;
+    @Resource
+    private ErpMasterDataReferenceMapper referenceMapper;
 
     @Override
     public Long createAccount(ErpAccountSaveReqVO createReqVO) {
@@ -92,8 +96,14 @@ public class ErpAccountServiceImpl implements ErpAccountService {
     public void deleteAccount(Long id) {
         // 校验存在
         validateAccountExists(id);
-        // 删除
-        accountMapper.deleteById(id);
+        if (referenceMapper.countAccountReferences(id) > 0) {
+            throw exception(ACCOUNT_DELETE_HAS_REFERENCE, id);
+        }
+        try {
+            accountMapper.deleteById(id);
+        } catch (DataIntegrityViolationException ex) {
+            throw exception(ACCOUNT_DELETE_HAS_REFERENCE, id);
+        }
     }
 
     private void validateAccountExists(Long id) {

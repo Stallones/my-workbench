@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.erp.construction.service.engineering;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.rework.EngReworkItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.rework.EngReworkLinkDeductReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.rework.EngReworkRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.rework.EngReworkSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngQuotaDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngReworkDO;
@@ -19,12 +20,15 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMap
 import cn.iocoder.yudao.module.erp.construction.enums.ContractStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.EngReworkLiabilityEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.EngReworkStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
+import cn.iocoder.yudao.module.erp.construction.service.common.ErpConfirmUserSupport;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpTeamService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpWorkerService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
@@ -37,7 +41,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.QUOTA_NOT_BELONG_CONTRACT;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_DEDUCT_EXCEED_TOTAL;
@@ -49,6 +55,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
@@ -68,6 +75,7 @@ class ErpEngReworkServiceImplTest {
     private static final Long PROJECT_ID = 100L;
     private static final Long CONTRACT_ID = 200L;
     private static final Long REWORK_ID = 500L;
+    private static final LocalDateTime CONFIRM_TIME = LocalDateTime.of(2026, 11, 11, 9, 30);
 
     @BeforeAll
     static void initTableInfo() {
@@ -101,6 +109,8 @@ class ErpEngReworkServiceImplTest {
     private ErpMasterDataAdapter erpAdapter;
     @Mock
     private ErpNoRedisDAO noRedisDAO;
+    @Mock
+    private ErpConfirmUserSupport confirmUserSupport;
 
     @InjectMocks
     private ErpEngReworkServiceImpl reworkService;
@@ -222,6 +232,46 @@ class ErpEngReworkServiceImplTest {
                 .isInstanceOf(ServiceException.class)
                 .hasFieldOrPropertyWithValue("code", REWORK_HAS_DEDUCT_CANNOT_CHANGE.getCode());
         verify(reworkMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void confirmRework_writesConfirmUserAndFallbackNickname() {
+        ErpEngReworkDO rework = reworkDO("600.00", "0");
+        rework.setStatus(EngReworkStatusEnum.DRAFT.getStatus());
+        when(reworkMapper.selectByIdForUpdate(REWORK_ID)).thenReturn(rework);
+        when(reworkItemMapper.selectListByReworkId(REWORK_ID))
+                .thenReturn(List.of(ErpEngReworkItemDO.builder().id(1L).build()));
+        when(reworkMapper.update(isNull(), any())).thenReturn(1);
+        when(confirmUserSupport.currentStamp())
+                .thenReturn(new ErpConfirmUserSupport.ConfirmStamp(903L, "赵六", CONFIRM_TIME));
+
+        reworkService.confirmRework(REWORK_ID);
+
+        ArgumentCaptor<LambdaUpdateWrapper<ErpEngReworkDO>> wrapperCaptor =
+                ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(reworkMapper).update(isNull(), wrapperCaptor.capture());
+        assertThat(wrapperCaptor.getValue().getParamNameValuePairs().values())
+                .contains(903L, "赵六", CONFIRM_TIME);
+    }
+
+    @Test
+    void getReworkDetail_resolvesLatestConfirmUserNickname() {
+        ErpEngReworkDO rework = reworkDO("600.00", "0");
+        rework.setConfirmUserId(903L);
+        rework.setConfirmedBy("旧昵称");
+        when(reworkMapper.selectById(REWORK_ID)).thenReturn(rework);
+        when(reworkItemMapper.selectListByReworkId(REWORK_ID)).thenReturn(List.of());
+        when(documentAttachmentService.listByBiz(anyString(), anyLong())).thenReturn(List.of());
+        when(projectService.getProjectList(any())).thenReturn(List.of());
+        when(confirmUserSupport.resolveUserNicknameMap(any()))
+                .thenReturn(Map.of(903L, "新昵称"));
+        when(confirmUserSupport.resolveDisplayConfirmedBy(903L, "旧昵称", Map.of(903L, "新昵称")))
+                .thenReturn("新昵称");
+
+        EngReworkRespVO result = reworkService.getReworkDetail(REWORK_ID);
+
+        assertThat(result.getConfirmUserId()).isEqualTo(903L);
+        assertThat(result.getConfirmedBy()).isEqualTo("新昵称");
     }
 
     @Test

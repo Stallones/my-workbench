@@ -15,6 +15,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinInv
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectCostDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpArchiveLookupMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinInvoiceMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectCostMapper;
@@ -84,6 +85,8 @@ public class ErpFinInvoiceServiceImpl implements ErpFinInvoiceService {
     private ErpPurchaseInMapper purchaseInMapper;
     @Resource
     private ErpSupplierMapper supplierMapper;
+    @Resource
+    private ErpArchiveLookupMapper archiveLookupMapper;
     @Resource
     private ErpProjectCostService projectCostService;
     @Resource
@@ -667,6 +670,11 @@ public class ErpFinInvoiceServiceImpl implements ErpFinInvoiceService {
         Map<Long, ErpPurchaseInDO> purchaseInMap = CollUtil.isEmpty(purchaseInIds)
                 ? Collections.emptyMap()
                 : convertMap(purchaseInMapper.selectBatchIds(purchaseInIds), ErpPurchaseInDO::getId);
+        Set<Long> supplierIds = convertSet(purchaseInMap.values(), ErpPurchaseInDO::getSupplierId);
+        Map<Long, ErpArchiveLookupMapper.ArchiveNameRow> supplierMap = CollUtil.isEmpty(supplierIds)
+                ? Collections.emptyMap()
+                : convertMap(archiveLookupMapper.selectSuppliersIncludingDeleted(supplierIds),
+                ErpArchiveLookupMapper.ArchiveNameRow::getId);
         return BeanUtils.toBean(list, FinInvoiceRespVO.class, vo -> {
             ErpProjectDO project = projectMap.get(vo.getProjectId());
             if (project != null) {
@@ -677,8 +685,12 @@ public class ErpFinInvoiceServiceImpl implements ErpFinInvoiceService {
                 vo.setContractName(contract.getName());
             }
             ErpPurchaseInDO purchaseIn = purchaseInMap.get(vo.getSourceBizId());
-            if (purchaseIn != null) {
+            if (purchaseIn != null && DocumentBizTypeConstants.PURCHASE_IN.equals(vo.getSourceBizType())) {
                 vo.setSourceBizNo(purchaseIn.getNo());
+                ErpArchiveLookupMapper.ArchiveNameRow supplier = supplierMap.get(purchaseIn.getSupplierId());
+                if (supplier != null) {
+                    vo.setIssuerName(supplier.getName());
+                }
             }
             vo.setPurchaseInSynced(DocumentBizTypeConstants.PURCHASE_IN.equals(vo.getSourceBizType()));
         });

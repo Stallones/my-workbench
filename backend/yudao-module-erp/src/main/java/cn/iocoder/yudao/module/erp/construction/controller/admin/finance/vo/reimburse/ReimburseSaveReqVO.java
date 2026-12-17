@@ -18,12 +18,6 @@ public class ReimburseSaveReqVO {
     @Schema(description = "项目编号", example = "1024")
     private Long projectId;
 
-    @Schema(description = "申请人类型：WORKER/TEAM/EMPLOYEE/OTHER（历史字段，未传时取 claimantType）", example = "WORKER")
-    private String applicantType;
-
-    @Schema(description = "申请人编号（历史字段，未传时取 claimantId）", example = "2048")
-    private Long applicantId;
-
     @Schema(description = "报销日期（兼容历史字段，未传时取 expenseDate）", example = "2026-11-18")
     private LocalDate reimburseDate;
 
@@ -49,6 +43,12 @@ public class ReimburseSaveReqVO {
 
     @Schema(description = "报销人姓名，支持自由输入", example = "张三")
     private String claimantName;
+
+    @Schema(description = "申请人类型兼容别名，未传时取 claimantType", example = "WORKER")
+    private String applicantType;
+
+    @Schema(description = "申请人编号兼容别名，未传时取 claimantId", example = "2048")
+    private Long applicantId;
 
     @Schema(description = "费用类别：FUEL/PURCHASE_ADVANCE/WORKER_TRAVEL/MEAL/REPAIR/OFFICE/OTHER", example = "FUEL")
     private String expenseCategory;

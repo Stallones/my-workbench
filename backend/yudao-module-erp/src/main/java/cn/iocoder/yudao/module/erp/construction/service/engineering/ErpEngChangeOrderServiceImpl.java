@@ -15,6 +15,8 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.changeorder.EngChangeOrderSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.changeorder.EngChangeOrderWorkerRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.changeorder.EngChangeOrderWorkerSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngChangeOrderDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngChangeOrderItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngChangeOrderWorkerDO;
@@ -27,12 +29,12 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkType
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.enums.PricingScopeTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpArchiveLookupMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderWorkerMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngQuotaMapper;
+import cn.iocoder.yudao.module.erp.construction.service.common.ErpConfirmUserSupport;
 import cn.iocoder.yudao.module.erp.construction.service.finance.DocumentAttachmentCreateReq;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpDocumentAttachmentService;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinMeasurementMapper;
@@ -56,11 +58,11 @@ import org.springframework.validation.annotation.Validated;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -69,7 +71,6 @@ import java.util.Set;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertMap;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertSet;
-import static cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils.getLoginUserNickname;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.CHANGE_ORDER_ALREADY_MEASURED;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.CHANGE_ORDER_AMOUNT_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.CHANGE_ORDER_ATTACHMENT_STATUS_INVALID;
@@ -89,6 +90,8 @@ import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.QUOTA_DISABLED;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.QUOTA_NOT_BELONG_CONTRACT;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.QUOTA_NOT_EXISTS;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.WORKER_NOT_EXISTS;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.WORK_TYPE_NOT_EXISTS;
 
 /**
  * erp 变更签证单 Service 实现类
@@ -129,6 +132,10 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
     private ErpContractMapper contractMapper;
     @Resource
     private ErpNoRedisDAO noRedisDAO;
+    @Resource
+    private ErpArchiveLookupMapper archiveLookupMapper;
+    @Resource
+    private ErpConfirmUserSupport confirmUserSupport;
 
     // ========== 管理后台 ==========
 
@@ -228,15 +235,15 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
         if (CollUtil.isEmpty(getChangeOrderItems(id)) && StrUtil.isBlank(order.getWorkContent())) {
             throw exception(CHANGE_ORDER_ITEMS_EMPTY);
         }
-        // 2. 条件状态 0 -> 10，维护确认时间与确认人
-        LocalDateTime confirmTime = LocalDateTime.now();
-        String confirmedBy = StrUtil.blankToDefault(getLoginUserNickname(), "");
+        // 2. 条件状态 0 -> 10，维护确认时间、确认人身份与显示兜底
+        ErpConfirmUserSupport.ConfirmStamp confirmStamp = confirmUserSupport.currentStamp();
         int updated = changeOrderMapper.update(null, new LambdaUpdateWrapper<ErpEngChangeOrderDO>()
                 .eq(ErpEngChangeOrderDO::getId, id)
                 .eq(ErpEngChangeOrderDO::getStatus, EngChangeStatusEnum.DRAFT.getStatus())
                 .set(ErpEngChangeOrderDO::getStatus, EngChangeStatusEnum.CONFIRMED.getStatus())
-                .set(ErpEngChangeOrderDO::getConfirmTime, confirmTime)
-                .set(ErpEngChangeOrderDO::getConfirmedBy, confirmedBy));
+                .set(ErpEngChangeOrderDO::getConfirmUserId, confirmStamp.userId())
+                .set(ErpEngChangeOrderDO::getConfirmTime, confirmStamp.confirmTime())
+                .set(ErpEngChangeOrderDO::getConfirmedBy, confirmStamp.nickname()));
         if (updated == 0) {
             throw exception(CHANGE_ORDER_CONFIRM_FAIL_STATUS, id);
         }
@@ -262,6 +269,7 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
                 .eq(ErpEngChangeOrderDO::getStatus, EngChangeStatusEnum.CONFIRMED.getStatus())
                 .isNull(ErpEngChangeOrderDO::getMeasurementId)
                 .set(ErpEngChangeOrderDO::getStatus, EngChangeStatusEnum.DRAFT.getStatus())
+                .set(ErpEngChangeOrderDO::getConfirmUserId, null)
                 .set(ErpEngChangeOrderDO::getConfirmTime, null)
                 .set(ErpEngChangeOrderDO::getConfirmedBy, ""));
         if (updated == 0) {
@@ -305,6 +313,10 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
         EngChangeOrderRespVO respVO = BeanUtils.toBean(order, EngChangeOrderRespVO.class);
         respVO.setImageUrls(parseImageUrls(order.getImageUrlsJson()));
         fillChangeOrderNames(respVO);
+        fillConfirmUserDisplay(respVO, order, order.getConfirmUserId() == null
+                ? Collections.emptyMap()
+                : confirmUserSupport.resolveUserNicknameMap(
+                        Collections.singleton(order.getConfirmUserId())));
         ErpProjectDO project = projectService.getProjectList(Collections.singleton(order.getProjectId()))
                 .stream().findFirst().orElse(null);
         if (project != null) {
@@ -316,9 +328,8 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
             respVO.setContractName(contract.getName());
         }
         if (changeOrderWorkerMapper != null) {
-            respVO.setWorkers(BeanUtils.toBean(
-                    changeOrderWorkerMapper.selectListByChangeOrderId(id),
-                    EngChangeOrderWorkerRespVO.class));
+            respVO.setWorkers(buildChangeOrderWorkerRespVOList(
+                    changeOrderWorkerMapper.selectListByChangeOrderId(id)));
         } else {
             respVO.setWorkers(Collections.emptyList());
         }
@@ -506,7 +517,9 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
         Map<Long, ErpWorkerDO> workerMap = !workerIds.isEmpty() && workerMapper != null
                 ? convertMap(workerMapper.selectBatchIds(workerIds), ErpWorkerDO::getId)
                 : Collections.emptyMap();
-        Set<Long> workTypeIds = convertSet(workerMap.values(), ErpWorkerDO::getWorkTypeId);
+        Set<Long> workTypeIds = new LinkedHashSet<>(
+                convertSet(reqWorkers, EngChangeOrderWorkerSaveReqVO::getWorkTypeId));
+        workTypeIds.addAll(convertSet(workerMap.values(), ErpWorkerDO::getWorkTypeId));
         workTypeIds.remove(null);
         Map<Long, ErpWorkTypeDO> workTypeMap = !workTypeIds.isEmpty() && workTypeMapper != null
                 ? convertMap(workTypeMapper.selectBatchIds(workTypeIds), ErpWorkTypeDO::getId)
@@ -514,18 +527,30 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
 
         List<ErpEngChangeOrderWorkerDO> result = new ArrayList<>(reqWorkers.size());
         for (EngChangeOrderWorkerSaveReqVO reqWorker : reqWorkers) {
-            ErpWorkerDO worker = reqWorker.getWorkerId() != null ? workerMap.get(reqWorker.getWorkerId()) : null;
-            String workerName = StrUtil.trimToNull(reqWorker.getWorkerName());
-            if (workerName == null && worker != null) {
-                workerName = worker.getName();
+            ErpWorkerDO worker = null;
+            if (reqWorker.getWorkerId() != null) {
+                worker = workerMap.get(reqWorker.getWorkerId());
+                if (worker == null) {
+                    throw exception(WORKER_NOT_EXISTS);
+                }
             }
+            String workerName = worker != null
+                    ? StrUtil.nullToEmpty(worker.getName())
+                    : StrUtil.trimToNull(reqWorker.getWorkerName());
             if (StrUtil.isBlank(workerName)) {
                 throw exception(CHANGE_ORDER_ITEM_INVALID, "工人姓名不能为空");
             }
             String workTypeName = StrUtil.trimToEmpty(reqWorker.getWorkTypeName());
-            if (workTypeName.isEmpty() && worker != null && worker.getWorkTypeId() != null) {
-                ErpWorkTypeDO workType = workTypeMap.get(worker.getWorkTypeId());
-                if (workType != null) {
+            Long workTypeId = null;
+            if (worker != null) {
+                workTypeId = reqWorker.getWorkTypeId() != null
+                        ? reqWorker.getWorkTypeId()
+                        : worker.getWorkTypeId();
+                if (workTypeId != null) {
+                    ErpWorkTypeDO workType = workTypeMap.get(workTypeId);
+                    if (workType == null) {
+                        throw exception(WORK_TYPE_NOT_EXISTS);
+                    }
                     workTypeName = StrUtil.nullToEmpty(workType.getName());
                 }
             }
@@ -544,6 +569,7 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
                     .projectId(projectId)
                     .workerId(reqWorker.getWorkerId())
                     .workerName(workerName)
+                    .workTypeId(workTypeId)
                     .workTypeName(workTypeName)
                     .workHours(hours.setScale(MONEY_SCALE, RoundingMode.HALF_UP))
                     .hourlyRate(rate != null ? normalizeAmount(rate) : null)
@@ -855,18 +881,30 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
                 itemMap.computeIfAbsent(item.getChangeOrderId(), key -> new ArrayList<>()).add(item);
             }
         }
-        Map<Long, List<ErpEngChangeOrderWorkerDO>> workerMap = new HashMap<>();
+        Map<Long, List<ErpEngChangeOrderWorkerDO>> workersByOrderId = new HashMap<>();
+        List<ErpEngChangeOrderWorkerDO> allWorkers = new ArrayList<>();
         if (changeOrderWorkerMapper != null && !orderIds.isEmpty()) {
             for (ErpEngChangeOrderWorkerDO worker : changeOrderWorkerMapper.selectListByChangeOrderIds(orderIds)) {
-                workerMap.computeIfAbsent(worker.getChangeOrderId(), key -> new ArrayList<>()).add(worker);
+                workersByOrderId.computeIfAbsent(worker.getChangeOrderId(), key -> new ArrayList<>()).add(worker);
+                allWorkers.add(worker);
             }
         }
+        Map<Long, ErpArchiveLookupMapper.ArchiveNameRow> workerArchiveMap =
+                loadWorkerArchiveMap(allWorkers);
+        Map<Long, ErpArchiveLookupMapper.ArchiveNameRow> workTypeArchiveMap =
+                loadWorkTypeArchiveMap(allWorkers);
+        Set<Long> confirmUserIds = convertSet(list, ErpEngChangeOrderDO::getConfirmUserId);
+        confirmUserIds.remove(null);
+        Map<Long, String> confirmUserNicknameMap = confirmUserIds.isEmpty()
+                ? Collections.emptyMap()
+                : confirmUserSupport.resolveUserNicknameMap(confirmUserIds);
         // 3. 组装 VO
         List<EngChangeOrderRespVO> result = new ArrayList<>(list.size());
         for (ErpEngChangeOrderDO order : list) {
             EngChangeOrderRespVO respVO = BeanUtils.toBean(order, EngChangeOrderRespVO.class);
             respVO.setImageUrls(parseImageUrls(order.getImageUrlsJson()));
             fillChangeOrderNames(respVO);
+            fillConfirmUserDisplay(respVO, order, confirmUserNicknameMap);
             ErpProjectDO project = projectMap.get(order.getProjectId());
             if (project != null) {
                 respVO.setProjectName(project.getName());
@@ -880,9 +918,9 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
             if (measurement != null) {
                 respVO.setMeasurementNo(measurement.getNo());
             }
-            respVO.setWorkers(BeanUtils.toBean(
-                    workerMap.getOrDefault(order.getId(), Collections.emptyList()),
-                    EngChangeOrderWorkerRespVO.class));
+            respVO.setWorkers(buildChangeOrderWorkerRespVOList(
+                    workersByOrderId.getOrDefault(order.getId(), Collections.emptyList()),
+                    workerArchiveMap, workTypeArchiveMap));
             if (includeItems) {
                 respVO.setItems(buildChangeOrderItemRespVOList(
                         itemMap.getOrDefault(order.getId(), Collections.emptyList())));
@@ -890,6 +928,67 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
             result.add(respVO);
         }
         return result;
+    }
+
+    private List<EngChangeOrderWorkerRespVO> buildChangeOrderWorkerRespVOList(
+            List<ErpEngChangeOrderWorkerDO> workers) {
+        if (CollUtil.isEmpty(workers)) {
+            return Collections.emptyList();
+        }
+        return buildChangeOrderWorkerRespVOList(
+                workers, loadWorkerArchiveMap(workers), loadWorkTypeArchiveMap(workers));
+    }
+
+    private List<EngChangeOrderWorkerRespVO> buildChangeOrderWorkerRespVOList(
+            List<ErpEngChangeOrderWorkerDO> workers,
+            Map<Long, ErpArchiveLookupMapper.ArchiveNameRow> workerMap,
+            Map<Long, ErpArchiveLookupMapper.ArchiveNameRow> workTypeMap) {
+        if (CollUtil.isEmpty(workers)) {
+            return Collections.emptyList();
+        }
+        return BeanUtils.toBean(workers, EngChangeOrderWorkerRespVO.class, workerVO -> {
+            ErpArchiveLookupMapper.ArchiveNameRow worker = workerMap.get(workerVO.getWorkerId());
+            if (worker != null) {
+                workerVO.setWorkerName(StrUtil.nullToEmpty(worker.getName()));
+            }
+            ErpArchiveLookupMapper.ArchiveNameRow workType = workTypeMap.get(workerVO.getWorkTypeId());
+            if (workType != null) {
+                workerVO.setWorkTypeName(StrUtil.nullToEmpty(workType.getName()));
+            }
+        });
+    }
+
+    private Map<Long, ErpArchiveLookupMapper.ArchiveNameRow> loadWorkerArchiveMap(
+            List<ErpEngChangeOrderWorkerDO> workers) {
+        if (CollUtil.isEmpty(workers)) {
+            return Collections.emptyMap();
+        }
+        Set<Long> workerIds = convertSet(workers, ErpEngChangeOrderWorkerDO::getWorkerId);
+        workerIds.remove(null);
+        return workerIds.isEmpty() ? Collections.emptyMap()
+                : convertMap(archiveLookupMapper.selectWorkersIncludingDeleted(workerIds),
+                ErpArchiveLookupMapper.ArchiveNameRow::getId);
+    }
+
+    private Map<Long, ErpArchiveLookupMapper.ArchiveNameRow> loadWorkTypeArchiveMap(
+            List<ErpEngChangeOrderWorkerDO> workers) {
+        if (CollUtil.isEmpty(workers)) {
+            return Collections.emptyMap();
+        }
+        Set<Long> workTypeIds = convertSet(workers, ErpEngChangeOrderWorkerDO::getWorkTypeId);
+        workTypeIds.remove(null);
+        return workTypeIds.isEmpty() ? Collections.emptyMap()
+                : convertMap(archiveLookupMapper.selectWorkTypesIncludingDeleted(workTypeIds),
+                ErpArchiveLookupMapper.ArchiveNameRow::getId);
+    }
+
+    private void fillConfirmUserDisplay(EngChangeOrderRespVO respVO, ErpEngChangeOrderDO order,
+                                        Map<Long, String> nicknameMap) {
+        if (order.getConfirmUserId() == null) {
+            return;
+        }
+        respVO.setConfirmedBy(confirmUserSupport.resolveDisplayConfirmedBy(
+                order.getConfirmUserId(), order.getConfirmedBy(), nicknameMap));
     }
 
     private List<EngChangeOrderItemRespVO> buildChangeOrderItemRespVOList(

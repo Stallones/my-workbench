@@ -17,6 +17,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealRecordIte
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealRecordMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkLogItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkLogMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpArchiveLookupMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.AttendanceTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
@@ -96,6 +97,8 @@ class ErpMealRecordServiceImplTest {
     private PaymentReservationQuery paymentReservationQuery;
     @Mock
     private ErpNoRedisDAO noRedisDAO;
+    @Mock
+    private ErpArchiveLookupMapper archiveLookupMapper;
 
     @InjectMocks
     private ErpMealRecordServiceImpl mealRecordService;
@@ -118,6 +121,38 @@ class ErpMealRecordServiceImplTest {
         assertThat(candidates).hasSize(2);
         assertThat(candidates.get(0).getCheckedInToday()).isTrue();
         assertThat(candidates.get(1).getCheckedInToday()).isFalse();
+    }
+
+    @Test
+    void getMealRecord_refreshesWorkerAndWorkTypeFromIncludingDeletedArchives() {
+        when(mealRecordMapper.selectById(RECORD_ID)).thenReturn(ErpMealRecordDO.builder()
+                .id(RECORD_ID)
+                .projectId(PROJECT_ID)
+                .mealDate(MEAL_DATE)
+                .mealType(MealTypeEnum.LUNCH.getType())
+                .totalAmount(new BigDecimal("20"))
+                .paidAmount(BigDecimal.ZERO)
+                .build());
+        when(mealRecordItemMapper.selectListByRecordId(RECORD_ID)).thenReturn(List.of(
+                ErpMealRecordItemDO.builder()
+                        .id(1L)
+                        .recordId(RECORD_ID)
+                        .workerId(11L)
+                        .workTypeId(21L)
+                        .mealPortions(1)
+                        .build()));
+        when(archiveLookupMapper.selectWorkersIncludingDeleted(anyCollection())).thenReturn(List.of(
+                archiveRow(11L, "张三（改名）", "GR001", 1)));
+        when(archiveLookupMapper.selectWorkTypesIncludingDeleted(anyCollection())).thenReturn(List.of(
+                archiveRow(21L, "管工（改名）", null, 1)));
+
+        var detail = mealRecordService.getMealRecord(RECORD_ID);
+
+        assertThat(detail.getItems()).singleElement().satisfies(item -> {
+            assertThat(item.getWorkerName()).isEqualTo("张三（改名）");
+            assertThat(item.getWorkerNo()).isEqualTo("GR001");
+            assertThat(item.getWorkTypeName()).isEqualTo("管工（改名）");
+        });
     }
 
     @Test
@@ -262,6 +297,16 @@ class ErpMealRecordServiceImplTest {
         vo.setWorkerId(workerId);
         vo.setMealPortions(portions);
         return vo;
+    }
+
+    private static ErpArchiveLookupMapper.ArchiveNameRow archiveRow(
+            Long id, String name, String no, Integer deleted) {
+        ErpArchiveLookupMapper.ArchiveNameRow row = new ErpArchiveLookupMapper.ArchiveNameRow();
+        row.setId(id);
+        row.setName(name);
+        row.setNo(no);
+        row.setDeleted(deleted);
+        return row;
     }
 
 }

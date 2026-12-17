@@ -13,6 +13,7 @@ public interface ErrorCodeConstants {
     ErrorCode SUPPLIER_NOT_EXISTS = new ErrorCode(1_030_100_000, "供应商不存在");
     ErrorCode SUPPLIER_NOT_ENABLE = new ErrorCode(1_030_100_000, "供应商({})未启用");
     ErrorCode SUPPLIER_TYPE_INVALID = new ErrorCode(1_030_100_002, "供应商类型({})不合法");
+    ErrorCode SUPPLIER_DELETE_HAS_REFERENCE = new ErrorCode(1_030_100_003, "供应商({})已被业务单据引用，无法删除，请改为停用");
 
     // ========== ERP 采购订单（1-030-101-000） ==========
     ErrorCode PURCHASE_ORDER_NOT_EXISTS = new ErrorCode(1_030_101_000, "采购订单不存在");
@@ -94,6 +95,7 @@ ErrorCode PURCHASE_ORDER_ITEM_RETURN_FAIL_IN_EXCEED = new ErrorCode(1_030_101_00
     // ========== ERP 客户（1-030-200-000）==========
     ErrorCode CUSTOMER_NOT_EXISTS = new ErrorCode(1_020_200_000, "客户不存在");
     ErrorCode CUSTOMER_NOT_ENABLE = new ErrorCode(1_020_200_001, "客户({})未启用");
+    ErrorCode CUSTOMER_DELETE_HAS_REFERENCE = new ErrorCode(1_020_200_002, "客户({})已被业务单据引用，无法删除，请改为停用");
 
     // ========== ERP 销售订单（1-030-201-000） ==========
     ErrorCode SALE_ORDER_NOT_EXISTS = new ErrorCode(1_020_201_000, "销售订单不存在");
@@ -133,6 +135,7 @@ ErrorCode PURCHASE_ORDER_ITEM_RETURN_FAIL_IN_EXCEED = new ErrorCode(1_030_101_00
     // ========== ERP 仓库 1-030-400-000 ==========
     ErrorCode WAREHOUSE_NOT_EXISTS = new ErrorCode(1_030_400_000, "仓库不存在");
     ErrorCode WAREHOUSE_NOT_ENABLE = new ErrorCode(1_030_400_001, "仓库({})未启用");
+    ErrorCode WAREHOUSE_DELETE_HAS_REFERENCE = new ErrorCode(1_030_400_002, "仓库({})已被业务单据引用，无法删除，请改为停用");
 
     // ========== ERP 其它入库单 1-030-401-000 ==========
     ErrorCode STOCK_IN_NOT_EXISTS = new ErrorCode(1_030_401_000, "其它入库单不存在");
@@ -228,6 +231,7 @@ ErrorCode PURCHASE_ORDER_ITEM_RETURN_FAIL_IN_EXCEED = new ErrorCode(1_030_101_00
     ErrorCode ACCOUNT_NOT_ENABLE = new ErrorCode(1_030_600_001, "结算账户({})未启用");
     ErrorCode ACCOUNT_TYPE_INVALID = new ErrorCode(1_030_600_002, "账户类型({})不合法，仅支持 PUBLIC/PRIVATE");
     ErrorCode ACCOUNT_HOLDER_NAME_REQUIRED = new ErrorCode(1_030_600_003, "私户必须填写持有人姓名");
+    ErrorCode ACCOUNT_DELETE_HAS_REFERENCE = new ErrorCode(1_030_600_004, "结算账户({})已被业务单据引用，无法删除，请改为停用");
 
     // ========== ERP 付款单 1-030-601-000 ==========
     ErrorCode FINANCE_PAYMENT_NOT_EXISTS = new ErrorCode(1_030_601_000, "付款单不存在");

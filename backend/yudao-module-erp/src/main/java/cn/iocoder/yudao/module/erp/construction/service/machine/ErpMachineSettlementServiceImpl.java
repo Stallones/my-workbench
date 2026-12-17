@@ -4,7 +4,6 @@ import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
-import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostOffsetSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.settlement.MachineSettlementItemRespVO;
@@ -37,6 +36,7 @@ import cn.iocoder.yudao.module.erp.construction.enums.MachineShiftStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
+import cn.iocoder.yudao.module.erp.construction.service.common.ErpConfirmUserSupport;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
@@ -48,7 +48,6 @@ import org.springframework.validation.annotation.Validated;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
@@ -98,6 +97,8 @@ public class ErpMachineSettlementServiceImpl implements ErpMachineSettlementServ
     private ErpProjectCostService projectCostService;
     @Resource
     private PaymentReservationQuery paymentReservationQuery;
+    @Resource
+    private ErpConfirmUserSupport confirmUserSupport;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -245,6 +246,7 @@ public class ErpMachineSettlementServiceImpl implements ErpMachineSettlementServ
                 projectCostService.addOffsetCost(costReqVO);
             }
         }
+        ErpConfirmUserSupport.ConfirmStamp confirmStamp = confirmUserSupport.currentStamp();
         int updated = settlementMapper.update(null,
                 new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ErpMachineSettlementDO>()
                         .eq(ErpMachineSettlementDO::getId, id)
@@ -253,8 +255,9 @@ public class ErpMachineSettlementServiceImpl implements ErpMachineSettlementServ
                         .set(ErpMachineSettlementDO::getAdjustAmount, amounts.adjustAmount())
                         .set(ErpMachineSettlementDO::getPayableAmount, amounts.payableAmount())
                         .set(ErpMachineSettlementDO::getStatus, MachineSettlementStatusEnum.CONFIRMED.getStatus())
-                        .set(ErpMachineSettlementDO::getConfirmTime, LocalDateTime.now())
-                        .set(ErpMachineSettlementDO::getConfirmedBy, currentUser()));
+                        .set(ErpMachineSettlementDO::getConfirmTime, confirmStamp.confirmTime())
+                        .set(ErpMachineSettlementDO::getConfirmUserId, confirmStamp.userId())
+                        .set(ErpMachineSettlementDO::getConfirmedBy, confirmStamp.nickname()));
         if (updated == 0) {
             throw exception(MACHINE_SETTLEMENT_CONFIRM_FAIL_STATUS, id);
         }
@@ -655,6 +658,7 @@ public class ErpMachineSettlementServiceImpl implements ErpMachineSettlementServ
         Set<Long> supplierIds = new LinkedHashSet<>();
         Set<Long> projectIds = new LinkedHashSet<>();
         Set<Long> contractIds = new LinkedHashSet<>();
+        Set<Long> confirmUserIds = new LinkedHashSet<>();
         for (ErpMachineSettlementDO settlement : settlements) {
             if (settlement.getSupplierId() != null) {
                 supplierIds.add(settlement.getSupplierId());
@@ -665,6 +669,9 @@ public class ErpMachineSettlementServiceImpl implements ErpMachineSettlementServ
             if (settlement.getContractId() != null) {
                 contractIds.add(settlement.getContractId());
             }
+            if (settlement.getConfirmUserId() != null) {
+                confirmUserIds.add(settlement.getConfirmUserId());
+            }
         }
         Map<Long, ErpSupplierDO> supplierMap = supplierIds.isEmpty() ? Collections.emptyMap()
                 : erpAdapter.getSupplierMap(supplierIds);
@@ -672,6 +679,8 @@ public class ErpMachineSettlementServiceImpl implements ErpMachineSettlementServ
                 : convertMap(projectService.getProjectList(projectIds), ErpProjectDO::getId);
         Map<Long, ErpContractDO> contractMap = contractIds.isEmpty() ? Collections.emptyMap()
                 : convertMap(contractMapper.selectBatchIds(contractIds), ErpContractDO::getId);
+        Map<Long, String> confirmUserNicknameMap = confirmUserSupport
+                .resolveUserNicknameMap(confirmUserIds);
         for (int i = 0; i < settlements.size(); i++) {
             ErpMachineSettlementDO settlement = settlements.get(i);
             MachineSettlementRespVO vo = result.get(i);
@@ -683,6 +692,10 @@ public class ErpMachineSettlementServiceImpl implements ErpMachineSettlementServ
             vo.setContractNo(contract != null ? contract.getNo() : null);
             vo.setUnpaidAmount(scale(nullToZero(settlement.getPayableAmount())
                     .subtract(nullToZero(settlement.getPaidAmount()))));
+            vo.setConfirmUserId(settlement.getConfirmUserId());
+            vo.setConfirmedBy(confirmUserSupport.resolveDisplayConfirmedBy(
+                    settlement.getConfirmUserId(), settlement.getConfirmedBy(),
+                    confirmUserNicknameMap));
             vo.setStatusName(statusName(settlement.getStatus()));
         }
         return result;
@@ -780,11 +793,6 @@ public class ErpMachineSettlementServiceImpl implements ErpMachineSettlementServ
             }
         }
         return String.valueOf(status);
-    }
-
-    private static String currentUser() {
-        String nickname = SecurityFrameworkUtils.getLoginUserNickname();
-        return StrUtil.blankToDefault(nickname, "");
     }
 
     private static BigDecimal requirePositiveAmount(BigDecimal amount) {

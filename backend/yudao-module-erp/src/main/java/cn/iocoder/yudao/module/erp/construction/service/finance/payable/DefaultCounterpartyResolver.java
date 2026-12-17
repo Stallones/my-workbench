@@ -5,8 +5,7 @@ import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpMealRecordDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpTeamDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpArchiveLookupMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealRecordMapper;
@@ -14,13 +13,9 @@ import cn.iocoder.yudao.module.erp.construction.enums.PayeeTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentItemBizTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
-import cn.iocoder.yudao.module.erp.construction.service.labor.ErpTeamService;
-import cn.iocoder.yudao.module.erp.construction.service.labor.ErpWorkerService;
 import cn.iocoder.yudao.module.erp.dal.dataobject.customer.ErpCustomerDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpAccountDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
-import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
-import cn.iocoder.yudao.module.system.service.user.AdminUserService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -46,25 +41,19 @@ public class DefaultCounterpartyResolver implements CounterpartyResolver {
     public static final String TYPE_CUSTOMER = "CUSTOMER";
     public static final String TYPE_ACCOUNT = "ACCOUNT";
 
-    private final ErpWorkerService workerService;
-    private final ErpTeamService teamService;
-    private final AdminUserService adminUserService;
+    private final ErpArchiveLookupMapper archiveLookupMapper;
     private final ErpMasterDataAdapter erpAdapter;
     private final ErpFinPaymentItemMapper paymentItemMapper;
     private final ErpFinReimburseMapper reimburseMapper;
     private final ErpMealRecordMapper mealRecordMapper;
 
     public DefaultCounterpartyResolver(
-            ErpWorkerService workerService,
-            ErpTeamService teamService,
-            AdminUserService adminUserService,
+            ErpArchiveLookupMapper archiveLookupMapper,
             ErpMasterDataAdapter erpAdapter,
             ErpFinPaymentItemMapper paymentItemMapper,
             @Autowired(required = false) ErpFinReimburseMapper reimburseMapper,
             @Autowired(required = false) ErpMealRecordMapper mealRecordMapper) {
-        this.workerService = workerService;
-        this.teamService = teamService;
-        this.adminUserService = adminUserService;
+        this.archiveLookupMapper = archiveLookupMapper;
         this.erpAdapter = erpAdapter;
         this.paymentItemMapper = paymentItemMapper;
         this.reimburseMapper = reimburseMapper;
@@ -101,12 +90,12 @@ public class DefaultCounterpartyResolver implements CounterpartyResolver {
                 accountIds.add(key.counterpartyId());
             }
         }
-        Map<Long, ErpWorkerDO> workerMap = workerIds.isEmpty() ? Collections.emptyMap()
-                : convertMap(workerService.getWorkerList(workerIds), ErpWorkerDO::getId);
-        Map<Long, ErpTeamDO> teamMap = teamIds.isEmpty() ? Collections.emptyMap()
-                : convertMap(teamService.getTeamList(teamIds), ErpTeamDO::getId);
-        Map<Long, AdminUserDO> employeeMap = employeeIds.isEmpty() ? Collections.emptyMap()
-                : convertMap(adminUserService.getUserList(employeeIds), AdminUserDO::getId);
+        Map<Long, String> workerMap = workerIds.isEmpty() ? Collections.emptyMap()
+                : toArchiveNameMap(archiveLookupMapper.selectWorkersIncludingDeleted(workerIds));
+        Map<Long, String> teamMap = teamIds.isEmpty() ? Collections.emptyMap()
+                : toArchiveNameMap(archiveLookupMapper.selectTeamsIncludingDeleted(teamIds));
+        Map<Long, String> employeeMap = employeeIds.isEmpty() ? Collections.emptyMap()
+                : toArchiveNameMap(archiveLookupMapper.selectSystemUsersIncludingDeleted(employeeIds));
         Map<Long, ErpSupplierDO> supplierMap = supplierIds.isEmpty() ? Collections.emptyMap()
                 : erpAdapter.getSupplierMap(supplierIds);
         Map<Long, ErpCustomerDO> customerMap = customerIds.isEmpty() ? Collections.emptyMap()
@@ -171,12 +160,28 @@ public class DefaultCounterpartyResolver implements CounterpartyResolver {
         }
         Map<Long, ErpFinReimburseDO> reimburseMap = convertMap(
                 reimburseMapper.selectBatchIds(reimburseIds), ErpFinReimburseDO::getId);
+        Set<CounterpartyKey> claimantKeys = new LinkedHashSet<>();
+        for (ErpFinReimburseDO reimburse : reimburseMap.values()) {
+            CounterpartyKey claimantKey = toReimburseClaimantKey(reimburse);
+            if (claimantKey != null) {
+                claimantKeys.add(claimantKey);
+            }
+        }
+        Map<CounterpartyKey, String> resolvedClaimantNames = resolveNames(claimantKeys);
         Map<Long, LinkedHashSet<String>> namesByPayment = new LinkedHashMap<>();
         for (ErpFinPaymentItemDO item : items) {
             ErpFinReimburseDO reimburse = reimburseMap.get(item.getBizId());
-            if (reimburse != null && StrUtil.isNotBlank(reimburse.getClaimantName())) {
+            if (reimburse == null) {
+                continue;
+            }
+            CounterpartyKey claimantKey = toReimburseClaimantKey(reimburse);
+            String name = claimantKey != null ? resolvedClaimantNames.get(claimantKey) : null;
+            if (StrUtil.isBlank(name)) {
+                name = StrUtil.trimToNull(reimburse.getClaimantName());
+            }
+            if (StrUtil.isNotBlank(name)) {
                 namesByPayment.computeIfAbsent(item.getPaymentId(), key -> new LinkedHashSet<>())
-                        .add(reimburse.getClaimantName().trim());
+                        .add(name);
             }
         }
         namesByPayment.forEach((paymentId, names) -> {
@@ -184,6 +189,18 @@ public class DefaultCounterpartyResolver implements CounterpartyResolver {
                 result.put(paymentId, String.join("、", names));
             }
         });
+    }
+
+    private static CounterpartyKey toReimburseClaimantKey(ErpFinReimburseDO reimburse) {
+        if (reimburse == null || reimburse.getClaimantId() == null
+                || reimburse.getClaimantId() <= 0 || StrUtil.isBlank(reimburse.getClaimantType())) {
+            return null;
+        }
+        String type = reimburse.getClaimantType().trim().toUpperCase();
+        if (PayeeTypeEnum.OTHER.getType().equals(type)) {
+            return null;
+        }
+        return new CounterpartyKey(type, reimburse.getClaimantId());
     }
 
     private void resolveMealFallbackNames(Set<Long> paymentIds, Map<Long, String> result) {
@@ -227,23 +244,20 @@ public class DefaultCounterpartyResolver implements CounterpartyResolver {
 
     private static String lookupName(
             String type, Long id,
-            Map<Long, ErpWorkerDO> workerMap,
-            Map<Long, ErpTeamDO> teamMap,
-            Map<Long, AdminUserDO> employeeMap,
+            Map<Long, String> workerMap,
+            Map<Long, String> teamMap,
+            Map<Long, String> employeeMap,
             Map<Long, ErpSupplierDO> supplierMap,
             Map<Long, ErpCustomerDO> customerMap,
             Map<Long, ErpAccountDO> accountMap) {
         if (PayeeTypeEnum.WORKER.getType().equals(type)) {
-            ErpWorkerDO worker = workerMap.get(id);
-            return worker != null ? worker.getName() : null;
+            return workerMap.get(id);
         }
         if (PayeeTypeEnum.TEAM.getType().equals(type)) {
-            ErpTeamDO team = teamMap.get(id);
-            return team != null ? team.getName() : null;
+            return teamMap.get(id);
         }
         if (PayeeTypeEnum.EMPLOYEE.getType().equals(type)) {
-            AdminUserDO employee = employeeMap.get(id);
-            return employee != null ? employee.getNickname() : null;
+            return employeeMap.get(id);
         }
         if (PayeeTypeEnum.SUPPLIER.getType().equals(type)) {
             ErpSupplierDO supplier = supplierMap.get(id);
@@ -258,6 +272,20 @@ public class DefaultCounterpartyResolver implements CounterpartyResolver {
             return account != null ? account.getName() : null;
         }
         return null;
+    }
+
+    private static Map<Long, String> toArchiveNameMap(
+            List<ErpArchiveLookupMapper.ArchiveNameRow> rows) {
+        if (CollUtil.isEmpty(rows)) {
+            return Collections.emptyMap();
+        }
+        Map<Long, String> result = new LinkedHashMap<>(rows.size());
+        for (ErpArchiveLookupMapper.ArchiveNameRow row : rows) {
+            if (row != null && row.getId() != null && StrUtil.isNotBlank(row.getName())) {
+                result.put(row.getId(), row.getName().trim());
+            }
+        }
+        return result;
     }
 
 }

@@ -90,6 +90,8 @@ export namespace ErpConstructionFinanceApi {
     projectId?: number;
     unassignedProject?: boolean;
     claimantNameExact?: string;
+    claimantType?: string;
+    claimantId?: number;
     applicantType?: string;
     applicantId?: number;
     status?: number;

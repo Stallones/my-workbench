@@ -19,6 +19,9 @@ public class EngChangeOrderWorkerSaveReqVO {
     @Schema(description = "工种名称", example = "管工")
     private String workTypeName;
 
+    @Schema(description = "工种档案编号", example = "1024")
+    private Long workTypeId;
+
     @Schema(description = "工时（小时）", example = "8")
     @DecimalMin(value = "0", message = "工时不能为负")
     private BigDecimal workHours;

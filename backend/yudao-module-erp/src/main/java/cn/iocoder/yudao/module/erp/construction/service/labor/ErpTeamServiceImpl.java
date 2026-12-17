@@ -10,6 +10,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpTeamDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkTypeDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpMasterDataReferenceMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpTeamMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkTypeMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkerMapper;
@@ -17,6 +18,7 @@ import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.construction.enums.TeamStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import jakarta.annotation.Resource;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
@@ -48,6 +50,8 @@ public class ErpTeamServiceImpl implements ErpTeamService {
     private ErpProjectService projectService;
     @Resource
     private ErpNoRedisDAO noRedisDAO;
+    @Resource
+    private ErpMasterDataReferenceMapper referenceMapper;
 
     @Override
     public Long createTeam(TeamSaveReqVO createReqVO) {
@@ -82,8 +86,15 @@ public class ErpTeamServiceImpl implements ErpTeamService {
     public void deleteTeam(Long id) {
         // 1. 校验存在
         validateTeamExists(id);
-        // 2. 删除
-        teamMapper.deleteById(id);
+        // 2. 有效业务引用存在时提示改为停用
+        if (referenceMapper.countTeamReferences(id) > 0) {
+            throw exception(TEAM_DELETE_HAS_REFERENCE, id);
+        }
+        try {
+            teamMapper.deleteById(id);
+        } catch (DataIntegrityViolationException ex) {
+            throw exception(TEAM_DELETE_HAS_REFERENCE, id);
+        }
     }
 
     @Override

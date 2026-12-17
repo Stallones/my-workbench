@@ -8,10 +8,12 @@ import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.supplier.ErpSupplierPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.supplier.ErpSupplierQuickCreateReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.supplier.ErpSupplierSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpMasterDataReferenceMapper;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpSupplierMapper;
 import cn.iocoder.yudao.module.erp.enums.purchase.ErpSupplierTypeEnum;
 import jakarta.annotation.Resource;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
@@ -33,6 +35,8 @@ public class ErpSupplierServiceImpl implements ErpSupplierService {
 
     @Resource
     private ErpSupplierMapper supplierMapper;
+    @Resource
+    private ErpMasterDataReferenceMapper referenceMapper;
 
     @Override
     public Long createSupplier(ErpSupplierSaveReqVO createReqVO) {
@@ -96,8 +100,14 @@ public class ErpSupplierServiceImpl implements ErpSupplierService {
     public void deleteSupplier(Long id) {
         // 校验存在
         validateSupplierExists(id);
-        // 删除
-        supplierMapper.deleteById(id);
+        if (referenceMapper.countSupplierReferences(id) > 0) {
+            throw exception(SUPPLIER_DELETE_HAS_REFERENCE, id);
+        }
+        try {
+            supplierMapper.deleteById(id);
+        } catch (DataIntegrityViolationException ex) {
+            throw exception(SUPPLIER_DELETE_HAS_REFERENCE, id);
+        }
     }
 
     private void validateSupplierExists(Long id) {

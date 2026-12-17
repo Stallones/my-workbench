@@ -66,6 +66,9 @@ public class MachineSettlementRespVO {
     @Schema(description = "确认时间")
     private LocalDateTime confirmTime;
 
+    @Schema(description = "确认人用户编号")
+    private Long confirmUserId;
+
     @Schema(description = "确认人", example = "admin")
     private String confirmedBy;
 

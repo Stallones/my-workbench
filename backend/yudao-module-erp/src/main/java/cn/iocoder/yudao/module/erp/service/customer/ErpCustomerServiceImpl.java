@@ -6,9 +6,11 @@ import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.erp.controller.admin.customer.vo.ErpCustomerPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.customer.vo.ErpCustomerSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpMasterDataReferenceMapper;
 import cn.iocoder.yudao.module.erp.dal.dataobject.customer.ErpCustomerDO;
 import cn.iocoder.yudao.module.erp.dal.mysql.customer.ErpCustomerMapper;
 import jakarta.annotation.Resource;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
@@ -17,6 +19,7 @@ import java.util.Collections;
 import java.util.List;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.CUSTOMER_DELETE_HAS_REFERENCE;
 import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.CUSTOMER_NOT_ENABLE;
 import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.CUSTOMER_NOT_EXISTS;
 
@@ -31,6 +34,8 @@ public class ErpCustomerServiceImpl implements ErpCustomerService {
 
     @Resource
     private ErpCustomerMapper customerMapper;
+    @Resource
+    private ErpMasterDataReferenceMapper referenceMapper;
 
     @Override
     public Long createCustomer(ErpCustomerSaveReqVO createReqVO) {
@@ -54,8 +59,14 @@ public class ErpCustomerServiceImpl implements ErpCustomerService {
     public void deleteCustomer(Long id) {
         // 校验存在
         validateCustomerExists(id);
-        // 删除
-        customerMapper.deleteById(id);
+        if (referenceMapper.countCustomerReferences(id) > 0) {
+            throw exception(CUSTOMER_DELETE_HAS_REFERENCE, id);
+        }
+        try {
+            customerMapper.deleteById(id);
+        } catch (DataIntegrityViolationException ex) {
+            throw exception(CUSTOMER_DELETE_HAS_REFERENCE, id);
+        }
     }
 
     private void validateCustomerExists(Long id) {

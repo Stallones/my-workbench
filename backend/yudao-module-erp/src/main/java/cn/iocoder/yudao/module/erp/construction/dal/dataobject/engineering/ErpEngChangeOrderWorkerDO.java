@@ -44,6 +44,10 @@ public class ErpEngChangeOrderWorkerDO extends BaseDO {
      */
     private String workTypeName;
     /**
+     * 工种档案编号
+     */
+    private Long workTypeId;
+    /**
      * 工时（小时）
      */
     private BigDecimal workHours;

@@ -29,6 +29,12 @@ public class ReimbursePageReqVO extends PageParam {
     @Schema(description = "报销人精确姓名（左侧树节点筛选）", example = "张三")
     private String claimantNameExact;
 
+    @Schema(description = "报销人类型：WORKER/TEAM/EMPLOYEE/OTHER", example = "WORKER")
+    private String claimantType;
+
+    @Schema(description = "报销人编号", example = "2048")
+    private Long claimantId;
+
     @Schema(description = "申请人类型：WORKER/TEAM/EMPLOYEE/OTHER", example = "WORKER")
     private String applicantType;
 

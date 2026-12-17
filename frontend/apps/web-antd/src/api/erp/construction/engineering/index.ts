@@ -134,6 +134,7 @@ export namespace ErpConstructionEngineeringApi {
     changeOrderId?: number;
     workerId?: number;
     workerName?: string;
+    workTypeId?: number;
     workTypeName?: string;
     workHours?: number;
     hourlyRate?: number;
@@ -145,6 +146,7 @@ export namespace ErpConstructionEngineeringApi {
   export interface ChangeOrderWorkerSaveReq {
     workerId?: number;
     workerName?: string;
+    workTypeId?: number;
     workTypeName?: string;
     workHours?: number;
     hourlyRate?: number;
@@ -177,6 +179,7 @@ export namespace ErpConstructionEngineeringApi {
     measurementId?: number; // 已导入的月度计量单编号
     measurementNo?: string; // 已导入的月度计量单号
     confirmTime?: string;
+    confirmUserId?: number;
     confirmedBy?: string;
     remark?: string;
     createTime?: string;
@@ -298,6 +301,7 @@ export namespace ErpConstructionEngineeringApi {
     measurementId?: number; // 已导入的月度计量单编号
     measurementNo?: string; // 已导入的月度计量单号
     confirmTime?: string;
+    confirmUserId?: number;
     confirmedBy?: string;
     remark?: string;
     createTime?: string;
@@ -445,6 +449,7 @@ export namespace ErpConstructionEngineeringApi {
     measurementId?: number;
     measurementNo?: string;
     confirmTime?: string;
+    confirmUserId?: number;
     confirmedBy?: string;
     remark?: string;
     createTime?: string;

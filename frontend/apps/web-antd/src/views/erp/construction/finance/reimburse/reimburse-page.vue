@@ -288,8 +288,8 @@ const [Grid, gridApi] = useVbenVxeGrid({
                   ...(treeSelection.value.mode === 'claimant'
                     ? treeSelection.value.claimantId
                       ? {
-                          applicantType: treeSelection.value.claimantType,
-                          applicantId: treeSelection.value.claimantId,
+                          claimantType: treeSelection.value.claimantType,
+                          claimantId: treeSelection.value.claimantId,
                         }
                       : { claimantNameExact: treeSelection.value.claimantName }
                     : {}),

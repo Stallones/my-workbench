@@ -6,9 +6,11 @@ import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.warehouse.ErpWarehouseSaveReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.warehouse.ErpWarehousePageReqVO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpMasterDataReferenceMapper;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpWarehouseDO;
 import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpWarehouseMapper;
 import jakarta.annotation.Resource;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
@@ -33,6 +35,8 @@ public class ErpWarehouseServiceImpl implements ErpWarehouseService {
 
     @Resource
     private ErpWarehouseMapper warehouseMapper;
+    @Resource
+    private ErpMasterDataReferenceMapper referenceMapper;
 
     @Override
     public Long createWarehouse(ErpWarehouseSaveReqVO createReqVO) {
@@ -73,8 +77,14 @@ public class ErpWarehouseServiceImpl implements ErpWarehouseService {
     public void deleteWarehouse(Long id) {
         // 校验存在
         validateWarehouseExists(id);
-        // 删除
-        warehouseMapper.deleteById(id);
+        if (referenceMapper.countWarehouseReferences(id) > 0) {
+            throw exception(WAREHOUSE_DELETE_HAS_REFERENCE, id);
+        }
+        try {
+            warehouseMapper.deleteById(id);
+        } catch (DataIntegrityViolationException ex) {
+            throw exception(WAREHOUSE_DELETE_HAS_REFERENCE, id);
+        }
     }
 
     private void validateWarehouseExists(Long id) {

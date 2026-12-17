@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.erp.construction.dal.mysql.finance;
 
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
@@ -23,6 +24,19 @@ import java.util.List;
 public interface ErpFinReimburseMapper extends BaseMapperX<ErpFinReimburseDO> {
 
     default PageResult<ErpFinReimburseDO> selectPage(ReimbursePageReqVO reqVO) {
+        return selectPage(reqVO, ClaimantSearch.empty());
+    }
+
+    default PageResult<ErpFinReimburseDO> selectPage(ReimbursePageReqVO reqVO,
+                                                     ClaimantSearch claimantSearch) {
+        return selectPage(reqVO, buildPageQuery(reqVO, claimantSearch));
+    }
+
+    static LambdaQueryWrapperX<ErpFinReimburseDO> buildPageQuery(
+            ReimbursePageReqVO reqVO, ClaimantSearch claimantSearch) {
+        String claimantType = StrUtil.blankToDefault(reqVO.getClaimantType(), reqVO.getApplicantType());
+        Long claimantId = reqVO.getClaimantId() != null
+                ? reqVO.getClaimantId() : reqVO.getApplicantId();
         LambdaQueryWrapperX<ErpFinReimburseDO> query = new LambdaQueryWrapperX<ErpFinReimburseDO>()
                 // 按明细费用类型筛选：EXISTS 子查询对单头分页无重复行
                 .exists(reqVO.getExpenseCategory() != null,
@@ -31,8 +45,8 @@ public interface ErpFinReimburseMapper extends BaseMapperX<ErpFinReimburseDO> {
                                 + "AND i.expense_category = {0} AND i.deleted = 0",
                         reqVO.getExpenseCategory())
                 .likeIfPresent(ErpFinReimburseDO::getNo, reqVO.getNo())
-                .eqIfPresent(ErpFinReimburseDO::getClaimantType, reqVO.getApplicantType())
-                .eqIfPresent(ErpFinReimburseDO::getClaimantId, reqVO.getApplicantId())
+                .eqIfPresent(ErpFinReimburseDO::getClaimantType, claimantType)
+                .eqIfPresent(ErpFinReimburseDO::getClaimantId, claimantId)
                 .exists(reqVO.getPurchaseInId() != null,
                         "SELECT 1 FROM erp_fin_reimburse_purchase_in rp "
                                 + "WHERE rp.reimburse_id = erp_fin_reimburse.id "
@@ -44,14 +58,69 @@ public interface ErpFinReimburseMapper extends BaseMapperX<ErpFinReimburseDO> {
             query.eqIfPresent(ErpFinReimburseDO::getProjectId, reqVO.getProjectId());
         }
         query.eqIfPresent(ErpFinReimburseDO::getStatus, reqVO.getStatus());
-        return selectPage(reqVO, query
+        query
                 .eqIfPresent(ErpFinReimburseDO::getPayWithSalary, reqVO.getPayWithSalary())
-                .eqIfPresent(ErpFinReimburseDO::getClaimantName, reqVO.getClaimantNameExact())
-                .likeIfPresent(ErpFinReimburseDO::getClaimantName, reqVO.getClaimantName())
                 .betweenIfPresent(ErpFinReimburseDO::getReimburseDate, reqVO.getReimburseDate())
                 .betweenIfPresent(ErpFinReimburseDO::getExpenseDate, reqVO.getExpenseDate())
                 .orderByDesc(ErpFinReimburseDO::getReimburseDate)
-                .orderByDesc(ErpFinReimburseDO::getId));
+                .orderByDesc(ErpFinReimburseDO::getId);
+        applyClaimantNameFilters(query, reqVO, claimantSearch);
+        return query;
+    }
+
+    private static void applyClaimantNameFilters(LambdaQueryWrapperX<ErpFinReimburseDO> query,
+                                                 ReimbursePageReqVO reqVO,
+                                                 ClaimantSearch claimantSearch) {
+        String exactName = StrUtil.trimToNull(reqVO.getClaimantNameExact());
+        if (exactName != null) {
+            query.and(wrapper -> wrapper
+                    .isNull(ErpFinReimburseDO::getClaimantId)
+                    .eq(ErpFinReimburseDO::getClaimantName, exactName));
+        }
+        String keyword = StrUtil.trimToNull(reqVO.getClaimantName());
+        if (keyword == null) {
+            return;
+        }
+        ClaimantSearch search = claimantSearch != null ? claimantSearch : ClaimantSearch.empty();
+        if (search.overflow()) {
+            query.apply(
+                    "((claimant_type = {0} AND EXISTS ("
+                            + "SELECT 1 FROM erp_worker w "
+                            + "WHERE w.id = erp_fin_reimburse.claimant_id "
+                            + "AND LOWER(w.name) LIKE CONCAT('%', LOWER({3}), '%'))) "
+                            + "OR (claimant_type = {1} AND EXISTS ("
+                            + "SELECT 1 FROM erp_team t "
+                            + "WHERE t.id = erp_fin_reimburse.claimant_id "
+                            + "AND LOWER(t.name) LIKE CONCAT('%', LOWER({3}), '%'))) "
+                            + "OR (claimant_type = {2} AND EXISTS ("
+                            + "SELECT 1 FROM system_users u "
+                            + "WHERE u.id = erp_fin_reimburse.claimant_id "
+                            + "AND LOWER(u.nickname) LIKE CONCAT('%', LOWER({3}), '%'))) "
+                            + "OR (claimant_id IS NULL "
+                            + "AND LOWER(claimant_name) LIKE CONCAT('%', LOWER({3}), '%')))",
+                    "WORKER", "TEAM", "EMPLOYEE", keyword);
+            return;
+        }
+        query.and(wrapper -> {
+            wrapper.nested(branch -> branch
+                    .isNull(ErpFinReimburseDO::getClaimantId)
+                    .like(ErpFinReimburseDO::getClaimantName, keyword));
+            if (search.workerIds() != null && !search.workerIds().isEmpty()) {
+                wrapper.or(branch -> branch
+                        .eq(ErpFinReimburseDO::getClaimantType, "WORKER")
+                        .in(ErpFinReimburseDO::getClaimantId, search.workerIds()));
+            }
+            if (search.teamIds() != null && !search.teamIds().isEmpty()) {
+                wrapper.or(branch -> branch
+                        .eq(ErpFinReimburseDO::getClaimantType, "TEAM")
+                        .in(ErpFinReimburseDO::getClaimantId, search.teamIds()));
+            }
+            if (search.employeeIds() != null && !search.employeeIds().isEmpty()) {
+                wrapper.or(branch -> branch
+                        .eq(ErpFinReimburseDO::getClaimantType, "EMPLOYEE")
+                        .in(ErpFinReimburseDO::getClaimantId, search.employeeIds()));
+            }
+        });
     }
 
     default List<ErpFinReimburseDO> selectListForTree() {
@@ -70,14 +139,21 @@ public interface ErpFinReimburseMapper extends BaseMapperX<ErpFinReimburseDO> {
                 .betweenIfPresent(ErpFinReimburseDO::getExpenseDate, filter.getExpenseDate())
                 .select(ErpFinReimburseDO::getId,
                         ErpFinReimburseDO::getProjectId,
-                        ErpFinReimburseDO::getApplicantType,
-                        ErpFinReimburseDO::getApplicantId,
                         ErpFinReimburseDO::getClaimantType,
                         ErpFinReimburseDO::getClaimantId,
                         ErpFinReimburseDO::getClaimantName,
                         ErpFinReimburseDO::getAmount,
                         ErpFinReimburseDO::getTotalAmount)
                 .orderByAsc(ErpFinReimburseDO::getId));
+    }
+
+    record ClaimantSearch(List<Long> workerIds, List<Long> teamIds,
+                          List<Long> employeeIds, boolean overflow) {
+
+        public static ClaimantSearch empty() {
+            return new ClaimantSearch(List.of(), List.of(), List.of(), false);
+        }
+
     }
 
     default ErpFinReimburseDO selectByIdForUpdate(Long id) {

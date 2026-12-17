@@ -1,9 +1,12 @@
 package cn.iocoder.yudao.module.erp.construction.service.engineering;
 
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.changeorder.EngChangeOrderItemSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.changeorder.EngChangeOrderPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.changeorder.EngChangeOrderSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.changeorder.EngChangeOrderWorkerSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.changeorder.EngChangeOrderRespVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngChangeOrderDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngChangeOrderItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngChangeOrderWorkerDO;
@@ -15,6 +18,8 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChan
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderWorkerMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngQuotaMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpArchiveLookupMapper;
+import cn.iocoder.yudao.module.erp.construction.service.common.ErpConfirmUserSupport;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpDocumentAttachmentService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
@@ -27,6 +32,10 @@ import cn.iocoder.yudao.module.erp.construction.enums.ContractTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.EngChangeStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -36,13 +45,17 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.CHANGE_ORDER_ALREADY_MEASURED;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.CHANGE_ORDER_ITEM_INVALID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -56,6 +69,11 @@ import static org.mockito.Mockito.when;
  */
 @ExtendWith(MockitoExtension.class)
 class ErpEngChangeOrderServiceImplTest {
+
+    static {
+        MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
+        TableInfoHelper.initTableInfo(assistant, ErpEngChangeOrderDO.class);
+    }
 
     private static final Long PROJECT_ID = 100L;
     private static final Long CONTRACT_ID = 200L;
@@ -89,6 +107,10 @@ class ErpEngChangeOrderServiceImplTest {
     private ErpContractMapper contractMapper;
     @Mock
     private ErpNoRedisDAO noRedisDAO;
+    @Mock
+    private ErpArchiveLookupMapper archiveLookupMapper;
+    @Mock
+    private ErpConfirmUserSupport confirmUserSupport;
 
     @InjectMocks
     private ErpEngChangeOrderServiceImpl changeOrderService;
@@ -440,6 +462,7 @@ class ErpEngChangeOrderServiceImplTest {
         ArgumentCaptor<ErpEngChangeOrderWorkerDO> workerCaptor = ArgumentCaptor.forClass(ErpEngChangeOrderWorkerDO.class);
         verify(changeOrderWorkerMapper).insert(workerCaptor.capture());
         assertThat(workerCaptor.getValue().getWorkerName()).isEqualTo("张三");
+        assertThat(workerCaptor.getValue().getWorkTypeId()).isEqualTo(1L);
         assertThat(workerCaptor.getValue().getWorkTypeName()).isEqualTo("管工");
         assertThat(workerCaptor.getValue().getAmount()).isEqualByComparingTo("240.00");
     }
@@ -461,6 +484,153 @@ class ErpEngChangeOrderServiceImplTest {
                 .isInstanceOf(ServiceException.class)
                 .hasFieldOrPropertyWithValue("code", CHANGE_ORDER_ITEM_INVALID.getCode());
         verify(changeOrderMapper, never()).insert(any(ErpEngChangeOrderDO.class));
+    }
+
+    @Test
+    void createChangeOrder_workerIdentityOverridesSubmittedNameAndSnapshotsSelectedWorkType() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(ErpContractDO.builder()
+                .id(CONTRACT_ID).projectId(PROJECT_ID)
+                .contractType(ContractTypeEnum.OWNER.getType())
+                .status(ContractStatusEnum.EFFECTIVE.getStatus()).build());
+        when(noRedisDAO.generate(ErpNoRedisDAO.CHANGE_ORDER_NO_PREFIX)).thenReturn("BG20261123000003");
+        when(workerMapper.selectBatchIds(anyCollection())).thenReturn(List.of(
+                ErpWorkerDO.builder().id(11L).name("档案张三").workTypeId(1L).build()));
+        when(workTypeMapper.selectBatchIds(anyCollection())).thenReturn(List.of(
+                ErpWorkTypeDO.builder().id(1L).name("管工").build(),
+                ErpWorkTypeDO.builder().id(2L).name("焊工").build()));
+        doAnswer(invocation -> {
+            ((ErpEngChangeOrderDO) invocation.getArgument(0)).setId(CHANGE_ORDER_ID);
+            return 1;
+        }).when(changeOrderMapper).insert(any(ErpEngChangeOrderDO.class));
+
+        EngChangeOrderWorkerSaveReqVO workerReq = new EngChangeOrderWorkerSaveReqVO();
+        workerReq.setWorkerId(11L);
+        workerReq.setWorkerName("错误姓名");
+        workerReq.setWorkTypeId(2L);
+        workerReq.setWorkTypeName("错误工种");
+        workerReq.setWorkHours(new BigDecimal("8"));
+        workerReq.setHourlyRate(new BigDecimal("50"));
+        EngChangeOrderSaveReqVO reqVO = new EngChangeOrderSaveReqVO();
+        reqVO.setProjectId(PROJECT_ID);
+        reqVO.setContractId(CONTRACT_ID);
+        reqVO.setOccurDate(LocalDate.of(2026, 11, 23));
+        reqVO.setWorkContent("现场管道焊接");
+        reqVO.setWorkers(List.of(workerReq));
+
+        changeOrderService.createChangeOrder(reqVO);
+
+        ArgumentCaptor<ErpEngChangeOrderWorkerDO> workerCaptor =
+                ArgumentCaptor.forClass(ErpEngChangeOrderWorkerDO.class);
+        verify(changeOrderWorkerMapper).insert(workerCaptor.capture());
+        assertThat(workerCaptor.getValue().getWorkerName()).isEqualTo("档案张三");
+        assertThat(workerCaptor.getValue().getWorkTypeId()).isEqualTo(2L);
+        assertThat(workerCaptor.getValue().getWorkTypeName()).isEqualTo("焊工");
+    }
+
+    @Test
+    void getChangeOrderDetail_refreshesWorkerWorkTypeAndConfirmerNames() {
+        when(changeOrderMapper.selectById(CHANGE_ORDER_ID)).thenReturn(ErpEngChangeOrderDO.builder()
+                .id(CHANGE_ORDER_ID)
+                .projectId(PROJECT_ID)
+                .status(EngChangeStatusEnum.CONFIRMED.getStatus())
+                .confirmUserId(88L)
+                .confirmedBy("旧确认人")
+                .build());
+        when(changeOrderItemMapper.selectListByChangeOrderId(CHANGE_ORDER_ID)).thenReturn(List.of());
+        when(documentAttachmentService.listByBiz(any(), any())).thenReturn(List.of());
+        when(projectService.getProjectList(anyCollection())).thenReturn(List.of());
+        when(changeOrderWorkerMapper.selectListByChangeOrderId(CHANGE_ORDER_ID)).thenReturn(List.of(
+                ErpEngChangeOrderWorkerDO.builder()
+                        .id(1L)
+                        .workerId(11L)
+                        .workerName("旧工人名")
+                        .workTypeId(21L)
+                        .workTypeName("旧工种名")
+                        .build()));
+        when(archiveLookupMapper.selectWorkersIncludingDeleted(anyCollection())).thenReturn(List.of(
+                archiveRow(11L, "新工人名")));
+        when(archiveLookupMapper.selectWorkTypesIncludingDeleted(anyCollection())).thenReturn(List.of(
+                archiveRow(21L, "新工种名")));
+        when(confirmUserSupport.resolveUserNicknameMap(anyCollection())).thenReturn(Map.of(88L, "新确认人"));
+        when(confirmUserSupport.resolveDisplayConfirmedBy(88L, "旧确认人", Map.of(88L, "新确认人")))
+                .thenReturn("新确认人");
+
+        EngChangeOrderRespVO detail = changeOrderService.getChangeOrderDetail(CHANGE_ORDER_ID);
+
+        assertThat(detail.getConfirmedBy()).isEqualTo("新确认人");
+        assertThat(detail.getConfirmUserId()).isEqualTo(88L);
+        assertThat(detail.getWorkers()).singleElement().satisfies(worker -> {
+            assertThat(worker.getWorkerName()).isEqualTo("新工人名");
+            assertThat(worker.getWorkTypeName()).isEqualTo("新工种名");
+        });
+    }
+
+    @Test
+    void getChangeOrderPage_batchesWorkerAndWorkTypeLookupsAcrossOrders() {
+        EngChangeOrderPageReqVO reqVO = new EngChangeOrderPageReqVO();
+        ErpEngChangeOrderDO firstOrder = ErpEngChangeOrderDO.builder()
+                .id(401L)
+                .projectId(PROJECT_ID)
+                .status(EngChangeStatusEnum.DRAFT.getStatus())
+                .build();
+        ErpEngChangeOrderDO secondOrder = ErpEngChangeOrderDO.builder()
+                .id(402L)
+                .projectId(PROJECT_ID)
+                .status(EngChangeStatusEnum.DRAFT.getStatus())
+                .build();
+        when(changeOrderMapper.selectPage(reqVO)).thenReturn(new PageResult<>(
+                List.of(firstOrder, secondOrder), 2L));
+        when(projectService.getProjectList(anyCollection())).thenReturn(List.of());
+        when(changeOrderWorkerMapper.selectListByChangeOrderIds(anyCollection())).thenReturn(List.of(
+                ErpEngChangeOrderWorkerDO.builder()
+                        .id(1L).changeOrderId(401L).workerId(11L).workTypeId(21L).build(),
+                ErpEngChangeOrderWorkerDO.builder()
+                        .id(2L).changeOrderId(402L).workerId(12L).workTypeId(22L).build()));
+        when(archiveLookupMapper.selectWorkersIncludingDeleted(anyCollection())).thenReturn(List.of(
+                archiveRow(11L, "工人甲"), archiveRow(12L, "工人乙")));
+        when(archiveLookupMapper.selectWorkTypesIncludingDeleted(anyCollection())).thenReturn(List.of(
+                archiveRow(21L, "工种甲"), archiveRow(22L, "工种乙")));
+
+        PageResult<EngChangeOrderRespVO> result = changeOrderService.getChangeOrderPage(reqVO);
+
+        assertThat(result.getList()).hasSize(2);
+        verify(archiveLookupMapper, times(1)).selectWorkersIncludingDeleted(anyCollection());
+        verify(archiveLookupMapper, times(1)).selectWorkTypesIncludingDeleted(anyCollection());
+    }
+
+    @Test
+    void confirmAndUnconfirmChangeOrder_writeAndClearConfirmUserId() {
+        when(changeOrderMapper.selectByIdForUpdate(CHANGE_ORDER_ID)).thenReturn(ErpEngChangeOrderDO.builder()
+                .id(CHANGE_ORDER_ID)
+                .status(EngChangeStatusEnum.DRAFT.getStatus())
+                .workContent("现场签证")
+                .build());
+        when(changeOrderItemMapper.selectListByChangeOrderId(CHANGE_ORDER_ID)).thenReturn(List.of());
+        when(confirmUserSupport.currentStamp()).thenReturn(new ErpConfirmUserSupport.ConfirmStamp(
+                88L, "确认人", LocalDateTime.of(2026, 12, 17, 9, 30)));
+        when(changeOrderMapper.update(isNull(), any(LambdaUpdateWrapper.class))).thenReturn(1);
+
+        changeOrderService.confirmChangeOrder(CHANGE_ORDER_ID);
+
+        ArgumentCaptor<LambdaUpdateWrapper<ErpEngChangeOrderDO>> updateCaptor =
+                ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(changeOrderMapper).update(isNull(), updateCaptor.capture());
+        assertThat(updateCaptor.getValue().getSqlSet())
+                .contains("confirm_user_id")
+                .contains("confirm_time")
+                .contains("confirmed_by");
+
+        when(changeOrderMapper.selectByIdForUpdate(CHANGE_ORDER_ID)).thenReturn(ErpEngChangeOrderDO.builder()
+                .id(CHANGE_ORDER_ID)
+                .status(EngChangeStatusEnum.CONFIRMED.getStatus())
+                .confirmUserId(88L)
+                .build());
+        changeOrderService.unconfirmChangeOrder(CHANGE_ORDER_ID);
+
+        ArgumentCaptor<LambdaUpdateWrapper<ErpEngChangeOrderDO>> unconfirmCaptor =
+                ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(changeOrderMapper, times(2)).update(isNull(), unconfirmCaptor.capture());
+        assertThat(unconfirmCaptor.getValue().getSqlSet()).contains("confirm_user_id");
     }
 
     private static EngChangeOrderSaveReqVO changeOrderReq() {
@@ -497,6 +667,13 @@ class ErpEngChangeOrderServiceImplTest {
                 .unit("m")
                 .unitPrice(new BigDecimal(unitPrice))
                 .build();
+    }
+
+    private static ErpArchiveLookupMapper.ArchiveNameRow archiveRow(Long id, String name) {
+        ErpArchiveLookupMapper.ArchiveNameRow row = new ErpArchiveLookupMapper.ArchiveNameRow();
+        row.setId(id);
+        row.setName(name);
+        return row;
     }
 
 }

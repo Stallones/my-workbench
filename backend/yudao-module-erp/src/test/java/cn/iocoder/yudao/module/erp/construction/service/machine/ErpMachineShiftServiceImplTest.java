@@ -1,8 +1,10 @@
 package cn.iocoder.yudao.module.erp.construction.service.machine;
 
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.shift.MachineShiftRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.shift.MachineShiftSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.service.common.ErpConfirmUserSupport;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.payable.PaymentReservationQuery;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineDO;
@@ -17,6 +19,7 @@ import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDa
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.Test;
@@ -28,7 +31,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_SHIFT_ALREADY_SETTLED;
@@ -68,6 +73,7 @@ class ErpMachineShiftServiceImplTest {
     private static final Long PROJECT_ID = 1900L;
     private static final Long SUPPLIER_ID = 2000L;
     private static final LocalDate WORK_DATE = LocalDate.of(2026, 11, 10);
+    private static final LocalDateTime CONFIRM_TIME = LocalDateTime.of(2026, 11, 11, 9, 30);
 
     @Mock
     private ErpMachineShiftMapper shiftMapper;
@@ -87,6 +93,8 @@ class ErpMachineShiftServiceImplTest {
     private ErpProjectCostService projectCostService;
     @Mock
     private PaymentReservationQuery paymentReservationQuery;
+    @Mock
+    private ErpConfirmUserSupport confirmUserSupport;
 
     @InjectMocks
     private ErpMachineShiftServiceImpl shiftService;
@@ -172,6 +180,8 @@ class ErpMachineShiftServiceImplTest {
         when(shiftMapper.selectByIdForUpdate(SHIFT_ID)).thenReturn(shift);
         when(shiftMapper.selectListByMachineAndDate(MACHINE_ID, WORK_DATE)).thenReturn(List.of(shift));
         when(shiftMapper.update(isNull(), any())).thenReturn(1);
+        when(confirmUserSupport.currentStamp())
+                .thenReturn(new ErpConfirmUserSupport.ConfirmStamp(900L, "张三", CONFIRM_TIME));
 
         shiftService.confirmShifts(List.of(SHIFT_ID));
 
@@ -185,6 +195,32 @@ class ErpMachineShiftServiceImplTest {
         assertThat(costCaptor.getValue().getSourceId()).isEqualTo(SHIFT_ID);
         assertThat(costCaptor.getValue().getAmount()).isEqualByComparingTo("1200.00");
         assertThat(costCaptor.getValue().getBusinessDate()).isEqualTo(WORK_DATE);
+
+        ArgumentCaptor<LambdaUpdateWrapper<ErpMachineShiftDO>> wrapperCaptor =
+                ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(shiftMapper).update(isNull(), wrapperCaptor.capture());
+        assertThat(wrapperCaptor.getValue().getParamNameValuePairs().values())
+                .contains(900L, "张三", CONFIRM_TIME);
+    }
+
+    @Test
+    void getShift_resolvesLatestConfirmUserNickname() {
+        ErpMachineShiftDO shift = existingShift("1.0");
+        shift.setConfirmUserId(900L);
+        shift.setConfirmedBy("旧昵称");
+        when(shiftMapper.selectById(SHIFT_ID)).thenReturn(shift);
+        when(projectService.getProjectList(any())).thenReturn(List.of());
+        when(machineService.getMachineList(any())).thenReturn(List.of());
+        when(erpAdapter.getSupplierMap(any())).thenReturn(Map.of());
+        when(confirmUserSupport.resolveUserNicknameMap(any()))
+                .thenReturn(Map.of(900L, "新昵称"));
+        when(confirmUserSupport.resolveDisplayConfirmedBy(900L, "旧昵称", Map.of(900L, "新昵称")))
+                .thenReturn("新昵称");
+
+        MachineShiftRespVO result = shiftService.getShift(SHIFT_ID);
+
+        assertThat(result.getConfirmUserId()).isEqualTo(900L);
+        assertThat(result.getConfirmedBy()).isEqualTo("新昵称");
     }
 
     @Test

@@ -87,6 +87,9 @@ public class EngChangeOrderRespVO {
     @Schema(description = "确认人", example = "admin")
     private String confirmedBy;
 
+    @Schema(description = "确认人用户编号")
+    private Long confirmUserId;
+
     @Schema(description = "备注", example = "备注")
     private String remark;
 

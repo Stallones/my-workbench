@@ -41,16 +41,6 @@ public class ErpFinReimburseDO extends BaseDO {
      */
     private Long projectId;
     /**
-     * 申请人类型
-     *
-     * 枚举 {@link cn.iocoder.yudao.module.erp.construction.enums.ReimburseApplicantTypeEnum}
-     */
-    private String applicantType;
-    /**
-     * 申请人编号
-     */
-    private Long applicantId;
-    /**
      * 报销日期
      */
     private LocalDate reimburseDate;

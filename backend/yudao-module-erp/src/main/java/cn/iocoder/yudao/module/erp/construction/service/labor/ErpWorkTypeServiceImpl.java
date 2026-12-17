@@ -7,10 +7,12 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.workty
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worktype.WorkTypeRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worktype.WorkTypeSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkTypeDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpMasterDataReferenceMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkTypeMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.construction.enums.WorkTypeStatusEnum;
 import jakarta.annotation.Resource;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
@@ -33,6 +35,8 @@ public class ErpWorkTypeServiceImpl implements ErpWorkTypeService {
     private ErpWorkTypeMapper workTypeMapper;
     @Resource
     private ErpNoRedisDAO noRedisDAO;
+    @Resource
+    private ErpMasterDataReferenceMapper referenceMapper;
 
     @Override
     public Long createWorkType(WorkTypeSaveReqVO createReqVO) {
@@ -71,8 +75,15 @@ public class ErpWorkTypeServiceImpl implements ErpWorkTypeService {
     public void deleteWorkType(Long id) {
         // 1. 校验存在
         validateWorkTypeExists(id);
-        // 2. 删除
-        workTypeMapper.deleteById(id);
+        // 2. 有效业务引用存在时提示改为停用
+        if (referenceMapper.countWorkTypeReferences(id) > 0) {
+            throw exception(WORK_TYPE_DELETE_HAS_REFERENCE, id);
+        }
+        try {
+            workTypeMapper.deleteById(id);
+        } catch (DataIntegrityViolationException ex) {
+            throw exception(WORK_TYPE_DELETE_HAS_REFERENCE, id);
+        }
     }
 
     @Override

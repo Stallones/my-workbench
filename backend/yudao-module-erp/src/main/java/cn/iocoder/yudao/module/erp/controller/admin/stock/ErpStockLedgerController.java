@@ -8,6 +8,7 @@ import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpPricingItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpArchiveLookupMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.BoqMaterialSourceEnum;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
@@ -73,6 +74,8 @@ public class ErpStockLedgerController {
     private ErpBoqItemService boqItemService;
     @Resource
     private ErpPricingItemService pricingItemService;
+    @Resource
+    private ErpArchiveLookupMapper archiveLookupMapper;
     @Resource
     private ErpPurchaseCatalogService purchaseCatalogService;
     @Resource
@@ -257,13 +260,10 @@ public class ErpStockLedgerController {
             @Valid ErpStockLedgerRecordPageReqVO pageReqVO) {
         PageResult<ErpStockLedgerRecordRespVO> pageResult = BeanUtils.toBean(
                 stockLedgerService.getRecordPage(pageReqVO), ErpStockLedgerRecordRespVO.class);
-        Set<Long> missingPricingIds = new java.util.HashSet<>();
-        Set<Long> missingCatalogIds = new java.util.HashSet<>();
-        Set<Long> missingBoqIds = new java.util.HashSet<>();
+        Set<Long> pricingIds = new java.util.HashSet<>();
+        Set<Long> catalogIds = new java.util.HashSet<>();
+        Set<Long> boqIds = new java.util.HashSet<>();
         for (ErpStockLedgerRecordRespVO record : pageResult.getList()) {
-            if (StrUtil.isNotBlank(record.getItemCode()) && StrUtil.isNotBlank(record.getItemName())) {
-                continue;
-            }
             Long itemId = record.getItemId() != null ? record.getItemId() : record.getBoqItemId();
             if (itemId == null) {
                 continue;
@@ -272,23 +272,26 @@ public class ErpStockLedgerController {
                     ? record.getItemSource()
                     : ErpStockItemSourceEnum.resolveByOwnerType(record.getOwnerType());
             if (ErpStockItemSourceEnum.PRICING.getSource().equals(source)) {
-                missingPricingIds.add(itemId);
+                pricingIds.add(itemId);
             } else if (ErpStockItemSourceEnum.CATALOG.getSource().equals(source)) {
-                missingCatalogIds.add(itemId);
+                catalogIds.add(itemId);
             } else {
-                missingBoqIds.add(itemId);
+                boqIds.add(itemId);
             }
         }
-        Map<Long, ErpPricingItemDO> pricingMap = missingPricingIds.isEmpty() ? Collections.emptyMap()
-                : pricingItemService.getPricingItemMap(missingPricingIds);
-        Map<Long, ErpPurchaseCatalogDO> catalogMap = missingCatalogIds.isEmpty() ? Collections.emptyMap()
-                : purchaseCatalogService.getPurchaseCatalogMap(missingCatalogIds);
-        Map<Long, ErpBoqItemDO> boqItemMap = missingBoqIds.isEmpty() ? Collections.emptyMap()
-                : convertMap(boqItemService.getBoqItemList(missingBoqIds), ErpBoqItemDO::getId);
+        Map<Long, ErpArchiveLookupMapper.ArchiveItemRow> pricingMap = pricingIds.isEmpty()
+                ? Collections.emptyMap()
+                : convertMap(archiveLookupMapper.selectPricingItemsIncludingDeleted(pricingIds),
+                ErpArchiveLookupMapper.ArchiveItemRow::getId);
+        Map<Long, ErpArchiveLookupMapper.ArchiveItemRow> catalogMap = catalogIds.isEmpty()
+                ? Collections.emptyMap()
+                : convertMap(archiveLookupMapper.selectPurchaseCatalogsIncludingDeleted(catalogIds),
+                ErpArchiveLookupMapper.ArchiveItemRow::getId);
+        Map<Long, ErpArchiveLookupMapper.ArchiveItemRow> boqItemMap = boqIds.isEmpty()
+                ? Collections.emptyMap()
+                : convertMap(archiveLookupMapper.selectBoqItemsIncludingDeleted(boqIds),
+                ErpArchiveLookupMapper.ArchiveItemRow::getId);
         pageResult.getList().forEach(record -> {
-            if (StrUtil.isNotBlank(record.getItemCode()) && StrUtil.isNotBlank(record.getItemName())) {
-                return;
-            }
             Long itemId = record.getItemId() != null ? record.getItemId() : record.getBoqItemId();
             if (itemId == null) {
                 return;
@@ -297,22 +300,22 @@ public class ErpStockLedgerController {
                     ? record.getItemSource()
                     : ErpStockItemSourceEnum.resolveByOwnerType(record.getOwnerType());
             if (ErpStockItemSourceEnum.PRICING.getSource().equals(source)) {
-                ErpPricingItemDO pricing = pricingMap.get(itemId);
+                ErpArchiveLookupMapper.ArchiveItemRow pricing = pricingMap.get(itemId);
                 if (pricing != null) {
                     record.setItemCode(pricing.getCode());
                     record.setItemName(pricing.getName());
                 }
             } else if (ErpStockItemSourceEnum.CATALOG.getSource().equals(source)) {
-                ErpPurchaseCatalogDO catalog = catalogMap.get(itemId);
+                ErpArchiveLookupMapper.ArchiveItemRow catalog = catalogMap.get(itemId);
                 if (catalog != null) {
                     record.setItemCode(catalog.getCode());
                     record.setItemName(catalog.getName());
                 }
             } else {
-                ErpBoqItemDO boqItem = boqItemMap.get(itemId);
+                ErpArchiveLookupMapper.ArchiveItemRow boqItem = boqItemMap.get(itemId);
                 if (boqItem != null) {
-                    record.setItemCode(boqItem.getItemCode());
-                    record.setItemName(boqItem.getItemName());
+                    record.setItemCode(boqItem.getCode());
+                    record.setItemName(boqItem.getName());
                 }
             }
         });

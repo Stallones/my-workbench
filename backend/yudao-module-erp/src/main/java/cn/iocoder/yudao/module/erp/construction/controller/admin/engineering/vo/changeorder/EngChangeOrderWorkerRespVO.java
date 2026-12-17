@@ -24,6 +24,9 @@ public class EngChangeOrderWorkerRespVO {
     @Schema(description = "工种名称")
     private String workTypeName;
 
+    @Schema(description = "工种档案编号")
+    private Long workTypeId;
+
     @Schema(description = "工时（小时）")
     private BigDecimal workHours;
 

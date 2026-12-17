@@ -3,19 +3,14 @@ package cn.iocoder.yudao.module.erp.construction.service.finance.payable;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpMealRecordDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpTeamDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpArchiveLookupMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealRecordMapper;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
-import cn.iocoder.yudao.module.erp.construction.service.labor.ErpTeamService;
-import cn.iocoder.yudao.module.erp.construction.service.labor.ErpWorkerService;
 import cn.iocoder.yudao.module.erp.dal.dataobject.customer.ErpCustomerDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpAccountDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
-import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
-import cn.iocoder.yudao.module.system.service.user.AdminUserService;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
@@ -35,6 +30,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
 
 /**
@@ -49,11 +46,7 @@ class DefaultCounterpartyResolverTest {
     }
 
     @Mock
-    private ErpWorkerService workerService;
-    @Mock
-    private ErpTeamService teamService;
-    @Mock
-    private AdminUserService adminUserService;
+    private ErpArchiveLookupMapper archiveLookupMapper;
     @Mock
     private ErpMasterDataAdapter erpAdapter;
     @Mock
@@ -68,20 +61,18 @@ class DefaultCounterpartyResolverTest {
     @BeforeEach
     void setUp() {
         resolver = new DefaultCounterpartyResolver(
-                workerService, teamService, adminUserService, erpAdapter,
+                archiveLookupMapper, erpAdapter,
                 paymentItemMapper, reimburseMapper, mealRecordMapper);
     }
 
     @Test
     void resolveNames_resolvesAllSupportedTypesAndSubcontractorViaSupplier() {
-        when(workerService.getWorkerList(Set.of(1L)))
-                .thenReturn(List.of(ErpWorkerDO.builder().id(1L).name("张工人").build()));
-        when(teamService.getTeamList(Set.of(2L)))
-                .thenReturn(List.of(ErpTeamDO.builder().id(2L).name("瓦工班组").build()));
-        AdminUserDO emp = new AdminUserDO();
-        emp.setId(3L);
-        emp.setNickname("李员工");
-        when(adminUserService.getUserList(Set.of(3L))).thenReturn(List.of(emp));
+        when(archiveLookupMapper.selectWorkersIncludingDeleted(Set.of(1L)))
+                .thenReturn(List.of(archiveRow(1L, "张工人", 0)));
+        when(archiveLookupMapper.selectTeamsIncludingDeleted(Set.of(2L)))
+                .thenReturn(List.of(archiveRow(2L, "瓦工班组", 0)));
+        when(archiveLookupMapper.selectSystemUsersIncludingDeleted(Set.of(3L)))
+                .thenReturn(List.of(archiveRow(3L, "李员工", 0)));
         when(erpAdapter.getSupplierMap(Set.of(4L, 5L))).thenReturn(Map.of(
                 4L, ErpSupplierDO.builder().id(4L).name("建材供应商").build(),
                 5L, ErpSupplierDO.builder().id(5L).name("分包合作方").build()));
@@ -112,14 +103,16 @@ class DefaultCounterpartyResolverTest {
 
     @Test
     void resolveNames_onlyQueriesTypesPresentInKeys() {
-        when(workerService.getWorkerList(Set.of(10L)))
-                .thenReturn(List.of(ErpWorkerDO.builder().id(10L).name("王工").build()));
+        when(archiveLookupMapper.selectWorkersIncludingDeleted(Set.of(10L)))
+                .thenReturn(List.of(archiveRow(10L, "王工", 0)));
 
         Map<CounterpartyKey, String> result = resolver.resolveNames(
                 List.of(new CounterpartyKey("WORKER", 10L)));
 
         assertThat(result).containsEntry(new CounterpartyKey("WORKER", 10L), "王工");
-        verifyNoInteractions(teamService, adminUserService, erpAdapter);
+        verify(archiveLookupMapper, never()).selectTeamsIncludingDeleted(anyCollection());
+        verify(archiveLookupMapper, never()).selectSystemUsersIncludingDeleted(anyCollection());
+        verifyNoInteractions(erpAdapter);
     }
 
     @Test
@@ -145,6 +138,31 @@ class DefaultCounterpartyResolverTest {
                 100L, "陈七",
                 101L, "食堂老王",
                 102L, "餐费"));
+    }
+
+    @Test
+    void resolveFallbackPaymentPayeeNames_prefersLatestDeletedEmployeeArchiveName() {
+        when(paymentItemMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(
+                List.of(ErpFinPaymentItemDO.builder().id(1L).paymentId(100L)
+                        .bizType("REIMBURSE").bizId(501L).build()));
+        when(reimburseMapper.selectBatchIds(anyCollection())).thenReturn(List.of(
+                ErpFinReimburseDO.builder().id(501L)
+                        .claimantType("EMPLOYEE").claimantId(3L).claimantName("旧昵称")
+                        .build()));
+        when(archiveLookupMapper.selectSystemUsersIncludingDeleted(anyCollection()))
+                .thenReturn(List.of(archiveRow(3L, "最新昵称", 1)));
+
+        Map<Long, String> result = resolver.resolveFallbackPaymentPayeeNames(Map.of(100L, "REIMBURSE"));
+
+        assertThat(result).containsEntry(100L, "最新昵称");
+    }
+
+    private static ErpArchiveLookupMapper.ArchiveNameRow archiveRow(Long id, String name, int deleted) {
+        ErpArchiveLookupMapper.ArchiveNameRow row = new ErpArchiveLookupMapper.ArchiveNameRow();
+        row.setId(id);
+        row.setName(name);
+        row.setDeleted(deleted);
+        return row;
     }
 
 }

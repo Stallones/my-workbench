@@ -1,7 +1,9 @@
 package cn.iocoder.yudao.module.erp.construction.service.machine;
 
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.machine.MachineCostSummaryReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.machine.MachineCostSummaryRespVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.machine.MachineSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementItemDO;
@@ -16,8 +18,13 @@ import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -26,7 +33,9 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.MACHINE_UPDATE_SUPPLIER_HAS_SHIFT;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -43,6 +52,11 @@ import static org.mockito.Mockito.when;
  */
 @ExtendWith(MockitoExtension.class)
 class ErpMachineServiceImplTest {
+
+    static {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""),
+                ErpMachineDO.class);
+    }
 
     private static final Long PROJECT_ID = 1L;
     private static final Long MACHINE_ID = 10L;
@@ -64,6 +78,33 @@ class ErpMachineServiceImplTest {
 
     @InjectMocks
     private ErpMachineServiceImpl machineService;
+
+    @Test
+    void updateMachine_supplierChangedWithShift_throws() {
+        when(machineMapper.selectByIdForUpdate(MACHINE_ID)).thenReturn(leasedMachine(5L));
+        when(shiftMapper.selectCountByMachineId(MACHINE_ID)).thenReturn(1L);
+
+        MachineSaveReqVO reqVO = leasedSaveReq(6L);
+
+        assertThatThrownBy(() -> machineService.updateMachine(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", MACHINE_UPDATE_SUPPLIER_HAS_SHIFT.getCode());
+        verify(machineMapper, never()).update(any(ErpMachineDO.class), any(LambdaUpdateWrapper.class));
+    }
+
+    @Test
+    void updateMachine_leavesAuditFieldsForMybatisHandler() {
+        when(machineMapper.selectByIdForUpdate(MACHINE_ID)).thenReturn(leasedMachine(5L));
+        when(shiftMapper.selectCountByMachineId(MACHINE_ID)).thenReturn(0L);
+        when(settlementItemMapper.selectCountByMachineId(MACHINE_ID)).thenReturn(0L);
+
+        machineService.updateMachine(leasedSaveReq(5L));
+
+        ArgumentCaptor<ErpMachineDO> captor = ArgumentCaptor.forClass(ErpMachineDO.class);
+        verify(machineMapper).update(captor.capture(), any(LambdaUpdateWrapper.class));
+        assertThat(captor.getValue().getUpdater()).isNull();
+        assertThat(captor.getValue().getUpdateTime()).isNull();
+    }
 
     @Test
     void getMachineCostSummary_shouldMatchProjectCostLedger() {
@@ -216,6 +257,27 @@ class ErpMachineServiceImplTest {
                 .name("挖掘机")
                 .ownershipType("LEASED")
                 .build();
+    }
+
+    private static ErpMachineDO leasedMachine(Long supplierId) {
+        return ErpMachineDO.builder()
+                .id(MACHINE_ID)
+                .name("25T汽车吊")
+                .ownershipType("LEASED")
+                .supplierId(supplierId)
+                .billingUnit("DAY")
+                .defaultDailyRate(new BigDecimal("1200"))
+                .status(0)
+                .build();
+    }
+
+    private static MachineSaveReqVO leasedSaveReq(Long supplierId) {
+        MachineSaveReqVO reqVO = new MachineSaveReqVO();
+        reqVO.setId(MACHINE_ID);
+        reqVO.setName("25T汽车吊");
+        reqVO.setOwnershipType("LEASED");
+        reqVO.setSupplierId(supplierId);
+        return reqVO;
     }
 
 }

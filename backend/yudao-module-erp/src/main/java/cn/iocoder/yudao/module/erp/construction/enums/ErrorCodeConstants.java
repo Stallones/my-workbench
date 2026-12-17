@@ -55,6 +55,7 @@ public interface ErrorCodeConstants {
     ErrorCode WORK_TYPE_CODE_EXISTS = new ErrorCode(1_031_010_001, "工种编码({})已存在");
     ErrorCode WORK_TYPE_STATUS_INVALID = new ErrorCode(1_031_010_002, "工种状态({})不合法");
     ErrorCode WORK_TYPE_DAILY_WAGE_INVALID = new ErrorCode(1_031_010_003, "工种默认日工价({})不合法，不能为负");
+    ErrorCode WORK_TYPE_DELETE_HAS_REFERENCE = new ErrorCode(1_031_010_004, "工种({})已被业务单据引用，无法删除，请改为停用");
 
     // ========== 工人（1-031-011-000） ==========
     ErrorCode WORKER_NOT_EXISTS = new ErrorCode(1_031_011_000, "工人不存在");
@@ -65,6 +66,7 @@ public interface ErrorCodeConstants {
     ErrorCode WORKER_TAX_TYPE_INVALID = new ErrorCode(1_031_011_005, "个税类型({})不合法");
     ErrorCode WORKER_LEAVE_HAS_LOAN = new ErrorCode(1_031_011_006, "工人({})存在未结清借支，无法办理退场");
     ErrorCode WORKER_DAILY_WAGE_INVALID = new ErrorCode(1_031_011_007, "工人默认日工价({})不合法，不能为负");
+    ErrorCode WORKER_DELETE_HAS_REFERENCE = new ErrorCode(1_031_011_008, "工人({})已被业务单据引用，无法删除，请改为停用");
 
     // ========== 班组（1-031-012-000） ==========
     ErrorCode TEAM_NOT_EXISTS = new ErrorCode(1_031_012_000, "班组不存在");
@@ -73,6 +75,7 @@ public interface ErrorCodeConstants {
     ErrorCode TEAM_MEMBER_NOT_EXISTS = new ErrorCode(1_031_012_003, "班组成员不存在");
     ErrorCode TEAM_MEMBER_EXISTS = new ErrorCode(1_031_012_004, "班组({})下工人({})已是成员");
     ErrorCode TEAM_MEMBER_LEADER_INVALID = new ErrorCode(1_031_012_005, "班组长({})必须是班组成员");
+    ErrorCode TEAM_DELETE_HAS_REFERENCE = new ErrorCode(1_031_012_006, "班组({})已被业务单据引用，无法删除，请改为停用");
 
     // ========== 工价（1-031-013-000） ==========
     ErrorCode WORK_RATE_NOT_EXISTS = new ErrorCode(1_031_013_000, "工价不存在");
@@ -480,6 +483,7 @@ public interface ErrorCodeConstants {
     ErrorCode MACHINE_UPDATE_OWNERSHIP_HAS_SHIFT = new ErrorCode(1_031_100_009, "机械({})已有台班记录，不能修改权属类型");
     ErrorCode MACHINE_DELETE_HAS_REFERENCE = new ErrorCode(1_031_100_010, "机械({})已被台班或报销引用，请改为停用");
     ErrorCode MACHINE_COST_QUERY_DATE_INVALID = new ErrorCode(1_031_100_011, "机械成本统计日期区间不合法");
+    ErrorCode MACHINE_UPDATE_SUPPLIER_HAS_SHIFT = new ErrorCode(1_031_100_012, "机械({})已被台班或月结引用，不能修改供应商");
 
     // ========== 机械台班（1-031-101-000） ==========
     ErrorCode MACHINE_SHIFT_NOT_EXISTS = new ErrorCode(1_031_101_000, "机械台班不存在");

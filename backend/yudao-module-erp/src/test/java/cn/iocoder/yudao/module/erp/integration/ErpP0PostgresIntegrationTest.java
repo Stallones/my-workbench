@@ -1,15 +1,40 @@
 package cn.iocoder.yudao.module.erp.integration;
 
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpMasterDataReferenceMapper;
+import org.apache.ibatis.datasource.unpooled.UnpooledDataSource;
+import org.apache.ibatis.mapping.Environment;
+import org.apache.ibatis.session.Configuration;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.apache.ibatis.session.SqlSessionFactoryBuilder;
+import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.Comparator;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -25,6 +50,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  *   <li>机械 LEASED→OWNED 必须原子清空供应商；</li>
  *   <li>月结负应付、台班唯一占用被数据库拦截；</li>
  *   <li>月度计量四分类恒等 CHECK 覆盖逻辑删除行，V37 回填必须全表执行。</li>
+ *   <li>V71 唯一证据回填、active_ref 复合外键、草稿主子软删与七类引用计数。</li>
  * </ul>
  *
  * <p>连接参数：{@code IT_DB_URL} / {@code IT_DB_USERNAME} / {@code IT_DB_PASSWORD}
@@ -34,22 +60,27 @@ class ErpP0PostgresIntegrationTest {
 
     private static final String DEFAULT_URL = "jdbc:postgresql://127.0.0.1:5433/my-workbench";
     private static final String DEFAULT_USERNAME = "postgres";
+    private static final Pattern MIGRATION_FILE_PATTERN =
+            Pattern.compile("^V(\\d+)__\\w+\\.sql$");
 
     private static Connection connection;
     private static String schema;
+    private static String jdbcUrl;
+    private static String jdbcUsername;
+    private static String jdbcPassword;
 
     @BeforeAll
     static void setUpDatabase() throws Exception {
-        String url = System.getenv().getOrDefault("IT_DB_URL", DEFAULT_URL);
-        String username = System.getenv().getOrDefault("IT_DB_USERNAME", DEFAULT_USERNAME);
-        String password = System.getenv().getOrDefault("IT_DB_PASSWORD",
+        jdbcUrl = System.getenv().getOrDefault("IT_DB_URL", DEFAULT_URL);
+        jdbcUsername = System.getenv().getOrDefault("IT_DB_USERNAME", DEFAULT_USERNAME);
+        jdbcPassword = System.getenv().getOrDefault("IT_DB_PASSWORD",
                 System.getenv("DB_PASSWORD"));
-        Assumptions.assumeTrue(password != null && !password.isBlank(),
+        Assumptions.assumeTrue(jdbcPassword != null && !jdbcPassword.isBlank(),
                 "未设置 IT_DB_PASSWORD / DB_PASSWORD，跳过真实 PostgreSQL 集成测试");
         try {
-            connection = DriverManager.getConnection(url, username, password);
+            connection = DriverManager.getConnection(jdbcUrl, jdbcUsername, jdbcPassword);
         } catch (SQLException ex) {
-            Assumptions.abort("无法连接 PostgreSQL(" + url + ")，跳过集成测试: " + ex.getMessage());
+            Assumptions.abort("无法连接 PostgreSQL(" + jdbcUrl + ")，跳过集成测试: " + ex.getMessage());
         }
         schema = "it_erp_p0_" + System.currentTimeMillis();
         execute("CREATE SCHEMA " + schema);
@@ -338,6 +369,503 @@ class ErpP0PostgresIntegrationTest {
                 """)).isEqualTo(100L);
     }
 
+    // ==================== V71 引用完整性迁移 ====================
+
+    @Test
+    void v71_referenceIntegrity_replaysMigrationAndEnforcesSemantics() throws Exception {
+        String v71Schema = schema + "_v71";
+        execute("CREATE SCHEMA " + v71Schema);
+        try (Connection v71 = openSchemaConnection(v71Schema)) {
+            replayMigrationsThrough(v71, 70);
+            MigrationSnapshot before = insertV71Fixtures(v71);
+            executeSqlScript(v71, readMigrationFile("V71__erp_reference_integrity.sql"));
+
+            verifyV71BackfillAndAudit(v71, before);
+            verifyV71ActiveReferenceSemantics(v71, v71Schema);
+            verifyV71RenamePenetration(v71);
+            verifyV71MasterReferenceCounts(v71, v71Schema);
+        } finally {
+            execute("DROP SCHEMA IF EXISTS " + v71Schema + " CASCADE");
+        }
+    }
+
+    private static void replayMigrationsThrough(Connection target, int maxVersion) throws Exception {
+        Path repoRoot = resolveRepoRoot();
+        executeSqlScript(target, Files.readString(
+                repoRoot.resolve("backend/sql/postgresql/ruoyi-vue-pro.sql"), StandardCharsets.UTF_8));
+        executeSqlScript(target, Files.readString(
+                repoRoot.resolve("backend/sql/postgresql/quartz.sql"), StandardCharsets.UTF_8));
+
+        Path migrationDir = repoRoot.resolve(
+                "backend/yudao-server/src/main/resources/db/migration");
+        List<Path> migrations;
+        try (Stream<Path> files = Files.list(migrationDir)) {
+            migrations = files
+                    .filter(Files::isRegularFile)
+                    .filter(path -> MIGRATION_FILE_PATTERN.matcher(
+                            path.getFileName().toString()).matches())
+                    .filter(path -> migrationVersion(path) <= maxVersion)
+                    .sorted(Comparator.comparingInt(ErpP0PostgresIntegrationTest::migrationVersion))
+                    .toList();
+        }
+        for (Path migration : migrations) {
+            executeSqlScript(target, Files.readString(migration, StandardCharsets.UTF_8));
+        }
+    }
+
+    private static MigrationSnapshot insertV71Fixtures(Connection target) throws SQLException {
+        executeSqlScript(target, """
+                INSERT INTO system_users (id, username, nickname, create_time, deleted) VALUES
+                  (990001, 'v71_dup_a', 'V71重名确认人', '2026-01-01 09:00:00', 0),
+                  (990002, 'v71_dup_b', 'V71重名确认人', '2026-01-02 09:00:00', 0),
+                  (990003, 'v71_renamed', 'V71改名后', '2026-01-01 09:00:00', 0),
+                  (990004, 'v71_deleted', 'V71软删确认人', '2026-01-01 09:00:00', 1),
+                  (990005, 'v71_unique', 'V71唯一确认人', '2026-01-01 09:00:00', 0),
+                  (990006, 'v71_at_time', 'V71当时唯一', '2026-01-01 09:00:00', 0),
+                  (990007, 'v71_after_time', 'V71当时唯一', '2026-01-20 09:00:00', 0),
+                  (990008, 'v71_new_same', 'V71后建同名', '2026-01-11 09:00:00', 0),
+                  (990009, 'v71_null_a', 'V71无时间重名', '2026-01-01 09:00:00', 0),
+                  (990010, 'v71_null_b', 'V71无时间重名', '2026-01-02 09:00:00', 0);
+
+                INSERT INTO erp_project (id, no, name, status)
+                VALUES (88001, 'V71-PROJECT', 'V71引用项目', 0);
+
+                INSERT INTO erp_machine_shift
+                  (id, no, project_id, machine_id, supplier_id, work_date, period_ym,
+                   shift_days, daily_rate, amount, confirmed_by, confirm_time)
+                VALUES
+                  (991001, 'V71-SH-01', 88001, 88001, 88001, '2026-01-10', '2026-01',
+                   1, 100, 100, 'V71重名确认人', '2026-01-10 12:00:00'),
+                  (991002, 'V71-SH-02', 88001, 88001, 88001, '2026-01-11', '2026-01',
+                   1, 100, 100, 'V71改名前', '2026-01-10 12:00:00'),
+                  (991003, 'V71-SH-03', 88001, 88001, 88001, '2026-01-12', '2026-01',
+                   1, 100, 100, 'V71软删确认人', '2026-01-10 12:00:00'),
+                  (991004, 'V71-SH-04', 88001, 88001, 88001, '2026-01-13', '2026-01',
+                   1, 100, 100, 'V71唯一确认人', '2026-01-10 12:00:00'),
+                  (991005, 'V71-SH-05', 88001, 88001, 88001, '2026-01-14', '2026-01',
+                   1, 100, 100, 'V71当时唯一', '2026-01-10 12:00:00'),
+                  (991006, 'V71-SH-06', 88001, 88001, 88001, '2026-01-15', '2026-01',
+                   1, 100, 100, 'V71后建同名', '2026-01-10 12:00:00'),
+                  (991007, 'V71-SH-07', 88001, 88001, 88001, '2026-01-16', '2026-01',
+                   1, 100, 100, 'V71无时间重名', NULL),
+                  (991008, 'V71-SH-08', 88001, 88001, 88001, '2026-01-17', '2026-01',
+                   1, 100, 100, '', '2026-01-10 12:00:00');
+
+                INSERT INTO erp_machine_settlement
+                  (id, no, supplier_id, period_ym, settle_date, confirmed_by, confirm_time)
+                VALUES
+                  (991101, 'V71-MSET-01', 88001, '2026-01', '2026-01-31',
+                   'V71唯一确认人', '2026-01-10 12:00:00');
+
+                INSERT INTO erp_eng_change_order
+                  (id, no, project_id, contract_id, change_type, title, occur_date, period_ym,
+                   confirmed_by, confirm_time)
+                VALUES
+                  (991201, 'V71-CO-01', 88001, 88001, 'VISA', 'V71确认单',
+                   '2026-01-10', '2026-01', 'V71唯一确认人', '2026-01-10 12:00:00');
+
+                INSERT INTO erp_eng_daily_measure
+                  (id, no, project_id, contract_id, warehouse_id, measure_date, period_ym,
+                   confirmed_by, confirm_time)
+                VALUES
+                  (991301, 'V71-DM-01', 88001, 88001, 88001, '2026-01-10', '2026-01',
+                   'V71唯一确认人', '2026-01-10 12:00:00');
+
+                INSERT INTO erp_eng_rework
+                  (id, no, project_id, liability_type, title, occur_date, period_ym,
+                   confirmed_by, confirm_time)
+                VALUES
+                  (991401, 'V71-RW-01', 88001, 'OWNER', 'V71返工',
+                   '2026-01-10', '2026-01', 'V71唯一确认人', '2026-01-10 12:00:00');
+
+                INSERT INTO erp_work_type (id, code, name, status, sort, deleted) VALUES
+                  (992001, 'V71WT1', 'V71软删工种', 0, 0, 1),
+                  (992002, 'V71WT2', 'V71重名工种', 0, 0, 0),
+                  (992003, 'V71WT3', 'V71重名工种', 0, 0, 0);
+
+                INSERT INTO erp_worker (id, no, name, work_type_id)
+                VALUES (993001, 'V71W1', 'V71工人甲', 992001);
+
+                INSERT INTO erp_eng_change_order_worker
+                  (id, change_order_id, project_id, worker_id, worker_name, work_type_name, amount)
+                VALUES
+                  (994001, 991201, 88001, 993001, 'V71工人甲', 'V71软删工种', 0),
+                  (994002, 991201, 88001, 993001, 'V71工人甲', 'V71重名工种', 0),
+                  (994003, 991201, 88001, 993001, 'V71工人甲', '', 0),
+                  (994004, 991201, 88001, NULL, '自由工人', 'V71软删工种', 0);
+
+                INSERT INTO erp_fin_reimburse
+                  (id, no, applicant_type, applicant_id, reimburse_date, total_amount,
+                   claimant_type, claimant_id, amount)
+                VALUES
+                  (1000001, 'V71-R1', 'WORKER', 88001, '2026-01-10', 120.50, NULL, NULL, 120.50),
+                  (1000002, 'V71-R2', 'OTHER', 88002, '2026-01-10', 50.00, NULL, NULL, 50.00),
+                  (1000003, 'V71-R3', 'OTHER', 0, '2026-01-10', 10.00, NULL, NULL, 10.00),
+                  (1000004, 'V71-R4', 'TEAM', 88003, '2026-01-10', 30.00, 'WORKER', 88004, 30.00),
+                  (1000005, 'V71-R5', 'WORKER', 88005, '2026-01-10', 20.00, 'WORKER', 0, 20.00);
+                """);
+        return new MigrationSnapshot(
+                queryLong(target, """
+                        SELECT (SELECT COUNT(*) FROM erp_machine_shift)
+                             + (SELECT COUNT(*) FROM erp_machine_settlement)
+                             + (SELECT COUNT(*) FROM erp_eng_change_order)
+                             + (SELECT COUNT(*) FROM erp_eng_daily_measure)
+                             + (SELECT COUNT(*) FROM erp_eng_rework)
+                        """),
+                queryBigDecimal(target, "SELECT COALESCE(SUM(amount), 0) FROM erp_machine_shift"),
+                queryLong(target, "SELECT COUNT(*) FROM erp_fin_reimburse"),
+                queryBigDecimal(target, "SELECT COALESCE(SUM(total_amount), 0) FROM erp_fin_reimburse"));
+    }
+
+    private static void verifyV71BackfillAndAudit(Connection target, MigrationSnapshot before)
+            throws SQLException {
+        assertThat(queryLong(target, """
+                SELECT (SELECT COUNT(*) FROM erp_machine_shift)
+                     + (SELECT COUNT(*) FROM erp_machine_settlement)
+                     + (SELECT COUNT(*) FROM erp_eng_change_order)
+                     + (SELECT COUNT(*) FROM erp_eng_daily_measure)
+                     + (SELECT COUNT(*) FROM erp_eng_rework)
+                """)).isEqualTo(before.confirmRowCount());
+        assertThat(queryBigDecimal(target,
+                "SELECT COALESCE(SUM(amount), 0) FROM erp_machine_shift"))
+                .isEqualByComparingTo(before.shiftAmount());
+        assertThat(queryLong(target, "SELECT COUNT(*) FROM erp_fin_reimburse"))
+                .isEqualTo(before.reimburseCount());
+        assertThat(queryBigDecimal(target,
+                "SELECT COALESCE(SUM(total_amount), 0) FROM erp_fin_reimburse"))
+                .isEqualByComparingTo(before.reimburseAmount());
+
+        assertThat(queryLong(target,
+                "SELECT confirm_user_id FROM erp_machine_shift WHERE id = 991001")).isNull();
+        assertThat(queryLong(target,
+                "SELECT confirm_user_id FROM erp_machine_shift WHERE id = 991002")).isNull();
+        assertThat(queryLong(target,
+                "SELECT confirm_user_id FROM erp_machine_shift WHERE id = 991003"))
+                .isEqualTo(990004L);
+        assertThat(queryLong(target,
+                "SELECT confirm_user_id FROM erp_machine_shift WHERE id = 991004"))
+                .isEqualTo(990005L);
+        assertThat(queryLong(target,
+                "SELECT confirm_user_id FROM erp_machine_shift WHERE id = 991005"))
+                .isEqualTo(990006L);
+        assertThat(queryLong(target,
+                "SELECT confirm_user_id FROM erp_machine_shift WHERE id = 991006")).isNull();
+        assertThat(queryLong(target,
+                "SELECT confirm_user_id FROM erp_machine_shift WHERE id = 991007")).isNull();
+        assertThat(queryLong(target,
+                "SELECT confirm_user_id FROM erp_machine_shift WHERE id = 991008")).isNull();
+        assertThat(queryLong(target,
+                "SELECT confirm_user_id FROM erp_machine_settlement WHERE id = 991101"))
+                .isEqualTo(990005L);
+        assertThat(queryLong(target,
+                "SELECT confirm_user_id FROM erp_eng_change_order WHERE id = 991201"))
+                .isEqualTo(990005L);
+        assertThat(queryLong(target,
+                "SELECT confirm_user_id FROM erp_eng_daily_measure WHERE id = 991301"))
+                .isEqualTo(990005L);
+        assertThat(queryLong(target,
+                "SELECT confirm_user_id FROM erp_eng_rework WHERE id = 991401"))
+                .isEqualTo(990005L);
+
+        assertThat(queryLong(target,
+                "SELECT work_type_id FROM erp_eng_change_order_worker WHERE id = 994001"))
+                .isEqualTo(992001L);
+        assertThat(queryLong(target,
+                "SELECT work_type_id FROM erp_eng_change_order_worker WHERE id = 994002")).isNull();
+        assertThat(queryLong(target,
+                "SELECT work_type_id FROM erp_eng_change_order_worker WHERE id = 994003"))
+                .isEqualTo(992001L);
+        assertThat(queryLong(target,
+                "SELECT work_type_id FROM erp_eng_change_order_worker WHERE id = 994004")).isNull();
+
+        assertThat(queryLong(target, """
+                SELECT COUNT(*)
+                FROM information_schema.columns
+                WHERE table_schema = current_schema()
+                  AND table_name = 'erp_fin_reimburse'
+                  AND column_name IN ('applicant_type', 'applicant_id')
+                """)).isZero();
+        assertThat(queryString(target,
+                "SELECT claimant_type FROM erp_fin_reimburse WHERE id = 1000001"))
+                .isEqualTo("WORKER");
+        assertThat(queryLong(target,
+                "SELECT claimant_id FROM erp_fin_reimburse WHERE id = 1000001"))
+                .isEqualTo(88001L);
+        assertThat(queryString(target,
+                "SELECT claimant_type FROM erp_fin_reimburse WHERE id = 1000002"))
+                .isEqualTo("OTHER");
+        assertThat(queryLong(target,
+                "SELECT claimant_id FROM erp_fin_reimburse WHERE id = 1000002")).isNull();
+        assertThat(queryString(target,
+                "SELECT claimant_type FROM erp_fin_reimburse WHERE id = 1000003"))
+                .isEqualTo("OTHER");
+        assertThat(queryLong(target,
+                "SELECT claimant_id FROM erp_fin_reimburse WHERE id = 1000003")).isNull();
+        assertThat(queryLong(target,
+                "SELECT claimant_id FROM erp_fin_reimburse WHERE id = 1000004"))
+                .isEqualTo(88004L);
+        assertThat(queryLong(target,
+                "SELECT claimant_id FROM erp_fin_reimburse WHERE id = 1000005")).isNull();
+
+        assertThat(queryLong(target, """
+                SELECT COUNT(*)
+                FROM v_erp_reference_integrity_audit
+                WHERE issue_type = 'UNRESOLVED_CONFIRMER'
+                  AND table_name = 'erp_machine_shift'
+                  AND record_id = '991002'
+                """)).isEqualTo(1L);
+        assertThat(queryLong(target, """
+                SELECT COUNT(*)
+                FROM v_erp_reference_integrity_audit
+                WHERE issue_type = 'UNRESOLVED_CONFIRMER'
+                  AND table_name = 'erp_machine_shift'
+                  AND record_id = '991004'
+                """)).isZero();
+    }
+
+    private static void verifyV71ActiveReferenceSemantics(Connection target, String targetSchema)
+            throws Exception {
+        execute(target, """
+                INSERT INTO erp_worker (id, no, name)
+                VALUES (10001, 'V71-A', '已软删工人')
+                """);
+        execute(target, "UPDATE erp_worker SET deleted = 1 WHERE id = 10001");
+        execute(target, """
+                INSERT INTO erp_meal_record (id, no, project_id, meal_date, meal_type)
+                VALUES (20001, 'V71-MR-A', 88001, '2026-02-01', 'LUNCH')
+                """);
+        assertThatThrownBy(() -> execute(target, """
+                INSERT INTO erp_meal_record_item
+                  (id, record_id, worker_id, meal_portions, unit_price, amount)
+                VALUES (30001, 20001, 10001, 1, 10, 10)
+                """))
+                .isInstanceOf(SQLException.class)
+                .hasMessageContaining("fk_erp_meal_record_item_worker_live");
+
+        execute(target, """
+                INSERT INTO erp_worker (id, no, name)
+                VALUES (10002, 'V71-B', '有效引用工人')
+                """);
+        execute(target, """
+                INSERT INTO erp_meal_record (id, no, project_id, meal_date, meal_type)
+                VALUES (20002, 'V71-MR-B', 88001, '2026-02-02', 'LUNCH')
+                """);
+        execute(target, """
+                INSERT INTO erp_meal_record_item
+                  (id, record_id, worker_id, meal_portions, unit_price, amount)
+                VALUES (30002, 20002, 10002, 1, 10, 10)
+                """);
+        assertThatThrownBy(() -> execute(
+                target, "UPDATE erp_worker SET deleted = 1 WHERE id = 10002"))
+                .isInstanceOf(SQLException.class)
+                .hasMessageContaining("fk_erp_meal_record_item_worker_live");
+
+        execute(target, """
+                INSERT INTO erp_eng_change_order_worker
+                  (id, change_order_id, project_id, worker_id,
+                   worker_name, work_type_name, amount)
+                VALUES (30003, 991201, 88001, NULL, '自由工人', '自由工种', 0)
+                """);
+
+        execute(target, """
+                INSERT INTO erp_worker (id, no, name)
+                VALUES (10004, 'V71-D', '草稿工人')
+                """);
+        execute(target, """
+                INSERT INTO erp_meal_record (id, no, project_id, meal_date, meal_type)
+                VALUES (20004, 'V71-MR-D', 88001, '2026-02-04', 'LUNCH')
+                """);
+        execute(target, """
+                INSERT INTO erp_meal_record_item
+                  (id, record_id, worker_id, meal_portions, unit_price, amount)
+                VALUES (30004, 20004, 10004, 1, 10, 10)
+                """);
+        assertThat(execute(
+                target, "UPDATE erp_meal_record_item SET deleted = 1 WHERE id = 30004"))
+                .isEqualTo(1);
+        assertThat(execute(
+                target, "UPDATE erp_meal_record SET deleted = 1 WHERE id = 20004"))
+                .isEqualTo(1);
+        assertThat(queryLong(target,
+                "SELECT active_ref FROM erp_meal_record_item WHERE id = 30004")).isNull();
+
+        execute(target, """
+                INSERT INTO erp_worker (id, no, name)
+                VALUES (10005, 'V71-E', '并发工人')
+                """);
+        execute(target, """
+                INSERT INTO erp_meal_record (id, no, project_id, meal_date, meal_type)
+                VALUES (20005, 'V71-MR-E', 88001, '2026-02-05', 'LUNCH')
+                """);
+        RaceResult race = raceReferenceInsertAndParentSoftDelete(
+                targetSchema, 10005, 20005, 30005);
+        assertThat(race.insertSucceeded() ^ race.deleteSucceeded()).isTrue();
+        String failure = race.insertSucceeded() ? race.deleteError() : race.insertError();
+        assertThat(failure).contains("fk_erp_meal_record_item_worker_live");
+        assertThat(queryLong(target, """
+                SELECT COUNT(*)
+                FROM erp_worker worker
+                JOIN erp_meal_record_item item ON item.worker_id = worker.id
+                WHERE worker.id = 10005
+                  AND worker.deleted = 1
+                  AND item.deleted = 0
+                """)).isZero();
+    }
+
+    private static void verifyV71RenamePenetration(Connection target) throws SQLException {
+        execute(target, """
+                UPDATE system_users
+                SET nickname = 'V71改名后确认人', deleted = 1
+                WHERE id = 990005
+                """);
+        assertThat(queryString(target, """
+                SELECT u.nickname
+                FROM erp_machine_shift s
+                JOIN system_users u ON u.id = s.confirm_user_id
+                WHERE s.id = 991004
+                  AND u.deleted = 1
+                """)).isEqualTo("V71改名后确认人");
+
+        execute(target, """
+                INSERT INTO erp_worker (id, no, name)
+                VALUES (10006, 'V71-NAME', '工人旧名')
+                """);
+        execute(target, """
+                UPDATE erp_worker
+                SET name = '工人新名', deleted = 1
+                WHERE id = 10006
+                """);
+        assertThat(queryString(target,
+                "SELECT name FROM erp_worker WHERE id = 10006")).isEqualTo("工人新名");
+        assertThat(queryLong(target,
+                "SELECT deleted FROM erp_worker WHERE id = 10006")).isEqualTo(1L);
+
+        execute(target, """
+                UPDATE erp_work_type
+                SET name = 'V71软删工种改名'
+                WHERE id = 992001
+                """);
+        assertThat(queryString(target, """
+                SELECT work_type.name
+                FROM erp_eng_change_order_worker item
+                JOIN erp_work_type work_type ON work_type.id = item.work_type_id
+                WHERE item.id = 994001
+                  AND work_type.deleted = 1
+                """)).isEqualTo("V71软删工种改名");
+    }
+
+    private static void verifyV71MasterReferenceCounts(Connection target, String targetSchema)
+            throws SQLException {
+        executeSqlScript(target, """
+                INSERT INTO erp_work_type (id, code, name)
+                VALUES (1100001, 'V71REFWT', '引用工种');
+                INSERT INTO erp_team (id, no, name)
+                VALUES (1100002, 'V71REF-T', '引用班组');
+                INSERT INTO erp_supplier (id, name)
+                VALUES (1100005, '引用供应商');
+                INSERT INTO erp_customer (id)
+                VALUES (1100007);
+                INSERT INTO erp_account (id, name, status, sort)
+                VALUES (1100009, '引用账户', 0, 0);
+                INSERT INTO erp_warehouse (id, name, sort, status)
+                VALUES (1100011, '引用仓库', 0, 0);
+                INSERT INTO erp_worker (id, no, name, work_type_id, default_team_id)
+                VALUES (1100003, 'V71REF-W', '引用工人', 1100001, 1100002);
+                INSERT INTO erp_team_member (id, team_id, worker_id)
+                VALUES (1100004, 1100002, 1100003);
+                INSERT INTO erp_machine (id, no, name, supplier_id)
+                VALUES (1100006, 'V71REF-M', '引用机械', 1100005);
+                INSERT INTO erp_project (id, no, name, customer_id)
+                VALUES (1100008, 'V71REF-P', '引用项目', 1100007);
+                INSERT INTO erp_fin_account_opening (id, account_id, opening_date)
+                VALUES (1100010, 1100009, '2026-12-01');
+                INSERT INTO erp_project_warehouse (id, project_id, warehouse_id)
+                VALUES (1100012, 1100008, 1100011);
+                """);
+
+        UnpooledDataSource dataSource = new UnpooledDataSource();
+        dataSource.setDriver("org.postgresql.Driver");
+        dataSource.setUrl(jdbcUrl);
+        dataSource.setUsername(jdbcUsername);
+        dataSource.setPassword(jdbcPassword);
+        Configuration configuration = new Configuration(new Environment(
+                "v71-integration", new JdbcTransactionFactory(), dataSource));
+        configuration.addMapper(ErpMasterDataReferenceMapper.class);
+        SqlSessionFactory factory = new SqlSessionFactoryBuilder().build(configuration);
+
+        try (SqlSession session = factory.openSession(true)) {
+            session.getConnection().setSchema(targetSchema);
+            ErpMasterDataReferenceMapper mapper =
+                    session.getMapper(ErpMasterDataReferenceMapper.class);
+            assertThat(mapper.countWorkerReferences(1100003L)).isPositive();
+            assertThat(mapper.countTeamReferences(1100002L)).isPositive();
+            assertThat(mapper.countWorkTypeReferences(1100001L)).isPositive();
+            assertThat(mapper.countSupplierReferences(1100005L)).isPositive();
+            assertThat(mapper.countCustomerReferences(1100007L)).isPositive();
+            assertThat(mapper.countAccountReferences(1100009L)).isPositive();
+            assertThat(mapper.countWarehouseReferences(1100011L)).isPositive();
+        }
+    }
+
+    private static RaceResult raceReferenceInsertAndParentSoftDelete(
+            String targetSchema, long workerId, long recordId, long itemId) throws Exception {
+        String insertSql = """
+                INSERT INTO erp_meal_record_item
+                  (id, record_id, worker_id, meal_portions, unit_price, amount)
+                VALUES (%d, %d, %d, 1, 10, 10)
+                """.formatted(itemId, recordId, workerId);
+        String deleteSql = "UPDATE erp_worker SET deleted = 1 WHERE id = " + workerId;
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Callable<SqlAttempt> insertTask =
+                    () -> runRacedSql(targetSchema, ready, start, insertSql);
+            Callable<SqlAttempt> deleteTask =
+                    () -> runRacedSql(targetSchema, ready, start, deleteSql);
+            Future<SqlAttempt> insertFuture = executor.submit(insertTask);
+            Future<SqlAttempt> deleteFuture = executor.submit(deleteTask);
+            assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            try {
+                SqlAttempt insert = insertFuture.get(15, TimeUnit.SECONDS);
+                SqlAttempt delete = deleteFuture.get(15, TimeUnit.SECONDS);
+                return new RaceResult(
+                        insert.success(),
+                        insert.error(),
+                        delete.success(),
+                        delete.error());
+            } catch (ExecutionException ex) {
+                throw new AssertionError("并发引用测试任务异常", ex.getCause());
+            }
+        } finally {
+            start.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    private static SqlAttempt runRacedSql(String targetSchema, CountDownLatch ready,
+                                          CountDownLatch start, String sql) {
+        try (Connection racedConnection = openSchemaConnection(targetSchema)) {
+            ready.countDown();
+            if (!start.await(10, TimeUnit.SECONDS)) {
+                return new SqlAttempt(false, "start timeout");
+            }
+            try {
+                execute(racedConnection, sql);
+                return new SqlAttempt(true, null);
+            } catch (SQLException ex) {
+                return new SqlAttempt(false, ex.getMessage());
+            }
+        } catch (SQLException | InterruptedException ex) {
+            if (ex instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            return new SqlAttempt(false, ex.getMessage());
+        }
+    }
+
     // ==================== Schema 复刻 ====================
 
     private static void createSchemaObjects() throws SQLException {
@@ -482,7 +1010,11 @@ class ErpP0PostgresIntegrationTest {
     // ==================== JDBC 小工具 ====================
 
     private static int execute(String sql) throws SQLException {
-        try (Statement statement = connection.createStatement()) {
+        return execute(connection, sql);
+    }
+
+    private static int execute(Connection target, String sql) throws SQLException {
+        try (Statement statement = target.createStatement()) {
             return statement.executeUpdate(sql);
         }
     }
@@ -496,12 +1028,75 @@ class ErpP0PostgresIntegrationTest {
     }
 
     private static Long queryLong(String sql) throws SQLException {
-        try (Statement statement = connection.createStatement();
+        return queryLong(connection, sql);
+    }
+
+    private static Long queryLong(Connection target, String sql) throws SQLException {
+        try (Statement statement = target.createStatement();
              ResultSet resultSet = statement.executeQuery(sql)) {
             assertThat(resultSet.next()).isTrue();
             long value = resultSet.getLong(1);
             return resultSet.wasNull() ? null : value;
         }
+    }
+
+    private static String queryString(Connection target, String sql) throws SQLException {
+        try (Statement statement = target.createStatement();
+             ResultSet resultSet = statement.executeQuery(sql)) {
+            assertThat(resultSet.next()).isTrue();
+            return resultSet.getString(1);
+        }
+    }
+
+    private static BigDecimal queryBigDecimal(Connection target, String sql) throws SQLException {
+        try (Statement statement = target.createStatement();
+             ResultSet resultSet = statement.executeQuery(sql)) {
+            assertThat(resultSet.next()).isTrue();
+            return resultSet.getBigDecimal(1);
+        }
+    }
+
+    private static void executeSqlScript(Connection target, String sql) throws SQLException {
+        String normalized = sql
+                .replaceAll("(?m)^BEGIN;\\s*$", "")
+                .replaceAll("(?m)^COMMIT;\\s*$", "");
+        try (Statement statement = target.createStatement()) {
+            statement.setQueryTimeout(120);
+            statement.execute(normalized);
+        }
+    }
+
+    private static Connection openSchemaConnection(String targetSchema) throws SQLException {
+        Connection target = DriverManager.getConnection(jdbcUrl, jdbcUsername, jdbcPassword);
+        target.setSchema(targetSchema);
+        return target;
+    }
+
+    private static String readMigrationFile(String filename) throws IOException {
+        return Files.readString(resolveRepoRoot().resolve(
+                "backend/yudao-server/src/main/resources/db/migration/" + filename),
+                StandardCharsets.UTF_8);
+    }
+
+    private static int migrationVersion(Path migration) {
+        Matcher matcher = MIGRATION_FILE_PATTERN.matcher(migration.getFileName().toString());
+        if (!matcher.matches()) {
+            throw new IllegalArgumentException("非法迁移文件名: " + migration);
+        }
+        return Integer.parseInt(matcher.group(1));
+    }
+
+    private static Path resolveRepoRoot() {
+        Path current = Path.of(System.getProperty("user.dir")).toAbsolutePath();
+        while (current != null) {
+            if (Files.exists(current.resolve("AGENTS.md"))
+                    && Files.exists(current.resolve("backend/sql/postgresql/ruoyi-vue-pro.sql"))) {
+                return current;
+            }
+            current = current.getParent();
+        }
+        throw new IllegalStateException(
+                "无法从 " + System.getProperty("user.dir") + " 定位仓库根目录");
     }
 
     private static void assertThatCodeDoesNotThrow(ThrowingRunnable runnable) {
@@ -515,5 +1110,16 @@ class ErpP0PostgresIntegrationTest {
     @FunctionalInterface
     private interface ThrowingRunnable {
         void run() throws SQLException;
+    }
+
+    private record MigrationSnapshot(long confirmRowCount, BigDecimal shiftAmount,
+                                     long reimburseCount, BigDecimal reimburseAmount) {
+    }
+
+    private record SqlAttempt(boolean success, String error) {
+    }
+
+    private record RaceResult(boolean insertSucceeded, String insertError,
+                              boolean deleteSucceeded, String deleteError) {
     }
 }

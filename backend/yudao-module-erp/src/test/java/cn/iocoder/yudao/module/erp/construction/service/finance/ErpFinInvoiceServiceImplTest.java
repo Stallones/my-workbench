@@ -6,10 +6,12 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.invo
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.invoice.FinInvoiceProjectSummaryReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.invoice.FinInvoiceProjectSummaryRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.invoice.FinInvoiceReceiverTypeReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.invoice.FinInvoiceRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.invoice.FinInvoiceSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinInvoiceDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectCostDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpArchiveLookupMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinInvoiceMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectCostMapper;
@@ -84,6 +86,8 @@ class ErpFinInvoiceServiceImplTest {
     @Mock
     private ErpSupplierMapper supplierMapper;
     @Mock
+    private ErpArchiveLookupMapper archiveLookupMapper;
+    @Mock
     private ErpProjectCostService projectCostService;
     @Mock
     private ErpProjectCostMapper projectCostMapper;
@@ -96,6 +100,40 @@ class ErpFinInvoiceServiceImplTest {
     private ErpFinInvoiceServiceImpl invoiceService;
 
     // ========== create / update ==========
+
+    @Test
+    void getFinInvoice_purchaseSyncRefreshesSupplierName() {
+        ErpFinInvoiceDO invoice = manualInvoice();
+        invoice.setDirection("SUPPLIER_IN");
+        invoice.setSourceBizType(DocumentBizTypeConstants.PURCHASE_IN);
+        invoice.setSourceBizId(PURCHASE_IN_ID);
+        invoice.setIssuerName("旧供应商");
+        when(invoiceMapper.selectById(INVOICE_ID)).thenReturn(invoice);
+        when(purchaseInMapper.selectBatchIds(anyCollection())).thenReturn(List.of(
+                purchaseIn("NONE", "11300", "1300")));
+        ErpArchiveLookupMapper.ArchiveNameRow supplier = new ErpArchiveLookupMapper.ArchiveNameRow();
+        supplier.setId(5L);
+        supplier.setName("新供应商");
+        supplier.setDeleted(0);
+        when(archiveLookupMapper.selectSuppliersIncludingDeleted(anyCollection()))
+                .thenReturn(List.of(supplier));
+
+        FinInvoiceRespVO result = invoiceService.getFinInvoice(INVOICE_ID);
+
+        assertThat(result.getIssuerName()).isEqualTo("新供应商");
+    }
+
+    @Test
+    void getFinInvoice_manualKeepsIssuerSnapshot() {
+        ErpFinInvoiceDO invoice = manualInvoice();
+        invoice.setIssuerName("个体抬头快照");
+        when(invoiceMapper.selectById(INVOICE_ID)).thenReturn(invoice);
+
+        FinInvoiceRespVO result = invoiceService.getFinInvoice(INVOICE_ID);
+
+        assertThat(result.getIssuerName()).isEqualTo("个体抬头快照");
+        verify(archiveLookupMapper, never()).selectSuppliersIncludingDeleted(anyCollection());
+    }
 
     @Test
     void createFinInvoice_qualToOwner_computesTaxFromPercent() {

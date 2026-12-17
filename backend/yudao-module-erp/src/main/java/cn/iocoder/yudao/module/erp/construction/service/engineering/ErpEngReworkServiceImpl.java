@@ -31,6 +31,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngRewo
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngReworkMapper;
 import cn.iocoder.yudao.module.erp.construction.service.finance.DocumentAttachmentCreateReq;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpDocumentAttachmentService;
+import cn.iocoder.yudao.module.erp.construction.service.common.ErpConfirmUserSupport;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinMeasurementMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractStatusEnum;
@@ -54,7 +55,6 @@ import org.springframework.validation.annotation.Validated;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -66,7 +66,6 @@ import java.util.Set;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertMap;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertSet;
-import static cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils.getLoginUserNickname;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.CHANGE_ORDER_CONTRACT_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.QUOTA_DISABLED;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.QUOTA_NOT_BELONG_CONTRACT;
@@ -132,6 +131,8 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
     private ErpMasterDataAdapter erpAdapter;
     @Resource
     private ErpNoRedisDAO noRedisDAO;
+    @Resource
+    private ErpConfirmUserSupport confirmUserSupport;
 
     // ========== 管理后台 ==========
 
@@ -239,14 +240,14 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
         if (CollUtil.isEmpty(getReworkItems(id))) {
             throw exception(REWORK_ITEMS_EMPTY);
         }
-        LocalDateTime confirmTime = LocalDateTime.now();
-        String confirmedBy = StrUtil.blankToDefault(getLoginUserNickname(), "");
+        ErpConfirmUserSupport.ConfirmStamp confirmStamp = confirmUserSupport.currentStamp();
         int updated = reworkMapper.update(null, new LambdaUpdateWrapper<ErpEngReworkDO>()
                 .eq(ErpEngReworkDO::getId, id)
                 .eq(ErpEngReworkDO::getStatus, EngReworkStatusEnum.DRAFT.getStatus())
                 .set(ErpEngReworkDO::getStatus, EngReworkStatusEnum.CONFIRMED.getStatus())
-                .set(ErpEngReworkDO::getConfirmTime, confirmTime)
-                .set(ErpEngReworkDO::getConfirmedBy, confirmedBy));
+                .set(ErpEngReworkDO::getConfirmTime, confirmStamp.confirmTime())
+                .set(ErpEngReworkDO::getConfirmUserId, confirmStamp.userId())
+                .set(ErpEngReworkDO::getConfirmedBy, confirmStamp.nickname()));
         if (updated == 0) {
             throw exception(REWORK_CONFIRM_FAIL_STATUS, id);
         }
@@ -276,6 +277,7 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
                 .isNull(ErpEngReworkDO::getMeasurementId)
                 .set(ErpEngReworkDO::getStatus, EngReworkStatusEnum.DRAFT.getStatus())
                 .set(ErpEngReworkDO::getConfirmTime, null)
+                .set(ErpEngReworkDO::getConfirmUserId, null)
                 .set(ErpEngReworkDO::getConfirmedBy, ""));
         if (updated == 0) {
             throw exception(REWORK_UNCONFIRM_FAIL_STATUS, id);
@@ -905,6 +907,7 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
             }
             result.add(respVO);
         }
+        fillConfirmUserNames(list, result);
         return result;
     }
 
@@ -946,7 +949,24 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
                 respVO.setMeasurementNo(measurement.getNo());
             }
         }
+        fillConfirmUserNames(Collections.singletonList(rework),
+                Collections.singletonList(respVO));
         return respVO;
+    }
+
+    private void fillConfirmUserNames(List<ErpEngReworkDO> reworks,
+                                      List<EngReworkRespVO> result) {
+        Set<Long> confirmUserIds = convertSet(reworks, ErpEngReworkDO::getConfirmUserId);
+        confirmUserIds.remove(null);
+        Map<Long, String> confirmUserNicknameMap =
+                confirmUserSupport.resolveUserNicknameMap(confirmUserIds);
+        for (int i = 0; i < reworks.size(); i++) {
+            ErpEngReworkDO rework = reworks.get(i);
+            EngReworkRespVO respVO = result.get(i);
+            respVO.setConfirmUserId(rework.getConfirmUserId());
+            respVO.setConfirmedBy(confirmUserSupport.resolveDisplayConfirmedBy(
+                    rework.getConfirmUserId(), rework.getConfirmedBy(), confirmUserNicknameMap));
+        }
     }
 
     private List<EngReworkItemRespVO> buildReworkItemRespVOList(List<ErpEngReworkItemDO> items) {

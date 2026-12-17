@@ -39,10 +39,6 @@ public class ErpMealRecordItemDO extends BaseDO {
      */
     private Long workerId;
     /**
-     * 工人姓名快照
-     */
-    private String workerName;
-    /**
      * 工种编号快照
      */
     private Long workTypeId;

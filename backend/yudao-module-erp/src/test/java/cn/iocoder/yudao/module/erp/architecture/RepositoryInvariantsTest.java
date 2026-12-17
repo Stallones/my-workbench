@@ -50,6 +50,23 @@ class RepositoryInvariantsTest {
     private static final Pattern WRAPPER_INIT_PATTERN = Pattern.compile(
             "(?:LambdaUpdateWrapper|UpdateWrapper)(?:\\s*<[^>]*>)?\\s+(\\w+)\\s*=");
 
+    private static final Pattern METHOD_DECLARATION_PATTERN = Pattern.compile(
+            "(?m)^\\s*(?:public|protected|private)\\s+"
+                    + "(?:(?:static|final|synchronized)\\s+)*"
+                    + "[\\w.$<>?,\\[\\]\\s]+\\s+(\\w+)\\s*\\([^;{}]*\\)\\s*"
+                    + "(?:throws\\s+[^{]+)?\\{");
+
+    private static final Pattern INCLUDING_DELETED_CALL_PATTERN = Pattern.compile(
+            "\\b\\w*IncludingDeleted\\w*\\s*\\(");
+
+    private static final Pattern ARCHIVE_NAME_GUARD_PATTERN = Pattern.compile(
+            "(?:StrUtil\\.)?is(?:Not)?Blank\\s*\\([^;{}]*?\\."
+                    + "(?:getWorkerName|getWorkerCode|getWorkerNo|getWorkTypeName"
+                    + "|getItemCode|getItemName)\\s*\\(\\s*\\)");
+
+    private static final Pattern CONFIRM_USER_RECEIVER_PATTERN = Pattern.compile(
+            "\\b(\\w+)\\.setConfirmedBy\\s*\\(");
+
     // ========== 1. Live Repository Invariant Checks ==========
 
     @Test
@@ -129,6 +146,45 @@ class RepositoryInvariantsTest {
 
         assertThat(findRuntime2Violations(composeProd)).isEmpty();
         assertThat(findDatasourceAndFlywayConfigViolations(appLocal, appProd)).isEmpty();
+    }
+
+    @Test
+    void erpReferenceIntegrity_auditAndConfirmationWritesUseSharedOwner() throws IOException {
+        Path repoRoot = resolveRepoRoot();
+        Map<String, String> sources = readJavaSources(
+                repoRoot.resolve("backend/yudao-module-erp/src/main/java"));
+
+        assertThat(findAuditWriteViolations(sources)).isEmpty();
+    }
+
+    @Test
+    void erpReferenceIntegrity_readPathsAlwaysPreferArchiveNames() throws IOException {
+        Path repoRoot = resolveRepoRoot();
+        Map<String, String> sources = readJavaSources(
+                repoRoot.resolve("backend/yudao-module-erp/src/main/java"));
+
+        assertThat(findArchiveNameGuardViolations(sources)).isEmpty();
+    }
+
+    @Test
+    void erpReferenceIntegrity_writeAndValidationPathsDoNotUseIncludingDeletedLookups()
+            throws IOException {
+        Path repoRoot = resolveRepoRoot();
+        Map<String, String> sources = readJavaSources(
+                repoRoot.resolve("backend/yudao-module-erp/src/main/java"));
+
+        assertThat(findIncludingDeletedWriteViolations(sources)).isEmpty();
+    }
+
+    @Test
+    void erpReferenceIntegrity_reimburseMapperDoesNotSearchNamesOnIdentityRows()
+            throws IOException {
+        Path repoRoot = resolveRepoRoot();
+        String mapperSource = Files.readString(repoRoot.resolve(
+                "backend/yudao-module-erp/src/main/java/cn/iocoder/yudao/module/erp/construction/"
+                        + "dal/mysql/finance/ErpFinReimburseMapper.java"), StandardCharsets.UTF_8);
+
+        assertThat(findReimburseIdentityNameSearchViolations(mapperSource)).isEmpty();
     }
 
     // ========== 2. Negative Self-Tests (Proving Each Enforcer Catches Real Violations) ==========
@@ -250,6 +306,68 @@ class RepositoryInvariantsTest {
         assertThat(findDatasourceAndFlywayConfigViolations(badLocal, badProd))
                 .anyMatch(msg -> msg.contains("application-local.yaml"))
                 .anyMatch(msg -> msg.contains("validate-on-migrate: true"));
+    }
+
+    @Test
+    void negativeSelfTest_erpReferenceIntegrity_catchesNameGuardsAndBypassedOwners() {
+        Map<String, String> sources = Map.of(
+                "ErpMealRecordServiceImpl.java",
+                """
+                        class ErpMealRecordServiceImpl {
+                            private void buildDetailRespVO(DetailVO itemVO) {
+                                if (StrUtil.isBlank(itemVO.getWorkerName())) {
+                                    itemVO.setWorkerName("旧名");
+                                }
+                            }
+                        }
+                        """,
+                "ErpMachineServiceImpl.java",
+                """
+                        class ErpMachineServiceImpl {
+                            public void updateMachine(MachineDO machine) {
+                                machine.setUpdater(SecurityFrameworkUtils.getLoginUserNickname());
+                            }
+                        }
+                        """,
+                "ErpBadWorkerServiceImpl.java",
+                """
+                        class ErpBadWorkerServiceImpl {
+                            public void updateWorker(WorkerDO worker) {
+                                archiveLookupMapper.selectWorkersIncludingDeleted(List.of(worker.getId()));
+                            }
+                        }
+                        """,
+                "ErpMachineShiftServiceImpl.java",
+                """
+                        class ErpMachineShiftServiceImpl {
+                            public void confirm(MachineShiftDO shift, String nickname) {
+                                shift.setConfirmedBy(nickname);
+                            }
+                        }
+                        """
+        );
+
+        assertThat(findAuditWriteViolations(sources))
+                .anyMatch(msg -> msg.contains("getLoginUserNickname"))
+                .anyMatch(msg -> msg.contains("setConfirmedBy"));
+        assertThat(findArchiveNameGuardViolations(sources))
+                .singleElement()
+                .satisfies(msg -> msg.contains("itemVO"));
+        assertThat(findIncludingDeletedWriteViolations(sources))
+                .singleElement()
+                .satisfies(msg -> msg.contains("updateWorker"));
+
+        String badMapper = """
+                class ErpFinReimburseMapper {
+                    void selectPage(ReqVO reqVO) {
+                        wrapper.and(reqVO.getClaimantName() != null,
+                                w -> w.like(ErpFinReimburseDO::getClaimantName, reqVO.getClaimantName()));
+                    }
+                }
+                """;
+        assertThat(findReimburseIdentityNameSearchViolations(badMapper))
+                .singleElement()
+                .satisfies(msg -> msg.contains("claimant_id IS NULL"));
     }
 
     // ========== 3. Pure Check Implementations ==========
@@ -541,6 +659,141 @@ class RepositoryInvariantsTest {
         return files;
     }
 
+    static List<String> findAuditWriteViolations(Map<String, String> sources) {
+        Set<String> confirmServices = Set.of(
+                "ErpMachineShiftServiceImpl.java",
+                "ErpMachineSettlementServiceImpl.java",
+                "ErpEngChangeOrderServiceImpl.java",
+                "ErpEngDailyMeasureServiceImpl.java",
+                "ErpEngReworkServiceImpl.java"
+        );
+        List<String> violations = new ArrayList<>();
+        for (Map.Entry<String, String> entry : sources.entrySet()) {
+            String path = entry.getKey();
+            String cleaned = stripCommentsAndStrings(entry.getValue());
+            if (!path.endsWith("ErpConfirmUserSupport.java")
+                    && cleaned.contains("getLoginUserNickname(")) {
+                violations.add(path + ": getLoginUserNickname() must only be called inside "
+                        + "ErpConfirmUserSupport.currentStamp().");
+            }
+            if (!confirmServices.contains(Path.of(path).getFileName().toString())) {
+                continue;
+            }
+            Matcher matcher = CONFIRM_USER_RECEIVER_PATTERN.matcher(cleaned);
+            while (matcher.find()) {
+                String receiver = matcher.group(1);
+                int openParen = cleaned.indexOf('(', matcher.start());
+                int closeParen = findMatchingParen(cleaned, openParen);
+                if (closeParen < 0) {
+                    continue;
+                }
+                String value = cleaned.substring(openParen + 1, closeParen).trim();
+                boolean displayReceiver = receiver.toLowerCase().endsWith("vo")
+                        || "resp".equals(receiver) || "result".equals(receiver);
+                boolean allowedValue = value.equals("\"\"") || "null".equals(value)
+                        || value.matches(".*\\b\\w+\\.nickname\\(\\)");
+                if (!displayReceiver && !allowedValue) {
+                    violations.add(path + ": " + receiver
+                            + ".setConfirmedBy(...) bypasses ErpConfirmUserSupport.currentStamp().");
+                }
+            }
+        }
+        return violations;
+    }
+
+    static List<String> findArchiveNameGuardViolations(Map<String, String> sources) {
+        Map<String, Set<String>> guardedMethods = Map.of(
+                "ErpMealRecordServiceImpl.java", Set.of("buildDetailRespVO"),
+                "ErpEngChangeOrderServiceImpl.java", Set.of(
+                        "getChangeOrderDetail", "buildChangeOrderWorkerRespVOList",
+                        "buildChangeOrderRespVOList"),
+                "ErpStockLedgerController.java", Set.of("getRecordPage")
+        );
+        List<String> violations = new ArrayList<>();
+        for (Map.Entry<String, String> entry : sources.entrySet()) {
+            String path = entry.getKey();
+            String filename = Path.of(path).getFileName().toString();
+            Set<String> methods = guardedMethods.get(filename);
+            if (methods == null) {
+                continue;
+            }
+            for (MethodBlock method : extractMethodBlocks(entry.getValue())) {
+                if (!methods.contains(method.name())) {
+                    continue;
+                }
+                Matcher matcher = ARCHIVE_NAME_GUARD_PATTERN.matcher(method.body());
+                if (matcher.find()) {
+                    violations.add(path + "#" + method.name() + ": "
+                            + matcher.group().trim()
+                            + " can block live archive-name resolution.");
+                }
+            }
+        }
+        return violations;
+    }
+
+    static List<String> findIncludingDeletedWriteViolations(Map<String, String> sources) {
+        Pattern writeMethod = Pattern.compile(
+                "(?i)^(?:create|update|delete|save|confirm|unconfirm|validate|sync|post|reverse).*");
+        List<String> violations = new ArrayList<>();
+        for (Map.Entry<String, String> entry : sources.entrySet()) {
+            String path = entry.getKey();
+            if (!path.endsWith("ServiceImpl.java")) {
+                continue;
+            }
+            for (MethodBlock method : extractMethodBlocks(entry.getValue())) {
+                if (!writeMethod.matcher(method.name()).matches()) {
+                    continue;
+                }
+                Matcher matcher = INCLUDING_DELETED_CALL_PATTERN.matcher(method.body());
+                if (matcher.find()) {
+                    violations.add(path + "#" + method.name() + ": write/validation path calls "
+                            + matcher.group().trim()
+                            + "; IncludingDeleted lookups are read-only.");
+                }
+            }
+        }
+        return violations;
+    }
+
+    static List<String> findReimburseIdentityNameSearchViolations(String mapperSource) {
+        String cleaned = stripCommentsAndStrings(mapperSource).toLowerCase();
+        Pattern fuzzyName = Pattern.compile(
+                "\\.like\\s*\\(\\s*erpfinreimbursedo::getclaimantname\\b");
+        Matcher matcher = fuzzyName.matcher(cleaned);
+        List<String> violations = new ArrayList<>();
+        while (matcher.find()) {
+            int start = Math.max(0, matcher.start() - 600);
+            int end = Math.min(cleaned.length(), matcher.end() + 600);
+            String context = cleaned.substring(start, end);
+            boolean freeTextGuarded = context.contains("claimant_id is null")
+                    || context.contains("::getclaimantid, null")
+                    || context.contains("::getclaimantid, isNull")
+                    || context.contains("getclaimantid, null")
+                    || context.contains("isnull(erpfinreimbursedo::getclaimantid)");
+            if (!freeTextGuarded) {
+                violations.add("ErpFinReimburseMapper: fuzzy claimant_name search must be guarded by "
+                        + "claimant_id IS NULL; identity rows must match by resolved claimant IDs.");
+            }
+        }
+        return violations;
+    }
+
+    private static List<MethodBlock> extractMethodBlocks(String source) {
+        String cleaned = stripCommentsAndStrings(source);
+        Matcher matcher = METHOD_DECLARATION_PATTERN.matcher(cleaned);
+        List<MethodBlock> methods = new ArrayList<>();
+        while (matcher.find()) {
+            int openBrace = matcher.end() - 1;
+            int closeBrace = findMatchingBrace(cleaned, openBrace);
+            if (closeBrace > openBrace) {
+                methods.add(new MethodBlock(matcher.group(1),
+                        cleaned.substring(openBrace + 1, closeBrace)));
+            }
+        }
+        return methods;
+    }
+
     private static Map<String, String> loadFrozenChecksums() throws IOException {
         Map<String, String> map = new TreeMap<>();
         try (InputStream is = RepositoryInvariantsTest.class.getResourceAsStream("/architecture/frozen-migrations.sha256")) {
@@ -670,6 +923,26 @@ class RepositoryInvariantsTest {
         return -1;
     }
 
+    private static int findMatchingBrace(String text, int openBraceIndex) {
+        if (openBraceIndex < 0 || openBraceIndex >= text.length()
+                || text.charAt(openBraceIndex) != '{') {
+            return -1;
+        }
+        int depth = 0;
+        for (int i = openBraceIndex; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '{') {
+                depth++;
+            } else if (c == '}') {
+                depth--;
+                if (depth == 0) {
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+
     private static int findStatementSemicolon(String text, int startIndex) {
         int parenDepth = 0;
         for (int i = Math.max(0, startIndex); i < text.length(); i++) {
@@ -715,6 +988,9 @@ class RepositoryInvariantsTest {
             args.add(tail);
         }
         return args;
+    }
+
+    private record MethodBlock(String name, String body) {
     }
 
 }

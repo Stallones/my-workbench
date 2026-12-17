@@ -4,7 +4,6 @@ import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
-import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.shift.MachineShiftPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.shift.MachineShiftRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.shift.MachineShiftSaveReqVO;
@@ -27,6 +26,7 @@ import cn.iocoder.yudao.module.erp.construction.enums.MachineShiftStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
+import cn.iocoder.yudao.module.erp.construction.service.common.ErpConfirmUserSupport;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
@@ -39,7 +39,6 @@ import org.springframework.validation.annotation.Validated;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -88,6 +87,8 @@ public class ErpMachineShiftServiceImpl implements ErpMachineShiftService {
     private ErpProjectCostService projectCostService;
     @Resource
     private PaymentReservationQuery paymentReservationQuery;
+    @Resource
+    private ErpConfirmUserSupport confirmUserSupport;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -326,16 +327,16 @@ public class ErpMachineShiftServiceImpl implements ErpMachineShiftService {
             }
         }
         // 4. 逐条状态 0 -> 10
-        LocalDateTime confirmTime = LocalDateTime.now();
-        String confirmedBy = StrUtil.blankToDefault(SecurityFrameworkUtils.getLoginUserNickname(), "");
+        ErpConfirmUserSupport.ConfirmStamp confirmStamp = confirmUserSupport.currentStamp();
         for (ErpMachineShiftDO shift : shifts) {
             int updated = shiftMapper.update(null, new LambdaUpdateWrapper<ErpMachineShiftDO>()
                     .eq(ErpMachineShiftDO::getId, shift.getId())
                     .eq(ErpMachineShiftDO::getStatus, MachineShiftStatusEnum.DRAFT.getStatus())
                     .isNull(ErpMachineShiftDO::getSettlementId)
                     .set(ErpMachineShiftDO::getStatus, MachineShiftStatusEnum.CONFIRMED.getStatus())
-                    .set(ErpMachineShiftDO::getConfirmTime, confirmTime)
-                    .set(ErpMachineShiftDO::getConfirmedBy, confirmedBy));
+                    .set(ErpMachineShiftDO::getConfirmTime, confirmStamp.confirmTime())
+                    .set(ErpMachineShiftDO::getConfirmUserId, confirmStamp.userId())
+                    .set(ErpMachineShiftDO::getConfirmedBy, confirmStamp.nickname()));
             if (updated == 0) {
                 throw exception(MACHINE_SHIFT_CONFIRM_FAIL_STATUS, shift.getId());
             }
@@ -382,6 +383,7 @@ public class ErpMachineShiftServiceImpl implements ErpMachineShiftService {
                 .isNull(ErpMachineShiftDO::getSettlementId)
                 .set(ErpMachineShiftDO::getStatus, MachineShiftStatusEnum.DRAFT.getStatus())
                 .set(ErpMachineShiftDO::getConfirmTime, null)
+                .set(ErpMachineShiftDO::getConfirmUserId, null)
                 .set(ErpMachineShiftDO::getConfirmedBy, ""));
         if (updated == 0) {
             throw exception(MACHINE_SHIFT_UNCONFIRM_FAIL_STATUS, id);
@@ -648,6 +650,7 @@ public class ErpMachineShiftServiceImpl implements ErpMachineShiftService {
         Set<Long> supplierIds = new LinkedHashSet<>();
         Set<Long> contractIds = new LinkedHashSet<>();
         Set<Long> settlementIds = new LinkedHashSet<>();
+        Set<Long> confirmUserIds = new LinkedHashSet<>();
         for (ErpMachineShiftDO shift : list) {
             if (shift.getProjectId() != null) {
                 projectIds.add(shift.getProjectId());
@@ -664,6 +667,9 @@ public class ErpMachineShiftServiceImpl implements ErpMachineShiftService {
             if (shift.getSettlementId() != null) {
                 settlementIds.add(shift.getSettlementId());
             }
+            if (shift.getConfirmUserId() != null) {
+                confirmUserIds.add(shift.getConfirmUserId());
+            }
         }
         Map<Long, ErpProjectDO> projectMap = projectIds.isEmpty() ? Collections.emptyMap()
                 : convertMap(projectService.getProjectList(projectIds), ErpProjectDO::getId);
@@ -675,6 +681,8 @@ public class ErpMachineShiftServiceImpl implements ErpMachineShiftService {
                 : convertMap(contractMapper.selectBatchIds(contractIds), ErpContractDO::getId);
         Map<Long, ErpMachineSettlementDO> settlementMap = settlementIds.isEmpty() ? Collections.emptyMap()
                 : convertMap(settlementMapper.selectBatchIds(settlementIds), ErpMachineSettlementDO::getId);
+        Map<Long, String> confirmUserNicknameMap = confirmUserSupport
+                .resolveUserNicknameMap(confirmUserIds);
         for (int i = 0; i < list.size(); i++) {
             ErpMachineShiftDO shift = list.get(i);
             MachineShiftRespVO vo = result.get(i);
@@ -691,6 +699,9 @@ public class ErpMachineShiftServiceImpl implements ErpMachineShiftService {
             vo.setContractNo(contract != null ? contract.getNo() : null);
             ErpMachineSettlementDO settlement = settlementMap.get(shift.getSettlementId());
             vo.setSettlementNo(settlement != null ? settlement.getNo() : null);
+            vo.setConfirmUserId(shift.getConfirmUserId());
+            vo.setConfirmedBy(confirmUserSupport.resolveDisplayConfirmedBy(
+                    shift.getConfirmUserId(), shift.getConfirmedBy(), confirmUserNicknameMap));
             vo.setStatusName(statusName(shift.getStatus()));
             vo.setUnpaidAmount(scale(shift.getAmount()).subtract(scale(shift.getPaidAmount()))
                     .max(BigDecimal.ZERO));

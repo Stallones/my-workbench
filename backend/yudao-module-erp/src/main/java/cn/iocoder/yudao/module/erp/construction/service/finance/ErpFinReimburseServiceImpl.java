@@ -36,6 +36,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpFinCostCodeDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpArchiveLookupMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollMapper;
@@ -94,9 +95,12 @@ import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.
 public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
 
     private static final int AMOUNT_SCALE = 6;
+    private static final int CLAIMANT_LOOKUP_LIMIT = 2000;
 
     @Resource
     private ErpFinReimburseMapper reimburseMapper;
+    @Resource
+    private ErpArchiveLookupMapper archiveLookupMapper;
     @Resource
     private ErpFinReimburseItemMapper reimburseItemMapper;
     @Resource
@@ -139,7 +143,7 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         validateReimburseFields(createReqVO);
         List<ErpFinReimburseItemDO> items = resolveReimburseItems(createReqVO);
         validateMachineIncludedConflicts(items);
-        validatePayWithSalaryRules(createReqVO.getApplicantType(),
+        validatePayWithSalaryRules(createReqVO.getClaimantType(),
                 Boolean.TRUE.equals(createReqVO.getPayWithSalary()),
                 createReqVO.getProjectId(), items);
         BigDecimal totalAmount = sumAmount(items);
@@ -183,7 +187,7 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         validateReimburseFields(updateReqVO);
         List<ErpFinReimburseItemDO> items = resolveReimburseItems(updateReqVO);
         validateMachineIncludedConflicts(items);
-        validatePayWithSalaryRules(updateReqVO.getApplicantType(),
+        validatePayWithSalaryRules(updateReqVO.getClaimantType(),
                 Boolean.TRUE.equals(updateReqVO.getPayWithSalary()),
                 updateReqVO.getProjectId(), items);
         BigDecimal totalAmount = sumAmount(items);
@@ -196,8 +200,8 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         ErpFinReimburseDO updateObj = new ErpFinReimburseDO();
         updateObj.setId(updateReqVO.getId());
         updateObj.setProjectId(updateReqVO.getProjectId());
-        updateObj.setApplicantType(updateReqVO.getApplicantType());
-        updateObj.setApplicantId(updateReqVO.getApplicantId());
+        updateObj.setClaimantType(updateReqVO.getClaimantType());
+        updateObj.setClaimantId(updateReqVO.getClaimantId());
         updateObj.setReimburseDate(updateReqVO.getReimburseDate());
         updateObj.setPayWithSalary(Boolean.TRUE.equals(updateReqVO.getPayWithSalary()));
         updateObj.setTotalAmount(totalAmount);
@@ -285,8 +289,34 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
 
     @Override
     public PageResult<ReimburseRespVO> getReimbursePage(ReimbursePageReqVO pageReqVO) {
-        PageResult<ErpFinReimburseDO> pageResult = reimburseMapper.selectPage(pageReqVO);
+        PageResult<ErpFinReimburseDO> pageResult = reimburseMapper.selectPage(
+                pageReqVO, buildClaimantSearch(pageReqVO));
         return new PageResult<>(buildReimburseRespVOList(pageResult.getList()), pageResult.getTotal());
+    }
+
+    private ErpFinReimburseMapper.ClaimantSearch buildClaimantSearch(ReimbursePageReqVO reqVO) {
+        String keyword = StrUtil.trimToNull(reqVO.getClaimantName());
+        if (keyword == null) {
+            return ErpFinReimburseMapper.ClaimantSearch.empty();
+        }
+        List<Long> workerIds = nonNullList(
+                archiveLookupMapper.selectWorkerIdsByNameLikeIncludingDeleted(keyword));
+        List<Long> teamIds = nonNullList(
+                archiveLookupMapper.selectTeamIdsByNameLikeIncludingDeleted(keyword));
+        List<Long> employeeIds = nonNullList(
+                archiveLookupMapper.selectSystemUserIdsByNicknameLikeIncludingDeleted(keyword));
+        long matchedCount = (long) workerIds.size() + teamIds.size() + employeeIds.size();
+        if (matchedCount > CLAIMANT_LOOKUP_LIMIT) {
+            return new ErpFinReimburseMapper.ClaimantSearch(
+                    Collections.emptyList(), Collections.emptyList(),
+                    Collections.emptyList(), true);
+        }
+        return new ErpFinReimburseMapper.ClaimantSearch(
+                workerIds, teamIds, employeeIds, false);
+    }
+
+    private static List<Long> nonNullList(List<Long> ids) {
+        return ids != null ? ids : Collections.emptyList();
     }
 
     @Override
@@ -382,10 +412,10 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
     }
 
     private static ClaimantRef toClaimantRef(ErpFinReimburseDO row) {
-        String type = StrUtil.blankToDefault(row.getClaimantType(), row.getApplicantType());
+        String type = row.getClaimantType();
         type = StrUtil.isBlank(type) ? ReimburseApplicantTypeEnum.OTHER.getType()
                 : type.trim().toUpperCase();
-        Long id = row.getClaimantId() != null ? row.getClaimantId() : row.getApplicantId();
+        Long id = row.getClaimantId();
         if (id != null && id <= 0) {
             id = null;
         }
@@ -415,16 +445,13 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
                 employeeIds.add(claimant.id());
             }
         }
-        List<ErpWorkerDO> workers = workerIds.isEmpty() ? Collections.emptyList()
-                : workerService.getWorkerList(workerIds);
-        List<ErpTeamDO> teams = teamIds.isEmpty() ? Collections.emptyList()
-                : teamService.getTeamList(teamIds);
-        List<AdminUserDO> employees = employeeIds.isEmpty() ? Collections.emptyList()
-                : adminUserService.getUserList(employeeIds);
-        return new ClaimantLookup(
-                workers == null ? Collections.emptyMap() : convertMap(workers, ErpWorkerDO::getId),
-                teams == null ? Collections.emptyMap() : convertMap(teams, ErpTeamDO::getId),
-                employees == null ? Collections.emptyMap() : convertMap(employees, AdminUserDO::getId));
+        Map<Long, String> workers = workerIds.isEmpty() ? Collections.emptyMap()
+                : toArchiveNameMap(archiveLookupMapper.selectWorkersIncludingDeleted(workerIds));
+        Map<Long, String> teams = teamIds.isEmpty() ? Collections.emptyMap()
+                : toArchiveNameMap(archiveLookupMapper.selectTeamsIncludingDeleted(teamIds));
+        Map<Long, String> employees = employeeIds.isEmpty() ? Collections.emptyMap()
+                : toArchiveNameMap(archiveLookupMapper.selectSystemUsersIncludingDeleted(employeeIds));
+        return new ClaimantLookup(workers, teams, employees);
     }
 
     private static String resolveClaimantDisplayName(ClaimantRef claimant, ClaimantLookup lookup,
@@ -432,14 +459,11 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         String archiveName = null;
         if (claimant.id() != null) {
             if (ReimburseApplicantTypeEnum.WORKER.getType().equals(claimant.type())) {
-                ErpWorkerDO worker = lookup.workers().get(claimant.id());
-                archiveName = worker != null ? worker.getName() : null;
+                archiveName = lookup.workers().get(claimant.id());
             } else if (ReimburseApplicantTypeEnum.TEAM.getType().equals(claimant.type())) {
-                ErpTeamDO team = lookup.teams().get(claimant.id());
-                archiveName = team != null ? team.getName() : null;
+                archiveName = lookup.teams().get(claimant.id());
             } else if (ReimburseApplicantTypeEnum.EMPLOYEE.getType().equals(claimant.type())) {
-                AdminUserDO employee = lookup.employees().get(claimant.id());
-                archiveName = employee != null ? employee.getNickname() : null;
+                archiveName = lookup.employees().get(claimant.id());
             }
         }
         if (StrUtil.isNotBlank(archiveName)) {
@@ -449,6 +473,20 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
             return claimant.fallbackName();
         }
         return emptyName;
+    }
+
+    private static Map<Long, String> toArchiveNameMap(
+            List<ErpArchiveLookupMapper.ArchiveNameRow> rows) {
+        if (CollUtil.isEmpty(rows)) {
+            return Collections.emptyMap();
+        }
+        Map<Long, String> result = new LinkedHashMap<>(rows.size());
+        for (ErpArchiveLookupMapper.ArchiveNameRow row : rows) {
+            if (row != null && row.getId() != null && StrUtil.isNotBlank(row.getName())) {
+                result.put(row.getId(), row.getName().trim());
+            }
+        }
+        return result;
     }
 
     private static final class ClaimantAgg {
@@ -478,9 +516,9 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         }
     }
 
-    private record ClaimantLookup(Map<Long, ErpWorkerDO> workers,
-                                  Map<Long, ErpTeamDO> teams,
-                                  Map<Long, AdminUserDO> employees) {
+    private record ClaimantLookup(Map<Long, String> workers,
+                                  Map<Long, String> teams,
+                                  Map<Long, String> employees) {
     }
 
     @Override
@@ -516,13 +554,13 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         // 2.2 关联采购入库单：审批时复核可核销余额；已关联采购垫付的报销严禁再写项目成本
         purchaseAdvanceService.validateAvailabilityForApproval(reimburse.getId(), approvedAmount);
         boolean payWithSalary = Boolean.TRUE.equals(reimburse.getPayWithSalary());
-        validatePayWithSalaryRules(reimburse.getApplicantType(), payWithSalary,
+        validatePayWithSalaryRules(reimburse.getClaimantType(), payWithSalary,
                 reimburse.getProjectId(), items);
         if (payWithSalary) {
             validatePayWithSalaryPayrollWindow(reimburse, items);
         }
         if (loanOffsetAmount.signum() > 0
-                && !ReimburseApplicantTypeEnum.WORKER.getType().equals(reimburse.getApplicantType())) {
+                && !ReimburseApplicantTypeEnum.WORKER.getType().equals(reimburse.getClaimantType())) {
             throw exception(REIMBURSE_LOAN_OFFSET_APPLICANT_NOT_WORKER);
         }
         // 审批金额扣除已冲借支后才是可付金额；全额冲借支时审批即完成（无需再付款）
@@ -542,7 +580,7 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         }
         // 4. 冲借支（FIFO，行锁在借支 Service 内）
         if (loanOffsetAmount.signum() > 0) {
-            finLoanService.offsetLoans(reimburse.getApplicantId(),
+            finLoanService.offsetLoans(reimburse.getClaimantId(),
                     LoanOffsetBizTypeEnum.REIMBURSE.getBizType(), reimburse.getId(),
                     loanOffsetAmount, reimburse.getReimburseDate());
         }
@@ -900,17 +938,17 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
     // ========== 校验与构建 ==========
 
     private void validateReimburseFields(ReimburseSaveReqVO reqVO) {
-        // 1. 申请人类型与存在性
-        if (!ReimburseApplicantTypeEnum.isValid(reqVO.getApplicantType())) {
-            throw exception(REIMBURSE_APPLICANT_TYPE_INVALID, reqVO.getApplicantType());
+        // 1. 报销人类型与存在性
+        if (!ReimburseApplicantTypeEnum.isValid(reqVO.getClaimantType())) {
+            throw exception(REIMBURSE_APPLICANT_TYPE_INVALID, reqVO.getClaimantType());
         }
-        if (ReimburseApplicantTypeEnum.WORKER.getType().equals(reqVO.getApplicantType())) {
-            workerService.validateWorkerExists(reqVO.getApplicantId());
-        } else if (ReimburseApplicantTypeEnum.TEAM.getType().equals(reqVO.getApplicantType())) {
-            teamService.validateTeamExists(reqVO.getApplicantId());
-        } else if (ReimburseApplicantTypeEnum.EMPLOYEE.getType().equals(reqVO.getApplicantType())
-                && adminUserService.getUser(reqVO.getApplicantId()) == null) {
-            throw exception(REIMBURSE_APPLICANT_INVALID, reqVO.getApplicantType(), reqVO.getApplicantId());
+        if (ReimburseApplicantTypeEnum.WORKER.getType().equals(reqVO.getClaimantType())) {
+            workerService.validateWorkerExists(reqVO.getClaimantId());
+        } else if (ReimburseApplicantTypeEnum.TEAM.getType().equals(reqVO.getClaimantType())) {
+            teamService.validateTeamExists(reqVO.getClaimantId());
+        } else if (ReimburseApplicantTypeEnum.EMPLOYEE.getType().equals(reqVO.getClaimantType())
+                && adminUserService.getUser(reqVO.getClaimantId()) == null) {
+            throw exception(REIMBURSE_APPLICANT_INVALID, reqVO.getClaimantType(), reqVO.getClaimantId());
         }
         // 2. 项目
         if (reqVO.getProjectId() != null) {
@@ -918,7 +956,7 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         }
         // 3. 随工资发放：申请人必须是工人，且单头必须有项目（明细项目可空，工资归集回退单头项目）
         if (Boolean.TRUE.equals(reqVO.getPayWithSalary())) {
-            if (!ReimburseApplicantTypeEnum.WORKER.getType().equals(reqVO.getApplicantType())) {
+            if (!ReimburseApplicantTypeEnum.WORKER.getType().equals(reqVO.getClaimantType())) {
                 throw exception(REIMBURSE_PAY_WITH_SALARY_APPLICANT_INVALID);
             }
             if (reqVO.getProjectId() == null) {
@@ -1023,12 +1061,12 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         }).toList();
     }
 
-    private void validatePayWithSalaryRules(String applicantType, boolean payWithSalary,
+    private void validatePayWithSalaryRules(String claimantType, boolean payWithSalary,
                                             Long projectId, List<ErpFinReimburseItemDO> items) {
         if (!payWithSalary) {
             return;
         }
-        if (!ReimburseApplicantTypeEnum.WORKER.getType().equals(applicantType)) {
+        if (!ReimburseApplicantTypeEnum.WORKER.getType().equals(claimantType)) {
             throw exception(REIMBURSE_PAY_WITH_SALARY_APPLICANT_INVALID);
         }
         if (projectId == null) {
@@ -1201,13 +1239,12 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         claimantType = StrUtil.isBlank(claimantType) ? ReimburseApplicantTypeEnum.OTHER.getType()
                 : claimantType.trim().toUpperCase();
         Long claimantId = reqVO.getClaimantId() != null ? reqVO.getClaimantId() : reqVO.getApplicantId();
-        if (claimantId != null && claimantId <= 0) {
+        if (ReimburseApplicantTypeEnum.OTHER.getType().equals(claimantType)
+                || (claimantId != null && claimantId <= 0)) {
             claimantId = null;
         }
         reqVO.setClaimantType(claimantType);
         reqVO.setClaimantId(claimantId);
-        reqVO.setApplicantType(claimantType);
-        reqVO.setApplicantId(claimantId != null ? claimantId : 0L);
         reqVO.setClaimantName(resolveClaimantName(claimantType, claimantId, reqVO.getClaimantName()));
         // 日期：快捷报销的实际消费日期必填；历史主子表模式兼容缺省回填
         LocalDate today = LocalDate.now();
@@ -1536,9 +1573,9 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
             }
             PaymentSaveReqVO paymentReqVO = new PaymentSaveReqVO();
             paymentReqVO.setPaymentType(PaymentTypeEnum.REIMBURSE.getType());
-            paymentReqVO.setPayeeType(toPayeeType(first.getApplicantType()));
-            paymentReqVO.setPayeeId(first.getApplicantId() != null && first.getApplicantId() > 0
-                    ? first.getApplicantId() : null);
+            paymentReqVO.setPayeeType(toPayeeType(first.getClaimantType()));
+            paymentReqVO.setPayeeId(first.getClaimantId() != null && first.getClaimantId() > 0
+                    ? first.getClaimantId() : null);
             paymentReqVO.setAccountId(settleReqVO.getAccountId());
             paymentReqVO.setPaymentMethod(resolvePaymentMethod(first));
             paymentReqVO.setPaymentDate(settleDate);
@@ -1640,15 +1677,19 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         }
     }
 
-    private static boolean sameClaimant(ErpFinReimburseDO first, ErpFinReimburseDO candidate) {
-        return Objects.equals(first.getClaimantType(), candidate.getClaimantType())
-                && Objects.equals(first.getClaimantId(), candidate.getClaimantId())
-                && Objects.equals(StrUtil.trim(first.getClaimantName()),
+    static boolean sameClaimant(ErpFinReimburseDO first, ErpFinReimburseDO candidate) {
+        if (!Objects.equals(first.getClaimantType(), candidate.getClaimantType())) {
+            return false;
+        }
+        if (first.getClaimantId() != null || candidate.getClaimantId() != null) {
+            return Objects.equals(first.getClaimantId(), candidate.getClaimantId());
+        }
+        return Objects.equals(StrUtil.trim(first.getClaimantName()),
                 StrUtil.trim(candidate.getClaimantName()));
     }
 
-    private static String toPayeeType(String applicantType) {
-        return PayeeTypeEnum.isValid(applicantType) ? applicantType : PayeeTypeEnum.OTHER.getType();
+    private static String toPayeeType(String claimantType) {
+        return PayeeTypeEnum.isValid(claimantType) ? claimantType : PayeeTypeEnum.OTHER.getType();
     }
 
     private static String resolvePaymentMethod(ErpFinReimburseDO reimburse) {
@@ -1706,6 +1747,8 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
                         toClaimantRef(source), claimantLookup, "");
                 vo.setClaimantName(claimantName);
                 vo.setApplicantName(claimantName);
+                vo.setApplicantType(source.getClaimantType());
+                vo.setApplicantId(source.getClaimantId());
             }
             vo.setProofImages(source != null ? parseProofImages(source.getProofImages())
                     : Collections.emptyList());

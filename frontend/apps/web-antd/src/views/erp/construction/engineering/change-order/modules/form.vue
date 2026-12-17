@@ -54,6 +54,7 @@ interface WorkerDraftRow {
   hourlyRate?: number;
   remark?: string;
   workHours?: number;
+  workTypeId?: number;
   workTypeName?: string;
   workerId?: number;
   workerName: string;
@@ -194,6 +195,7 @@ async function initModal() {
         _rowKey: ++workerKeySeed,
         workerId: w.workerId,
         workerName: w.workerName ?? '',
+        workTypeId: w.workTypeId,
         workTypeName: w.workTypeName ?? '',
         workHours: w.workHours === undefined ? undefined : Number(w.workHours),
         hourlyRate:
@@ -301,6 +303,7 @@ function handleAddWorkerRow() {
     _rowKey: ++workerKeySeed,
     workerId: undefined,
     workerName: '',
+    workTypeId: undefined,
     workTypeName: '',
     workHours: undefined,
     hourlyRate: undefined,
@@ -317,6 +320,7 @@ function handleWorkerArchiveSelect(row: WorkerDraftRow, val: unknown) {
   const found = workerArchive.value.find((w) => w.id === wid);
   if (found) {
     row.workerName = found.name ?? '';
+    row.workTypeId = found.workTypeId;
     row.workTypeName = found.workTypeName ?? '';
   }
 }
@@ -360,6 +364,7 @@ function validateAndBuildPayload(): ErpConstructionEngineeringApi.ChangeOrderSav
       .map((row) => ({
         workerId: row.workerId,
         workerName: row.workerName.trim() || undefined,
+        workTypeId: row.workTypeId,
         workTypeName: row.workTypeName?.trim() || undefined,
         workHours: row.workHours,
         hourlyRate: row.hourlyRate,

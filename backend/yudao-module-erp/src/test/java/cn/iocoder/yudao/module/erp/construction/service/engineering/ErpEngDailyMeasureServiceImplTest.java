@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.erp.construction.service.engineering;
 
 import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.dailymeasure.EngDailyMeasureRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.dailymeasure.EngDailyMeasureItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.dailymeasure.EngDailyMeasureSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngDailyMeasureDO;
@@ -17,6 +18,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWare
 import cn.iocoder.yudao.module.erp.construction.enums.ContractStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.EngDailyMeasureStatusEnum;
+import cn.iocoder.yudao.module.erp.construction.service.common.ErpConfirmUserSupport;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockDO;
@@ -38,7 +40,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.DAILY_MEASURE_ALREADY_MEASURED;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.DAILY_MEASURE_STOCK_INSUFFICIENT;
@@ -63,6 +67,7 @@ class ErpEngDailyMeasureServiceImplTest {
     private static final Long PRICING_IN_ID = 401L;
     private static final Long PRICING_OUT_ID = 402L;
     private static final Long DAILY_MEASURE_ID = 500L;
+    private static final LocalDateTime CONFIRM_TIME = LocalDateTime.of(2026, 11, 11, 9, 30);
 
     @Mock
     private ErpEngDailyMeasureMapper dailyMeasureMapper;
@@ -86,6 +91,8 @@ class ErpEngDailyMeasureServiceImplTest {
     private ErpFinMeasurementMapper measurementMapper;
     @Mock
     private ErpNoRedisDAO noRedisDAO;
+    @Mock
+    private ErpConfirmUserSupport confirmUserSupport;
 
     @InjectMocks
     private ErpEngDailyMeasureServiceImpl dailyMeasureService;
@@ -174,8 +181,14 @@ class ErpEngDailyMeasureServiceImplTest {
                 .build();
         when(dailyMeasureMapper.selectByIdForUpdate(DAILY_MEASURE_ID)).thenReturn(draftOrder);
         when(dailyMeasureItemMapper.selectListByDailyMeasureId(DAILY_MEASURE_ID)).thenReturn(savedItems);
+        when(confirmUserSupport.currentStamp())
+                .thenReturn(new ErpConfirmUserSupport.ConfirmStamp(902L, "王五", CONFIRM_TIME));
 
         dailyMeasureService.confirmDailyMeasure(DAILY_MEASURE_ID);
+
+        assertThat(draftOrder.getConfirmUserId()).isEqualTo(902L);
+        assertThat(draftOrder.getConfirmedBy()).isEqualTo("王五");
+        assertThat(draftOrder.getConfirmTime()).isEqualTo(CONFIRM_TIME);
 
         ArgumentCaptor<ErpStockPostCmd> postCaptor = ArgumentCaptor.forClass(ErpStockPostCmd.class);
         verify(stockLedgerService).post(postCaptor.capture());
@@ -201,6 +214,34 @@ class ErpEngDailyMeasureServiceImplTest {
         assertThat(reverseCaptor.getValue().getReverseBizType())
                 .isEqualTo(ErpStockRecordBizTypeEnum.DAILY_MEASURE_CONSUME_CANCEL.getType());
         assertThat(reverseCaptor.getValue().getPostingVersion()).isEqualTo(1);
+    }
+
+    @Test
+    void getDailyMeasureDetail_resolvesLatestConfirmUserNickname() {
+        ErpEngDailyMeasureDO order = ErpEngDailyMeasureDO.builder()
+                .id(DAILY_MEASURE_ID)
+                .no("DJ20261123000001")
+                .projectId(PROJECT_ID)
+                .contractId(CONTRACT_ID)
+                .warehouseId(WAREHOUSE_ID)
+                .status(EngDailyMeasureStatusEnum.CONFIRMED.getStatus())
+                .confirmUserId(902L)
+                .confirmedBy("旧昵称")
+                .build();
+        when(dailyMeasureMapper.selectById(DAILY_MEASURE_ID)).thenReturn(order);
+        when(projectService.getProjectList(any())).thenReturn(List.of());
+        when(contractMapper.selectBatchIds(any())).thenReturn(List.of());
+        when(warehouseService.getWarehouseMap(any())).thenReturn(Map.of());
+        when(dailyMeasureItemMapper.selectListByDailyMeasureIds(any())).thenReturn(List.of());
+        when(confirmUserSupport.resolveUserNicknameMap(any()))
+                .thenReturn(Map.of(902L, "新昵称"));
+        when(confirmUserSupport.resolveDisplayConfirmedBy(902L, "旧昵称", Map.of(902L, "新昵称")))
+                .thenReturn("新昵称");
+
+        EngDailyMeasureRespVO result = dailyMeasureService.getDailyMeasureDetail(DAILY_MEASURE_ID);
+
+        assertThat(result.getConfirmUserId()).isEqualTo(902L);
+        assertThat(result.getConfirmedBy()).isEqualTo("新昵称");
     }
 
     @Test
