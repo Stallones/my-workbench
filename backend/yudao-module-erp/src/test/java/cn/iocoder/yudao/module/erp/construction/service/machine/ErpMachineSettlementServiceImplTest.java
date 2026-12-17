@@ -9,12 +9,8 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachin
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineShiftDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementItemMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineShiftMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
@@ -24,9 +20,9 @@ import cn.iocoder.yudao.module.erp.construction.enums.MachineOwnershipTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineSettlementItemTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineSettlementStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineShiftStatusEnum;
-import cn.iocoder.yudao.module.erp.construction.enums.PaymentStatusEnum;
-import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.payable.PaymentReservationQuery;
+import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
@@ -108,9 +104,7 @@ class ErpMachineSettlementServiceImplTest {
     @Mock
     private ErpProjectCostService projectCostService;
     @Mock
-    private ErpFinPaymentItemMapper paymentItemMapper;
-    @Mock
-    private ErpFinPaymentMapper paymentMapper;
+    private PaymentReservationQuery paymentReservationQuery;
 
     @InjectMocks
     private ErpMachineSettlementServiceImpl settlementService;
@@ -287,28 +281,14 @@ class ErpMachineSettlementServiceImplTest {
     }
 
     @Test
-    void hasActivePayment_ignoresFailedAndVoided() {
-        ErpFinPaymentItemDO failedItem = ErpFinPaymentItemDO.builder()
-                .id(1L)
-                .paymentId(11L)
-                .build();
-        ErpFinPaymentItemDO voidedItem = ErpFinPaymentItemDO.builder()
-                .id(2L)
-                .paymentId(12L)
-                .build();
-        when(paymentItemMapper.selectListByBiz(
+    void hasActivePayment_delegatesToPaymentReservationQuery() {
+        when(paymentReservationQuery.hasActivePayment(
                 DocumentBizTypeConstants.MACHINE_SETTLEMENT, SETTLEMENT_ID))
-                .thenReturn(List.of(failedItem, voidedItem));
-        when(paymentMapper.selectById(11L)).thenReturn(ErpFinPaymentDO.builder()
-                .id(11L)
-                .status(PaymentStatusEnum.FAILED.getStatus())
-                .build());
-        when(paymentMapper.selectById(12L)).thenReturn(ErpFinPaymentDO.builder()
-                .id(12L)
-                .status(PaymentStatusEnum.VOIDED.getStatus())
-                .build());
+                .thenReturn(false);
 
         assertThat(settlementService.hasActivePayment(SETTLEMENT_ID)).isFalse();
+        verify(paymentReservationQuery).hasActivePayment(
+                DocumentBizTypeConstants.MACHINE_SETTLEMENT, SETTLEMENT_ID);
     }
 
     @Test

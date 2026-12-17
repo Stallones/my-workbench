@@ -7,11 +7,18 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -220,6 +227,129 @@ class ErpResourceCatalogSyncTest {
                     .as("writeExample of %s must pass catalog whitelist validation", spec.getCode())
                     .isEmpty();
         }
+    }
+
+    @Test
+    void catalogAndGatewayDispatch_areBidirectionallySynced() throws IOException {
+        Path gatewayPath = resolveGatewayToolPath();
+        String gatewaySource = Files.readString(gatewayPath, StandardCharsets.UTF_8);
+
+        List<Set<String>> switchCases = extractSwitchResourceSets(gatewaySource);
+        assertThat(switchCases).hasSizeGreaterThanOrEqualTo(3);
+
+        Set<String> readDispatchCodes = switchCases.get(0);
+        Set<String> writeDispatchCodes = switchCases.get(1);
+        Set<String> dryRunCodes = switchCases.get(2);
+
+        List<String> catalogReadableCodes = catalog.listAll().stream()
+                .filter(ErpResourceSpec::isReadable)
+                .map(ErpResourceSpec::getCode)
+                .toList();
+        List<String> catalogWritableCodes = catalog.listAll().stream()
+                .filter(ErpResourceSpec::isWritable)
+                .map(ErpResourceSpec::getCode)
+                .toList();
+
+        assertThat(readDispatchCodes)
+                .as("erp-resources.yml readable=true must stay bidirectionally synced with ErpGatewayTool read switch")
+                .containsExactlyInAnyOrderElementsOf(catalogReadableCodes);
+        assertThat(writeDispatchCodes)
+                .as("erp-resources.yml writable=true must stay bidirectionally synced with ErpGatewayTool write switch")
+                .containsExactlyInAnyOrderElementsOf(catalogWritableCodes);
+        assertThat(catalogWritableCodes)
+                .as("Every ErpGatewayTool dry-run rule branch must map to a writable catalog resource")
+                .containsAll(dryRunCodes);
+    }
+
+    @Test
+    void negativeSelfTest_gatewaySwitchExtractor_detectsMissingOrExtraDispatchBranch() {
+        String syntheticGateway = """
+                class FakeGateway {
+                    void read(String res) {
+                        return switch (res) {
+                            case "PROJECT", "WORKER" -> ok();
+                            default -> fail();
+                        };
+                    }
+                    void write(String res) {
+                        return switch (res) {
+                            case "WORKER" -> ok();
+                            case "GHOST_RESOURCE" -> ok();
+                            default -> fail();
+                        };
+                    }
+                    void dryRun(String res) {
+                        switch (res) {
+                            case "WORKER" -> {}
+                            default -> {}
+                        }
+                    }
+                }
+                """;
+        List<Set<String>> parsed = extractSwitchResourceSets(syntheticGateway);
+        assertThat(parsed).hasSize(3);
+        assertThat(parsed.get(0)).containsExactly("PROJECT", "WORKER");
+        assertThat(parsed.get(1)).containsExactly("WORKER", "GHOST_RESOURCE");
+        assertThat(parsed.get(2)).containsExactly("WORKER");
+    }
+
+    private static List<Set<String>> extractSwitchResourceSets(String gatewaySource) {
+        List<Set<String>> result = new java.util.ArrayList<>();
+        Pattern switchPattern = Pattern.compile("\\bswitch\\s*\\(\\s*res\\s*\\)\\s*\\{");
+        Matcher switchMatcher = switchPattern.matcher(gatewaySource);
+        Pattern casePattern = Pattern.compile("^\\s*case\\s+(.+?)\\s*->", Pattern.MULTILINE);
+        Pattern literalPattern = Pattern.compile("\"([A-Z0-9_]+)\"");
+
+        while (switchMatcher.find()) {
+            int openBrace = gatewaySource.indexOf('{', switchMatcher.start());
+            int closeBrace = findMatchingBrace(gatewaySource, openBrace);
+            assertThat(closeBrace).isGreaterThan(openBrace);
+            String block = gatewaySource.substring(openBrace + 1, closeBrace);
+            Set<String> codes = new LinkedHashSet<>();
+            Matcher caseMatcher = casePattern.matcher(block);
+            while (caseMatcher.find()) {
+                Matcher literalMatcher = literalPattern.matcher(caseMatcher.group(1));
+                while (literalMatcher.find()) {
+                    codes.add(literalMatcher.group(1));
+                }
+            }
+            result.add(codes);
+        }
+        return result;
+    }
+
+    private static int findMatchingBrace(String text, int openBraceIndex) {
+        int depth = 0;
+        for (int i = openBraceIndex; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '{') {
+                depth++;
+            } else if (c == '}') {
+                depth--;
+                if (depth == 0) {
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private static Path resolveGatewayToolPath() {
+        Path current = Path.of(System.getProperty("user.dir")).toAbsolutePath();
+        while (current != null) {
+            Path candidate = current.resolve(
+                    "backend/yudao-module-mcp/src/main/java/cn/iocoder/yudao/module/mcp/tool/gateway/ErpGatewayTool.java");
+            if (Files.exists(candidate)) {
+                return candidate;
+            }
+            Path moduleRelative = current.resolve(
+                    "src/main/java/cn/iocoder/yudao/module/mcp/tool/gateway/ErpGatewayTool.java");
+            if (Files.exists(moduleRelative)) {
+                return moduleRelative;
+            }
+            current = current.getParent();
+        }
+        throw new IllegalStateException("Could not resolve ErpGatewayTool.java from " + System.getProperty("user.dir"));
     }
 
     private static List<String> writeFieldNames(ErpResourceSpec spec) {

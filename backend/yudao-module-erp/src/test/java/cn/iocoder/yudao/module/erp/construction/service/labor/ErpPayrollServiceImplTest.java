@@ -8,8 +8,11 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.payrol
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.payroll.PayrollItemUpdateReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.payroll.PayrollPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.payroll.PayrollUpdateReqVO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinLoanService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinReimburseService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.payable.PaymentReservationQuery;
+import cn.iocoder.yudao.module.erp.construction.service.finance.payable.PendingPaymentReservation;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkLogDO;
@@ -17,8 +20,6 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkLogI
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseItemDO;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkLogItemMapper;
@@ -26,11 +27,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkLogMapper
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentItemBizTypeEnum;
-import cn.iocoder.yudao.module.erp.construction.enums.PaymentStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayrollStatusEnum;
-import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinLoanService;
-import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinReimburseService;
-import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpDocumentEventService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
@@ -48,6 +45,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_ITEM_EXCEED_PAYABLE;
@@ -97,9 +95,7 @@ class ErpPayrollServiceImplTest {
     @Mock
     private ErpPayrollItemMapper payrollItemMapper;
     @Mock
-    private ErpFinPaymentMapper paymentMapper;
-    @Mock
-    private ErpFinPaymentItemMapper paymentItemMapper;
+    private PaymentReservationQuery paymentReservationQuery;
     @Mock
     private ErpWorkLogMapper workLogMapper;
     @Mock
@@ -892,28 +888,11 @@ class ErpPayrollServiceImplTest {
         when(payrollMapper.selectPage(reqVO)).thenReturn(new PageResult<>(List.of(confirmed, draft), 2L));
         when(projectService.getProjectList(anyCollection())).thenReturn(List.of());
         when(teamService.getTeamList(anyCollection())).thenReturn(List.of());
-        ErpFinPaymentDO pendingPayment = ErpFinPaymentDO.builder()
-                .id(700L)
-                .no("FK20261119000001")
-                .status(PaymentStatusEnum.DRAFT.getStatus())
-                .build();
-        when(paymentMapper.selectListPendingConfirm()).thenReturn(List.of(pendingPayment));
-        ErpFinPaymentItemDO payrollItem = ErpFinPaymentItemDO.builder()
-                .id(800L)
-                .paymentId(700L)
-                .bizType(PaymentItemBizTypeEnum.PAYROLL.getBizType())
-                .bizId(PAYROLL_ID)
-                .amount(new BigDecimal("540.00"))
-                .build();
-        ErpFinPaymentItemDO otherBizItem = ErpFinPaymentItemDO.builder()
-                .id(801L)
-                .paymentId(700L)
-                .bizType(PaymentItemBizTypeEnum.REIMBURSE.getBizType())
-                .bizId(PAYROLL_ID)
-                .amount(new BigDecimal("200.00"))
-                .build();
-        when(paymentItemMapper.selectListByPaymentIds(Set.of(700L)))
-                .thenReturn(List.of(payrollItem, otherBizItem));
+        when(paymentReservationQuery.getPendingReservations(
+                PaymentItemBizTypeEnum.PAYROLL.getBizType(), Set.of(PAYROLL_ID)))
+                .thenReturn(Map.of(PAYROLL_ID, new PendingPaymentReservation(
+                        new BigDecimal("540.00"), new BigDecimal("540.00"),
+                        List.of("FK20261119000001"))));
 
         var pageResult = payrollService.getPayrollPage(reqVO);
 

@@ -11,6 +11,8 @@ import cn.iocoder.yudao.module.agent.service.tool.ErpAgentToolBridge;
 import cn.iocoder.yudao.module.infra.service.file.FileService;
 import cn.iocoder.yudao.module.mcp.dal.dataobject.model.ErpAiModelConfigDO;
 import cn.iocoder.yudao.module.mcp.framework.config.McpServerProperties;
+import cn.iocoder.yudao.module.mcp.framework.security.McpGatewayIdentityExecutor;
+import cn.iocoder.yudao.module.mcp.framework.support.AiUploadImageStager;
 import cn.iocoder.yudao.module.mcp.framework.support.McpToolResult;
 import cn.iocoder.yudao.module.mcp.framework.support.ModelCryptoService;
 import cn.iocoder.yudao.module.mcp.service.model.ErpAiModelConfigService;
@@ -139,11 +141,8 @@ class ErpAgentRuntimeIntegrationTest {
                 new ErpAgentPromptBuilder(resourceCatalog),
                 modelConfigService,
                 erpGatewayTool,
-                mcpProps,
-                adminUserService,
-                permissionService,
-                roleService,
-                fileService,
+                new McpGatewayIdentityExecutor(mcpProps, adminUserService, permissionService, roleService),
+                new AiUploadImageStager(mcpProps, fileService),
                 objectMapper
         );
     }
@@ -176,7 +175,9 @@ class ErpAgentRuntimeIntegrationTest {
     void minimalHarnessShouldExposeOnlyThreeErpTools() throws Exception {
         Model model = modelFactory.buildModel(fakeConfig(), true, null);
         ErpAgentToolBridge bridge = new ErpAgentToolBridge(
-                erpGatewayTool, mcpProps, adminUserService, permissionService, roleService, objectMapper, "t1", 2L);
+                erpGatewayTool,
+                new McpGatewayIdentityExecutor(mcpProps, adminUserService, permissionService, roleService),
+                objectMapper, "t1", 2L);
         try (HarnessAgent agent = agentService.buildMinimalHarnessAgent(model, bridge, 2L)) {
             assertEquals(Set.of("erp_schema", "erp_query", "erp_write"), agent.getToolkit().getToolNames());
         }
@@ -187,7 +188,9 @@ class ErpAgentRuntimeIntegrationTest {
         requireFakeProviderUp();
         Model model = modelFactory.buildModel(fakeConfig(), true, null);
         ErpAgentToolBridge bridge = new ErpAgentToolBridge(
-                erpGatewayTool, mcpProps, adminUserService, permissionService, roleService, objectMapper, "t2", 2L);
+                erpGatewayTool,
+                new McpGatewayIdentityExecutor(mcpProps, adminUserService, permissionService, roleService),
+                objectMapper, "t2", 2L);
 
         RuntimeContext ctx = RuntimeContext.builder().userId("88").sessionId("ag_it_1").build();
         try (HarnessAgent agent = agentService.buildMinimalHarnessAgent(model, bridge, 2L)) {

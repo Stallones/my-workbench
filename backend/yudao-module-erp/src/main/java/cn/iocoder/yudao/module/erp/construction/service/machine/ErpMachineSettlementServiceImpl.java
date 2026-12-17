@@ -14,16 +14,14 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.sett
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.settlement.MachineSettlementProjectAmountRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.settlement.MachineSettlementRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.settlement.MachineSettlementSaveReqVO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
+import cn.iocoder.yudao.module.erp.construction.service.finance.payable.PaymentReservationQuery;
+import cn.iocoder.yudao.module.erp.construction.service.finance.payable.SourcePaymentRecord;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineShiftDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineShiftMapper;
@@ -99,9 +97,7 @@ public class ErpMachineSettlementServiceImpl implements ErpMachineSettlementServ
     @Resource
     private ErpProjectCostService projectCostService;
     @Resource
-    private ErpFinPaymentItemMapper paymentItemMapper;
-    @Resource
-    private ErpFinPaymentMapper paymentMapper;
+    private PaymentReservationQuery paymentReservationQuery;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -436,17 +432,8 @@ public class ErpMachineSettlementServiceImpl implements ErpMachineSettlementServ
 
     @Override
     public boolean hasActivePayment(Long settlementId) {
-        List<ErpFinPaymentItemDO> items = paymentItemMapper.selectListByBiz(
-                DocumentBizTypeConstants.MACHINE_SETTLEMENT, settlementId);
-        for (ErpFinPaymentItemDO item : items) {
-            ErpFinPaymentDO payment = paymentMapper.selectById(item.getPaymentId());
-            if (payment != null && (Objects.equals(payment.getStatus(), PaymentStatusEnum.DRAFT.getStatus())
-                    || Objects.equals(payment.getStatus(), PaymentStatusEnum.APPROVED.getStatus())
-                    || Objects.equals(payment.getStatus(), PaymentStatusEnum.POSTED.getStatus()))) {
-                return true;
-            }
-        }
-        return false;
+        return paymentReservationQuery != null
+                && paymentReservationQuery.hasActivePayment(DocumentBizTypeConstants.MACHINE_SETTLEMENT, settlementId);
     }
 
     // ========== 校验与构建 ==========
@@ -705,30 +692,25 @@ public class ErpMachineSettlementServiceImpl implements ErpMachineSettlementServ
      * 结算详情附带的付款记录：按付款明细反查付款单，包含失败/作废单以便审计。
      */
     private List<MachineSettlementPaymentRespVO> buildPaymentRecords(Long settlementId) {
-        List<ErpFinPaymentItemDO> items = paymentItemMapper.selectListByBiz(
-                DocumentBizTypeConstants.MACHINE_SETTLEMENT, settlementId);
-        if (CollUtil.isEmpty(items)) {
+        if (paymentReservationQuery == null) {
             return Collections.emptyList();
         }
-        Set<Long> paymentIds = new LinkedHashSet<>();
-        items.forEach(item -> paymentIds.add(item.getPaymentId()));
-        Map<Long, ErpFinPaymentDO> paymentMap = convertMap(
-                paymentMapper.selectBatchIds(paymentIds), ErpFinPaymentDO::getId);
-        List<MachineSettlementPaymentRespVO> result = new ArrayList<>(items.size());
-        for (ErpFinPaymentItemDO item : items) {
-            ErpFinPaymentDO payment = paymentMap.get(item.getPaymentId());
-            if (payment == null) {
-                continue;
-            }
+        List<SourcePaymentRecord> records = paymentReservationQuery.getPaymentRecords(
+                DocumentBizTypeConstants.MACHINE_SETTLEMENT, settlementId);
+        if (CollUtil.isEmpty(records)) {
+            return Collections.emptyList();
+        }
+        List<MachineSettlementPaymentRespVO> result = new ArrayList<>(records.size());
+        for (SourcePaymentRecord record : records) {
             MachineSettlementPaymentRespVO vo = new MachineSettlementPaymentRespVO();
-            vo.setPaymentId(payment.getId());
-            vo.setPaymentNo(payment.getNo());
-            vo.setPaymentDate(payment.getPaymentDate());
-            vo.setAmount(scale(item.getAmount()));
-            vo.setStatus(payment.getStatus());
-            vo.setStatusName(paymentStatusName(payment.getStatus()));
-            vo.setItemStatus(item.getStatus());
-            vo.setFailReason(item.getFailReason());
+            vo.setPaymentId(record.paymentId());
+            vo.setPaymentNo(record.paymentNo());
+            vo.setPaymentDate(record.paymentDate());
+            vo.setAmount(scale(record.amount()));
+            vo.setStatus(record.paymentStatus());
+            vo.setStatusName(paymentStatusName(record.paymentStatus()));
+            vo.setItemStatus(record.itemStatus());
+            vo.setFailReason(record.failReason());
             result.add(vo);
         }
         return result;

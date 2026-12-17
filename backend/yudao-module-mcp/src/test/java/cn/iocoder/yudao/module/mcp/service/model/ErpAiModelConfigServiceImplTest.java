@@ -1,9 +1,16 @@
 package cn.iocoder.yudao.module.mcp.service.model;
 
+import cn.iocoder.yudao.module.mcp.controller.admin.model.vo.AiModelConfigTestRespVO;
 import cn.iocoder.yudao.module.mcp.controller.admin.model.vo.AiModelFetchReqVO;
 import cn.iocoder.yudao.module.mcp.controller.admin.model.vo.AiModelFetchRespVO;
 import cn.iocoder.yudao.module.mcp.dal.dataobject.model.ErpAiModelConfigDO;
 import cn.iocoder.yudao.module.mcp.dal.mysql.model.ErpAiModelConfigMapper;
+import cn.iocoder.yudao.module.mcp.framework.provider.AiModelsFetchRequest;
+import cn.iocoder.yudao.module.mcp.framework.provider.AiModelsFetchResult;
+import cn.iocoder.yudao.module.mcp.framework.provider.AiProviderClient;
+import cn.iocoder.yudao.module.mcp.framework.provider.AiProviderEndpointConfig;
+import cn.iocoder.yudao.module.mcp.framework.provider.AiProviderRequest;
+import cn.iocoder.yudao.module.mcp.framework.provider.AiProviderResponse;
 import cn.iocoder.yudao.module.mcp.framework.support.ModelCryptoService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -11,9 +18,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.Collections;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -26,21 +36,33 @@ class ErpAiModelConfigServiceImplTest {
 
     private AtomicReference<String> requestedUrl;
     private AtomicReference<String> requestedApiKey;
+    private AtomicReference<AiProviderRequest> lastChatRequest;
     private String stubModelsJson;
+    private String stubProbeRawBody = "{\"choices\":[{\"message\":{\"content\":\"pong\"}}]}";
     private ErpAiModelConfigServiceImpl service;
 
     @BeforeEach
     void setUp() {
         requestedUrl = new AtomicReference<>();
         requestedApiKey = new AtomicReference<>();
-        service = new ErpAiModelConfigServiceImpl(modelConfigMapper, modelCryptoService) {
+        lastChatRequest = new AtomicReference<>();
+        AiProviderClient fakeClient = new AiProviderClient() {
             @Override
-            protected String doFetchModelsJson(String modelsUrl, String apiKey) {
+            public AiProviderResponse chat(AiProviderRequest request) {
+                lastChatRequest.set(request);
+                return new AiProviderResponse("pong", Collections.emptyList(), stubProbeRawBody);
+            }
+
+            @Override
+            public AiModelsFetchResult listModels(AiModelsFetchRequest request) {
+                String baseUrl = AiProviderEndpointConfig.normalizeBaseUrl(request.baseUrl());
+                String modelsUrl = baseUrl.endsWith("/models") ? baseUrl : baseUrl + "/models";
                 requestedUrl.set(modelsUrl);
-                requestedApiKey.set(apiKey);
-                return stubModelsJson;
+                requestedApiKey.set(request.apiKey());
+                return new AiModelsFetchResult(modelsUrl, stubModelsJson);
             }
         };
+        service = new ErpAiModelConfigServiceImpl(modelConfigMapper, modelCryptoService, fakeClient);
     }
 
     @Test
@@ -150,6 +172,28 @@ class ErpAiModelConfigServiceImplTest {
         assertThat(option.getSupportsThinking()).isTrue();
         assertThat(option.getRecommendedReasoningEffort()).isEqualTo("MEDIUM");
         assertThat(option.getMetadataSource()).isEqualTo("REMOTE");
+    }
+
+    @Test
+    void testConnection_delegatesProbeThroughAiProviderClientAndPersistsStatus() {
+        ErpAiModelConfigDO stored = ErpAiModelConfigDO.builder()
+                .id(9L)
+                .provider("DEEPSEEK")
+                .baseUrl("https://api.deepseek.com/v1")
+                .modelId("deepseek-chat")
+                .apiKeyEncrypted("enc-9")
+                .build();
+        when(modelConfigMapper.selectById(9L)).thenReturn(stored);
+        when(modelCryptoService.decrypt("enc-9")).thenReturn("sk-9");
+
+        AiModelConfigTestRespVO resp = service.testConnection(9L);
+
+        assertThat(resp.getSuccess()).isTrue();
+        assertThat(resp.getStatus()).isEqualTo("SUCCESS");
+        assertThat(resp.getMessage()).contains("连通成功");
+        assertThat(lastChatRequest.get().apiKey()).isEqualTo("sk-9");
+        assertThat(lastChatRequest.get().maxTokens()).isEqualTo(5);
+        verify(modelConfigMapper).updateById(any(ErpAiModelConfigDO.class));
     }
 
 }

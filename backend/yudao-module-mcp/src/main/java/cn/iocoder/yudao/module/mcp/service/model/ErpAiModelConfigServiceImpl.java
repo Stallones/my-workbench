@@ -14,18 +14,17 @@ import cn.iocoder.yudao.module.mcp.dal.dataobject.model.ErpAiModelConfigDO;
 import cn.iocoder.yudao.module.mcp.dal.mysql.model.ErpAiModelConfigMapper;
 import cn.iocoder.yudao.module.mcp.enums.AiModelProviderEnum;
 import cn.iocoder.yudao.module.mcp.enums.AiModelPurposeEnum;
+import cn.iocoder.yudao.module.mcp.framework.provider.AiModelsFetchRequest;
+import cn.iocoder.yudao.module.mcp.framework.provider.AiModelsFetchResult;
+import cn.iocoder.yudao.module.mcp.framework.provider.AiProviderClient;
+import cn.iocoder.yudao.module.mcp.framework.provider.AiProviderRequest;
 import cn.iocoder.yudao.module.mcp.framework.support.ModelCryptoService;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
-import org.springframework.web.client.HttpClientErrorException;
-import org.springframework.web.client.RestClient;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -52,6 +51,7 @@ public class ErpAiModelConfigServiceImpl implements ErpAiModelConfigService {
 
     private final ErpAiModelConfigMapper modelConfigMapper;
     private final ModelCryptoService modelCryptoService;
+    private final AiProviderClient aiProviderClient;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -152,7 +152,7 @@ public class ErpAiModelConfigServiceImpl implements ErpAiModelConfigService {
         String message;
 
         try {
-            String responsePreview = executeProbeRequest(config, rawApiKey);
+            String responsePreview = aiProviderClient.chat(AiProviderRequest.forProbe(config, rawApiKey)).rawBody();
             success = true;
             message = StrUtil.maxLength("连通成功" + (StrUtil.isNotBlank(responsePreview) ? "：" + responsePreview : ""), 480);
         } catch (Exception ex) {
@@ -201,49 +201,21 @@ public class ErpAiModelConfigServiceImpl implements ErpAiModelConfigService {
     @Override
     public AiModelFetchRespVO fetchRemoteModels(AiModelFetchReqVO reqVO) {
         String apiKey = resolveFetchApiKey(reqVO);
-        String baseUrl = normalizeBaseUrlForModels(reqVO.getBaseUrl());
-        String primaryUrl = baseUrl.endsWith("/models") ? baseUrl : baseUrl + "/models";
         String provider = normalizeProvider(StrUtil.blankToDefault(reqVO.getProvider(), AiModelProviderEnum.OPENAI_COMPAT.getCode()));
 
-        String resolvedUrl = primaryUrl;
-        String rawBody;
+        AiModelsFetchResult result;
         try {
-            rawBody = doFetchModelsJson(primaryUrl, apiKey);
-        } catch (HttpClientErrorException.NotFound notFound) {
-            if (!baseUrl.endsWith("/v1") && !baseUrl.endsWith("/models")) {
-                String fallbackUrl = baseUrl + "/v1/models";
-                try {
-                    rawBody = doFetchModelsJson(fallbackUrl, apiKey);
-                    resolvedUrl = fallbackUrl;
-                } catch (Exception ex) {
-                    throw exception(AI_MODEL_TEST_FAILED, StrUtil.blankToDefault(ex.getMessage(), ex.getClass().getSimpleName()));
-                }
-            } else {
-                throw exception(AI_MODEL_TEST_FAILED, StrUtil.blankToDefault(notFound.getMessage(), "404 Not Found"));
-            }
+            result = aiProviderClient.listModels(new AiModelsFetchRequest(reqVO.getBaseUrl(), apiKey));
         } catch (Exception ex) {
             throw exception(AI_MODEL_TEST_FAILED, StrUtil.blankToDefault(ex.getMessage(), ex.getClass().getSimpleName()));
         }
 
-        List<AiModelFetchRespVO.ModelOption> options = parseAndEnrichModels(rawBody, provider);
+        List<AiModelFetchRespVO.ModelOption> options = parseAndEnrichModels(result.rawBody(), provider);
         return AiModelFetchRespVO.builder()
-                .resolvedModelsUrl(resolvedUrl)
+                .resolvedModelsUrl(result.resolvedModelsUrl())
                 .total(options.size())
                 .models(options)
                 .build();
-    }
-
-    protected String doFetchModelsJson(String modelsUrl, String apiKey) {
-        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
-        requestFactory.setConnectTimeout(10_000);
-        requestFactory.setReadTimeout(15_000);
-        RestClient client = RestClient.builder().requestFactory(requestFactory).build();
-        RestClient.RequestHeadersSpec<?> spec = client.get().uri(modelsUrl)
-                .accept(MediaType.APPLICATION_JSON);
-        if (StrUtil.isNotBlank(apiKey)) {
-            spec.header(HttpHeaders.AUTHORIZATION, "Bearer " + apiKey);
-        }
-        return spec.retrieve().body(String.class);
     }
 
     private String resolveFetchApiKey(AiModelFetchReqVO reqVO) {
@@ -257,14 +229,6 @@ public class ErpAiModelConfigServiceImpl implements ErpAiModelConfigService {
             }
         }
         return "";
-    }
-
-    private String normalizeBaseUrlForModels(String rawBaseUrl) {
-        String url = StrUtil.removeSuffix(StrUtil.blankToDefault(rawBaseUrl, "").trim(), "/");
-        if (url.endsWith("/chat/completions")) {
-            url = StrUtil.removeSuffix(url, "/chat/completions");
-        }
-        return url;
     }
 
     List<AiModelFetchRespVO.ModelOption> parseAndEnrichModels(String rawBody, String provider) {
@@ -413,79 +377,6 @@ public class ErpAiModelConfigServiceImpl implements ErpAiModelConfigService {
     }
 
     private record ModelSpecInference(int contextWindow, boolean supportsThinking, String recommendedEffort) {
-    }
-
-    private String executeProbeRequest(ErpAiModelConfigDO config, String apiKey) {
-        int timeoutMs = (config.getTimeoutSeconds() != null && config.getTimeoutSeconds() > 0
-                ? Math.min(config.getTimeoutSeconds(), 30) : 15) * 1000;
-        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
-        requestFactory.setConnectTimeout(timeoutMs);
-        requestFactory.setReadTimeout(timeoutMs);
-        RestClient client = RestClient.builder().requestFactory(requestFactory).build();
-
-        String baseUrl = StrUtil.removeSuffix(config.getBaseUrl().trim(), "/");
-        AiModelProviderEnum provider = AiModelProviderEnum.of(config.getProvider());
-        if (provider == null) {
-            provider = AiModelProviderEnum.OPENAI_COMPAT;
-        }
-
-        return switch (provider) {
-            case OPENAI_COMPAT, DEEPSEEK -> {
-                String url = baseUrl.endsWith("/chat/completions") ? baseUrl : baseUrl + "/chat/completions";
-                Map<String, Object> body = Map.of(
-                        "model", config.getModelId(),
-                        "messages", List.of(Map.of("role", "user", "content", "ping")),
-                        "max_tokens", 5,
-                        "temperature", 0
-                );
-                RestClient.RequestBodySpec spec = client.post().uri(url)
-                        .contentType(MediaType.APPLICATION_JSON);
-                if (StrUtil.isNotBlank(apiKey)) {
-                    spec.header(HttpHeaders.AUTHORIZATION, "Bearer " + apiKey);
-                }
-                yield spec.body(body).retrieve().body(String.class);
-            }
-            case GEMINI -> {
-                String url = baseUrl + "/models/" + config.getModelId() + ":generateContent?key=" + apiKey;
-                Map<String, Object> body = Map.of(
-                        "contents", List.of(Map.of("parts", List.of(Map.of("text", "ping")))),
-                        "generationConfig", Map.of("maxOutputTokens", 5, "temperature", 0)
-                );
-                yield client.post().uri(url)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .body(body)
-                        .retrieve()
-                        .body(String.class);
-            }
-            case ANTHROPIC -> {
-                String url = baseUrl.endsWith("/messages") ? baseUrl : baseUrl + "/v1/messages";
-                Map<String, Object> body = Map.of(
-                        "model", config.getModelId(),
-                        "max_tokens", 5,
-                        "messages", List.of(Map.of("role", "user", "content", "ping"))
-                );
-                yield client.post().uri(url)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .header("x-api-key", apiKey)
-                        .header("anthropic-version", "2023-06-01")
-                        .body(body)
-                        .retrieve()
-                        .body(String.class);
-            }
-            case OLLAMA -> {
-                String url = baseUrl.endsWith("/api/chat") ? baseUrl : baseUrl + "/api/chat";
-                Map<String, Object> body = Map.of(
-                        "model", config.getModelId(),
-                        "stream", false,
-                        "messages", List.of(Map.of("role", "user", "content", "ping"))
-                );
-                yield client.post().uri(url)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .body(body)
-                        .retrieve()
-                        .body(String.class);
-            }
-        };
     }
 
     private ErpAiModelConfigDO validateModelConfigExists(Long id) {

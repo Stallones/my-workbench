@@ -8,16 +8,12 @@ import cn.iocoder.yudao.framework.common.util.number.MoneyUtils;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimbursePurchaseInDO;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimbursePurchaseInMapper;
-import cn.iocoder.yudao.module.erp.construction.enums.ReimburseStatusEnum;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinInvoiceService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.payable.ReimbursePurchaseAdvanceService;
 import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.enums.PurchaseSettlementModeEnum;
-import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinInvoiceService;
-import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInInvoiceSummaryRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.in.ErpPurchaseInRegisterInvoiceReqVO;
@@ -102,9 +98,7 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
     @Resource
     private ErpAccountService accountService;
     @Resource
-    private ErpFinReimburseMapper reimburseMapper;
-    @Resource
-    private ErpFinReimbursePurchaseInMapper reimbursePurchaseInMapper;
+    private ReimbursePurchaseAdvanceService purchaseAdvanceService;
     @Resource
     private ErpStockLedgerService stockLedgerService;
     @Resource
@@ -390,21 +384,8 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
      * 采购入库被未作废报销单关联时禁止反审核；需先删除草稿或退回已审批单据。
      */
     private void validateNoActiveReimburseLink(Long purchaseInId) {
-        List<ErpFinReimbursePurchaseInDO> links =
-                reimbursePurchaseInMapper.selectListByPurchaseInId(purchaseInId);
-        if (CollUtil.isEmpty(links)) {
-            return;
-        }
-        Set<Long> reimburseIds = convertSet(links, ErpFinReimbursePurchaseInDO::getReimburseId);
-        Map<Long, ErpFinReimburseDO> reimburseMap = convertMap(
-                reimburseMapper.selectBatchIds(reimburseIds), ErpFinReimburseDO::getId);
-        boolean active = links.stream().anyMatch(link -> {
-            ErpFinReimburseDO reimburse = reimburseMap.get(link.getReimburseId());
-            return reimburse != null
-                    && !Objects.equals(reimburse.getStatus(), ReimburseStatusEnum.VOIDED.getStatus());
-        });
-        if (active) {
-            throw exception(PURCHASE_IN_PROCESS_FAIL_EXISTS_REIMBURSE, purchaseInId);
+        if (purchaseAdvanceService != null) {
+            purchaseAdvanceService.validateNoActiveReimburseLink(purchaseInId);
         }
     }
 

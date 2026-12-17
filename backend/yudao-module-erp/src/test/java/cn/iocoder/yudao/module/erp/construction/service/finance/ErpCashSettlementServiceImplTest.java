@@ -11,7 +11,6 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPay
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReceiptAllocationDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReceivableDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinOwnerReceiptMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
@@ -19,19 +18,16 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentI
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReceiptAllocationMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReceivableMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.OwnerReceiptStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ReceiptAllocationStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ReceivableStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
-import cn.iocoder.yudao.module.erp.construction.service.labor.ErpTeamService;
-import cn.iocoder.yudao.module.erp.construction.service.labor.ErpWorkerService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.payable.CounterpartyKey;
+import cn.iocoder.yudao.module.erp.construction.service.finance.payable.CounterpartyResolver;
+import cn.iocoder.yudao.module.erp.construction.service.finance.payable.DefaultCounterpartyResolver;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
-import cn.iocoder.yudao.module.erp.dal.dataobject.customer.ErpCustomerDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpAccountDO;
-import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
-import cn.iocoder.yudao.module.system.service.user.AdminUserService;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
@@ -94,17 +90,11 @@ class ErpCashSettlementServiceImplTest {
     @Mock
     private ErpFinPaymentItemProjectMapper paymentItemProjectMapper;
     @Mock
-    private ErpFinReimburseMapper reimburseMapper;
-    @Mock
     private ErpProjectService projectService;
     @Mock
-    private ErpWorkerService workerService;
-    @Mock
-    private ErpTeamService teamService;
-    @Mock
-    private AdminUserService adminUserService;
-    @Mock
     private ErpMasterDataAdapter erpAdapter;
+    @Mock
+    private CounterpartyResolver counterpartyResolver;
 
     @InjectMocks
     private ErpCashSettlementServiceImpl cashSettlementService;
@@ -230,7 +220,6 @@ class ErpCashSettlementServiceImplTest {
         when(paymentItemMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of());
         when(projectService.getProjectList(anyCollection())).thenReturn(List.of());
         when(erpAdapter.getAccountMap(anyCollection())).thenReturn(Map.of());
-        when(erpAdapter.getSupplierMap(anyCollection())).thenReturn(Map.of());
         CashSettlementPageReqVO reqVO = new CashSettlementPageReqVO();
         reqVO.setDirection("PAYMENT");
 
@@ -265,7 +254,6 @@ class ErpCashSettlementServiceImplTest {
         when(paymentItemMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of());
         when(projectService.getProjectList(anyCollection())).thenReturn(List.of());
         when(erpAdapter.getAccountMap(anyCollection())).thenReturn(Map.of());
-        when(erpAdapter.getSupplierMap(anyCollection())).thenReturn(Map.of());
         CashSettlementPageReqVO reqVO = new CashSettlementPageReqVO();
         reqVO.setDirection("PAYMENT");
         reqVO.setProjectId(PROJECT_ID);
@@ -300,8 +288,8 @@ class ErpCashSettlementServiceImplTest {
                         .bizId(901L)
                         .bizNo("BX20261124000001")
                         .build()));
-        when(reimburseMapper.selectBatchIds(anyCollection())).thenReturn(List.of(
-                ErpFinReimburseDO.builder().id(901L).claimantName("王五").build()));
+        when(counterpartyResolver.resolveFallbackPaymentPayeeNames(Map.of(PAYMENT_ID + 10, "REIMBURSE")))
+                .thenReturn(Map.of(PAYMENT_ID + 10, "王五"));
         when(projectService.getProjectList(anyCollection()))
                 .thenReturn(List.of(ErpProjectDO.builder().id(PROJECT_ID).name("某某工程").build()));
 
@@ -362,10 +350,9 @@ class ErpCashSettlementServiceImplTest {
                 .thenReturn(List.of(ErpProjectDO.builder().id(PROJECT_ID).name("某某工程").build()));
         when(erpAdapter.getAccountMap(anyCollection())).thenReturn(Map.of(
                 ACCOUNT_ID, ErpAccountDO.builder().id(ACCOUNT_ID).name("基本户").build()));
-        when(erpAdapter.getCustomerMap(anyCollection())).thenReturn(Map.of(
-                CUSTOMER_ID, ErpCustomerDO.builder().id(CUSTOMER_ID).name("某某建设集团").build()));
-        when(erpAdapter.getSupplierMap(anyCollection())).thenReturn(Map.of(
-                SUPPLIER_ID, ErpSupplierDO.builder().id(SUPPLIER_ID).name("某某供应商").build()));
+        when(counterpartyResolver.resolveNames(anyCollection())).thenReturn(Map.of(
+                new CounterpartyKey(DefaultCounterpartyResolver.TYPE_CUSTOMER, CUSTOMER_ID), "某某建设集团",
+                new CounterpartyKey("SUPPLIER", SUPPLIER_ID), "某某供应商"));
     }
 
     private static ErpFinOwnerReceiptDO receipt(Long id, String no, String amount, String netCash,

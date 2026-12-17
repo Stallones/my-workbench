@@ -1,11 +1,17 @@
 package cn.iocoder.yudao.module.erp.construction.service.finance;
 
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostOffsetSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostPageReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpFinCostCodeDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectCostDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectCostMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
+import cn.iocoder.yudao.module.erp.construction.service.finance.payable.DocumentNoResolver;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -17,12 +23,15 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PROJECT_COST_AMOUNT_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PROJECT_COST_SOURCE_VERSION_INVALID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -47,6 +56,8 @@ class ErpProjectCostServiceImplTest {
     private ErpProjectService projectService;
     @Mock
     private ErpCostCodeService costCodeService;
+    @Mock
+    private DocumentNoResolver documentNoResolver;
 
     @InjectMocks
     private ErpProjectCostServiceImpl projectCostService;
@@ -257,6 +268,36 @@ class ErpProjectCostServiceImplTest {
         assertThat(reversal.getSourceId()).isEqualTo(PAYMENT_ID);
         assertThat(reversal.getSourceItemId()).isEqualTo(ITEM_ID);
         assertThat(reversal.getCostType()).isEqualTo("TAX");
+    }
+
+    @Test
+    void getProjectCostPage_fillsSourceNoViaDocumentNoResolver() {
+        ProjectCostPageReqVO reqVO = new ProjectCostPageReqVO();
+        ErpProjectCostDO cost = ErpProjectCostDO.builder()
+                .id(10L)
+                .projectId(PROJECT_ID)
+                .costType("TAX")
+                .costCodeId(1L)
+                .sourceType(DocumentBizTypeConstants.PAYMENT)
+                .sourceId(PAYMENT_ID)
+                .amount(new BigDecimal("50.000000"))
+                .businessDate(BIZ_DATE)
+                .direction(1)
+                .build();
+        when(projectCostMapper.selectPage(reqVO)).thenReturn(new PageResult<>(List.of(cost), 1L));
+        when(projectService.getProjectList(anyCollection()))
+                .thenReturn(List.of(ErpProjectDO.builder().id(PROJECT_ID).name("一号工程").build()));
+        when(costCodeService.getCostCodeList(anyCollection()))
+                .thenReturn(List.of(ErpFinCostCodeDO.builder().id(1L).name("税费").build()));
+        when(documentNoResolver.resolveDocumentNos(Map.of(DocumentBizTypeConstants.PAYMENT, Set.of(PAYMENT_ID))))
+                .thenReturn(Map.of(DocumentBizTypeConstants.PAYMENT, Map.of(PAYMENT_ID, "FK20261118000001")));
+
+        PageResult<ProjectCostRespVO> page = projectCostService.getProjectCostPage(reqVO);
+
+        assertThat(page.getTotal()).isEqualTo(1L);
+        assertThat(page.getList().get(0).getSourceNo()).isEqualTo("FK20261118000001");
+        assertThat(page.getList().get(0).getProjectName()).isEqualTo("一号工程");
+        assertThat(page.getList().get(0).getCostCodeName()).isEqualTo("税费");
     }
 
     // ==================== helper ====================

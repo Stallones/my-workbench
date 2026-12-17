@@ -15,7 +15,9 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChan
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderWorkerMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngQuotaMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAttachmentMapper;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpDocumentAttachmentService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinMeasurementMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkTypeMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkerMapper;
@@ -23,8 +25,6 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMap
 import cn.iocoder.yudao.module.erp.construction.enums.ContractStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.EngChangeStatusEnum;
-import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
-import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import org.junit.jupiter.api.Test;
@@ -76,7 +76,7 @@ class ErpEngChangeOrderServiceImplTest {
     @Mock
     private ErpEngQuotaMapper quotaMapper;
     @Mock
-    private ErpFinAttachmentMapper attachmentMapper;
+    private ErpDocumentAttachmentService documentAttachmentService;
     @Mock
     private ErpFinMeasurementMapper measurementMapper;
     @Mock

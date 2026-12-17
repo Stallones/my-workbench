@@ -20,13 +20,11 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkLogD
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkLogItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkTypeDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
+import cn.iocoder.yudao.module.erp.construction.service.finance.payable.PaymentReservationQuery;
+import cn.iocoder.yudao.module.erp.construction.service.finance.payable.PendingPaymentReservation;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkLogItemMapper;
@@ -36,7 +34,6 @@ import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.enums.LoanOffsetBizTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentItemBizTypeEnum;
-import cn.iocoder.yudao.module.erp.construction.enums.PaymentStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayrollScopeTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayrollStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.TaxTypeEnum;
@@ -95,9 +92,7 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
     @Resource
     private ErpPayrollItemMapper payrollItemMapper;
     @Resource
-    private ErpFinPaymentItemMapper paymentItemMapper;
-    @Resource
-    private ErpFinPaymentMapper paymentMapper;
+    private PaymentReservationQuery paymentReservationQuery;
     @Resource
     private ErpWorkLogMapper workLogMapper;
     @Resource
@@ -824,20 +819,8 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
     }
 
     private boolean hasPendingPayment(Long payrollId) {
-        if (paymentItemMapper == null || paymentMapper == null) {
-            return false;
-        }
-        List<ErpFinPaymentItemDO> items = paymentItemMapper.selectListByBiz(
-                DocumentBizTypeConstants.PAYROLL, payrollId);
-        if (CollUtil.isEmpty(items)) {
-            return false;
-        }
-        Set<Long> paymentIds = convertSet(items, ErpFinPaymentItemDO::getPaymentId);
-        if (CollUtil.isEmpty(paymentIds)) {
-            return false;
-        }
-        return paymentMapper.selectBatchIds(paymentIds).stream()
-                .anyMatch(payment -> !Objects.equals(payment.getStatus(), PaymentStatusEnum.VOIDED.getStatus()));
+        return paymentReservationQuery != null
+                && paymentReservationQuery.hasPendingPayment(DocumentBizTypeConstants.PAYROLL, payrollId);
     }
 
     @Override
@@ -1139,7 +1122,7 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
             row.setPendingPaymentAmount(BigDecimal.ZERO);
             row.setPendingPaymentNos(Collections.emptyList());
         }
-        if (paymentMapper == null || paymentItemMapper == null) {
+        if (paymentReservationQuery == null) {
             return;
         }
         Set<Long> confirmedIds = convertSet(list, row ->
@@ -1147,43 +1130,22 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
         if (CollUtil.isEmpty(confirmedIds)) {
             return;
         }
-        List<ErpFinPaymentDO> pendingPayments = paymentMapper.selectListPendingConfirm();
-        if (CollUtil.isEmpty(pendingPayments)) {
+        Map<Long, PendingPaymentReservation> reservations = paymentReservationQuery.getPendingReservations(
+                PaymentItemBizTypeEnum.PAYROLL.getBizType(), confirmedIds);
+        if (CollUtil.isEmpty(reservations)) {
             return;
-        }
-        Map<Long, ErpFinPaymentDO> paymentMap = convertMap(pendingPayments, ErpFinPaymentDO::getId);
-        List<ErpFinPaymentItemDO> items = paymentItemMapper.selectListByPaymentIds(paymentMap.keySet());
-        if (CollUtil.isEmpty(items)) {
-            return;
-        }
-        Map<Long, BigDecimal> pendingAmountByPayroll = new LinkedHashMap<>();
-        Map<Long, Set<String>> pendingNosByPayroll = new LinkedHashMap<>();
-        for (ErpFinPaymentItemDO item : items) {
-            if (!PaymentItemBizTypeEnum.PAYROLL.getBizType().equals(item.getBizType())
-                    || item.getBizId() == null || !confirmedIds.contains(item.getBizId())) {
-                continue;
-            }
-            ErpFinPaymentDO payment = paymentMap.get(item.getPaymentId());
-            if (payment == null) {
-                continue;
-            }
-            BigDecimal itemAmount = nullToZero(item.getAmount()).abs();
-            if (itemAmount.signum() == 0) {
-                continue;
-            }
-            pendingAmountByPayroll.merge(item.getBizId(), itemAmount, BigDecimal::add);
-            String docNo = StrUtil.isNotBlank(payment.getNo()) ? payment.getNo() : "#" + payment.getId();
-            pendingNosByPayroll.computeIfAbsent(item.getBizId(), ignored -> new LinkedHashSet<>()).add(docNo);
         }
         for (PayrollRespVO row : list) {
             if (!confirmedIds.contains(row.getId())) {
                 continue;
             }
-            BigDecimal pendingAmount = pendingAmountByPayroll.getOrDefault(row.getId(), BigDecimal.ZERO);
-            Set<String> pendingNos = pendingNosByPayroll.getOrDefault(row.getId(), Collections.emptySet());
-            row.setPendingPaymentAmount(pendingAmount);
-            row.setPendingPaymentNos(pendingAmount.signum() > 0 && !pendingNos.isEmpty()
-                    ? new ArrayList<>(pendingNos) : Collections.emptyList());
+            PendingPaymentReservation reservation = reservations.get(row.getId());
+            if (reservation == null || reservation.absAmount().signum() <= 0) {
+                continue;
+            }
+            row.setPendingPaymentAmount(reservation.absAmount());
+            row.setPendingPaymentNos(reservation.hasPending()
+                    ? reservation.paymentNos() : Collections.emptyList());
         }
     }
 

@@ -7,8 +7,6 @@ import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpFinancePaymentDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpFinancePaymentItemDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseReturnDO;
-import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
-import cn.iocoder.yudao.module.erp.dal.dataobject.customer.ErpCustomerDO;
 import cn.iocoder.yudao.module.erp.dal.mysql.finance.ErpFinancePaymentItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseReturnMapper;
@@ -28,8 +26,6 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinOwn
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemProjectDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpTeamDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDocDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAccountOpeningMapper;
@@ -40,14 +36,11 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentI
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemProjectMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectDocMapper;
-import cn.iocoder.yudao.module.erp.construction.enums.PayeeTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
-import cn.iocoder.yudao.module.erp.construction.service.labor.ErpTeamService;
-import cn.iocoder.yudao.module.erp.construction.service.labor.ErpWorkerService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.payable.CounterpartyKey;
+import cn.iocoder.yudao.module.erp.construction.service.finance.payable.CounterpartyResolver;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
-import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
-import cn.iocoder.yudao.module.system.service.user.AdminUserService;
 import jakarta.annotation.Resource;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -122,9 +115,6 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
     private static final String COUNTERPARTY_ACCOUNT = "ACCOUNT";
     private static final String COUNTERPARTY_CUSTOMER = "CUSTOMER";
     private static final String COUNTERPARTY_SUPPLIER = "SUPPLIER";
-    private static final String COUNTERPARTY_WORKER = "WORKER";
-    private static final String COUNTERPARTY_TEAM = "TEAM";
-    private static final String COUNTERPARTY_EMPLOYEE = "EMPLOYEE";
 
     // ========== 排序来源优先级 ==========
     private static final int SOURCE_PRIORITY_OPENING = 0;
@@ -196,11 +186,7 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
     @Resource
     private ErpProjectService projectService;
     @Resource
-    private ErpWorkerService workerService;
-    @Resource
-    private ErpTeamService teamService;
-    @Resource
-    private AdminUserService adminUserService;
+    private CounterpartyResolver counterpartyResolver;
 
     @Override
     public FundLedgerSummaryRespVO getFundLedgerSummary(FundLedgerSummaryReqVO reqVO) {
@@ -547,7 +533,7 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
                     .direction(DIRECTION_OUT)
                     .amount(normalizeAmount(amount))
                     .projectId(payment.getProjectId())
-                    .counterpartyType(resolvePayeeCounterpartyType(payment.getPayeeType()))
+                    .counterpartyType(payment.getPayeeType())
                     .counterpartyId(payment.getPayeeId())
                     .remark(payment.getRemark())
                     .internal(false)
@@ -678,11 +664,7 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
         }
         Set<Long> accountIds = new HashSet<>();
         Set<Long> projectIds = new HashSet<>();
-        Set<Long> customerIds = new HashSet<>();
-        Set<Long> supplierIds = new HashSet<>();
-        Set<Long> workerIds = new HashSet<>();
-        Set<Long> teamIds = new HashSet<>();
-        Set<Long> employeeIds = new HashSet<>();
+        Set<CounterpartyKey> counterpartyKeys = new LinkedHashSet<>();
         for (LedgerLine line : lines) {
             if (line.getAccountId() != null) {
                 accountIds.add(line.getAccountId());
@@ -695,32 +677,15 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
             }
             if (COUNTERPARTY_ACCOUNT.equals(line.getCounterpartyType())) {
                 accountIds.add(line.getCounterpartyId());
-            } else if (COUNTERPARTY_CUSTOMER.equals(line.getCounterpartyType())) {
-                customerIds.add(line.getCounterpartyId());
-            } else if (COUNTERPARTY_SUPPLIER.equals(line.getCounterpartyType())) {
-                supplierIds.add(line.getCounterpartyId());
-            } else if (COUNTERPARTY_WORKER.equals(line.getCounterpartyType())) {
-                workerIds.add(line.getCounterpartyId());
-            } else if (COUNTERPARTY_TEAM.equals(line.getCounterpartyType())) {
-                teamIds.add(line.getCounterpartyId());
-            } else if (COUNTERPARTY_EMPLOYEE.equals(line.getCounterpartyType())) {
-                employeeIds.add(line.getCounterpartyId());
+            } else {
+                counterpartyKeys.add(new CounterpartyKey(line.getCounterpartyType(), line.getCounterpartyId()));
             }
         }
         Map<Long, ErpAccountDO> accountMap = accountIds.isEmpty()
                 ? Collections.emptyMap() : erpAdapter.getAccountMap(accountIds);
         Map<Long, ErpProjectDO> projectMap = projectIds.isEmpty() ? Collections.emptyMap()
                 : convertMap(projectService.getProjectList(projectIds), ErpProjectDO::getId);
-        Map<Long, ErpCustomerDO> customerMap = customerIds.isEmpty()
-                ? Collections.emptyMap() : erpAdapter.getCustomerMap(customerIds);
-        Map<Long, ErpSupplierDO> supplierMap = supplierIds.isEmpty()
-                ? Collections.emptyMap() : erpAdapter.getSupplierMap(supplierIds);
-        Map<Long, ErpWorkerDO> workerMap = workerIds.isEmpty() ? Collections.emptyMap()
-                : convertMap(workerService.getWorkerList(workerIds), ErpWorkerDO::getId);
-        Map<Long, ErpTeamDO> teamMap = teamIds.isEmpty() ? Collections.emptyMap()
-                : convertMap(teamService.getTeamList(teamIds), ErpTeamDO::getId);
-        Map<Long, AdminUserDO> employeeMap = employeeIds.isEmpty() ? Collections.emptyMap()
-                : convertMap(adminUserService.getUserList(employeeIds), AdminUserDO::getId);
+        Map<CounterpartyKey, String> counterpartyNames = counterpartyResolver.resolveNames(counterpartyKeys);
         for (LedgerLine line : lines) {
             ErpAccountDO account = accountMap.get(line.getAccountId());
             if (account != null) {
@@ -740,30 +705,11 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
                 if (account != null) {
                     line.setCounterpartyName(account.getName());
                 }
-            } else if (COUNTERPARTY_CUSTOMER.equals(counterpartyType)) {
-                ErpCustomerDO customer = customerMap.get(counterpartyId);
-                if (customer != null) {
-                    line.setCounterpartyName(customer.getName());
-                }
-            } else if (COUNTERPARTY_SUPPLIER.equals(counterpartyType)) {
-                ErpSupplierDO supplier = supplierMap.get(counterpartyId);
-                if (supplier != null) {
-                    line.setCounterpartyName(supplier.getName());
-                }
-            } else if (COUNTERPARTY_WORKER.equals(counterpartyType)) {
-                ErpWorkerDO worker = workerMap.get(counterpartyId);
-                if (worker != null) {
-                    line.setCounterpartyName(worker.getName());
-                }
-            } else if (COUNTERPARTY_TEAM.equals(counterpartyType)) {
-                ErpTeamDO team = teamMap.get(counterpartyId);
-                if (team != null) {
-                    line.setCounterpartyName(team.getName());
-                }
-            } else if (COUNTERPARTY_EMPLOYEE.equals(counterpartyType)) {
-                AdminUserDO employee = employeeMap.get(counterpartyId);
-                if (employee != null) {
-                    line.setCounterpartyName(employee.getNickname());
+            } else if (counterpartyType != null) {
+                String counterpartyName = counterpartyNames.get(
+                        new CounterpartyKey(counterpartyType, counterpartyId));
+                if (counterpartyName != null) {
+                    line.setCounterpartyName(counterpartyName);
                 }
             }
         }
@@ -1239,19 +1185,6 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
             return SOURCE_MEAL_PAYMENT;
         }
         return SOURCE_PROJECT_PAYMENT;
-    }
-
-    private static String resolvePayeeCounterpartyType(String payeeType) {
-        // 分包商的 payeeId 存的是供应商编号（付款表单也取供应商列表），按供应商解析名称
-        if (PayeeTypeEnum.SUBCONTRACTOR.getType().equals(payeeType)) {
-            return COUNTERPARTY_SUPPLIER;
-        }
-        for (PayeeTypeEnum payeeTypeEnum : PayeeTypeEnum.values()) {
-            if (payeeTypeEnum.getType().equals(payeeType)) {
-                return payeeType;
-            }
-        }
-        return null;
     }
 
     /**

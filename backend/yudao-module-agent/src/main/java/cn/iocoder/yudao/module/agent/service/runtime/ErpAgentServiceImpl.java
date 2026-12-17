@@ -2,7 +2,6 @@ package cn.iocoder.yudao.module.agent.service.runtime;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.exceptions.ExceptionUtil;
-import cn.hutool.core.io.FileUtil;
 import cn.hutool.core.util.IdUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
@@ -15,14 +14,12 @@ import cn.iocoder.yudao.module.agent.framework.config.ErpAgentProperties;
 import cn.iocoder.yudao.module.agent.service.model.AgentModelFactory;
 import cn.iocoder.yudao.module.agent.service.state.DbAgentStateStore;
 import cn.iocoder.yudao.module.agent.service.tool.ErpAgentToolBridge;
-import cn.iocoder.yudao.module.infra.service.file.FileService;
 import cn.iocoder.yudao.module.mcp.dal.dataobject.model.ErpAiModelConfigDO;
-import cn.iocoder.yudao.module.mcp.framework.config.McpServerProperties;
+import cn.iocoder.yudao.module.mcp.framework.security.McpGatewayIdentityExecutor;
+import cn.iocoder.yudao.module.mcp.framework.support.AiUploadImageStager;
+import cn.iocoder.yudao.module.mcp.framework.support.AiUploadImageStager.StagedUploadImage;
 import cn.iocoder.yudao.module.mcp.service.model.ErpAiModelConfigService;
 import cn.iocoder.yudao.module.mcp.tool.gateway.ErpGatewayTool;
-import cn.iocoder.yudao.module.system.service.permission.PermissionService;
-import cn.iocoder.yudao.module.system.service.permission.RoleService;
-import cn.iocoder.yudao.module.system.service.user.AdminUserService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.*;
@@ -62,8 +59,6 @@ import java.util.concurrent.locks.ReentrantLock;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.agent.enums.AgentErrorCodeConstants.*;
-import static cn.iocoder.yudao.module.mcp.enums.McpErrorCodeConstants.AI_VISION_EXTRACT_FAILED;
-import static cn.iocoder.yudao.module.mcp.enums.McpErrorCodeConstants.AI_VISION_IMAGE_INVALID;
 
 /**
  * ERP 对话 Agent 运行时服务实现
@@ -76,7 +71,6 @@ import static cn.iocoder.yudao.module.mcp.enums.McpErrorCodeConstants.AI_VISION_
 @RequiredArgsConstructor
 public class ErpAgentServiceImpl implements ErpAgentService {
 
-    private static final long MAX_IMAGE_BYTES = 10L * 1024 * 1024;
     private static final int AUTO_COMPACT_THRESHOLD_PCT = 72;
     private static final List<String> CONVERGED_TOOLS = List.of("erp_schema", "erp_query", "erp_write");
     private static final String ERP_COMPACTION_SUMMARY_PROMPT = """
@@ -91,18 +85,6 @@ public class ErpAgentServiceImpl implements ErpAgentService {
             {messages}
             </messages>
             """;
-    private static final Map<String, String> EXT_TO_MIME = Map.of(
-            "jpg", "image/jpeg",
-            "jpeg", "image/jpeg",
-            "png", "image/png",
-            "webp", "image/webp"
-    );
-    private static final Map<String, String> MIME_TO_EXT = Map.of(
-            "image/jpeg", "jpg",
-            "image/jpg", "jpg",
-            "image/png", "png",
-            "image/webp", "webp"
-    );
 
     private final ErpAgentProperties agentProperties;
     private final ErpAgentSessionMapper sessionMapper;
@@ -112,11 +94,8 @@ public class ErpAgentServiceImpl implements ErpAgentService {
     private final ErpAgentPromptBuilder promptBuilder;
     private final ErpAiModelConfigService modelConfigService;
     private final ErpGatewayTool erpGatewayTool;
-    private final McpServerProperties mcpServerProperties;
-    private final AdminUserService adminUserService;
-    private final PermissionService permissionService;
-    private final RoleService roleService;
-    private final FileService fileService;
+    private final McpGatewayIdentityExecutor gatewayIdentityExecutor;
+    private final AiUploadImageStager uploadImageStager;
     private final ObjectMapper objectMapper;
 
     private final ConcurrentHashMap<String, ActiveRun> activeRuns = new ConcurrentHashMap<>();
@@ -404,7 +383,7 @@ public class ErpAgentServiceImpl implements ErpAgentService {
         }
 
         try {
-            List<StagedUploadImage> stagedImages = stageUploadedImages(validFiles);
+            List<StagedUploadImage> stagedImages = uploadImageStager.stage(validFiles, "ai-agent");
             List<String> mediaUrls = stagedImages.stream().map(StagedUploadImage::fileUrl).toList();
 
             Long effectiveProjectId = projectId != null ? projectId : session.getProjectId();
@@ -430,8 +409,7 @@ public class ErpAgentServiceImpl implements ErpAgentService {
 
             String traceId = IdUtil.fastSimpleUUID();
             ErpAgentToolBridge toolBridge = new ErpAgentToolBridge(
-                    erpGatewayTool, mcpServerProperties, adminUserService,
-                    permissionService, roleService, objectMapper,
+                    erpGatewayTool, gatewayIdentityExecutor, objectMapper,
                     traceId, effectiveProjectId
             );
 
@@ -1366,76 +1344,6 @@ public class ErpAgentServiceImpl implements ErpAgentService {
         return sb.toString();
     }
 
-    private List<StagedUploadImage> stageUploadedImages(List<MultipartFile> files) {
-        if (CollUtil.isEmpty(files)) {
-            return Collections.emptyList();
-        }
-        String baseDirProp = StrUtil.blankToDefault(mcpServerProperties.getPlaygroundMediaDir(), "./data/ai-playground-media");
-        Path rootDir = Path.of(baseDirProp.trim()).toAbsolutePath().normalize();
-        List<StagedUploadImage> results = new ArrayList<>(files.size());
-        for (MultipartFile file : files) {
-            ValidatedUpload validated = validateUploadImage(file);
-            try {
-                Path batchDir = rootDir.resolve(UUID.randomUUID().toString());
-                Files.createDirectories(batchDir);
-                Path target = batchDir.resolve(validated.fileName()).normalize();
-                if (!target.startsWith(batchDir)) {
-                    throw exception(AI_VISION_IMAGE_INVALID);
-                }
-                Files.write(target, validated.bytes());
-                String realPath = target.toRealPath().toString();
-                String fileUrl = fileService.createFile(validated.bytes(), validated.fileName(), "ai-agent", validated.mimeType());
-                String base64 = Base64.getEncoder().encodeToString(validated.bytes());
-                results.add(new StagedUploadImage(validated.fileName(), realPath, fileUrl, validated.mimeType(), base64));
-            } catch (IOException ex) {
-                throw exception(AI_VISION_EXTRACT_FAILED, "保存附件图片失败：" + ex.getMessage());
-            }
-        }
-        return results;
-    }
-
-    private ValidatedUpload validateUploadImage(MultipartFile file) {
-        if (file == null || file.isEmpty() || file.getSize() > MAX_IMAGE_BYTES) {
-            throw exception(AI_VISION_IMAGE_INVALID);
-        }
-        byte[] bytes;
-        try {
-            bytes = file.getBytes();
-        } catch (IOException ex) {
-            throw exception(AI_VISION_IMAGE_INVALID);
-        }
-        if (bytes.length == 0 || bytes.length > MAX_IMAGE_BYTES) {
-            throw exception(AI_VISION_IMAGE_INVALID);
-        }
-        String rawName = StrUtil.blankToDefault(file.getOriginalFilename(), "").trim().replace('\\', '/');
-        String baseName = rawName.contains("/") ? rawName.substring(rawName.lastIndexOf('/') + 1) : rawName;
-        if (baseName.contains("..")) {
-            throw exception(AI_VISION_IMAGE_INVALID);
-        }
-        String ext = StrUtil.emptyToDefault(FileUtil.extName(baseName), "").toLowerCase(Locale.ROOT);
-        String rawMime = normalizeMimeType(file.getContentType());
-
-        String mimeType = EXT_TO_MIME.get(ext);
-        if (mimeType == null && rawMime != null && MIME_TO_EXT.containsKey(rawMime)) {
-            mimeType = "image/jpg".equals(rawMime) ? "image/jpeg" : rawMime;
-        }
-        if (mimeType == null) {
-            throw exception(AI_VISION_IMAGE_INVALID);
-        }
-        String resolvedExt = EXT_TO_MIME.containsKey(ext) ? ext : MIME_TO_EXT.get(mimeType);
-        String safeFileName = StrUtil.isNotBlank(baseName) ? baseName : "agent-upload." + resolvedExt;
-        return new ValidatedUpload(bytes, safeFileName, mimeType);
-    }
-
-    private String normalizeMimeType(String contentType) {
-        if (StrUtil.isBlank(contentType)) {
-            return null;
-        }
-        int semicolonIdx = contentType.indexOf(';');
-        String base = semicolonIdx >= 0 ? contentType.substring(0, semicolonIdx) : contentType;
-        return base.trim().toLowerCase(Locale.ROOT);
-    }
-
     private List<MultipartFile> filterNonEmptyFiles(List<MultipartFile> files) {
         if (CollUtil.isEmpty(files)) {
             return Collections.emptyList();
@@ -1507,12 +1415,6 @@ public class ErpAgentServiceImpl implements ErpAgentService {
         static ActiveRun forCompaction(Long userId, String sessionKey) {
             return new ActiveRun(userId, sessionKey, true);
         }
-    }
-
-    private record ValidatedUpload(byte[] bytes, String fileName, String mimeType) {
-    }
-
-    private record StagedUploadImage(String fileName, String localPath, String fileUrl, String mimeType, String base64) {
     }
 
 }

@@ -104,15 +104,13 @@ public class ErpMachineServiceImpl implements ErpMachineService {
                 || settlementItemMapper.selectCountByMachineId(updateReqVO.getId()) > 0)) {
             throw exception(MACHINE_UPDATE_OWNERSHIP_HAS_SHIFT, updateReqVO.getId());
         }
-        // 3. 单条 UPDATE 原子更新可变字段；supplier_id 通过 wrapper 显式写入，
+        // 3. 单条 UPDATE 原子更新可变字段；supplier_id 为空时通过条件 wrapper 显式清空，
         //    保证 LEASED -> OWNED 时即使为 null 也能清空，避免触发 chk_erp_machine_ownership。
-        Long resolvedSupplierId = updateObj.getSupplierId();
-        updateObj.setSupplierId(null);
         updateObj.setUpdater(StrUtil.blankToDefault(SecurityFrameworkUtils.getLoginUserNickname(), ""));
         updateObj.setUpdateTime(LocalDateTime.now());
         machineMapper.update(updateObj, new LambdaUpdateWrapper<ErpMachineDO>()
                 .eq(ErpMachineDO::getId, updateReqVO.getId())
-                .set(ErpMachineDO::getSupplierId, resolvedSupplierId));
+                .set(updateObj.getSupplierId() == null, ErpMachineDO::getSupplierId, null));
     }
 
     @Override

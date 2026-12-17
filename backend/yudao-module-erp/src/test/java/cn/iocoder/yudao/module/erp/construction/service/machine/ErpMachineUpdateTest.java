@@ -89,9 +89,8 @@ class ErpMachineUpdateTest {
         assertThat(updated.getFuelIncluded()).isTrue();
         assertThat(updated.getRepairIncluded()).isTrue();
         assertThat(updated.getStatus()).isEqualTo(1);
-        assertThat(updated.getSupplierId()).isNull();
-        assertThat(wrapperCaptor.getValue().getSqlSet()).contains("supplier_id");
-        assertThat(wrapperCaptor.getValue().getParamNameValuePairs()).containsValue(2L);
+        assertThat(updated.getSupplierId()).isEqualTo(2L);
+        assertThat(wrapperCaptor.getValue().getSqlSet()).isNull();
     }
 
     @Test
@@ -174,7 +173,8 @@ class ErpMachineUpdateTest {
         assertThat(updated.getFuelIncluded()).isFalse();
         assertThat(updated.getRepairIncluded()).isFalse();
         assertThat(updated.getStatus()).isEqualTo(0);
-        assertThat(wrapperCaptor.getValue().getParamNameValuePairs()).containsValue(2L);
+        assertThat(updated.getSupplierId()).isEqualTo(2L);
+        assertThat(wrapperCaptor.getValue().getSqlSet()).isNull();
     }
 
 }

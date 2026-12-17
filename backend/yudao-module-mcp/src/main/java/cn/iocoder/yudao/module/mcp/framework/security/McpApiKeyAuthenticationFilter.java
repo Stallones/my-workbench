@@ -2,18 +2,13 @@ package cn.iocoder.yudao.module.mcp.framework.security;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
-import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
-import cn.iocoder.yudao.framework.common.enums.UserTypeEnum;
 import cn.iocoder.yudao.framework.common.exception.ErrorCode;
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.framework.security.core.LoginUser;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.module.mcp.framework.config.McpServerProperties;
-import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
-import cn.iocoder.yudao.module.system.service.permission.PermissionService;
-import cn.iocoder.yudao.module.system.service.permission.RoleService;
-import cn.iocoder.yudao.module.system.service.user.AdminUserService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -29,10 +24,7 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
 
 import static cn.iocoder.yudao.module.mcp.enums.McpErrorCodeConstants.*;
 
@@ -46,9 +38,7 @@ public class McpApiKeyAuthenticationFilter extends OncePerRequestFilter {
     private static final String BEARER_PREFIX = "Bearer ";
 
     private final McpServerProperties properties;
-    private final AdminUserService adminUserService;
-    private final PermissionService permissionService;
-    private final RoleService roleService;
+    private final McpGatewayIdentityExecutor gatewayIdentityExecutor;
 
     @Override
     protected boolean shouldNotFilterAsyncDispatch() {
@@ -81,32 +71,14 @@ public class McpApiKeyAuthenticationFilter extends OncePerRequestFilter {
             return;
         }
 
-        // 4. 加载网关账号并校验启用状态与禁止 super_admin
-        String username = properties.getGatewayUsername();
-        AdminUserDO gatewayUser = adminUserService.getUserByUsername(username);
-        if (gatewayUser == null || !CommonStatusEnum.isEnable(gatewayUser.getStatus())) {
-            writeError(response, HttpStatus.FORBIDDEN, MCP_GATEWAY_USER_INVALID.getCode(),
-                    StrUtil.format("MCP 网关账号({})不存在或已禁用", username));
+        // 4. 加载网关账号并校验启用状态与禁止 super_admin，构建 LoginUser 注入上下文
+        LoginUser loginUser;
+        try {
+            loginUser = gatewayIdentityExecutor.resolveGatewayLoginUser();
+        } catch (ServiceException ex) {
+            writeError(response, HttpStatus.FORBIDDEN, ex.getCode(), ex.getMessage());
             return;
         }
-        Set<Long> roleIds = permissionService.getUserRoleIdListByUserIdFromCache(gatewayUser.getId());
-        if (roleService.hasAnySuperAdmin(roleIds)) {
-            log.error("[McpAuth][安全阻断：网关账号({}) 违规持有 super_admin 角色]", username);
-            writeError(response, HttpStatus.FORBIDDEN, MCP_GATEWAY_USER_INVALID.getCode(),
-                    StrUtil.format("MCP 网关账号({})违规持有超级管理员角色", username));
-            return;
-        }
-
-        // 5. 构建 LoginUser 并注入 Spring Security 上下文
-        Map<String, String> info = new HashMap<>();
-        info.put(LoginUser.INFO_KEY_NICKNAME, StrUtil.blankToDefault(gatewayUser.getNickname(), gatewayUser.getUsername()));
-        if (gatewayUser.getDeptId() != null) {
-            info.put(LoginUser.INFO_KEY_DEPT_ID, String.valueOf(gatewayUser.getDeptId()));
-        }
-        LoginUser loginUser = new LoginUser()
-                .setId(gatewayUser.getId())
-                .setUserType(UserTypeEnum.ADMIN.getValue())
-                .setInfo(info);
         SecurityFrameworkUtils.setLoginUser(loginUser, request);
 
         chain.doFilter(request, response);

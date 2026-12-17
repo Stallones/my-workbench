@@ -3,21 +3,17 @@ package cn.iocoder.yudao.module.erp.construction.service.machine;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.shift.MachineShiftSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.payable.PaymentReservationQuery;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineShiftDO;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineShiftMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineOwnershipTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineShiftStatusEnum;
-import cn.iocoder.yudao.module.erp.construction.enums.PaymentStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
-import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
@@ -90,9 +86,7 @@ class ErpMachineShiftServiceImplTest {
     @Mock
     private ErpProjectCostService projectCostService;
     @Mock
-    private ErpFinPaymentItemMapper paymentItemMapper;
-    @Mock
-    private ErpFinPaymentMapper paymentMapper;
+    private PaymentReservationQuery paymentReservationQuery;
 
     @InjectMocks
     private ErpMachineShiftServiceImpl shiftService;
@@ -209,11 +203,8 @@ class ErpMachineShiftServiceImplTest {
     @Test
     void unconfirmShift_pendingApprovedPayment_throwsWithoutReversingCost() {
         when(shiftMapper.selectByIdForUpdate(SHIFT_ID)).thenReturn(existingShift("1.0"));
-        when(paymentItemMapper.selectListByBiz(
-                DocumentBizTypeConstants.MACHINE_SHIFT, SHIFT_ID))
-                .thenReturn(List.of(pendingPaymentItem()));
-        when(paymentMapper.selectBatchIds(any()))
-                .thenReturn(List.of(payment(PaymentStatusEnum.APPROVED.getStatus())));
+        when(paymentReservationQuery.hasPendingPayment(
+                DocumentBizTypeConstants.MACHINE_SHIFT, SHIFT_ID)).thenReturn(true);
 
         assertThatThrownBy(() -> shiftService.unconfirmShift(SHIFT_ID))
                 .isInstanceOf(ServiceException.class)
@@ -226,11 +217,8 @@ class ErpMachineShiftServiceImplTest {
     @Test
     void voidShift_pendingDraftPayment_throwsWithoutReversingCost() {
         when(shiftMapper.selectByIdForUpdate(SHIFT_ID)).thenReturn(existingShift("1.0"));
-        when(paymentItemMapper.selectListByBiz(
-                DocumentBizTypeConstants.MACHINE_SHIFT, SHIFT_ID))
-                .thenReturn(List.of(pendingPaymentItem()));
-        when(paymentMapper.selectBatchIds(any()))
-                .thenReturn(List.of(payment(PaymentStatusEnum.DRAFT.getStatus())));
+        when(paymentReservationQuery.hasPendingPayment(
+                DocumentBizTypeConstants.MACHINE_SHIFT, SHIFT_ID)).thenReturn(true);
 
         assertThatThrownBy(() -> shiftService.voidShift(SHIFT_ID))
                 .isInstanceOf(ServiceException.class)
@@ -243,9 +231,8 @@ class ErpMachineShiftServiceImplTest {
     @Test
     void unconfirmShift_noPendingPayment_reversesCost() {
         when(shiftMapper.selectByIdForUpdate(SHIFT_ID)).thenReturn(existingShift("1.0"));
-        when(paymentItemMapper.selectListByBiz(
-                DocumentBizTypeConstants.MACHINE_SHIFT, SHIFT_ID))
-                .thenReturn(List.of());
+        when(paymentReservationQuery.hasPendingPayment(
+                DocumentBizTypeConstants.MACHINE_SHIFT, SHIFT_ID)).thenReturn(false);
         when(shiftMapper.update(isNull(), any())).thenReturn(1);
 
         shiftService.unconfirmShift(SHIFT_ID);
@@ -254,13 +241,10 @@ class ErpMachineShiftServiceImplTest {
     }
 
     @Test
-    void voidShift_failedPayment_allowsVoid() {
+    void voidShift_noPendingPayment_allowsVoid() {
         when(shiftMapper.selectByIdForUpdate(SHIFT_ID)).thenReturn(existingShift("1.0"));
-        when(paymentItemMapper.selectListByBiz(
-                DocumentBizTypeConstants.MACHINE_SHIFT, SHIFT_ID))
-                .thenReturn(List.of(pendingPaymentItem()));
-        when(paymentMapper.selectBatchIds(any()))
-                .thenReturn(List.of(payment(PaymentStatusEnum.FAILED.getStatus())));
+        when(paymentReservationQuery.hasPendingPayment(
+                DocumentBizTypeConstants.MACHINE_SHIFT, SHIFT_ID)).thenReturn(false);
         when(shiftMapper.update(isNull(), any())).thenReturn(1);
 
         shiftService.voidShift(SHIFT_ID);
@@ -334,23 +318,6 @@ class ErpMachineShiftServiceImplTest {
                 .dailyRate(new BigDecimal("1200.00"))
                 .amount(new BigDecimal(days).multiply(new BigDecimal("1200.00")))
                 .status(MachineShiftStatusEnum.CONFIRMED.getStatus())
-                .build();
-    }
-
-    private static ErpFinPaymentItemDO pendingPaymentItem() {
-        return ErpFinPaymentItemDO.builder()
-                .id(2200L)
-                .paymentId(2300L)
-                .bizType(DocumentBizTypeConstants.MACHINE_SHIFT)
-                .bizId(SHIFT_ID)
-                .status(ErpFinPaymentItemMapper.STATUS_PENDING)
-                .build();
-    }
-
-    private static ErpFinPaymentDO payment(Integer status) {
-        return ErpFinPaymentDO.builder()
-                .id(2300L)
-                .status(status)
                 .build();
     }
 

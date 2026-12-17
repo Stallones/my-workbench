@@ -2,9 +2,6 @@ package cn.iocoder.yudao.module.mcp.framework.security;
 
 import cn.iocoder.yudao.framework.common.exception.enums.GlobalErrorCodeConstants;
 import cn.iocoder.yudao.module.mcp.framework.config.McpServerProperties;
-import cn.iocoder.yudao.module.system.service.permission.PermissionService;
-import cn.iocoder.yudao.module.system.service.permission.RoleService;
-import cn.iocoder.yudao.module.system.service.user.AdminUserService;
 import jakarta.servlet.DispatcherType;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -27,11 +24,9 @@ public class McpSecurityConfiguration {
     @Order(1)
     public SecurityFilterChain mcpSecurityFilterChain(HttpSecurity http,
                                                       McpServerProperties properties,
-                                                      AdminUserService adminUserService,
-                                                      PermissionService permissionService,
-                                                      RoleService roleService) throws Exception {
-        McpApiKeyAuthenticationFilter mcpAuthFilter = new McpApiKeyAuthenticationFilter(
-                properties, adminUserService, permissionService, roleService);
+                                                      McpGatewayIdentityExecutor gatewayIdentityExecutor) throws Exception {
+        McpApiKeyAuthenticationFilter mcpAuthFilter =
+                new McpApiKeyAuthenticationFilter(properties, gatewayIdentityExecutor);
         http
                 .securityMatcher("/mcp", "/mcp/**")
                 .cors(Customizer.withDefaults())

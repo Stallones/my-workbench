@@ -115,6 +115,10 @@ public interface ErpFinReimburseMapper extends BaseMapperX<ErpFinReimburseDO> {
         return selectList(ErpFinReimburseDO::getPayrollId, payrollId);
     }
 
+    default List<ErpFinReimburseDO> selectListByStatus(Integer status) {
+        return selectList(ErpFinReimburseDO::getStatus, status);
+    }
+
     /**
      * 将报销单回写工资单编号；仅允许已审批且尚未关联工资单的报销被抢占
      *

@@ -32,10 +32,6 @@ public interface ErpFinReimbursePurchaseInMapper extends BaseMapperX<ErpFinReimb
                 .orderByAsc(ErpFinReimbursePurchaseInDO::getId));
     }
 
-    default List<ErpFinReimbursePurchaseInDO> selectListAll() {
-        return selectList();
-    }
-
     default List<ErpFinReimbursePurchaseInDO> selectListByPurchaseInId(Long purchaseInId) {
         return selectList(ErpFinReimbursePurchaseInDO::getPurchaseInId, purchaseInId);
     }

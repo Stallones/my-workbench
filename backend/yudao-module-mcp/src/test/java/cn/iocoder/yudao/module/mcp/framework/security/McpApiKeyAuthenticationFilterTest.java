@@ -49,7 +49,9 @@ class McpApiKeyAuthenticationFilterTest {
         properties.setApiKey("mcp-secret-key-2026");
         properties.setGatewayUsername("ai-gateway");
         properties.setAllowedClientIps(List.of("127.0.0.1", "0:0:0:0:0:0:0:1", "::1"));
-        filter = new McpApiKeyAuthenticationFilter(properties, adminUserService, permissionService, roleService);
+        filter = new McpApiKeyAuthenticationFilter(
+                properties,
+                new McpGatewayIdentityExecutor(properties, adminUserService, permissionService, roleService));
     }
 
     @AfterEach

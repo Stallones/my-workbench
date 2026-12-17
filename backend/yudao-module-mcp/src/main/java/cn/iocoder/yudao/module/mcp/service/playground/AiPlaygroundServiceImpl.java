@@ -2,57 +2,33 @@ package cn.iocoder.yudao.module.mcp.service.playground;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.exceptions.ExceptionUtil;
-import cn.hutool.core.io.FileUtil;
 import cn.hutool.core.util.StrUtil;
-import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
-import cn.iocoder.yudao.framework.common.enums.UserTypeEnum;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
-import cn.iocoder.yudao.framework.security.core.LoginUser;
-import cn.iocoder.yudao.module.infra.service.file.FileService;
 import cn.iocoder.yudao.module.mcp.controller.admin.playground.vo.AiPlaygroundChatRespVO;
 import cn.iocoder.yudao.module.mcp.controller.admin.playground.vo.AiPlaygroundMenuRespVO;
 import cn.iocoder.yudao.module.mcp.dal.dataobject.model.ErpAiModelConfigDO;
-import cn.iocoder.yudao.module.mcp.enums.AiModelProviderEnum;
-import cn.iocoder.yudao.module.mcp.framework.config.McpServerProperties;
+import cn.iocoder.yudao.module.mcp.framework.provider.AiProviderClient;
+import cn.iocoder.yudao.module.mcp.framework.provider.AiProviderRequest;
+import cn.iocoder.yudao.module.mcp.framework.provider.AiProviderResponse;
+import cn.iocoder.yudao.module.mcp.framework.security.McpGatewayIdentityExecutor;
+import cn.iocoder.yudao.module.mcp.framework.support.AiUploadImageStager;
+import cn.iocoder.yudao.module.mcp.framework.support.AiUploadImageStager.StagedUploadImage;
 import cn.iocoder.yudao.module.mcp.framework.support.ModelCryptoService;
 import cn.iocoder.yudao.module.mcp.service.model.ErpAiModelConfigService;
-import cn.iocoder.yudao.module.mcp.service.vision.AiVisionExtractServiceImpl;
 import cn.iocoder.yudao.module.mcp.tool.gateway.ErpResourceCatalog;
-import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
-import cn.iocoder.yudao.module.system.service.permission.PermissionService;
-import cn.iocoder.yudao.module.system.service.permission.RoleService;
-import cn.iocoder.yudao.module.system.service.user.AdminUserService;
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.ai.tool.definition.ToolDefinition;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.security.access.AccessDeniedException;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContext;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
-import org.springframework.web.client.RestClient;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
-import java.math.BigDecimal;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.*;
-
-import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
-import static cn.iocoder.yudao.module.mcp.enums.McpErrorCodeConstants.AI_VISION_EXTRACT_FAILED;
-import static cn.iocoder.yudao.module.mcp.enums.McpErrorCodeConstants.AI_VISION_IMAGE_INVALID;
-import static cn.iocoder.yudao.module.mcp.enums.McpErrorCodeConstants.MCP_GATEWAY_USER_INVALID;
 
 /**
  * AI 链路测试台 Service 实现类
@@ -65,25 +41,8 @@ import static cn.iocoder.yudao.module.mcp.enums.McpErrorCodeConstants.MCP_GATEWA
 @RequiredArgsConstructor
 public class AiPlaygroundServiceImpl implements AiPlaygroundService {
 
-    private static final long MAX_IMAGE_BYTES = 10L * 1024 * 1024;
     private static final int MAX_HISTORY_MESSAGES = 24;
     private static final int MAX_TOOL_ROUNDS = 6;
-    private static final int DEFAULT_TIMEOUT_SECONDS = 60;
-    private static final int MAX_TIMEOUT_SECONDS = 180;
-
-    private static final Map<String, String> EXT_TO_MIME = Map.of(
-            "jpg", "image/jpeg",
-            "jpeg", "image/jpeg",
-            "png", "image/png",
-            "webp", "image/webp"
-    );
-
-    private static final Map<String, String> MIME_TO_EXT = Map.of(
-            "image/jpeg", "jpg",
-            "image/jpg", "jpg",
-            "image/png", "png",
-            "image/webp", "webp"
-    );
 
     private static final List<AiPlaygroundMenuRespVO.MenuCommand> DEFAULT_COMMANDS = List.of(
             AiPlaygroundMenuRespVO.MenuCommand.builder()
@@ -134,12 +93,10 @@ public class AiPlaygroundServiceImpl implements AiPlaygroundService {
     private final ErpAiModelConfigService modelConfigService;
     private final ModelCryptoService modelCryptoService;
     private final ToolCallbackProvider toolCallbackProvider;
-    private final McpServerProperties mcpServerProperties;
     private final ErpResourceCatalog resourceCatalog;
-    private final AdminUserService adminUserService;
-    private final PermissionService permissionService;
-    private final RoleService roleService;
-    private final FileService fileService;
+    private final AiProviderClient aiProviderClient;
+    private final McpGatewayIdentityExecutor gatewayIdentityExecutor;
+    private final AiUploadImageStager uploadImageStager;
     private final ObjectMapper objectMapper;
 
     @Override
@@ -188,7 +145,7 @@ public class AiPlaygroundServiceImpl implements AiPlaygroundService {
         String modelDisplayName = StrUtil.blankToDefault(config.getName(), config.getModelId());
 
         // 1. 保存随消息上传的测试图片至白名单本地目录并上传文件服务
-        List<StagedUploadImage> stagedImages = stageUploadedImages(validFiles);
+        List<StagedUploadImage> stagedImages = uploadImageStager.stage(validFiles, "ai-playground");
         List<AiPlaygroundChatRespVO.UploadedMedia> uploadedMedia = stagedImages.stream()
                 .map(img -> AiPlaygroundChatRespVO.UploadedMedia.builder()
                         .fileName(img.fileName())
@@ -214,7 +171,8 @@ public class AiPlaygroundServiceImpl implements AiPlaygroundService {
         String finalReply = "";
         for (int round = 0; round < MAX_TOOL_ROUNDS; round++) {
             List<Map<String, Object>> outboundMessages = buildOutboundMessages(history, stagedImages);
-            ProviderTurnResponse turn = invokeChatProvider(config, apiKey, outboundMessages, openAiTools, primaryFilename);
+            AiProviderResponse turn = aiProviderClient.chat(
+                    AiProviderRequest.forChat(config, apiKey, outboundMessages, openAiTools, primaryFilename));
 
             if (CollUtil.isEmpty(turn.toolCalls())) {
                 finalReply = StrUtil.blankToDefault(turn.content(), "");
@@ -256,78 +214,6 @@ public class AiPlaygroundServiceImpl implements AiPlaygroundService {
                 .build();
     }
 
-    /**
-     * 调用默认模型供应商执行单轮推理；单元测试可覆写此方法实现无网络桩测
-     */
-    protected ProviderTurnResponse invokeChatProvider(
-            ErpAiModelConfigDO config,
-            String apiKey,
-            List<Map<String, Object>> messages,
-            List<Map<String, Object>> openAiTools,
-            String primaryFilename) {
-        AiModelProviderEnum provider = resolveProvider(config.getProvider());
-        String url = buildProviderUrl(config, provider, apiKey);
-        Map<String, Object> body = buildProviderRequestBody(config, provider, messages, openAiTools);
-
-        int timeoutSeconds = config.getTimeoutSeconds() != null && config.getTimeoutSeconds() > 0
-                ? Math.min(config.getTimeoutSeconds(), MAX_TIMEOUT_SECONDS)
-                : DEFAULT_TIMEOUT_SECONDS;
-        int timeoutMs = timeoutSeconds * 1000;
-        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
-        requestFactory.setConnectTimeout(timeoutMs);
-        requestFactory.setReadTimeout(timeoutMs);
-        RestClient client = RestClient.builder().requestFactory(requestFactory).build();
-
-        String rawResponse;
-        try {
-            RestClient.RequestBodySpec spec = client.post()
-                    .uri(url)
-                    .contentType(MediaType.APPLICATION_JSON);
-            applyProviderHeaders(spec, provider, apiKey);
-            if (StrUtil.isNotBlank(primaryFilename) && AiVisionExtractServiceImpl.isLoopbackUrl(url)) {
-                spec.header("X-ERP-Source-Filename", URLEncoder.encode(primaryFilename, StandardCharsets.UTF_8));
-            }
-            rawResponse = spec.body(body).retrieve().body(String.class);
-        } catch (Exception ex) {
-            String errMsg = StrUtil.blankToDefault(ex.getMessage(), ex.getClass().getSimpleName());
-            throw exception(AI_VISION_EXTRACT_FAILED, errMsg);
-        }
-        return parseProviderTurnResponse(provider, rawResponse);
-    }
-
-    protected String executeToolAsGateway(ToolCallback callback, String argumentsJson) {
-        String username = StrUtil.blankToDefault(mcpServerProperties.getGatewayUsername(), "ai-gateway");
-        AdminUserDO gatewayUser = adminUserService.getUserByUsername(username);
-        if (gatewayUser == null || !CommonStatusEnum.isEnable(gatewayUser.getStatus())) {
-            throw exception(MCP_GATEWAY_USER_INVALID, username);
-        }
-        Set<Long> roleIds = permissionService.getUserRoleIdListByUserIdFromCache(gatewayUser.getId());
-        if (roleService.hasAnySuperAdmin(roleIds)) {
-            throw exception(MCP_GATEWAY_USER_INVALID, username);
-        }
-
-        Map<String, String> info = new HashMap<>();
-        info.put(LoginUser.INFO_KEY_NICKNAME, StrUtil.blankToDefault(gatewayUser.getNickname(), gatewayUser.getUsername()));
-        if (gatewayUser.getDeptId() != null) {
-            info.put(LoginUser.INFO_KEY_DEPT_ID, String.valueOf(gatewayUser.getDeptId()));
-        }
-        LoginUser gatewayLoginUser = new LoginUser()
-                .setId(gatewayUser.getId())
-                .setUserType(UserTypeEnum.ADMIN.getValue())
-                .setInfo(info);
-
-        SecurityContext previousContext = SecurityContextHolder.getContext();
-        try {
-            SecurityContext gatewayContext = SecurityContextHolder.createEmptyContext();
-            gatewayContext.setAuthentication(
-                    new UsernamePasswordAuthenticationToken(gatewayLoginUser, null, Collections.emptyList()));
-            SecurityContextHolder.setContext(gatewayContext);
-            return callback.call(argumentsJson);
-        } finally {
-            SecurityContextHolder.setContext(previousContext);
-        }
-    }
-
     private ToolExecutionOutcome executeToolCall(Map<String, Object> tc, Map<String, ToolCallback> callbackMap) {
         String callId = String.valueOf(tc.getOrDefault("id", "call_" + UUID.randomUUID().toString().substring(0, 8)));
         @SuppressWarnings("unchecked")
@@ -354,7 +240,7 @@ public class AiPlaygroundServiceImpl implements AiPlaygroundService {
             rawResultJson = writeJsonSafe(errMap);
         } else {
             try {
-                rawResultJson = executeToolAsGateway(callback, argumentsJson);
+                rawResultJson = gatewayIdentityExecutor.executeAsGateway(() -> callback.call(argumentsJson));
                 rawResultObj = parseJsonObjectOrString(rawResultJson);
                 if (rawResultObj instanceof Map<?, ?> parsedMap) {
                     status = parsedMap.get("status") != null ? String.valueOf(parsedMap.get("status")) : "OK";
@@ -418,77 +304,6 @@ public class AiPlaygroundServiceImpl implements AiPlaygroundService {
             depth++;
         }
         return null;
-    }
-
-    private List<StagedUploadImage> stageUploadedImages(List<MultipartFile> files) {
-        if (CollUtil.isEmpty(files)) {
-            return Collections.emptyList();
-        }
-        String baseDirProp = StrUtil.blankToDefault(mcpServerProperties.getPlaygroundMediaDir(), "./data/ai-playground-media");
-        Path rootDir = Path.of(baseDirProp.trim()).toAbsolutePath().normalize();
-        List<StagedUploadImage> results = new ArrayList<>(files.size());
-        for (MultipartFile file : files) {
-            ValidatedUpload validated = validateUploadImage(file);
-            try {
-                Path batchDir = rootDir.resolve(UUID.randomUUID().toString());
-                Files.createDirectories(batchDir);
-                Path target = batchDir.resolve(validated.fileName()).normalize();
-                if (!target.startsWith(batchDir)) {
-                    throw exception(AI_VISION_IMAGE_INVALID);
-                }
-                Files.write(target, validated.bytes());
-                String realPath = target.toRealPath().toString();
-                String fileUrl = fileService.createFile(validated.bytes(), validated.fileName(), "ai-playground", validated.mimeType());
-                String base64 = Base64.getEncoder().encodeToString(validated.bytes());
-                results.add(new StagedUploadImage(validated.fileName(), realPath, fileUrl, validated.mimeType(), base64));
-            } catch (IOException ex) {
-                throw exception(AI_VISION_EXTRACT_FAILED, "保存测试图片失败：" + ex.getMessage());
-            }
-        }
-        return results;
-    }
-
-    private ValidatedUpload validateUploadImage(MultipartFile file) {
-        if (file == null || file.isEmpty() || file.getSize() > MAX_IMAGE_BYTES) {
-            throw exception(AI_VISION_IMAGE_INVALID);
-        }
-        byte[] bytes;
-        try {
-            bytes = file.getBytes();
-        } catch (IOException ex) {
-            throw exception(AI_VISION_IMAGE_INVALID);
-        }
-        if (bytes.length == 0 || bytes.length > MAX_IMAGE_BYTES) {
-            throw exception(AI_VISION_IMAGE_INVALID);
-        }
-
-        String rawName = StrUtil.blankToDefault(file.getOriginalFilename(), "").trim().replace('\\', '/');
-        String baseName = rawName.contains("/") ? rawName.substring(rawName.lastIndexOf('/') + 1) : rawName;
-        if (baseName.contains("..")) {
-            throw exception(AI_VISION_IMAGE_INVALID);
-        }
-        String ext = StrUtil.emptyToDefault(FileUtil.extName(baseName), "").toLowerCase(Locale.ROOT);
-        String rawMime = normalizeMimeType(file.getContentType());
-
-        String mimeType = EXT_TO_MIME.get(ext);
-        if (mimeType == null && rawMime != null && MIME_TO_EXT.containsKey(rawMime)) {
-            mimeType = "image/jpg".equals(rawMime) ? "image/jpeg" : rawMime;
-        }
-        if (mimeType == null) {
-            throw exception(AI_VISION_IMAGE_INVALID);
-        }
-        String resolvedExt = EXT_TO_MIME.containsKey(ext) ? ext : MIME_TO_EXT.get(mimeType);
-        String safeFileName = StrUtil.isNotBlank(baseName) ? baseName : "playground-upload." + resolvedExt;
-        return new ValidatedUpload(bytes, safeFileName, mimeType);
-    }
-
-    private String normalizeMimeType(String contentType) {
-        if (StrUtil.isBlank(contentType)) {
-            return null;
-        }
-        int semicolonIdx = contentType.indexOf(';');
-        String base = semicolonIdx >= 0 ? contentType.substring(0, semicolonIdx) : contentType;
-        return base.trim().toLowerCase(Locale.ROOT);
     }
 
     private List<MultipartFile> filterNonEmptyFiles(List<MultipartFile> files) {
@@ -634,143 +449,6 @@ public class AiPlaygroundServiceImpl implements AiPlaygroundService {
         return copy;
     }
 
-    private AiModelProviderEnum resolveProvider(String providerCode) {
-        AiModelProviderEnum parsed = AiModelProviderEnum.of(providerCode);
-        return parsed != null ? parsed : AiModelProviderEnum.OPENAI_COMPAT;
-    }
-
-    private String buildProviderUrl(ErpAiModelConfigDO config, AiModelProviderEnum provider, String apiKey) {
-        String baseUrl = StrUtil.removeSuffix(StrUtil.blankToDefault(config.getBaseUrl(), "").trim(), "/");
-        return switch (provider) {
-            case OPENAI_COMPAT, DEEPSEEK -> baseUrl.endsWith("/chat/completions") ? baseUrl : baseUrl + "/chat/completions";
-            case GEMINI -> baseUrl + "/models/" + config.getModelId() + ":generateContent?key=" + StrUtil.nullToEmpty(apiKey);
-            case ANTHROPIC -> baseUrl.endsWith("/messages") ? baseUrl : baseUrl + "/v1/messages";
-            case OLLAMA -> baseUrl.endsWith("/api/chat") ? baseUrl : baseUrl + "/api/chat";
-        };
-    }
-
-    private Map<String, Object> buildProviderRequestBody(
-            ErpAiModelConfigDO config,
-            AiModelProviderEnum provider,
-            List<Map<String, Object>> messages,
-            List<Map<String, Object>> openAiTools) {
-        BigDecimal temperature = config.getTemperature() != null ? config.getTemperature() : new BigDecimal("0.10");
-        return switch (provider) {
-            case OPENAI_COMPAT, DEEPSEEK -> {
-                Map<String, Object> body = new LinkedHashMap<>();
-                body.put("model", config.getModelId());
-                body.put("temperature", temperature);
-                body.put("messages", messages);
-                if (CollUtil.isNotEmpty(openAiTools)) {
-                    body.put("tools", openAiTools);
-                }
-                yield body;
-            }
-            case GEMINI -> {
-                String promptText = flattenMessagesAsText(messages);
-                Map<String, Object> body = new LinkedHashMap<>();
-                body.put("contents", List.of(Map.of("parts", List.of(Map.of("text", promptText)))));
-                body.put("generationConfig", Map.of("temperature", temperature));
-                yield body;
-            }
-            case ANTHROPIC -> {
-                String promptText = flattenMessagesAsText(messages);
-                Map<String, Object> body = new LinkedHashMap<>();
-                body.put("model", config.getModelId());
-                body.put("max_tokens", 2048);
-                body.put("temperature", temperature);
-                body.put("messages", List.of(Map.of("role", "user", "content", promptText)));
-                yield body;
-            }
-            case OLLAMA -> {
-                String promptText = flattenMessagesAsText(messages);
-                Map<String, Object> body = new LinkedHashMap<>();
-                body.put("model", config.getModelId());
-                body.put("stream", false);
-                body.put("options", Map.of("temperature", temperature));
-                body.put("messages", List.of(Map.of("role", "user", "content", promptText)));
-                yield body;
-            }
-        };
-    }
-
-    private String flattenMessagesAsText(List<Map<String, Object>> messages) {
-        StringBuilder sb = new StringBuilder();
-        for (Map<String, Object> msg : messages) {
-            Object role = msg.get("role");
-            Object content = msg.get("content");
-            if (content instanceof String text) {
-                sb.append('[').append(role).append("] ").append(text).append('\n');
-            } else if (content instanceof List<?> parts) {
-                for (Object part : parts) {
-                    if (part instanceof Map<?, ?> partMap && "text".equals(partMap.get("type"))) {
-                        sb.append('[').append(role).append("] ").append(partMap.get("text")).append('\n');
-                    }
-                }
-            }
-        }
-        return sb.toString();
-    }
-
-    private void applyProviderHeaders(RestClient.RequestBodySpec spec, AiModelProviderEnum provider, String apiKey) {
-        switch (provider) {
-            case OPENAI_COMPAT, DEEPSEEK -> {
-                if (StrUtil.isNotBlank(apiKey)) {
-                    spec.header(HttpHeaders.AUTHORIZATION, "Bearer " + apiKey);
-                }
-            }
-            case ANTHROPIC -> {
-                spec.header("x-api-key", StrUtil.nullToEmpty(apiKey));
-                spec.header("anthropic-version", "2023-06-01");
-            }
-            case GEMINI, OLLAMA -> {
-                // Gemini 使用 URL query key，Ollama 默认无鉴权头
-            }
-        }
-    }
-
-    private ProviderTurnResponse parseProviderTurnResponse(AiModelProviderEnum provider, String rawResponse) {
-        if (StrUtil.isBlank(rawResponse)) {
-            throw exception(AI_VISION_EXTRACT_FAILED, "模型返回空响应");
-        }
-        try {
-            JsonNode root = objectMapper.readTree(rawResponse);
-            return switch (provider) {
-                case OPENAI_COMPAT, DEEPSEEK -> parseOpenAiTurn(root);
-                case GEMINI -> new ProviderTurnResponse(extractTextParts(root.path("candidates").path(0).path("content").path("parts")), Collections.emptyList());
-                case ANTHROPIC -> new ProviderTurnResponse(extractTextParts(root.path("content")), Collections.emptyList());
-                case OLLAMA -> new ProviderTurnResponse(root.path("message").path("content").asText(""), Collections.emptyList());
-            };
-        } catch (IOException ex) {
-            throw exception(AI_VISION_EXTRACT_FAILED, "解析模型响应失败：" + ex.getMessage());
-        }
-    }
-
-    private ProviderTurnResponse parseOpenAiTurn(JsonNode root) {
-        JsonNode messageNode = root.path("choices").path(0).path("message");
-        String content = messageNode.path("content").isMissingNode() || messageNode.path("content").isNull()
-                ? null : messageNode.path("content").asText();
-        List<Map<String, Object>> toolCalls = Collections.emptyList();
-        JsonNode tcNode = messageNode.path("tool_calls");
-        if (tcNode.isArray() && !tcNode.isEmpty()) {
-            toolCalls = objectMapper.convertValue(tcNode, new TypeReference<>() {});
-        }
-        return new ProviderTurnResponse(content, toolCalls);
-    }
-
-    private String extractTextParts(JsonNode parts) {
-        if (!parts.isArray()) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder();
-        for (JsonNode part : parts) {
-            if (part.hasNonNull("text")) {
-                sb.append(part.get("text").asText());
-            }
-        }
-        return sb.toString();
-    }
-
     private Object parseJsonObjectOrString(String raw) {
         if (StrUtil.isBlank(raw)) {
             return "";
@@ -788,15 +466,6 @@ public class AiPlaygroundServiceImpl implements AiPlaygroundService {
         } catch (IOException ex) {
             return String.valueOf(value);
         }
-    }
-
-    protected record ProviderTurnResponse(String content, List<Map<String, Object>> toolCalls) {
-    }
-
-    private record ValidatedUpload(byte[] bytes, String fileName, String mimeType) {
-    }
-
-    private record StagedUploadImage(String fileName, String localPath, String fileUrl, String mimeType, String base64) {
     }
 
     private record ToolExecutionOutcome(String toolCallId, String rawResultJson, AiPlaygroundChatRespVO.ToolTrace trace) {

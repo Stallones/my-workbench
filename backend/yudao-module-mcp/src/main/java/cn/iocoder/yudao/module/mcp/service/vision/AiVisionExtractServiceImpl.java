@@ -1,7 +1,6 @@
 package cn.iocoder.yudao.module.mcp.service.vision;
 
 import cn.hutool.core.collection.CollUtil;
-import cn.hutool.core.io.FileUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.number.MoneyUtils;
@@ -12,40 +11,34 @@ import cn.iocoder.yudao.module.infra.service.file.FileService;
 import cn.iocoder.yudao.module.mcp.controller.admin.vision.vo.AiVisionPurchaseExtractRespVO;
 import cn.iocoder.yudao.module.mcp.controller.admin.vision.vo.AiVisionReimburseExtractRespVO;
 import cn.iocoder.yudao.module.mcp.dal.dataobject.model.ErpAiModelConfigDO;
-import cn.iocoder.yudao.module.mcp.enums.AiModelProviderEnum;
+import cn.iocoder.yudao.module.mcp.framework.provider.AiImageAttachment;
+import cn.iocoder.yudao.module.mcp.framework.provider.AiProviderClient;
+import cn.iocoder.yudao.module.mcp.framework.provider.AiProviderRequest;
+import cn.iocoder.yudao.module.mcp.framework.provider.AiProviderResponse;
+import cn.iocoder.yudao.module.mcp.framework.support.AiUploadImageStager;
 import cn.iocoder.yudao.module.mcp.framework.support.ModelCryptoService;
 import cn.iocoder.yudao.module.mcp.service.model.ErpAiModelConfigService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.web.client.RestClient;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.net.URI;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.mcp.enums.McpErrorCodeConstants.AI_VISION_EXTRACT_FAILED;
-import static cn.iocoder.yudao.module.mcp.enums.McpErrorCodeConstants.AI_VISION_IMAGE_INVALID;
 
 /**
  * AI 视觉识图自动填表 Service 实现类
@@ -55,25 +48,8 @@ import static cn.iocoder.yudao.module.mcp.enums.McpErrorCodeConstants.AI_VISION_
 @RequiredArgsConstructor
 public class AiVisionExtractServiceImpl implements AiVisionExtractService {
 
-    static final long MAX_IMAGE_BYTES = 10L * 1024 * 1024;
     private static final BigDecimal AMOUNT_DIFF_THRESHOLD = new BigDecimal("0.01");
     private static final BigDecimal HUNDRED = new BigDecimal("100");
-    private static final int DEFAULT_TIMEOUT_SECONDS = 60;
-    private static final int MAX_TIMEOUT_SECONDS = 180;
-
-    private static final Map<String, String> EXT_TO_MIME = Map.of(
-            "jpg", "image/jpeg",
-            "jpeg", "image/jpeg",
-            "png", "image/png",
-            "webp", "image/webp"
-    );
-
-    private static final Map<String, String> MIME_TO_EXT = Map.of(
-            "image/jpeg", "jpg",
-            "image/jpg", "jpg",
-            "image/png", "png",
-            "image/webp", "webp"
-    );
 
     private static final Set<String> VALID_REIMBURSE_CATEGORIES = Set.of(
             "MEAL", "HOTEL", "PURCHASE_ADVANCE", "REPAIR", "FUEL", "TRAVEL", "OTHER"
@@ -124,6 +100,8 @@ public class AiVisionExtractServiceImpl implements AiVisionExtractService {
     private final FileService fileService;
     private final ModelCryptoService modelCryptoService;
     private final ErpSupplierService supplierService;
+    private final AiProviderClient aiProviderClient;
+    private final AiUploadImageStager uploadImageStager;
     private final ObjectMapper objectMapper;
 
     @Override
@@ -232,7 +210,7 @@ public class AiVisionExtractServiceImpl implements AiVisionExtractService {
     }
 
     private ExtractionContext extractJsonFromImage(MultipartFile file, String scene, String prompt) {
-        ValidatedImage image = validateImage(file);
+        AiUploadImageStager.ValidatedUploadImage image = uploadImageStager.validate(file, "vision-upload");
         ErpAiModelConfigDO config = modelConfigService.getActiveVisionModelConfig();
         String apiKey = StrUtil.isNotBlank(config.getApiKeyEncrypted())
                 ? modelCryptoService.decrypt(config.getApiKeyEncrypted())
@@ -240,184 +218,19 @@ public class AiVisionExtractServiceImpl implements AiVisionExtractService {
 
         String fileUrl = fileService.createFile(image.bytes(), image.fileName(), "ai-vision/" + scene, image.mimeType());
         String base64Image = Base64.getEncoder().encodeToString(image.bytes());
-        String rawModelText = invokeVisionModel(config, apiKey, prompt, image.mimeType(), base64Image, image.fileName());
-        JsonNode rootNode = parseJsonObject(rawModelText);
+        AiProviderResponse response = aiProviderClient.chat(AiProviderRequest.forVision(
+                config,
+                apiKey,
+                prompt,
+                new AiImageAttachment(image.mimeType(), base64Image),
+                image.fileName()
+        ));
+        if (response == null || StrUtil.isBlank(response.content())) {
+            throw exception(AI_VISION_EXTRACT_FAILED, "模型响应中未包含有效文本内容");
+        }
+        JsonNode rootNode = parseJsonObject(response.content());
         String modelName = StrUtil.blankToDefault(config.getName(), config.getModelId());
         return new ExtractionContext(fileUrl, modelName, rootNode);
-    }
-
-    /**
-     * 调用多模态视觉模型，支持 OPENAI_COMPAT / GEMINI / ANTHROPIC / OLLAMA 四种协议
-     */
-    protected String invokeVisionModel(ErpAiModelConfigDO config, String apiKey,
-                                       String prompt, String mimeType, String base64Image) {
-        return invokeVisionModel(config, apiKey, prompt, mimeType, base64Image, null);
-    }
-
-    /**
-     * 调用多模态视觉模型（支持仅在本地回环地址时附带来源文件名请求头，方便 fake-provider 联调）
-     */
-    protected String invokeVisionModel(ErpAiModelConfigDO config, String apiKey,
-                                       String prompt, String mimeType, String base64Image, String sourceFilename) {
-        AiModelProviderEnum provider = resolveProvider(config.getProvider());
-        String url = buildProviderUrl(config, provider, apiKey);
-        Map<String, Object> body = buildProviderRequestBody(config, provider, prompt, mimeType, base64Image);
-
-        int timeoutSeconds = config.getTimeoutSeconds() != null && config.getTimeoutSeconds() > 0
-                ? Math.min(config.getTimeoutSeconds(), MAX_TIMEOUT_SECONDS)
-                : DEFAULT_TIMEOUT_SECONDS;
-        int timeoutMs = timeoutSeconds * 1000;
-        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
-        requestFactory.setConnectTimeout(timeoutMs);
-        requestFactory.setReadTimeout(timeoutMs);
-        RestClient client = RestClient.builder().requestFactory(requestFactory).build();
-
-        int maxRetries = config.getMaxRetries() != null && config.getMaxRetries() > 0
-                ? Math.min(config.getMaxRetries(), 3)
-                : 0;
-
-        String rawResponse = null;
-        Exception lastException = null;
-        for (int attempt = 0; attempt <= maxRetries; attempt++) {
-            try {
-                RestClient.RequestBodySpec spec = client.post()
-                        .uri(url)
-                        .contentType(MediaType.APPLICATION_JSON);
-                applyProviderHeaders(spec, provider, apiKey);
-                if (StrUtil.isNotBlank(sourceFilename) && isLoopbackUrl(url)) {
-                    spec.header("X-ERP-Source-Filename", URLEncoder.encode(sourceFilename, StandardCharsets.UTF_8));
-                }
-                rawResponse = spec.body(body).retrieve().body(String.class);
-                lastException = null;
-                break;
-            } catch (Exception ex) {
-                lastException = ex;
-                log.warn("[invokeVisionModel][provider={}, modelId={}, attempt={}/{}] 调用失败: {}",
-                        provider.getCode(), config.getModelId(), attempt + 1, maxRetries + 1, ex.getMessage());
-            }
-        }
-        if (lastException != null) {
-            String errMsg = StrUtil.blankToDefault(lastException.getMessage(), lastException.getClass().getSimpleName());
-            throw exception(AI_VISION_EXTRACT_FAILED, errMsg);
-        }
-        return extractProviderResponseText(provider, rawResponse);
-    }
-
-    public static boolean isLoopbackUrl(String rawUrl) {
-        if (StrUtil.isBlank(rawUrl)) {
-            return false;
-        }
-        try {
-            String host = URI.create(rawUrl.trim()).getHost();
-            if (StrUtil.isBlank(host)) {
-                return false;
-            }
-            String lower = host.toLowerCase(Locale.ROOT);
-            return "127.0.0.1".equals(lower)
-                    || "localhost".equals(lower)
-                    || "::1".equals(lower)
-                    || "[::1]".equals(lower);
-        } catch (IllegalArgumentException ex) {
-            return false;
-        }
-    }
-
-    String buildProviderUrl(ErpAiModelConfigDO config, AiModelProviderEnum provider, String apiKey) {
-        String baseUrl = StrUtil.removeSuffix(StrUtil.blankToDefault(config.getBaseUrl(), "").trim(), "/");
-        return switch (provider) {
-            case OPENAI_COMPAT, DEEPSEEK -> baseUrl.endsWith("/chat/completions") ? baseUrl : baseUrl + "/chat/completions";
-            case GEMINI -> baseUrl + "/models/" + config.getModelId() + ":generateContent?key=" + StrUtil.nullToEmpty(apiKey);
-            case ANTHROPIC -> baseUrl.endsWith("/messages") ? baseUrl : baseUrl + "/v1/messages";
-            case OLLAMA -> baseUrl.endsWith("/api/chat") ? baseUrl : baseUrl + "/api/chat";
-        };
-    }
-
-    Map<String, Object> buildProviderRequestBody(ErpAiModelConfigDO config, AiModelProviderEnum provider,
-                                                 String prompt, String mimeType, String base64Image) {
-        BigDecimal temperature = config.getTemperature() != null ? config.getTemperature() : new BigDecimal("0.10");
-        return switch (provider) {
-            case OPENAI_COMPAT, DEEPSEEK -> {
-                Map<String, Object> imagePart = Map.of(
-                        "type", "image_url",
-                        "image_url", Map.of("url", "data:" + mimeType + ";base64," + base64Image)
-                );
-                Map<String, Object> textPart = Map.of("type", "text", "text", prompt);
-                Map<String, Object> body = new LinkedHashMap<>();
-                body.put("model", config.getModelId());
-                body.put("temperature", temperature);
-                body.put("messages", List.of(Map.of(
-                        "role", "user",
-                        "content", List.of(textPart, imagePart)
-                )));
-                yield body;
-            }
-            case GEMINI -> {
-                Map<String, Object> textPart = Map.of("text", prompt);
-                Map<String, Object> inlineDataPart = Map.of(
-                        "inline_data", Map.of(
-                                "mime_type", mimeType,
-                                "data", base64Image
-                        )
-                );
-                Map<String, Object> body = new LinkedHashMap<>();
-                body.put("contents", List.of(Map.of("parts", List.of(textPart, inlineDataPart))));
-                body.put("generationConfig", Map.of("temperature", temperature));
-                yield body;
-            }
-            case ANTHROPIC -> {
-                Map<String, Object> imagePart = Map.of(
-                        "type", "image",
-                        "source", Map.of(
-                                "type", "base64",
-                                "media_type", mimeType,
-                                "data", base64Image
-                        )
-                );
-                Map<String, Object> textPart = Map.of("type", "text", "text", prompt);
-                Map<String, Object> body = new LinkedHashMap<>();
-                body.put("model", config.getModelId());
-                body.put("max_tokens", 2048);
-                body.put("temperature", temperature);
-                body.put("messages", List.of(Map.of(
-                        "role", "user",
-                        "content", List.of(imagePart, textPart)
-                )));
-                yield body;
-            }
-            case OLLAMA -> {
-                Map<String, Object> message = new LinkedHashMap<>();
-                message.put("role", "user");
-                message.put("content", prompt);
-                message.put("images", List.of(base64Image));
-                Map<String, Object> body = new LinkedHashMap<>();
-                body.put("model", config.getModelId());
-                body.put("stream", false);
-                body.put("options", Map.of("temperature", temperature));
-                body.put("messages", List.of(message));
-                yield body;
-            }
-        };
-    }
-
-    String extractProviderResponseText(AiModelProviderEnum provider, String rawResponse) {
-        if (StrUtil.isBlank(rawResponse)) {
-            throw exception(AI_VISION_EXTRACT_FAILED, "模型返回空响应");
-        }
-        try {
-            JsonNode root = objectMapper.readTree(rawResponse);
-            String text = switch (provider) {
-                case OPENAI_COMPAT, DEEPSEEK -> extractOpenAiText(root);
-                case GEMINI -> extractGeminiText(root);
-                case ANTHROPIC -> extractAnthropicText(root);
-                case OLLAMA -> extractOllamaText(root);
-            };
-            if (StrUtil.isBlank(text)) {
-                throw exception(AI_VISION_EXTRACT_FAILED, "模型响应中未包含有效文本内容");
-            }
-            return text;
-        } catch (IOException ex) {
-            throw exception(AI_VISION_EXTRACT_FAILED, "解析模型响应体失败：" + ex.getMessage());
-        }
     }
 
     JsonNode parseJsonObject(String rawText) {
@@ -439,132 +252,6 @@ public class AiVisionExtractServiceImpl implements AiVisionExtractService {
         } catch (IOException ex) {
             throw exception(AI_VISION_EXTRACT_FAILED, "模型输出 JSON 解析失败：" + ex.getMessage());
         }
-    }
-
-    private void applyProviderHeaders(RestClient.RequestBodySpec spec, AiModelProviderEnum provider, String apiKey) {
-        switch (provider) {
-            case OPENAI_COMPAT, DEEPSEEK -> {
-                if (StrUtil.isNotBlank(apiKey)) {
-                    spec.header(HttpHeaders.AUTHORIZATION, "Bearer " + apiKey);
-                }
-            }
-            case ANTHROPIC -> {
-                spec.header("x-api-key", StrUtil.nullToEmpty(apiKey));
-                spec.header("anthropic-version", "2023-06-01");
-            }
-            case GEMINI, OLLAMA -> {
-                // Gemini key 在 URL 查询参数中，Ollama 默认本地无鉴权头
-            }
-        }
-    }
-
-    private String extractOpenAiText(JsonNode root) {
-        JsonNode choices = root.path("choices");
-        if (!choices.isArray() || choices.isEmpty()) {
-            return null;
-        }
-        JsonNode content = choices.get(0).path("message").path("content");
-        if (content.isTextual()) {
-            return content.asText();
-        }
-        if (content.isArray()) {
-            StringBuilder sb = new StringBuilder();
-            for (JsonNode part : content) {
-                if (part.hasNonNull("text")) {
-                    sb.append(part.get("text").asText());
-                }
-            }
-            return sb.toString();
-        }
-        return null;
-    }
-
-    private String extractGeminiText(JsonNode root) {
-        JsonNode candidates = root.path("candidates");
-        if (!candidates.isArray() || candidates.isEmpty()) {
-            return null;
-        }
-        JsonNode parts = candidates.get(0).path("content").path("parts");
-        if (!parts.isArray()) {
-            return null;
-        }
-        StringBuilder sb = new StringBuilder();
-        for (JsonNode part : parts) {
-            if (part.hasNonNull("text")) {
-                sb.append(part.get("text").asText());
-            }
-        }
-        return sb.toString();
-    }
-
-    private String extractAnthropicText(JsonNode root) {
-        JsonNode content = root.path("content");
-        if (!content.isArray()) {
-            return null;
-        }
-        StringBuilder sb = new StringBuilder();
-        for (JsonNode item : content) {
-            if (item.hasNonNull("text")) {
-                sb.append(item.get("text").asText());
-            }
-        }
-        return sb.toString();
-    }
-
-    private String extractOllamaText(JsonNode root) {
-        JsonNode content = root.path("message").path("content");
-        if (content.isTextual()) {
-            return content.asText();
-        }
-        JsonNode fallback = root.path("response");
-        return fallback.isTextual() ? fallback.asText() : null;
-    }
-
-    private AiModelProviderEnum resolveProvider(String providerCode) {
-        AiModelProviderEnum parsed = AiModelProviderEnum.of(providerCode);
-        return parsed != null ? parsed : AiModelProviderEnum.OPENAI_COMPAT;
-    }
-
-    private ValidatedImage validateImage(MultipartFile file) {
-        if (file == null || file.isEmpty() || file.getSize() > MAX_IMAGE_BYTES) {
-            throw exception(AI_VISION_IMAGE_INVALID);
-        }
-        byte[] bytes;
-        try {
-            bytes = file.getBytes();
-        } catch (IOException ex) {
-            throw exception(AI_VISION_IMAGE_INVALID);
-        }
-        if (bytes.length == 0 || bytes.length > MAX_IMAGE_BYTES) {
-            throw exception(AI_VISION_IMAGE_INVALID);
-        }
-
-        String originalName = StrUtil.blankToDefault(file.getOriginalFilename(), "").trim();
-        String ext = StrUtil.emptyToDefault(FileUtil.extName(originalName), "").toLowerCase(Locale.ROOT);
-        String rawMime = normalizeMimeType(file.getContentType());
-
-        String mimeType = EXT_TO_MIME.get(ext);
-        if (mimeType == null && rawMime != null && MIME_TO_EXT.containsKey(rawMime)) {
-            mimeType = "image/jpg".equals(rawMime) ? "image/jpeg" : rawMime;
-        }
-        if (mimeType == null) {
-            throw exception(AI_VISION_IMAGE_INVALID);
-        }
-
-        String resolvedExt = EXT_TO_MIME.containsKey(ext) ? ext : MIME_TO_EXT.get(mimeType);
-        String fileName = StrUtil.isNotBlank(originalName)
-                ? originalName
-                : "vision-upload." + resolvedExt;
-        return new ValidatedImage(bytes, fileName, mimeType);
-    }
-
-    private String normalizeMimeType(String contentType) {
-        if (StrUtil.isBlank(contentType)) {
-            return null;
-        }
-        int semicolonIdx = contentType.indexOf(';');
-        String base = semicolonIdx >= 0 ? contentType.substring(0, semicolonIdx) : contentType;
-        return base.trim().toLowerCase(Locale.ROOT);
     }
 
     private String normalizeReimburseCategory(String rawCategory, List<String> warnings) {
@@ -741,9 +428,6 @@ public class AiVisionExtractServiceImpl implements AiVisionExtractService {
             return null;
         }
         return val.trim();
-    }
-
-    private record ValidatedImage(byte[] bytes, String fileName, String mimeType) {
     }
 
     private record ExtractionContext(String fileUrl, String modelName, JsonNode rootNode) {

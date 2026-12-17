@@ -4,6 +4,7 @@ import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.module.agent.framework.config.ErpAgentProperties;
 import cn.iocoder.yudao.module.mcp.dal.dataobject.model.ErpAiModelConfigDO;
 import cn.iocoder.yudao.module.mcp.enums.AiModelProviderEnum;
+import cn.iocoder.yudao.module.mcp.framework.provider.AiProviderEndpointConfig;
 import cn.iocoder.yudao.module.mcp.framework.support.ModelCryptoService;
 import io.agentscope.core.message.ContentBlock;
 import io.agentscope.core.message.Msg;
@@ -24,9 +25,6 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 
 import java.math.BigDecimal;
-import java.net.URI;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
@@ -59,13 +57,12 @@ public class AgentModelFactory {
         String apiKey = StrUtil.isNotBlank(config.getApiKeyEncrypted())
                 ? modelCryptoService.decrypt(config.getApiKeyEncrypted())
                 : "";
-        AiModelProviderEnum provider = AiModelProviderEnum.of(config.getProvider());
-        if (provider == null) {
-            provider = AiModelProviderEnum.OPENAI_COMPAT;
-        }
+        AiModelProviderEnum provider = AiProviderEndpointConfig.resolveProvider(config.getProvider());
 
-        int timeoutSeconds = resolveTimeoutSeconds(config);
-        double temperature = resolveTemperature(config);
+        int timeoutSeconds = AiProviderEndpointConfig.resolveTimeoutSeconds(
+                config.getTimeoutSeconds(), 60, MAX_TIMEOUT_SECONDS);
+        double temperature = AiProviderEndpointConfig.resolveTemperature(
+                config.getTemperature(), new BigDecimal("0.10")).doubleValue();
         int contextWindow = resolveContextWindow(config);
 
         JdkHttpTransport transport = JdkHttpTransport.builder()
@@ -76,7 +73,7 @@ public class AgentModelFactory {
                         .build())
                 .build();
 
-        String normalizedBaseUrl = normalizeBaseUrl(config.getBaseUrl());
+        String normalizedBaseUrl = AiProviderEndpointConfig.normalizeBaseUrl(config.getBaseUrl());
         GenerateOptions generateOptions = buildGenerateOptions(
                 config, temperature, provider, normalizedBaseUrl, primaryImageFilename, reasoningEnabled);
 
@@ -140,49 +137,17 @@ public class AgentModelFactory {
                 }
             }
         }
-        if (StrUtil.isNotBlank(primaryImageFilename) && isLoopbackUrl(normalizedBaseUrl)) {
-            optionsBuilder.additionalHeader("X-ERP-Source-Filename",
-                    URLEncoder.encode(primaryImageFilename, StandardCharsets.UTF_8));
+        if (StrUtil.isNotBlank(primaryImageFilename) && AiProviderEndpointConfig.isLoopbackUrl(normalizedBaseUrl)) {
+            optionsBuilder.additionalHeader(AiProviderEndpointConfig.HEADER_SOURCE_FILENAME,
+                    AiProviderEndpointConfig.encodeSourceFilename(primaryImageFilename));
         }
         return optionsBuilder.build();
-    }
-
-    private int resolveTimeoutSeconds(ErpAiModelConfigDO config) {
-        if (config.getTimeoutSeconds() != null && config.getTimeoutSeconds() > 0) {
-            return Math.min(config.getTimeoutSeconds(), MAX_TIMEOUT_SECONDS);
-        }
-        return 60;
-    }
-
-    private double resolveTemperature(ErpAiModelConfigDO config) {
-        BigDecimal temp = config.getTemperature();
-        return temp != null ? temp.doubleValue() : 0.10d;
     }
 
     public int resolveContextWindow(ErpAiModelConfigDO config) {
         Integer configured = config != null ? config.getContextWindow() : null;
         int window = configured != null && configured >= 1024 ? configured : properties.getContextWindowSize();
         return Math.max(4096, window);
-    }
-
-    private String normalizeBaseUrl(String rawUrl) {
-        String trimmed = StrUtil.removeSuffix(StrUtil.blankToDefault(rawUrl, "").trim(), "/");
-        if (trimmed.endsWith("/chat/completions")) {
-            trimmed = StrUtil.removeSuffix(trimmed, "/chat/completions");
-        }
-        return trimmed;
-    }
-
-    public static boolean isLoopbackUrl(String url) {
-        if (StrUtil.isBlank(url)) {
-            return false;
-        }
-        try {
-            String host = URI.create(url).getHost();
-            return "127.0.0.1".equals(host) || "localhost".equalsIgnoreCase(host) || "::1".equals(host);
-        } catch (Exception ignored) {
-            return false;
-        }
     }
 
     static final class TextOnlyModel implements Model {

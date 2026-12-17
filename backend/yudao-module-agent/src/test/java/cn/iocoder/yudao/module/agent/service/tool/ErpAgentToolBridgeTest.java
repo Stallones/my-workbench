@@ -6,6 +6,7 @@ import cn.iocoder.yudao.framework.security.core.LoginUser;
 import cn.iocoder.yudao.module.agent.controller.admin.vo.AgentToolTraceVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worker.WorkerRespVO;
 import cn.iocoder.yudao.module.mcp.framework.config.McpServerProperties;
+import cn.iocoder.yudao.module.mcp.framework.security.McpGatewayIdentityExecutor;
 import cn.iocoder.yudao.module.mcp.framework.support.McpAuditContext;
 import cn.iocoder.yudao.module.mcp.framework.support.McpToolResult;
 import cn.iocoder.yudao.module.mcp.tool.gateway.ErpGatewayTool;
@@ -65,9 +66,10 @@ class ErpAgentToolBridgeTest {
     private ErpAgentToolBridge buildBridge(Long defaultProjectId) {
         McpServerProperties props = new McpServerProperties();
         props.setGatewayUsername("ai-gateway");
+        McpGatewayIdentityExecutor identityExecutor = new McpGatewayIdentityExecutor(
+                props, adminUserService, permissionService, roleService);
         return new ErpAgentToolBridge(
-                erpGatewayTool, props, adminUserService, permissionService, roleService,
-                objectMapper, "trace-unit-1", defaultProjectId
+                erpGatewayTool, identityExecutor, objectMapper, "trace-unit-1", defaultProjectId
         );
     }
 

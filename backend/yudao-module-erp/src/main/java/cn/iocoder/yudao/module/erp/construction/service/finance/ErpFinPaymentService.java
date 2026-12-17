@@ -95,6 +95,11 @@ public interface ErpFinPaymentService {
     void markPaymentItemFailed(@Valid PaymentFailReqVO failReqVO);
 
     /**
+     * 回退指定源单下所有已成功的付款明细；返回是否发生过回退。
+     */
+    boolean reverseSuccessItems(String bizType, Long bizId, String failReason);
+
+    /**
      * 作废付款单：草稿/已审批 -> 已作废
      *
      * @param id 付款单编号

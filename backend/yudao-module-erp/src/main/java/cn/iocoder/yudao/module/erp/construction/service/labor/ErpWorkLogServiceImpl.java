@@ -25,7 +25,8 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkLogI
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkTypeDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAttachmentMapper;
+import cn.iocoder.yudao.module.erp.construction.service.finance.DocumentAttachmentCreateReq;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpDocumentAttachmentService;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkLogItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkLogMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
@@ -86,7 +87,7 @@ public class ErpWorkLogServiceImpl implements ErpWorkLogService {
     @Resource
     private ErpWorkLogItemMapper workLogItemMapper;
     @Resource
-    private ErpFinAttachmentMapper attachmentMapper;
+    private ErpDocumentAttachmentService documentAttachmentService;
     @Resource
     private ErpProjectService projectService;
     @Resource
@@ -152,7 +153,7 @@ public class ErpWorkLogServiceImpl implements ErpWorkLogService {
         int updated = workLogMapper.update(updateObj, new LambdaUpdateWrapper<ErpWorkLogDO>()
                 .eq(ErpWorkLogDO::getId, updateReqVO.getId())
                 .eq(ErpWorkLogDO::getStatus, WorkLogStatusEnum.DRAFT.getStatus())
-                .set(ErpWorkLogDO::getTeamId, null));
+                .set(updateObj.getTeamId() == null, ErpWorkLogDO::getTeamId, null));
         if (updated == 0) {
             throw exception(WORK_LOG_UPDATE_FAIL_NOT_DRAFT, updateReqVO.getId());
         }
@@ -179,7 +180,7 @@ public class ErpWorkLogServiceImpl implements ErpWorkLogService {
         }
         // 3. 逻辑删除明细与附件
         workLogItemMapper.deleteByLogId(id);
-        attachmentMapper.deleteByBiz(DocumentBizTypeConstants.WORK_LOG, id);
+        documentAttachmentService.deleteByBiz(DocumentBizTypeConstants.WORK_LOG, id);
     }
 
     @Override
@@ -219,7 +220,7 @@ public class ErpWorkLogServiceImpl implements ErpWorkLogService {
         }
         respVO.setItems(itemVOList);
         respVO.setAttachments(BeanUtils.toBean(
-                attachmentMapper.selectListByBiz(DocumentBizTypeConstants.WORK_LOG, id),
+                documentAttachmentService.listByBiz(DocumentBizTypeConstants.WORK_LOG, id),
                 WorkLogAttachmentRespVO.class));
         return respVO;
     }
@@ -635,34 +636,30 @@ public class ErpWorkLogServiceImpl implements ErpWorkLogService {
         if (!isAttachmentEditableStatus(workLog.getStatus())) {
             throw exception(WORK_LOG_ATTACHMENT_STATUS_INVALID, workLog.getId());
         }
-        ErpFinAttachmentDO attachment = BeanUtils.toBean(createReqVO, ErpFinAttachmentDO.class);
-        attachment.setId(null);
-        attachment.setBizType(DocumentBizTypeConstants.WORK_LOG);
-        attachment.setBizId(workLog.getId());
-        attachmentMapper.insert(attachment);
-        return attachment.getId();
+        return documentAttachmentService.create(DocumentBizTypeConstants.WORK_LOG,
+                workLog.getId(), toAttachmentCreateReq(createReqVO));
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteWorkLogAttachment(Long id) {
-        ErpFinAttachmentDO attachment = attachmentMapper.selectById(id);
-        if (attachment == null
-                || !DocumentBizTypeConstants.WORK_LOG.equals(attachment.getBizType())) {
+        ErpFinAttachmentDO attachment = documentAttachmentService.getOwnedAttachment(
+                DocumentBizTypeConstants.WORK_LOG, id);
+        if (attachment == null) {
             throw exception(WORK_LOG_ATTACHMENT_NOT_EXISTS);
         }
         ErpWorkLogDO workLog = validateWorkLogExistsForUpdate(attachment.getBizId());
         if (!isAttachmentEditableStatus(workLog.getStatus())) {
             throw exception(WORK_LOG_ATTACHMENT_STATUS_INVALID, workLog.getId());
         }
-        attachmentMapper.deleteById(id);
+        documentAttachmentService.deleteById(id);
     }
 
     @Override
     public List<WorkLogAttachmentRespVO> getWorkLogAttachmentList(Long workLogId) {
         validateWorkLogExists(workLogId);
         return BeanUtils.toBean(
-                attachmentMapper.selectListByBiz(DocumentBizTypeConstants.WORK_LOG, workLogId),
+                documentAttachmentService.listByBiz(DocumentBizTypeConstants.WORK_LOG, workLogId),
                 WorkLogAttachmentRespVO.class);
     }
 
@@ -676,19 +673,19 @@ public class ErpWorkLogServiceImpl implements ErpWorkLogService {
         if (attachments == null) {
             return;
         }
+        List<DocumentAttachmentCreateReq> reqs = attachments.stream()
+                .map(ErpWorkLogServiceImpl::toAttachmentCreateReq)
+                .toList();
         if (replaceExisting) {
-            attachmentMapper.deleteByBiz(DocumentBizTypeConstants.WORK_LOG, logId);
+            documentAttachmentService.replaceAll(DocumentBizTypeConstants.WORK_LOG, logId, reqs);
+        } else {
+            documentAttachmentService.appendAll(DocumentBizTypeConstants.WORK_LOG, logId, reqs);
         }
-        if (CollUtil.isEmpty(attachments)) {
-            return;
-        }
-        for (WorkLogAttachmentSaveReqVO reqVO : attachments) {
-            ErpFinAttachmentDO attachment = BeanUtils.toBean(reqVO, ErpFinAttachmentDO.class);
-            attachment.setId(null);
-            attachment.setBizId(logId);
-            attachment.setBizType(DocumentBizTypeConstants.WORK_LOG);
-            attachmentMapper.insert(attachment);
-        }
+    }
+
+    private static DocumentAttachmentCreateReq toAttachmentCreateReq(WorkLogAttachmentSaveReqVO reqVO) {
+        return DocumentAttachmentCreateReq.from(reqVO.getFileId(), reqVO.getFileUrl(),
+                reqVO.getFileName(), reqVO.getFileSize(), reqVO.getRemark());
     }
 
     // ========== 金额计算 ==========

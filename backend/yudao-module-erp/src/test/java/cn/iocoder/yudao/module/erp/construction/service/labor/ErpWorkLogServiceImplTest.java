@@ -21,13 +21,14 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkLogI
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkTypeDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAttachmentMapper;
+import cn.iocoder.yudao.module.erp.construction.service.finance.DocumentAttachmentCreateReq;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpDocumentAttachmentService;
+import cn.iocoder.yudao.module.erp.construction.service.project.ErpDocumentEventService;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkLogItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkLogMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.enums.WorkLogStatusEnum;
-import cn.iocoder.yudao.module.erp.construction.service.project.ErpDocumentEventService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -88,7 +89,7 @@ class ErpWorkLogServiceImplTest {
     @Mock
     private ErpWorkLogItemMapper workLogItemMapper;
     @Mock
-    private ErpFinAttachmentMapper attachmentMapper;
+    private ErpDocumentAttachmentService documentAttachmentService;
     @Mock
     private ErpProjectService projectService;
     @Mock
@@ -1122,21 +1123,19 @@ class ErpWorkLogServiceImplTest {
     void createWorkLogAttachment_draftAndSubmittedAllowed_confirmedThrows() {
         when(workLogMapper.selectByIdForUpdate(WORK_LOG_ID))
                 .thenReturn(buildWorkLog(WorkLogStatusEnum.SUBMITTED.getStatus()));
-        doAnswer(inv -> {
-            ((ErpFinAttachmentDO) inv.getArgument(0)).setId(501L);
-            return 1;
-        }).when(attachmentMapper).insert(any(ErpFinAttachmentDO.class));
+        when(documentAttachmentService.create(eq(DocumentBizTypeConstants.WORK_LOG),
+                eq(WORK_LOG_ID), any(DocumentAttachmentCreateReq.class))).thenReturn(501L);
         WorkLogAttachmentSaveReqVO reqVO = buildAttachmentReq("https://example.com/checkin.jpg");
         reqVO.setBizId(WORK_LOG_ID);
 
         Long attachmentId = workLogService.createWorkLogAttachment(reqVO);
 
         assertThat(attachmentId).isEqualTo(501L);
-        ArgumentCaptor<ErpFinAttachmentDO> captor = ArgumentCaptor.forClass(ErpFinAttachmentDO.class);
-        verify(attachmentMapper).insert(captor.capture());
-        assertThat(captor.getValue().getBizType()).isEqualTo(DocumentBizTypeConstants.WORK_LOG);
-        assertThat(captor.getValue().getBizId()).isEqualTo(WORK_LOG_ID);
-        assertThat(captor.getValue().getFileUrl()).isEqualTo("https://example.com/checkin.jpg");
+        ArgumentCaptor<DocumentAttachmentCreateReq> captor =
+                ArgumentCaptor.forClass(DocumentAttachmentCreateReq.class);
+        verify(documentAttachmentService).create(
+                eq(DocumentBizTypeConstants.WORK_LOG), eq(WORK_LOG_ID), captor.capture());
+        assertThat(captor.getValue().fileUrl()).isEqualTo("https://example.com/checkin.jpg");
 
         when(workLogMapper.selectByIdForUpdate(WORK_LOG_ID))
                 .thenReturn(buildWorkLog(WorkLogStatusEnum.CONFIRMED.getStatus()));
@@ -1153,19 +1152,20 @@ class ErpWorkLogServiceImplTest {
                 .bizId(WORK_LOG_ID)
                 .fileUrl("https://example.com/checkin.jpg")
                 .build();
-        when(attachmentMapper.selectById(501L)).thenReturn(attachment);
+        when(documentAttachmentService.getOwnedAttachment(DocumentBizTypeConstants.WORK_LOG, 501L))
+                .thenReturn(attachment);
         when(workLogMapper.selectByIdForUpdate(WORK_LOG_ID))
                 .thenReturn(buildWorkLog(WorkLogStatusEnum.CONFIRMED.getStatus()));
 
         assertThatThrownBy(() -> workLogService.deleteWorkLogAttachment(501L))
                 .isInstanceOf(ServiceException.class)
                 .hasFieldOrPropertyWithValue("code", WORK_LOG_ATTACHMENT_STATUS_INVALID.getCode());
-        verify(attachmentMapper, never()).deleteById(any(Long.class));
+        verify(documentAttachmentService, never()).deleteById(any(Long.class));
 
         when(workLogMapper.selectByIdForUpdate(WORK_LOG_ID))
                 .thenReturn(buildWorkLog(WorkLogStatusEnum.SUBMITTED.getStatus()));
         workLogService.deleteWorkLogAttachment(501L);
-        verify(attachmentMapper).deleteById(501L);
+        verify(documentAttachmentService).deleteById(501L);
     }
 
     @Test
@@ -1190,13 +1190,10 @@ class ErpWorkLogServiceImplTest {
         Long logId = workLogService.saveAndLockWorkLog(reqVO);
 
         assertThat(logId).isEqualTo(WORK_LOG_ID);
-        ArgumentCaptor<ErpFinAttachmentDO> attCaptor = ArgumentCaptor.forClass(ErpFinAttachmentDO.class);
-        verify(attachmentMapper, times(2)).insert(attCaptor.capture());
-        assertThat(attCaptor.getAllValues()).allSatisfy(att -> {
-            assertThat(att.getBizType()).isEqualTo(DocumentBizTypeConstants.WORK_LOG);
-            assertThat(att.getBizId()).isEqualTo(WORK_LOG_ID);
-        });
-        assertThat(attCaptor.getAllValues()).extracting(ErpFinAttachmentDO::getFileUrl)
+        ArgumentCaptor<List<DocumentAttachmentCreateReq>> reqsCaptor = ArgumentCaptor.forClass(List.class);
+        verify(documentAttachmentService).appendAll(
+                eq(DocumentBizTypeConstants.WORK_LOG), eq(WORK_LOG_ID), reqsCaptor.capture());
+        assertThat(reqsCaptor.getValue()).extracting(DocumentAttachmentCreateReq::fileUrl)
                 .containsExactly("https://example.com/checkin-1.jpg", "https://example.com/checkin-2.jpg");
     }
 
@@ -1213,14 +1210,17 @@ class ErpWorkLogServiceImplTest {
         keepReq.setId(WORK_LOG_ID);
         keepReq.setAttachments(null);
         workLogService.updateWorkLog(keepReq);
-        verify(attachmentMapper, never()).deleteByBiz(any(), any());
+        verify(documentAttachmentService, never()).replaceAll(any(), any(), any());
 
         WorkLogSaveReqVO replaceReq = buildCreateReqVO(buildItemReq(11L, "FULL", null, null));
         replaceReq.setId(WORK_LOG_ID);
         replaceReq.setAttachments(List.of(buildAttachmentReq("https://example.com/new.jpg")));
         workLogService.updateWorkLog(replaceReq);
-        verify(attachmentMapper).deleteByBiz(DocumentBizTypeConstants.WORK_LOG, WORK_LOG_ID);
-        verify(attachmentMapper).insert(any(ErpFinAttachmentDO.class));
+        ArgumentCaptor<List<DocumentAttachmentCreateReq>> reqsCaptor = ArgumentCaptor.forClass(List.class);
+        verify(documentAttachmentService).replaceAll(
+                eq(DocumentBizTypeConstants.WORK_LOG), eq(WORK_LOG_ID), reqsCaptor.capture());
+        assertThat(reqsCaptor.getValue()).extracting(DocumentAttachmentCreateReq::fileUrl)
+                .containsExactly("https://example.com/new.jpg");
     }
 
     @Test
@@ -1234,7 +1234,7 @@ class ErpWorkLogServiceImplTest {
         when(workerService.getWorkerList(anyCollection())).thenReturn(List.of(
                 buildWorker(11L, "300", WORK_TYPE_ID)));
         when(workTypeService.getWorkTypeList(anyCollection())).thenReturn(List.of(buildWorkType(350)));
-        when(attachmentMapper.selectListByBiz(DocumentBizTypeConstants.WORK_LOG, WORK_LOG_ID))
+        when(documentAttachmentService.listByBiz(DocumentBizTypeConstants.WORK_LOG, WORK_LOG_ID))
                 .thenReturn(List.of(ErpFinAttachmentDO.builder()
                         .id(501L)
                         .bizType(DocumentBizTypeConstants.WORK_LOG)

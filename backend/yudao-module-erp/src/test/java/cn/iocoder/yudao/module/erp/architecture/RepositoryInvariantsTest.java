@@ -1,0 +1,720 @@
+package cn.iocoder.yudao.module.erp.architecture;
+
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * 仓库工程不变量与运行态守卫测试：用可执行检查替代纯文档约束（FIN-1 / DB-2 / DB-3 / RUNTIME-1 / RUNTIME-2）。
+ */
+class RepositoryInvariantsTest {
+
+    private static final Pattern MIGRATION_NAME_PATTERN =
+            Pattern.compile("^V([1-9][0-9]*)__[a-z0-9_]+\\.sql$");
+
+    private static final Pattern COST_LEDGER_WRITE_PATTERN = Pattern.compile(
+            "\\bprojectCostMapper\\.(?:insert|update|delete|reactivate)\\w*\\s*\\(");
+
+    private static final Pattern STOCK_LEDGER_WRITE_PATTERN = Pattern.compile(
+            "\\b(?:stockMapper|stockBatchMapper|batchMapper|stockBatchItemMapper|batchItemMapper|stockRecordMapper)"
+                    + "\\.(?:insert|update|delete)\\w*\\s*\\(");
+
+    private static final Pattern ATTACHMENT_WRITE_PATTERN = Pattern.compile(
+            "\\battachmentMapper\\.(?:insert|update|delete)\\w*\\s*\\(");
+
+    private static final Pattern EXTERNAL_PROCESS_PATTERN = Pattern.compile(
+            "\\bProcessBuilder\\b|Runtime\\.getRuntime\\(\\)\\.exec\\b");
+
+    private static final Pattern UPDATE_CALL_PATTERN = Pattern.compile("\\.update\\s*\\(");
+
+    private static final Pattern WRAPPER_SET_PATTERN = Pattern.compile("\\.set\\s*\\(");
+
+    private static final Pattern WRAPPER_INIT_PATTERN = Pattern.compile(
+            "(?:LambdaUpdateWrapper|UpdateWrapper)(?:\\s*<[^>]*>)?\\s+(\\w+)\\s*=");
+
+    // ========== 1. Live Repository Invariant Checks ==========
+
+    @Test
+    void fin1_costAndStockLedgers_haveSingleWriteOwner_andProfitReportUsesCostLedger() throws IOException {
+        Path repoRoot = resolveRepoRoot();
+        Map<String, String> erpSources = readJavaSources(repoRoot.resolve("backend/yudao-module-erp/src/main/java"));
+
+        assertThat(findCostLedgerWriteViolations(erpSources)).isEmpty();
+        assertThat(findStockLedgerWriteViolations(erpSources)).isEmpty();
+
+        String profitMapperSource = Files.readString(repoRoot.resolve(
+                "backend/yudao-module-erp/src/main/java/cn/iocoder/yudao/module/erp/construction/dal/mysql/report/"
+                        + "ErpProjectProfitReportMapper.java"), StandardCharsets.UTF_8);
+        assertThat(findProfitReportCostSourceViolations(profitMapperSource)).isEmpty();
+    }
+
+    @Test
+    void sto2_documentAttachments_haveSingleWriteOwner() throws IOException {
+        Path repoRoot = resolveRepoRoot();
+        Map<String, String> erpSources = readJavaSources(repoRoot.resolve("backend/yudao-module-erp/src/main/java"));
+
+        assertThat(findAttachmentWriteViolations(erpSources)).isEmpty();
+    }
+
+    @Test
+    void db2_flywayMigrations_areImmutableAndWellNamed() throws IOException {
+        Path repoRoot = resolveRepoRoot();
+        Map<String, String> frozenChecksums = loadFrozenChecksums();
+        assertThat(frozenChecksums).isNotEmpty();
+
+        Path migrationDir = repoRoot.resolve("backend/yudao-server/src/main/resources/db/migration");
+        Map<String, String> actualChecksums = new TreeMap<>();
+        try (Stream<Path> files = Files.list(migrationDir)) {
+            for (Path file : files.filter(Files::isRegularFile).toList()) {
+                actualChecksums.put(file.getFileName().toString(), sha256Hex(Files.readAllBytes(file)));
+            }
+        }
+
+        assertThat(findMigrationViolations(frozenChecksums, actualChecksums)).isEmpty();
+    }
+
+    @Test
+    void db3_mybatisPlusEntityUpdates_doNotUseUnconditionalWrapperSet() throws IOException {
+        Path repoRoot = resolveRepoRoot();
+        Map<String, String> sources = new LinkedHashMap<>();
+        for (String module : List.of("yudao-module-erp", "yudao-module-mcp", "yudao-module-agent")) {
+            sources.putAll(readJavaSources(repoRoot.resolve("backend/" + module + "/src/main/java")));
+        }
+
+        assertThat(findDb3Violations(sources)).isEmpty();
+    }
+
+    @Test
+    void runtime1_productionRuntime_isSelfContainedAndPureJava() throws IOException {
+        Path repoRoot = resolveRepoRoot();
+        String dockerfile = Files.readString(repoRoot.resolve("deploy/Dockerfile.backend"), StandardCharsets.UTF_8);
+        String composeProd = Files.readString(repoRoot.resolve("deploy/docker-compose.prod.yaml"), StandardCharsets.UTF_8);
+
+        Map<String, String> sources = new LinkedHashMap<>();
+        for (String module : List.of("yudao-module-erp", "yudao-module-mcp", "yudao-module-agent")) {
+            sources.putAll(readJavaSources(repoRoot.resolve("backend/" + module + "/src/main/java")));
+        }
+
+        assertThat(findRuntime1Violations(dockerfile, composeProd, sources)).isEmpty();
+    }
+
+    @Test
+    void runtime2_andDatasourceAndFlywayProdConfigs_matchInvariants() throws IOException {
+        Path repoRoot = resolveRepoRoot();
+        String composeProd = Files.readString(repoRoot.resolve("deploy/docker-compose.prod.yaml"), StandardCharsets.UTF_8);
+        String appLocal = Files.readString(
+                repoRoot.resolve("backend/yudao-server/src/main/resources/application-local.yaml"),
+                StandardCharsets.UTF_8);
+        String appProd = Files.readString(
+                repoRoot.resolve("backend/yudao-server/src/main/resources/application-prod.yaml"),
+                StandardCharsets.UTF_8);
+
+        assertThat(findRuntime2Violations(composeProd)).isEmpty();
+        assertThat(findDatasourceAndFlywayConfigViolations(appLocal, appProd)).isEmpty();
+    }
+
+    // ========== 2. Negative Self-Tests (Proving Each Enforcer Catches Real Violations) ==========
+
+    @Test
+    void negativeSelfTest_fin1_catchesRogueCostOrStockWriteAndDirectTableQuery() {
+        Map<String, String> badSources = Map.of(
+                "ErpBadFinanceServiceImpl.java",
+                "public void post() { projectCostMapper.insert(costDO); }",
+                "ErpBadPurchaseServiceImpl.java",
+                "public void deduct() { stockMapper.updateCountIncrement(1L, delta, false); }"
+        );
+
+        assertThat(findCostLedgerWriteViolations(badSources))
+                .singleElement()
+                .satisfies(msg -> assertThat(msg).contains("ErpProjectCostService"));
+        assertThat(findStockLedgerWriteViolations(badSources))
+                .singleElement()
+                .satisfies(msg -> assertThat(msg).contains("ErpStockLedgerService"));
+
+        String badReport = """
+                @Select("SELECT project_id, SUM(amount) FROM erp_payroll GROUP BY project_id")
+                List<ProjectCostRow> selectCostAmounts(Collection<Long> projectIds);
+                """;
+        assertThat(findProfitReportCostSourceViolations(badReport))
+                .isNotEmpty()
+                .anyMatch(msg -> msg.contains("erp_project_cost"));
+    }
+
+    @Test
+    void negativeSelfTest_sto2_catchesRogueAttachmentWrite() {
+        Map<String, String> badSources = Map.of(
+                "ErpBadWorkLogServiceImpl.java",
+                "public void save() { attachmentMapper.insert(att); }"
+        );
+
+        assertThat(findAttachmentWriteViolations(badSources))
+                .singleElement()
+                .satisfies(msg -> assertThat(msg).contains("ErpDocumentAttachmentService"));
+    }
+
+    @Test
+    void negativeSelfTest_db2_catchesModifiedMissingOrDuplicateMigration() {
+        Map<String, String> frozen = Map.of("V1__erp_schema.sql", "abc123");
+
+        assertThat(findMigrationViolations(frozen, Map.of("V1__erp_schema.sql", "tampered")))
+                .singleElement()
+                .satisfies(msg -> assertThat(msg).contains("V<n>__*.sql"));
+
+        assertThat(findMigrationViolations(frozen, Map.of("V1__renamed.sql", "abc123")))
+                .anyMatch(msg -> msg.contains("missing") && msg.contains("V1__erp_schema.sql"));
+
+        assertThat(findMigrationViolations(frozen, Map.of(
+                "V1__erp_schema.sql", "abc123",
+                "V71__first.sql", "111",
+                "V71__second.sql", "222")))
+                .singleElement()
+                .satisfies(msg -> assertThat(msg).contains("duplicate version V71"));
+    }
+
+    @Test
+    void negativeSelfTest_db3_catchesInlineAndVariableTwoArgWrapperSet() {
+        String inlineViolation = """
+                class BadService {
+                    void save(FooDO entity) {
+                        fooMapper.update(entity, new LambdaUpdateWrapper<FooDO>()
+                                .eq(FooDO::getId, entity.getId())
+                                .set(FooDO::getRemark, null));
+                    }
+                }
+                """;
+        String varViolation = """
+                class BadService {
+                    void save(FooDO entity) {
+                        LambdaUpdateWrapper<FooDO> wrapper = new LambdaUpdateWrapper<FooDO>()
+                                .eq(FooDO::getId, entity.getId());
+                        wrapper.set(FooDO::getRemark, null);
+                        fooMapper.update(entity, wrapper);
+                    }
+                }
+                """;
+
+        assertThat(findDb3Violations(Map.of("Inline.java", inlineViolation)))
+                .singleElement()
+                .satisfies(msg -> assertThat(msg)
+                        .contains(".set(entity.getX() == null, ...)")
+                        .contains("mapper.update(null, wrapper)"));
+
+        assertThat(findDb3Violations(Map.of("Var.java", varViolation)))
+                .singleElement()
+                .satisfies(msg -> assertThat(msg).contains("2-arg .set("));
+    }
+
+    @Test
+    void negativeSelfTest_runtime1_catchesMissingFontsHostMountAndProcessBuilder() {
+        String badDockerfile = "FROM eclipse-temurin:17-jre\nRUN apt-get install -y libreoffice\n";
+        String badCompose = "services:\n  workbench-backend:\n    volumes:\n      - /mnt/c/Windows/Fonts:/fonts\n";
+        Map<String, String> badSources = Map.of(
+                "PdfHelper.java", "void run() { new ProcessBuilder(\"soffice\"); }"
+        );
+
+        List<String> violations = findRuntime1Violations(badDockerfile, badCompose, badSources);
+        assertThat(violations)
+                .anyMatch(msg -> msg.contains("fonts-arphic-uming"))
+                .anyMatch(msg -> msg.contains("libreoffice"))
+                .anyMatch(msg -> msg.contains("/mnt/c/Windows/Fonts"))
+                .anyMatch(msg -> msg.contains("ProcessBuilder"));
+    }
+
+    @Test
+    void negativeSelfTest_runtime2AndConfigs_catchLoopbackAndDruidPreparedCache() {
+        String badCompose = "services:\n  workbench-backend:\n    environment:\n      DB_HOST: 127.0.0.1\n";
+        assertThat(findRuntime2Violations(badCompose))
+                .anyMatch(msg -> msg.contains("127.0.0.1"))
+                .anyMatch(msg -> msg.contains("host.docker.internal"));
+
+        String badLocal = "pool-prepared-statements: true\nmax-pool-prepared-statement-per-connection-size: 20\n";
+        String badProd = "pool-prepared-statements: false\nvalidate-on-migrate: false\n";
+        assertThat(findDatasourceAndFlywayConfigViolations(badLocal, badProd))
+                .anyMatch(msg -> msg.contains("application-local.yaml"))
+                .anyMatch(msg -> msg.contains("validate-on-migrate: true"));
+    }
+
+    // ========== 3. Pure Check Implementations ==========
+
+    static List<String> findCostLedgerWriteViolations(Map<String, String> sources) {
+        List<String> violations = new ArrayList<>();
+        sources.forEach((path, content) -> {
+            if (path.endsWith("ErpProjectCostServiceImpl.java")) {
+                return;
+            }
+            String stripped = stripCommentsAndStrings(content);
+            Matcher matcher = COST_LEDGER_WRITE_PATTERN.matcher(stripped);
+            if (matcher.find()) {
+                violations.add(path + ": direct cost ledger mutation (" + matcher.group().trim()
+                        + "); use ErpProjectCostService instead (FIN-1).");
+            }
+        });
+        return violations;
+    }
+
+    static List<String> findStockLedgerWriteViolations(Map<String, String> sources) {
+        List<String> violations = new ArrayList<>();
+        sources.forEach((path, content) -> {
+            if (path.endsWith("ErpStockLedgerServiceImpl.java")) {
+                return;
+            }
+            String stripped = stripCommentsAndStrings(content);
+            Matcher matcher = STOCK_LEDGER_WRITE_PATTERN.matcher(stripped);
+            if (matcher.find()) {
+                violations.add(path + ": direct stock/batch/record mutation (" + matcher.group().trim()
+                        + "); use ErpStockLedgerService.post/reverse instead (FIN-1 / D-026).");
+            }
+        });
+        return violations;
+    }
+
+    static List<String> findAttachmentWriteViolations(Map<String, String> sources) {
+        List<String> violations = new ArrayList<>();
+        sources.forEach((path, content) -> {
+            if (path.endsWith("ErpDocumentAttachmentServiceImpl.java")) {
+                return;
+            }
+            String stripped = stripCommentsAndStrings(content);
+            Matcher matcher = ATTACHMENT_WRITE_PATTERN.matcher(stripped);
+            if (matcher.find()) {
+                violations.add(path + ": direct attachment mutation (" + matcher.group().trim()
+                        + "); use ErpDocumentAttachmentService instead (STO-2).");
+            }
+        });
+        return violations;
+    }
+
+    static List<String> findProfitReportCostSourceViolations(String mapperSource) {
+        List<String> violations = new ArrayList<>();
+        int idx = mapperSource.indexOf("selectCostAmounts");
+        if (idx < 0) {
+            violations.add("ErpProjectProfitReportMapper must define selectCostAmounts querying erp_project_cost.");
+            return violations;
+        }
+        int start = Math.max(0, idx - 600);
+        String snippet = mapperSource.substring(start, idx);
+        if (!snippet.contains("FROM erp_project_cost")) {
+            violations.add("selectCostAmounts must query FROM erp_project_cost as single source of truth (FIN-1).");
+        }
+        for (String forbiddenTable : List.of("erp_payroll", "erp_fin_reimburse", "erp_machine_settlement", "erp_purchase_in")) {
+            if (snippet.contains(forbiddenTable)) {
+                violations.add("selectCostAmounts must not derive cost from " + forbiddenTable + "; use erp_project_cost (FIN-1).");
+            }
+        }
+        return violations;
+    }
+
+    static List<String> findMigrationViolations(Map<String, String> frozenChecksums, Map<String, String> actualChecksums) {
+        List<String> violations = new ArrayList<>();
+        for (Map.Entry<String, String> entry : frozenChecksums.entrySet()) {
+            String file = entry.getKey();
+            String expectedHash = entry.getValue();
+            String actualHash = actualChecksums.get(file);
+            if (actualHash == null) {
+                violations.add("Frozen Flyway migration missing or renamed: " + file
+                        + ". Never modify/rename applied migrations; add a higher V<n>__*.sql instead (DB-2).");
+            } else if (!expectedHash.equals(actualHash)) {
+                violations.add("Frozen Flyway migration modified: " + file
+                        + ". Never edit applied migrations; add a new higher V<n>__*.sql instead (DB-2).");
+            }
+        }
+
+        Set<Integer> seenVersions = new LinkedHashSet<>();
+        for (String file : actualChecksums.keySet()) {
+            Matcher matcher = MIGRATION_NAME_PATTERN.matcher(file);
+            if (!matcher.matches()) {
+                violations.add("Invalid Flyway migration filename: " + file + " (expected V<n>__<snake_case>.sql).");
+                continue;
+            }
+            int version = Integer.parseInt(matcher.group(1));
+            if (!seenVersions.add(version)) {
+                violations.add("Flyway migration duplicate version V" + version + " in " + file + " (DB-2).");
+            }
+        }
+        return violations;
+    }
+
+    static List<String> findDb3Violations(Map<String, String> sources) {
+        List<String> violations = new ArrayList<>();
+        for (Map.Entry<String, String> entry : sources.entrySet()) {
+            String path = entry.getKey();
+            String cleaned = stripCommentsAndStrings(entry.getValue());
+            Matcher updateMatcher = UPDATE_CALL_PATTERN.matcher(cleaned);
+            while (updateMatcher.find()) {
+                int openParen = cleaned.indexOf('(', updateMatcher.start());
+                int closeParen = findMatchingParen(cleaned, openParen);
+                if (closeParen < 0) {
+                    continue;
+                }
+                List<String> args = splitTopLevelArgs(cleaned.substring(openParen + 1, closeParen));
+                if (args.size() != 2) {
+                    continue;
+                }
+                String entityArg = args.get(0).trim();
+                String wrapperArg = args.get(1).trim();
+                if ("null".equals(entityArg)) {
+                    continue;
+                }
+                if (wrapperArg.contains("LambdaUpdateWrapper") || wrapperArg.contains("UpdateWrapper")) {
+                    checkWrapperSetCalls(path, wrapperArg, violations);
+                } else if (wrapperArg.matches("[a-zA-Z_][a-zA-Z0-9_]*")) {
+                    int windowStart = Math.max(0, updateMatcher.start() - 2500);
+                    String context = cleaned.substring(windowStart, updateMatcher.start());
+                    if (declaresUpdateWrapper(context, wrapperArg)) {
+                        checkWrapperVariableSetCalls(path, context, wrapperArg, violations);
+                    }
+                }
+            }
+        }
+        return violations;
+    }
+
+    private static boolean declaresUpdateWrapper(String context, String varName) {
+        Matcher m = WRAPPER_INIT_PATTERN.matcher(context);
+        while (m.find()) {
+            if (varName.equals(m.group(1))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void checkWrapperVariableSetCalls(String path, String context, String varName, List<String> violations) {
+        int declIdx = -1;
+        Matcher m = WRAPPER_INIT_PATTERN.matcher(context);
+        while (m.find()) {
+            if (varName.equals(m.group(1))) {
+                declIdx = m.start();
+            }
+        }
+        if (declIdx < 0) {
+            return;
+        }
+        String scope = context.substring(declIdx);
+        // Check initializer chain and subsequent varName.set(...) calls
+        int eqIdx = scope.indexOf('=');
+        int semiIdx = findStatementSemicolon(scope, eqIdx + 1);
+        if (eqIdx >= 0 && semiIdx > eqIdx) {
+            checkWrapperSetCalls(path, scope.substring(eqIdx + 1, semiIdx), violations);
+        }
+        Pattern chainedVarSet = Pattern.compile("\\b" + Pattern.quote(varName) + "\\s*\\.set\\s*\\(");
+        Matcher setMatcher = chainedVarSet.matcher(scope);
+        while (setMatcher.find()) {
+            int openParen = scope.indexOf('(', setMatcher.start());
+            int closeParen = findMatchingParen(scope, openParen);
+            if (closeParen > openParen) {
+                validateSetArgs(path, scope.substring(openParen + 1, closeParen), violations);
+            }
+        }
+    }
+
+    private static void checkWrapperSetCalls(String path, String wrapperExpr, List<String> violations) {
+        Matcher setMatcher = WRAPPER_SET_PATTERN.matcher(wrapperExpr);
+        while (setMatcher.find()) {
+            int openParen = wrapperExpr.indexOf('(', setMatcher.start());
+            int closeParen = findMatchingParen(wrapperExpr, openParen);
+            if (closeParen > openParen) {
+                validateSetArgs(path, wrapperExpr.substring(openParen + 1, closeParen), violations);
+            }
+        }
+    }
+
+    private static void validateSetArgs(String path, String insideParens, List<String> violations) {
+        List<String> setArgs = splitTopLevelArgs(insideParens);
+        if (setArgs.size() == 2) {
+            violations.add(path + ": mapper.update(entity, wrapper) uses 2-arg .set(" + insideParens.trim()
+                    + "), which causes PostgreSQL duplicate column assignment when entity field is non-null. "
+                    + "Use 3-arg .set(entity.getX() == null, ...) or mapper.update(null, wrapper) (DB-3).");
+        }
+    }
+
+    static List<String> findRuntime1Violations(String dockerfile, String composeProd, Map<String, String> sources) {
+        List<String> violations = new ArrayList<>();
+        for (String required : List.of(
+                "fonts-arphic-uming", "fonts-wqy-zenhei",
+                "ERP_CONSTRUCTION_LOG_PDF_FONT_PATH", "-Djava.awt.headless=true")) {
+            if (!dockerfile.contains(required)) {
+                violations.add("deploy/Dockerfile.backend must include '" + required + "' (RUNTIME-1).");
+            }
+        }
+        String lowerDocker = dockerfile.toLowerCase();
+        for (String forbidden : List.of("python", "libreoffice", "soffice")) {
+            if (lowerDocker.contains(forbidden)) {
+                violations.add("deploy/Dockerfile.backend must not depend on external tool '" + forbidden + "' (RUNTIME-1).");
+            }
+        }
+        if (!composeProd.contains("-Djava.awt.headless=true")) {
+            violations.add("deploy/docker-compose.prod.yaml must enable -Djava.awt.headless=true (RUNTIME-1).");
+        }
+        for (String forbiddenMount : List.of("/mnt/c/Windows/Fonts", "/usr/share/fonts")) {
+            if (composeProd.contains(forbiddenMount)) {
+                violations.add("deploy/docker-compose.prod.yaml must not bind host font directory " + forbiddenMount + " (RUNTIME-1).");
+            }
+        }
+        sources.forEach((path, content) -> {
+            String stripped = stripCommentsAndStrings(content);
+            Matcher m = EXTERNAL_PROCESS_PATTERN.matcher(stripped);
+            if (m.find()) {
+                violations.add(path + ": external command invocation '" + m.group() + "' is forbidden; use pure Java (RUNTIME-1).");
+            }
+        });
+        return violations;
+    }
+
+    static List<String> findRuntime2Violations(String composeProd) {
+        List<String> violations = new ArrayList<>();
+        for (String key : List.of("DB_HOST", "REDIS_HOST")) {
+            Matcher m = Pattern.compile("\\b" + key + "\\s*:\\s*([^\\s#]+)").matcher(composeProd);
+            while (m.find()) {
+                String value = m.group(1);
+                if (value.contains("127.0.0.1") || value.contains("localhost")) {
+                    violations.add("deploy/docker-compose.prod.yaml " + key + " must use Docker service name, not "
+                            + value + " (RUNTIME-2).");
+                }
+            }
+        }
+        if (!composeProd.contains("host.docker.internal:host-gateway")) {
+            violations.add("deploy/docker-compose.prod.yaml must map host.docker.internal:host-gateway (RUNTIME-2).");
+        }
+        return violations;
+    }
+
+    static List<String> findDatasourceAndFlywayConfigViolations(String appLocalYaml, String appProdYaml) {
+        List<String> violations = new ArrayList<>();
+        checkYamlFlag(violations, "application-local.yaml", appLocalYaml, "pool-prepared-statements: false");
+        checkYamlFlag(violations, "application-local.yaml", appLocalYaml, "max-pool-prepared-statement-per-connection-size: 0");
+        checkYamlFlag(violations, "application-prod.yaml", appProdYaml, "pool-prepared-statements: false");
+        checkYamlFlag(violations, "application-prod.yaml", appProdYaml, "max-pool-prepared-statement-per-connection-size: 0");
+        checkYamlFlag(violations, "application-prod.yaml", appProdYaml, "validate-on-migrate: true");
+        checkYamlFlag(violations, "application-prod.yaml", appProdYaml, "out-of-order: false");
+        return violations;
+    }
+
+    private static void checkYamlFlag(List<String> violations, String filename, String content, String expectedLine) {
+        if (!content.contains(expectedLine)) {
+            violations.add(filename + " must contain '" + expectedLine + "'.");
+        }
+    }
+
+    // ========== 4. Helpers ==========
+
+    private static Path resolveRepoRoot() {
+        Path current = Path.of(System.getProperty("user.dir")).toAbsolutePath();
+        while (current != null) {
+            if (Files.exists(current.resolve("AGENTS.md"))
+                    && Files.exists(current.resolve("deploy/Dockerfile.backend"))) {
+                return current;
+            }
+            current = current.getParent();
+        }
+        throw new IllegalStateException("Could not resolve repository root from " + System.getProperty("user.dir"));
+    }
+
+    private static Map<String, String> readJavaSources(Path root) throws IOException {
+        Map<String, String> files = new TreeMap<>();
+        if (!Files.exists(root)) {
+            return files;
+        }
+        try (Stream<Path> walk = Files.walk(root)) {
+            for (Path path : walk.filter(p -> p.toString().endsWith(".java")).sorted().toList()) {
+                files.put(root.relativize(path).toString(), Files.readString(path, StandardCharsets.UTF_8));
+            }
+        }
+        return files;
+    }
+
+    private static Map<String, String> loadFrozenChecksums() throws IOException {
+        Map<String, String> map = new TreeMap<>();
+        try (InputStream is = RepositoryInvariantsTest.class.getResourceAsStream("/architecture/frozen-migrations.sha256")) {
+            assertThat(is).as("frozen-migrations.sha256 test resource must exist").isNotNull();
+            String text = new String(is.readAllBytes(), StandardCharsets.UTF_8);
+            for (String line : text.split("\\R")) {
+                String trimmed = line.trim();
+                if (trimmed.isEmpty()) {
+                    continue;
+                }
+                String[] parts = trimmed.split("\\s+", 2);
+                assertThat(parts).hasSize(2);
+                map.put(parts[1], parts[0]);
+            }
+        }
+        return map;
+    }
+
+    private static String sha256Hex(byte[] bytes) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(digest.digest(bytes));
+        } catch (Exception ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    /**
+     * 剥离 Java 注释与字符串字面量内容（保留等长空格占位），避免注释示例触发静态规则误报。
+     */
+    static String stripCommentsAndStrings(String source) {
+        StringBuilder out = new StringBuilder(source.length());
+        int n = source.length();
+        int i = 0;
+        while (i < n) {
+            char c = source.charAt(i);
+            if (c == '/' && i + 1 < n && source.charAt(i + 1) == '/') {
+                out.append("  ");
+                i += 2;
+                while (i < n && source.charAt(i) != '\n') {
+                    out.append(' ');
+                    i++;
+                }
+            } else if (c == '/' && i + 1 < n && source.charAt(i + 1) == '*') {
+                out.append("  ");
+                i += 2;
+                while (i < n) {
+                    if (source.charAt(i) == '*' && i + 1 < n && source.charAt(i + 1) == '/') {
+                        out.append("  ");
+                        i += 2;
+                        break;
+                    }
+                    out.append(source.charAt(i) == '\n' ? '\n' : ' ');
+                    i++;
+                }
+            } else if (c == '"' && i + 2 < n && source.charAt(i + 1) == '"' && source.charAt(i + 2) == '"') {
+                out.append("\"\"\"");
+                i += 3;
+                while (i < n) {
+                    if (source.charAt(i) == '"' && i + 2 < n
+                            && source.charAt(i + 1) == '"' && source.charAt(i + 2) == '"') {
+                        out.append("\"\"\"");
+                        i += 3;
+                        break;
+                    }
+                    out.append(source.charAt(i) == '\n' ? '\n' : ' ');
+                    i++;
+                }
+            } else if (c == '"') {
+                out.append('"');
+                i++;
+                while (i < n) {
+                    char sc = source.charAt(i);
+                    if (sc == '\\' && i + 1 < n) {
+                        out.append("  ");
+                        i += 2;
+                    } else if (sc == '"') {
+                        out.append('"');
+                        i++;
+                        break;
+                    } else {
+                        out.append(' ');
+                        i++;
+                    }
+                }
+            } else if (c == '\'') {
+                out.append('\'');
+                i++;
+                while (i < n) {
+                    char sc = source.charAt(i);
+                    if (sc == '\\' && i + 1 < n) {
+                        out.append("  ");
+                        i += 2;
+                    } else if (sc == '\'') {
+                        out.append('\'');
+                        i++;
+                        break;
+                    } else {
+                        out.append(' ');
+                        i++;
+                    }
+                }
+            } else {
+                out.append(c);
+                i++;
+            }
+        }
+        return out.toString();
+    }
+
+    private static int findMatchingParen(String text, int openParenIndex) {
+        if (openParenIndex < 0 || openParenIndex >= text.length() || text.charAt(openParenIndex) != '(') {
+            return -1;
+        }
+        int depth = 0;
+        for (int i = openParenIndex; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '(') {
+                depth++;
+            } else if (c == ')') {
+                depth--;
+                if (depth == 0) {
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private static int findStatementSemicolon(String text, int startIndex) {
+        int parenDepth = 0;
+        for (int i = Math.max(0, startIndex); i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '(') {
+                parenDepth++;
+            } else if (c == ')' && parenDepth > 0) {
+                parenDepth--;
+            } else if (c == ';' && parenDepth == 0) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static List<String> splitTopLevelArgs(String text) {
+        List<String> args = new ArrayList<>();
+        int parenDepth = 0;
+        int angleDepth = 0;
+        int braceDepth = 0;
+        int start = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '(') {
+                parenDepth++;
+            } else if (c == ')' && parenDepth > 0) {
+                parenDepth--;
+            } else if (c == '{') {
+                braceDepth++;
+            } else if (c == '}' && braceDepth > 0) {
+                braceDepth--;
+            } else if (c == '<') {
+                angleDepth++;
+            } else if (c == '>' && angleDepth > 0 && (i == 0 || text.charAt(i - 1) != '-')) {
+                angleDepth--;
+            } else if (c == ',' && parenDepth == 0 && braceDepth == 0 && angleDepth == 0) {
+                args.add(text.substring(start, i));
+                start = i + 1;
+            }
+        }
+        String tail = text.substring(start).trim();
+        if (!tail.isEmpty()) {
+            args.add(tail);
+        }
+        return args;
+    }
+
+}

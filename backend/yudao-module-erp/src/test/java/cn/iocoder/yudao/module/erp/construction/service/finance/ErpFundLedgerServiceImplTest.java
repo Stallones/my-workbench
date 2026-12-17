@@ -27,20 +27,18 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentM
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectDocMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
-import cn.iocoder.yudao.module.erp.construction.service.labor.ErpTeamService;
-import cn.iocoder.yudao.module.erp.construction.service.labor.ErpWorkerService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.payable.CounterpartyKey;
+import cn.iocoder.yudao.module.erp.construction.service.finance.payable.CounterpartyResolver;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpAccountDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpFinancePaymentDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpFinancePaymentItemDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseReturnDO;
-import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
 import cn.iocoder.yudao.module.erp.dal.mysql.finance.ErpFinancePaymentItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseReturnMapper;
 import cn.iocoder.yudao.module.erp.enums.common.ErpBizTypeEnum;
-import cn.iocoder.yudao.module.system.service.user.AdminUserService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -51,6 +49,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -109,11 +109,7 @@ class ErpFundLedgerServiceImplTest {
     @Mock
     private ErpProjectService projectService;
     @Mock
-    private ErpWorkerService workerService;
-    @Mock
-    private ErpTeamService teamService;
-    @Mock
-    private AdminUserService adminUserService;
+    private CounterpartyResolver counterpartyResolver;
 
     @InjectMocks
     private ErpFundLedgerServiceImpl fundLedgerService;
@@ -958,8 +954,8 @@ class ErpFundLedgerServiceImplTest {
         when(accountTransferMapper.selectListForLedger(ACCOUNT_ID, END_DATE)).thenReturn(List.of());
         when(otherEntryMapper.selectListForLedger(ACCOUNT_ID, END_DATE)).thenReturn(List.of());
         when(erpAdapter.getAccountMap(anyCollection())).thenReturn(Map.of(ACCOUNT_ID, account()));
-        when(erpAdapter.getSupplierMap(anyCollection())).thenReturn(Map.of(
-                10L, ErpSupplierDO.builder().id(10L).name("分包队").build()));
+        when(counterpartyResolver.resolveNames(anyCollection())).thenReturn(Map.of(
+                new CounterpartyKey("SUBCONTRACTOR", 10L), "分包队"));
 
         FundLedgerPageRespVO result = fundLedgerService.getFundLedgerPage(reqVO);
 

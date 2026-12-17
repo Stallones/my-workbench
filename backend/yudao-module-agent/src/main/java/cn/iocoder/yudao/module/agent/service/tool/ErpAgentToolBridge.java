@@ -3,21 +3,14 @@ package cn.iocoder.yudao.module.agent.service.tool;
 import cn.hutool.core.exceptions.ExceptionUtil;
 import cn.hutool.core.util.IdUtil;
 import cn.hutool.core.util.StrUtil;
-import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
-import cn.iocoder.yudao.framework.common.enums.UserTypeEnum;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
-import cn.iocoder.yudao.framework.security.core.LoginUser;
 import cn.iocoder.yudao.module.agent.controller.admin.vo.AgentToolTraceVO;
-import cn.iocoder.yudao.module.mcp.framework.config.McpServerProperties;
+import cn.iocoder.yudao.module.mcp.framework.security.McpGatewayIdentityExecutor;
 import cn.iocoder.yudao.module.mcp.framework.support.McpAuditContext;
 import cn.iocoder.yudao.module.mcp.framework.support.McpIsoJsonSupport;
 import cn.iocoder.yudao.module.mcp.framework.support.McpToolResult;
 import cn.iocoder.yudao.module.mcp.tool.McpToolSupport;
 import cn.iocoder.yudao.module.mcp.tool.gateway.ErpGatewayTool;
-import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
-import cn.iocoder.yudao.module.system.service.permission.PermissionService;
-import cn.iocoder.yudao.module.system.service.permission.RoleService;
-import cn.iocoder.yudao.module.system.service.user.AdminUserService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.ToolResultBlock;
@@ -27,9 +20,6 @@ import io.agentscope.core.tool.Toolkit;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.AccessDeniedException;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContext;
-import org.springframework.security.core.context.SecurityContextHolder;
 import reactor.core.publisher.Mono;
 
 import java.time.LocalDate;
@@ -37,9 +27,6 @@ import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
-
-import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
-import static cn.iocoder.yudao.module.mcp.enums.McpErrorCodeConstants.MCP_GATEWAY_USER_INVALID;
 
 /**
  * 进程内三工具桥接器（按方案 2A 实现）：
@@ -54,10 +41,7 @@ import static cn.iocoder.yudao.module.mcp.enums.McpErrorCodeConstants.MCP_GATEWA
 public class ErpAgentToolBridge {
 
     private final ErpGatewayTool erpGatewayTool;
-    private final McpServerProperties mcpServerProperties;
-    private final AdminUserService adminUserService;
-    private final PermissionService permissionService;
-    private final RoleService roleService;
+    private final McpGatewayIdentityExecutor gatewayIdentityExecutor;
     private final ObjectMapper objectMapper;
 
     private final String traceId;
@@ -405,48 +389,7 @@ public class ErpAgentToolBridge {
      * 统一切换为受限网关账号 {@code ai-gateway}，并设置单次调用唯一的 {@code callTraceId}。
      */
     protected <T> T executeAsGateway(String callTraceId, Supplier<T> supplier) {
-        String username = StrUtil.blankToDefault(mcpServerProperties.getGatewayUsername(), "ai-gateway");
-        AdminUserDO gatewayUser = adminUserService.getUserByUsername(username);
-        if (gatewayUser == null || !CommonStatusEnum.isEnable(gatewayUser.getStatus())) {
-            throw exception(MCP_GATEWAY_USER_INVALID, username);
-        }
-        Set<Long> roleIds = permissionService.getUserRoleIdListByUserIdFromCache(gatewayUser.getId());
-        if (roleService.hasAnySuperAdmin(roleIds)) {
-            throw exception(MCP_GATEWAY_USER_INVALID, username);
-        }
-
-        Map<String, String> info = new HashMap<>();
-        info.put(LoginUser.INFO_KEY_NICKNAME, StrUtil.blankToDefault(gatewayUser.getNickname(), gatewayUser.getUsername()));
-        if (gatewayUser.getDeptId() != null) {
-            info.put(LoginUser.INFO_KEY_DEPT_ID, String.valueOf(gatewayUser.getDeptId()));
-        }
-        LoginUser gatewayLoginUser = new LoginUser()
-                .setId(gatewayUser.getId())
-                .setUserType(UserTypeEnum.ADMIN.getValue())
-                .setInfo(info);
-
-        SecurityContext previousContext = SecurityContextHolder.getContext();
-        try {
-            SecurityContext gatewayContext = SecurityContextHolder.createEmptyContext();
-            gatewayContext.setAuthentication(
-                    new UsernamePasswordAuthenticationToken(gatewayLoginUser, null, Collections.emptyList()));
-            SecurityContextHolder.setContext(gatewayContext);
-            McpAuditContext.clear();
-            if (StrUtil.isNotBlank(callTraceId)) {
-                McpAuditContext.setTraceId(callTraceId);
-            }
-            if (defaultProjectId != null) {
-                McpAuditContext.setProjectId(defaultProjectId);
-            }
-            return supplier.get();
-        } finally {
-            McpAuditContext.clear();
-            if (previousContext != null && previousContext.getAuthentication() != null) {
-                SecurityContextHolder.setContext(previousContext);
-            } else {
-                SecurityContextHolder.clearContext();
-            }
-        }
+        return gatewayIdentityExecutor.executeAsGateway(callTraceId, defaultProjectId, supplier);
     }
 
     private <T extends Throwable> T findCause(Throwable ex, Class<T> targetClass) {

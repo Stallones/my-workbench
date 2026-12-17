@@ -7,35 +7,14 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinInvoiceDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinOtherEntryDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinOwnerReceiptDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpMealRecordDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineShiftDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpFinCostCodeDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectCostDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinInvoiceMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinOtherEntryMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinOwnerReceiptMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealRecordMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineShiftMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectCostMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
+import cn.iocoder.yudao.module.erp.construction.service.finance.payable.DocumentNoResolver;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
-import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
-import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseReturnDO;
-import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInMapper;
-import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseReturnMapper;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,9 +22,7 @@ import org.springframework.validation.annotation.Validated;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.util.Collection;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -75,27 +52,7 @@ public class ErpProjectCostServiceImpl implements ErpProjectCostService {
     @Resource
     private ErpCostCodeService costCodeService;
     @Resource
-    private ErpPurchaseInMapper purchaseInMapper;
-    @Resource
-    private ErpPurchaseReturnMapper purchaseReturnMapper;
-    @Resource
-    private ErpPayrollMapper payrollMapper;
-    @Resource
-    private ErpFinReimburseMapper reimburseMapper;
-    @Resource
-    private ErpMachineSettlementMapper machineSettlementMapper;
-    @Resource
-    private ErpMachineShiftMapper machineShiftMapper;
-    @Resource
-    private ErpFinOtherEntryMapper otherEntryMapper;
-    @Resource
-    private ErpFinPaymentMapper paymentMapper;
-    @Resource
-    private ErpFinOwnerReceiptMapper ownerReceiptMapper;
-    @Resource
-    private ErpFinInvoiceMapper finInvoiceMapper;
-    @Resource
-    private ErpMealRecordMapper mealRecordMapper;
+    private DocumentNoResolver documentNoResolver;
 
     @Override
     public Long addCost(ProjectCostSaveReqVO createReqVO) {
@@ -339,48 +296,13 @@ public class ErpProjectCostServiceImpl implements ErpProjectCostService {
         if (idsByType.isEmpty()) {
             return;
         }
-        Map<String, Map<Long, String>> noByType = new HashMap<>();
-        idsByType.forEach((sourceType, ids) -> noByType.put(sourceType, loadSourceNos(sourceType, ids)));
+        Map<String, Map<Long, String>> noByType = documentNoResolver.resolveDocumentNos(idsByType);
         for (ProjectCostRespVO vo : voList) {
             Map<Long, String> noMap = noByType.get(vo.getSourceType());
             if (noMap != null) {
                 vo.setSourceNo(noMap.get(vo.getSourceId()));
             }
         }
-    }
-
-    private Map<Long, String> loadSourceNos(String sourceType, Collection<Long> ids) {
-        return switch (sourceType) {
-            case DocumentBizTypeConstants.PURCHASE_IN -> convertMap(
-                    purchaseInMapper.selectBatchIds(ids), ErpPurchaseInDO::getId, ErpPurchaseInDO::getNo);
-            case DocumentBizTypeConstants.PURCHASE_RETURN, DocumentBizTypeConstants.PURCHASE_RETURN_DIFF ->
-                    convertMap(purchaseReturnMapper.selectBatchIds(ids),
-                            ErpPurchaseReturnDO::getId, ErpPurchaseReturnDO::getNo);
-            case DocumentBizTypeConstants.PAYROLL -> convertMap(
-                    payrollMapper.selectBatchIds(ids), ErpPayrollDO::getId, ErpPayrollDO::getNo);
-            case DocumentBizTypeConstants.REIMBURSE -> convertMap(
-                    reimburseMapper.selectBatchIds(ids), ErpFinReimburseDO::getId, ErpFinReimburseDO::getNo);
-            case DocumentBizTypeConstants.MACHINE_SETTLEMENT -> convertMap(
-                    machineSettlementMapper.selectBatchIds(ids),
-                    ErpMachineSettlementDO::getId, ErpMachineSettlementDO::getNo);
-            case DocumentBizTypeConstants.MACHINE_SHIFT -> convertMap(
-                    machineShiftMapper.selectBatchIds(ids),
-                    ErpMachineShiftDO::getId, ErpMachineShiftDO::getNo);
-            case DocumentBizTypeConstants.OTHER_ENTRY -> convertMap(
-                    otherEntryMapper.selectBatchIds(ids), ErpFinOtherEntryDO::getId, ErpFinOtherEntryDO::getNo);
-            case DocumentBizTypeConstants.PAYMENT -> convertMap(
-                    paymentMapper.selectBatchIds(ids), ErpFinPaymentDO::getId, ErpFinPaymentDO::getNo);
-            case DocumentBizTypeConstants.OWNER_RECEIPT -> convertMap(
-                    ownerReceiptMapper.selectBatchIds(ids),
-                    ErpFinOwnerReceiptDO::getId, ErpFinOwnerReceiptDO::getNo);
-            case DocumentBizTypeConstants.FIN_INVOICE -> convertMap(
-                    finInvoiceMapper.selectBatchIds(ids),
-                    ErpFinInvoiceDO::getId, ErpFinInvoiceDO::getNo);
-            case DocumentBizTypeConstants.MEAL_RECORD -> mealRecordMapper == null ? Collections.emptyMap()
-                    : convertMap(mealRecordMapper.selectBatchIds(ids),
-                    ErpMealRecordDO::getId, ErpMealRecordDO::getNo);
-            default -> Collections.emptyMap();
-        };
     }
 
 }

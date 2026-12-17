@@ -9,9 +9,15 @@ import cn.iocoder.yudao.module.mcp.controller.admin.vision.vo.AiVisionPurchaseEx
 import cn.iocoder.yudao.module.mcp.controller.admin.vision.vo.AiVisionReimburseExtractRespVO;
 import cn.iocoder.yudao.module.mcp.dal.dataobject.model.ErpAiModelConfigDO;
 import cn.iocoder.yudao.module.mcp.dal.mysql.model.ErpAiModelConfigMapper;
-import cn.iocoder.yudao.module.mcp.enums.AiModelProviderEnum;
 import cn.iocoder.yudao.module.mcp.enums.AiModelPurposeEnum;
 import cn.iocoder.yudao.module.mcp.enums.McpErrorCodeConstants;
+import cn.iocoder.yudao.module.mcp.framework.config.McpServerProperties;
+import cn.iocoder.yudao.module.mcp.framework.provider.AiModelsFetchRequest;
+import cn.iocoder.yudao.module.mcp.framework.provider.AiModelsFetchResult;
+import cn.iocoder.yudao.module.mcp.framework.provider.AiProviderClient;
+import cn.iocoder.yudao.module.mcp.framework.provider.AiProviderRequest;
+import cn.iocoder.yudao.module.mcp.framework.provider.AiProviderResponse;
+import cn.iocoder.yudao.module.mcp.framework.support.AiUploadImageStager;
 import cn.iocoder.yudao.module.mcp.framework.support.ModelCryptoService;
 import cn.iocoder.yudao.module.mcp.service.model.ErpAiModelConfigService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -24,8 +30,8 @@ import org.springframework.mock.web.MockMultipartFile;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -53,19 +59,27 @@ class AiVisionExtractServiceImplTest {
 
     @BeforeEach
     void setUp() {
+        AiProviderClient fakeProviderClient = new AiProviderClient() {
+            @Override
+            public AiProviderResponse chat(AiProviderRequest request) {
+                return new AiProviderResponse(stubModelResponse, Collections.emptyList(), stubModelResponse);
+            }
+
+            @Override
+            public AiModelsFetchResult listModels(AiModelsFetchRequest request) {
+                throw new UnsupportedOperationException();
+            }
+        };
+        AiUploadImageStager stager = new AiUploadImageStager(new McpServerProperties(), fileService);
         service = new AiVisionExtractServiceImpl(
                 modelConfigService,
                 fileService,
                 modelCryptoService,
                 supplierService,
+                fakeProviderClient,
+                stager,
                 objectMapper
-        ) {
-            @Override
-            protected String invokeVisionModel(ErpAiModelConfigDO config, String apiKey,
-                                               String prompt, String mimeType, String base64Image, String sourceFilename) {
-                return stubModelResponse;
-            }
-        };
+        );
         lenient().when(modelCryptoService.decrypt("enc-key")).thenReturn("raw-key");
     }
 
@@ -78,7 +92,7 @@ class AiVisionExtractServiceImplTest {
                 .isEqualTo(McpErrorCodeConstants.AI_VISION_IMAGE_INVALID.getCode());
 
         MockMultipartFile oversized = new MockMultipartFile("file", "big.png", "image/png",
-                new byte[(int) AiVisionExtractServiceImpl.MAX_IMAGE_BYTES + 1]);
+                new byte[(int) AiUploadImageStager.MAX_IMAGE_BYTES + 1]);
         assertThatThrownBy(() -> service.extractReimburse(oversized, null))
                 .isInstanceOf(ServiceException.class)
                 .extracting("code")
@@ -95,8 +109,10 @@ class AiVisionExtractServiceImplTest {
     @Test
     void getActiveVisionModelConfig_followsPriorityAndThrowsWhenMissing() {
         ErpAiModelConfigMapper mapper = org.mockito.Mockito.mock(ErpAiModelConfigMapper.class);
+        AiProviderClient unusedClient = org.mockito.Mockito.mock(AiProviderClient.class);
         cn.iocoder.yudao.module.mcp.service.model.ErpAiModelConfigServiceImpl realModelService =
-                new cn.iocoder.yudao.module.mcp.service.model.ErpAiModelConfigServiceImpl(mapper, modelCryptoService);
+                new cn.iocoder.yudao.module.mcp.service.model.ErpAiModelConfigServiceImpl(
+                        mapper, modelCryptoService, unusedClient);
 
         ErpAiModelConfigDO defaultModel = ErpAiModelConfigDO.builder()
                 .id(1L).name("Default-Model").purpose(AiModelPurposeEnum.GENERAL.getCode()).isDefault(true).status(0).build();
@@ -114,54 +130,6 @@ class AiVisionExtractServiceImplTest {
                 .isInstanceOf(ServiceException.class)
                 .extracting("code")
                 .isEqualTo(McpErrorCodeConstants.AI_VISION_MODEL_NOT_CONFIGURED.getCode());
-    }
-
-    @Test
-    @SuppressWarnings("unchecked")
-    void protocolHelpers_supportAllFourProviders() {
-        ErpAiModelConfigDO openaiConfig = ErpAiModelConfigDO.builder()
-                .provider("OPENAI_COMPAT").baseUrl("https://api.openai.com/v1").modelId("gpt-4o").build();
-        assertThat(service.buildProviderUrl(openaiConfig, AiModelProviderEnum.OPENAI_COMPAT, "k"))
-                .isEqualTo("https://api.openai.com/v1/chat/completions");
-        Map<String, Object> openaiBody = service.buildProviderRequestBody(
-                openaiConfig, AiModelProviderEnum.OPENAI_COMPAT, "hi", "image/png", "QUJD");
-        assertThat((List<?>) openaiBody.get("messages")).hasSize(1);
-        assertThat(service.extractProviderResponseText(AiModelProviderEnum.OPENAI_COMPAT,
-                "{\"choices\":[{\"message\":{\"content\":\"{\\\"amount\\\":10}\"}}]}"))
-                .isEqualTo("{\"amount\":10}");
-
-        ErpAiModelConfigDO geminiConfig = ErpAiModelConfigDO.builder()
-                .provider("GEMINI").baseUrl("https://generativelanguage.googleapis.com/v1beta").modelId("gemini-2.5-flash").build();
-        assertThat(service.buildProviderUrl(geminiConfig, AiModelProviderEnum.GEMINI, "g-key"))
-                .isEqualTo("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=g-key");
-        Map<String, Object> geminiBody = service.buildProviderRequestBody(
-                geminiConfig, AiModelProviderEnum.GEMINI, "hi", "image/jpeg", "QUJD");
-        assertThat(geminiBody).containsKey("contents").containsKey("generationConfig");
-        assertThat(service.extractProviderResponseText(AiModelProviderEnum.GEMINI,
-                "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"{\\\"ok\\\":true}\"}]}}]}"))
-                .isEqualTo("{\"ok\":true}");
-
-        ErpAiModelConfigDO anthropicConfig = ErpAiModelConfigDO.builder()
-                .provider("ANTHROPIC").baseUrl("https://api.anthropic.com").modelId("claude-3-7-sonnet").build();
-        assertThat(service.buildProviderUrl(anthropicConfig, AiModelProviderEnum.ANTHROPIC, "a-key"))
-                .isEqualTo("https://api.anthropic.com/v1/messages");
-        Map<String, Object> anthropicBody = service.buildProviderRequestBody(
-                anthropicConfig, AiModelProviderEnum.ANTHROPIC, "hi", "image/webp", "QUJD");
-        assertThat(anthropicBody).containsEntry("max_tokens", 2048);
-        assertThat(service.extractProviderResponseText(AiModelProviderEnum.ANTHROPIC,
-                "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"ok\\\":true}\"}]}"))
-                .isEqualTo("{\"ok\":true}");
-
-        ErpAiModelConfigDO ollamaConfig = ErpAiModelConfigDO.builder()
-                .provider("OLLAMA").baseUrl("http://127.0.0.1:11434").modelId("qwen2.5vl").build();
-        assertThat(service.buildProviderUrl(ollamaConfig, AiModelProviderEnum.OLLAMA, ""))
-                .isEqualTo("http://127.0.0.1:11434/api/chat");
-        Map<String, Object> ollamaBody = service.buildProviderRequestBody(
-                ollamaConfig, AiModelProviderEnum.OLLAMA, "hi", "image/png", "QUJD");
-        assertThat(ollamaBody).containsEntry("stream", false);
-        assertThat(service.extractProviderResponseText(AiModelProviderEnum.OLLAMA,
-                "{\"message\":{\"content\":\"{\\\"ok\\\":true}\"}}"))
-                .isEqualTo("{\"ok\":true}");
     }
 
     @Test
@@ -303,19 +271,6 @@ class AiVisionExtractServiceImplTest {
         AiVisionPurchaseExtractRespVO emptyResp = service.extractPurchase(file, null);
         assertThat(emptyResp.getMatchedSupplierId()).isNull();
         assertThat(emptyResp.getWarnings()).anyMatch(w -> w.contains("未在系统中匹配到记录"));
-    }
-
-    @Test
-    void isLoopbackUrl_onlyMatchesLocalLoopbackHosts() {
-        assertThat(AiVisionExtractServiceImpl.isLoopbackUrl("http://127.0.0.1:18080/v1/chat/completions")).isTrue();
-        assertThat(AiVisionExtractServiceImpl.isLoopbackUrl("http://localhost:18080/api/chat")).isTrue();
-        assertThat(AiVisionExtractServiceImpl.isLoopbackUrl("http://[::1]:18080/v1/messages")).isTrue();
-
-        assertThat(AiVisionExtractServiceImpl.isLoopbackUrl("https://api.openai.com/v1/chat/completions")).isFalse();
-        assertThat(AiVisionExtractServiceImpl.isLoopbackUrl("https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions")).isFalse();
-        assertThat(AiVisionExtractServiceImpl.isLoopbackUrl("")).isFalse();
-        assertThat(AiVisionExtractServiceImpl.isLoopbackUrl(null)).isFalse();
-        assertThat(AiVisionExtractServiceImpl.isLoopbackUrl("http://[::1")).isFalse();
     }
 
 }

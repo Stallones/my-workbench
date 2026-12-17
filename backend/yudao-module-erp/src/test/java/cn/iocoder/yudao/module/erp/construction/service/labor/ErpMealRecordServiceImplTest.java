@@ -5,16 +5,14 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealRecordCandidateRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealRecordItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealRecordSaveReqVO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.payable.PaymentReservationQuery;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpMealRecordDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpMealRecordItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkLogDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkLogItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkTypeDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealRecordItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealRecordMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkLogItemMapper;
@@ -25,8 +23,6 @@ import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.enums.MealRecordStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MealTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentItemBizTypeEnum;
-import cn.iocoder.yudao.module.erp.construction.enums.PaymentStatusEnum;
-import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpDocumentEventService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
@@ -97,9 +93,7 @@ class ErpMealRecordServiceImplTest {
     @Mock
     private ErpDocumentEventService documentEventService;
     @Mock
-    private ErpFinPaymentItemMapper paymentItemMapper;
-    @Mock
-    private ErpFinPaymentMapper paymentMapper;
+    private PaymentReservationQuery paymentReservationQuery;
     @Mock
     private ErpNoRedisDAO noRedisDAO;
 
@@ -199,25 +193,26 @@ class ErpMealRecordServiceImplTest {
                 .paidAmount(BigDecimal.ZERO)
                 .build();
         when(mealRecordMapper.selectByIdForUpdate(RECORD_ID)).thenReturn(confirmed);
-        when(paymentItemMapper.selectListByBiz(PaymentItemBizTypeEnum.MEAL_RECORD.getBizType(), RECORD_ID))
-                .thenReturn(List.of());
+        when(paymentReservationQuery.hasPendingPayment(
+                PaymentItemBizTypeEnum.MEAL_RECORD.getBizType(), RECORD_ID))
+                .thenReturn(false);
         when(mealRecordMapper.update(isNull(), any(LambdaUpdateWrapper.class))).thenReturn(1);
 
         mealRecordService.unconfirmMealRecord(RECORD_ID);
 
         verify(projectCostService).reverseCost(DocumentBizTypeConstants.MEAL_RECORD, RECORD_ID);
 
-        when(paymentItemMapper.selectListByBiz(PaymentItemBizTypeEnum.MEAL_RECORD.getBizType(), RECORD_ID))
-                .thenReturn(List.of(ErpFinPaymentItemDO.builder().paymentId(900L).build()));
-        when(paymentMapper.selectBatchIds(anyCollection()))
-                .thenReturn(List.of(ErpFinPaymentDO.builder().id(900L).status(PaymentStatusEnum.DRAFT.getStatus()).build()));
+        when(paymentReservationQuery.hasPendingPayment(
+                PaymentItemBizTypeEnum.MEAL_RECORD.getBizType(), RECORD_ID))
+                .thenReturn(true);
         assertThatThrownBy(() -> mealRecordService.unconfirmMealRecord(RECORD_ID))
                 .isInstanceOf(ServiceException.class)
                 .hasFieldOrPropertyWithValue("code", MEAL_RECORD_PENDING_PAYMENT_EXISTS.getCode());
 
         confirmed.setPaidAmount(new BigDecimal("20.000000"));
-        when(paymentItemMapper.selectListByBiz(PaymentItemBizTypeEnum.MEAL_RECORD.getBizType(), RECORD_ID))
-                .thenReturn(List.of());
+        when(paymentReservationQuery.hasPendingPayment(
+                PaymentItemBizTypeEnum.MEAL_RECORD.getBizType(), RECORD_ID))
+                .thenReturn(false);
         assertThatThrownBy(() -> mealRecordService.unconfirmMealRecord(RECORD_ID))
                 .isInstanceOf(ServiceException.class)
                 .hasFieldOrPropertyWithValue("code", MEAL_RECORD_PAID_CANNOT_UNCONFIRM.getCode());

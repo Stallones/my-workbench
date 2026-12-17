@@ -33,7 +33,8 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChan
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderWorkerMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngQuotaMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAttachmentMapper;
+import cn.iocoder.yudao.module.erp.construction.service.finance.DocumentAttachmentCreateReq;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpDocumentAttachmentService;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinMeasurementMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkTypeMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkerMapper;
@@ -115,7 +116,7 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
     @Resource
     private ErpEngQuotaMapper quotaMapper;
     @Resource
-    private ErpFinAttachmentMapper attachmentMapper;
+    private ErpDocumentAttachmentService documentAttachmentService;
     @Resource
     private ErpFinMeasurementMapper measurementMapper;
     @Resource
@@ -211,7 +212,7 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
         if (changeOrderWorkerMapper != null) {
             changeOrderWorkerMapper.deleteByChangeOrderId(id);
         }
-        attachmentMapper.deleteByBiz(DocumentBizTypeConstants.CHANGE_ORDER, id);
+        documentAttachmentService.deleteByBiz(DocumentBizTypeConstants.CHANGE_ORDER, id);
     }
 
     @Override
@@ -299,7 +300,7 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
     public EngChangeOrderRespVO getChangeOrderDetail(Long id) {
         ErpEngChangeOrderDO order = getChangeOrder(id);
         List<ErpEngChangeOrderItemDO> items = getChangeOrderItems(id);
-        List<ErpFinAttachmentDO> attachments = attachmentMapper.selectListByBiz(
+        List<ErpFinAttachmentDO> attachments = documentAttachmentService.listByBiz(
                 DocumentBizTypeConstants.CHANGE_ORDER, id);
         EngChangeOrderRespVO respVO = BeanUtils.toBean(order, EngChangeOrderRespVO.class);
         respVO.setImageUrls(parseImageUrls(order.getImageUrlsJson()));
@@ -354,20 +355,16 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
             throw exception(CHANGE_ORDER_ATTACHMENT_STATUS_INVALID, order.getId());
         }
         // 2. 插入附件，bizType 固定 CHANGE_ORDER
-        ErpFinAttachmentDO attachment = BeanUtils.toBean(createReqVO, ErpFinAttachmentDO.class);
-        attachment.setId(null);
-        attachment.setBizType(DocumentBizTypeConstants.CHANGE_ORDER);
-        attachment.setBizId(order.getId());
-        attachmentMapper.insert(attachment);
-        return attachment.getId();
+        return documentAttachmentService.create(DocumentBizTypeConstants.CHANGE_ORDER,
+                order.getId(), toAttachmentCreateReq(createReqVO));
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteChangeOrderAttachment(Long id) {
-        ErpFinAttachmentDO attachment = attachmentMapper.selectById(id);
-        if (attachment == null
-                || !DocumentBizTypeConstants.CHANGE_ORDER.equals(attachment.getBizType())) {
+        ErpFinAttachmentDO attachment = documentAttachmentService.getOwnedAttachment(
+                DocumentBizTypeConstants.CHANGE_ORDER, id);
+        if (attachment == null) {
             throw exception(CHANGE_ORDER_ITEM_INVALID, id);
         }
         // 仅草稿可删除附件：确认后附件作为计量依据，不允许移除
@@ -375,14 +372,14 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
         if (order == null || !EngChangeStatusEnum.DRAFT.getStatus().equals(order.getStatus())) {
             throw exception(CHANGE_ORDER_ATTACHMENT_STATUS_INVALID, attachment.getBizId());
         }
-        attachmentMapper.deleteById(id);
+        documentAttachmentService.deleteById(id);
     }
 
     @Override
     public List<EngChangeOrderAttachmentRespVO> getChangeOrderAttachmentList(Long changeOrderId) {
         getChangeOrder(changeOrderId);
         return BeanUtils.toBean(
-                attachmentMapper.selectListByBiz(DocumentBizTypeConstants.CHANGE_ORDER, changeOrderId),
+                documentAttachmentService.listByBiz(DocumentBizTypeConstants.CHANGE_ORDER, changeOrderId),
                 EngChangeOrderAttachmentRespVO.class);
     }
 
@@ -809,17 +806,15 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
     }
 
     private void replaceAttachments(Long changeOrderId, List<EngChangeOrderAttachmentSaveReqVO> attachments) {
-        attachmentMapper.deleteByBiz(DocumentBizTypeConstants.CHANGE_ORDER, changeOrderId);
-        if (CollUtil.isEmpty(attachments)) {
-            return;
-        }
-        for (EngChangeOrderAttachmentSaveReqVO attachmentReqVO : attachments) {
-            ErpFinAttachmentDO attachment = BeanUtils.toBean(attachmentReqVO, ErpFinAttachmentDO.class);
-            attachment.setId(null);
-            attachment.setBizType(DocumentBizTypeConstants.CHANGE_ORDER);
-            attachment.setBizId(changeOrderId);
-            attachmentMapper.insert(attachment);
-        }
+        List<DocumentAttachmentCreateReq> reqs = CollUtil.isEmpty(attachments)
+                ? Collections.emptyList()
+                : attachments.stream().map(ErpEngChangeOrderServiceImpl::toAttachmentCreateReq).toList();
+        documentAttachmentService.replaceAll(DocumentBizTypeConstants.CHANGE_ORDER, changeOrderId, reqs);
+    }
+
+    private static DocumentAttachmentCreateReq toAttachmentCreateReq(EngChangeOrderAttachmentSaveReqVO reqVO) {
+        return DocumentAttachmentCreateReq.from(reqVO.getFileId(), reqVO.getFileUrl(),
+                reqVO.getFileName(), reqVO.getFileSize(), reqVO.getRemark());
     }
 
     private void validateOwnerContract(Long projectId, Long contractId) {

@@ -29,7 +29,8 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjec
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngQuotaMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngReworkItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngReworkMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAttachmentMapper;
+import cn.iocoder.yudao.module.erp.construction.service.finance.DocumentAttachmentCreateReq;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpDocumentAttachmentService;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinMeasurementMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractStatusEnum;
@@ -112,7 +113,7 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
     @Resource
     private ErpEngQuotaMapper quotaMapper;
     @Resource
-    private ErpFinAttachmentMapper attachmentMapper;
+    private ErpDocumentAttachmentService documentAttachmentService;
     @Resource
     private ErpFinMeasurementMapper measurementMapper;
     @Resource
@@ -222,7 +223,7 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
         }
         reworkMapper.deleteById(id);
         reworkItemMapper.deleteByReworkId(id);
-        attachmentMapper.deleteByBiz(DocumentBizTypeConstants.REWORK, id);
+        documentAttachmentService.deleteByBiz(DocumentBizTypeConstants.REWORK, id);
     }
 
     @Override
@@ -341,7 +342,7 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
     public EngReworkRespVO getReworkDetail(Long id) {
         ErpEngReworkDO rework = getRework(id);
         List<ErpEngReworkItemDO> items = getReworkItems(id);
-        List<ErpFinAttachmentDO> attachments = attachmentMapper.selectListByBiz(
+        List<ErpFinAttachmentDO> attachments = documentAttachmentService.listByBiz(
                 DocumentBizTypeConstants.REWORK, id);
         EngReworkRespVO respVO = buildReworkRespVO(rework);
         respVO.setItems(buildReworkItemRespVOList(items));
@@ -391,19 +392,16 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
         if (!draft && !confirmedUnmeasured) {
             throw exception(REWORK_ATTACHMENT_STATUS_INVALID, rework.getId());
         }
-        ErpFinAttachmentDO attachment = BeanUtils.toBean(createReqVO, ErpFinAttachmentDO.class);
-        attachment.setId(null);
-        attachment.setBizType(DocumentBizTypeConstants.REWORK);
-        attachment.setBizId(rework.getId());
-        attachmentMapper.insert(attachment);
-        return attachment.getId();
+        return documentAttachmentService.create(DocumentBizTypeConstants.REWORK,
+                rework.getId(), toAttachmentCreateReq(createReqVO));
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteReworkAttachment(Long id) {
-        ErpFinAttachmentDO attachment = attachmentMapper.selectById(id);
-        if (attachment == null || !DocumentBizTypeConstants.REWORK.equals(attachment.getBizType())) {
+        ErpFinAttachmentDO attachment = documentAttachmentService.getOwnedAttachment(
+                DocumentBizTypeConstants.REWORK, id);
+        if (attachment == null) {
             throw exception(REWORK_ITEM_INVALID, id);
         }
         // 仅草稿可删除附件：确认后附件作为计量依据，不允许移除
@@ -412,13 +410,14 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
                 || !EngReworkStatusEnum.DRAFT.getStatus().equals(rework.getStatus())) {
             throw exception(REWORK_ATTACHMENT_STATUS_INVALID, attachment.getBizId());
         }
-        attachmentMapper.deleteById(id);
+        documentAttachmentService.deleteById(id);
     }
 
     @Override
     public List<EngReworkAttachmentRespVO> getReworkAttachmentList(Long reworkId) {
         getRework(reworkId);
-        return BeanUtils.toBean(attachmentMapper.selectListByBiz(DocumentBizTypeConstants.REWORK, reworkId),
+        return BeanUtils.toBean(
+                documentAttachmentService.listByBiz(DocumentBizTypeConstants.REWORK, reworkId),
                 EngReworkAttachmentRespVO.class);
     }
 
@@ -774,17 +773,15 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
     }
 
     private void replaceAttachments(Long reworkId, List<EngReworkAttachmentSaveReqVO> attachments) {
-        attachmentMapper.deleteByBiz(DocumentBizTypeConstants.REWORK, reworkId);
-        if (CollUtil.isEmpty(attachments)) {
-            return;
-        }
-        for (EngReworkAttachmentSaveReqVO attachmentReqVO : attachments) {
-            ErpFinAttachmentDO attachment = BeanUtils.toBean(attachmentReqVO, ErpFinAttachmentDO.class);
-            attachment.setId(null);
-            attachment.setBizType(DocumentBizTypeConstants.REWORK);
-            attachment.setBizId(reworkId);
-            attachmentMapper.insert(attachment);
-        }
+        List<DocumentAttachmentCreateReq> reqs = CollUtil.isEmpty(attachments)
+                ? Collections.emptyList()
+                : attachments.stream().map(ErpEngReworkServiceImpl::toAttachmentCreateReq).toList();
+        documentAttachmentService.replaceAll(DocumentBizTypeConstants.REWORK, reworkId, reqs);
+    }
+
+    private static DocumentAttachmentCreateReq toAttachmentCreateReq(EngReworkAttachmentSaveReqVO reqVO) {
+        return DocumentAttachmentCreateReq.from(reqVO.getFileId(), reqVO.getFileUrl(),
+                reqVO.getFileName(), reqVO.getFileSize(), reqVO.getRemark());
     }
 
     private void validateOwnerContract(Long projectId, Long contractId) {

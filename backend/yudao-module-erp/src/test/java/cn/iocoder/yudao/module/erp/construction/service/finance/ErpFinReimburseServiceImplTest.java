@@ -14,35 +14,27 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reim
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseTreeReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.reimburse.ReimburseTreeRespVO;
+import cn.iocoder.yudao.module.erp.construction.service.finance.payable.PaymentReservationQuery;
+import cn.iocoder.yudao.module.erp.construction.service.finance.payable.PendingPaymentReservation;
+import cn.iocoder.yudao.module.erp.construction.service.finance.payable.ReimbursePurchaseAdvanceService;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinAttachmentDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseItemDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimbursePurchaseInDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineDO;
-import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
-import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAttachmentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseItemMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimbursePurchaseInMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollMapper;
-import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.enums.LoanOffsetBizTypeEnum;
-import cn.iocoder.yudao.module.erp.construction.enums.PaymentStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ReimburseStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpTeamService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpWorkerService;
 import cn.iocoder.yudao.module.erp.construction.service.machine.ErpMachineService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpDocumentEventService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinAttachmentDO;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
@@ -59,6 +51,8 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_ITEM_AMOUNT_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_ITEM_EXCEED_PAYABLE;
@@ -103,8 +97,6 @@ class ErpFinReimburseServiceImplTest {
     static {
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""),
                 ErpFinReimburseDO.class);
-        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""),
-                ErpPurchaseInDO.class);
     }
 
     private static final Long REIMBURSE_ID = 700L;
@@ -116,7 +108,7 @@ class ErpFinReimburseServiceImplTest {
     @Mock
     private ErpFinReimburseItemMapper reimburseItemMapper;
     @Mock
-    private ErpFinAttachmentMapper attachmentMapper;
+    private ErpDocumentAttachmentService documentAttachmentService;
     @Mock
     private ErpWorkerService workerService;
     @Mock
@@ -138,13 +130,9 @@ class ErpFinReimburseServiceImplTest {
     @Mock
     private ErpDocumentEventService documentEventService;
     @Mock
-    private ErpFinReimbursePurchaseInMapper reimbursePurchaseInMapper;
+    private ReimbursePurchaseAdvanceService purchaseAdvanceService;
     @Mock
-    private ErpPurchaseInMapper purchaseInMapper;
-    @Mock
-    private ErpFinPaymentItemMapper paymentItemMapper;
-    @Mock
-    private ErpFinPaymentMapper paymentMapper;
+    private PaymentReservationQuery paymentReservationQuery;
     @Mock
     private ErpFinPaymentService paymentService;
     @Mock
@@ -155,19 +143,13 @@ class ErpFinReimburseServiceImplTest {
 
     @BeforeEach
     void stubDefaultAttachment() {
-        // 审批默认已有付款截图凭证；无图拦截用例单独覆盖为空
-        lenient().when(attachmentMapper.selectListByBiz(anyString(), any()))
-                .thenReturn(List.of(ErpFinAttachmentDO.builder()
-                        .id(1L)
-                        .bizType(DocumentBizTypeConstants.REIMBURSE)
-                        .bizId(REIMBURSE_ID)
-                        .fileUrl("https://example.com/pay.png")
-                        .build()));
+        // 审批默认已有付款截图凭证；无图拦截用例单独覆盖为 false
+        lenient().when(documentAttachmentService.hasAttachments(anyString(), any()))
+                .thenReturn(true);
         // 默认不关联采购垫付；采购联动用例单独覆盖
-        lenient().when(reimbursePurchaseInMapper.selectListByReimburseId(any()))
-                .thenReturn(List.of());
-        lenient().when(reimbursePurchaseInMapper.selectListByReimburseIds(any()))
-                .thenReturn(List.of());
+        lenient().when(purchaseAdvanceService.hasLinks(any())).thenReturn(false);
+        lenient().when(purchaseAdvanceService.settleLinksIfPresent(any())).thenReturn(false);
+        lenient().when(purchaseAdvanceService.buildPurchaseInRespVOMap(any())).thenReturn(Map.of());
         lenient().when(payrollMapper.selectListByPeriod(anyString()))
                 .thenReturn(List.of());
     }
@@ -213,11 +195,11 @@ class ErpFinReimburseServiceImplTest {
 
         reimburseService.createReimburse(reqVO);
 
-        ArgumentCaptor<ErpFinAttachmentDO> captor =
-                ArgumentCaptor.forClass(ErpFinAttachmentDO.class);
-        verify(attachmentMapper).insert(captor.capture());
-        assertThat(captor.getValue().getBizId()).isEqualTo(REIMBURSE_ID);
-        assertThat(captor.getValue().getBizType()).isEqualTo(DocumentBizTypeConstants.REIMBURSE);
+        ArgumentCaptor<List<DocumentAttachmentCreateReq>> reqsCaptor = ArgumentCaptor.forClass(List.class);
+        verify(documentAttachmentService).appendAll(
+                eq(DocumentBizTypeConstants.REIMBURSE), eq(REIMBURSE_ID), reqsCaptor.capture());
+        assertThat(reqsCaptor.getValue()).singleElement()
+                .satisfies(req -> assertThat(req.fileUrl()).isEqualTo("https://example.com/pay.png"));
     }
 
     @Test
@@ -323,7 +305,7 @@ class ErpFinReimburseServiceImplTest {
     void approveReimburse_withoutAttachment_throws() {
         ErpFinReimburseDO reimburse = reimburseDraft(new BigDecimal("300.000000"));
         when(reimburseMapper.selectByIdForUpdate(REIMBURSE_ID)).thenReturn(reimburse);
-        when(attachmentMapper.selectListByBiz(anyString(), any())).thenReturn(List.of());
+        when(documentAttachmentService.hasAttachments(anyString(), any())).thenReturn(false);
 
         assertThatThrownBy(() -> reimburseService.approveReimburse(approveReq("200.00", "0")))
                 .isInstanceOf(ServiceException.class)
@@ -357,8 +339,7 @@ class ErpFinReimburseServiceImplTest {
 
         reimburseService.updateReimburse(reqVO);
 
-        verify(attachmentMapper, never()).deleteByBiz(anyString(), any());
-        verify(attachmentMapper, never()).insert(any(ErpFinAttachmentDO.class));
+        verify(documentAttachmentService, never()).replaceAll(anyString(), any(), any());
     }
 
     @Test
@@ -373,23 +354,24 @@ class ErpFinReimburseServiceImplTest {
 
         reimburseService.updateReimburse(reqVO);
 
-        verify(attachmentMapper).deleteByBiz(DocumentBizTypeConstants.REIMBURSE, REIMBURSE_ID);
-        verify(attachmentMapper).insert(any(ErpFinAttachmentDO.class));
+        verify(documentAttachmentService).replaceAll(
+                eq(DocumentBizTypeConstants.REIMBURSE), eq(REIMBURSE_ID), any());
     }
 
     @Test
     void deleteReimburseAttachment_approved_throws() {
         ErpFinReimburseDO approved = reimburseDraft(new BigDecimal("100"));
         approved.setStatus(ReimburseStatusEnum.APPROVED.getStatus());
-        when(attachmentMapper.selectById(1L)).thenReturn(ErpFinAttachmentDO.builder()
-                .id(1L).bizType(DocumentBizTypeConstants.REIMBURSE).bizId(REIMBURSE_ID).build());
+        when(documentAttachmentService.getOwnedAttachment(DocumentBizTypeConstants.REIMBURSE, 1L))
+                .thenReturn(ErpFinAttachmentDO.builder()
+                        .id(1L).bizType(DocumentBizTypeConstants.REIMBURSE).bizId(REIMBURSE_ID).build());
         when(reimburseMapper.selectByIdForUpdate(REIMBURSE_ID)).thenReturn(approved);
 
         assertThatThrownBy(() -> reimburseService.deleteReimburseAttachment(1L))
                 .isInstanceOf(ServiceException.class)
                 .hasFieldOrPropertyWithValue("code",
                         REIMBURSE_ATTACHMENT_STATUS_INVALID.getCode());
-        verify(attachmentMapper, never()).deleteById(any(Long.class));
+        verify(documentAttachmentService, never()).deleteById(any(Long.class));
     }
 
     @Test
@@ -404,7 +386,7 @@ class ErpFinReimburseServiceImplTest {
                 .isInstanceOf(ServiceException.class)
                 .hasFieldOrPropertyWithValue("code",
                         REIMBURSE_ATTACHMENT_STATUS_INVALID.getCode());
-        verify(attachmentMapper, never()).insert(any(ErpFinAttachmentDO.class));
+        verify(documentAttachmentService, never()).create(anyString(), any(), any());
     }
 
     @Test
@@ -973,8 +955,7 @@ class ErpFinReimburseServiceImplTest {
         Long id = reimburseService.createReimburse(reqVO);
 
         assertThat(id).isEqualTo(REIMBURSE_ID);
-        verifyNoInteractions(reimbursePurchaseInMapper);
-        verify(purchaseInMapper, never()).selectByIdForUpdate(any());
+        verifyNoInteractions(purchaseAdvanceService);
 
         // 审批并付款后按 MATERIAL 计入项目成本
         ErpFinReimburseDO draft = reimburseDraft(new BigDecimal("180.000000"));
@@ -1045,11 +1026,12 @@ class ErpFinReimburseServiceImplTest {
         verify(reimburseItemMapper).insert(itemCaptor.capture());
         assertThat(itemCaptor.getValue().getExpenseCategory()).isEqualTo("FUEL");
         assertThat(itemCaptor.getValue().getAmount()).isEqualByComparingTo("200.000000");
-        ArgumentCaptor<ErpFinAttachmentDO> attachmentCaptor =
-                ArgumentCaptor.forClass(ErpFinAttachmentDO.class);
-        verify(attachmentMapper).insert(attachmentCaptor.capture());
-        assertThat(attachmentCaptor.getValue().getFileUrl())
-                .isEqualTo("https://example.com/fuel.png");
+        ArgumentCaptor<List<DocumentAttachmentCreateReq>> attachmentCaptor =
+                ArgumentCaptor.forClass(List.class);
+        verify(documentAttachmentService).appendAll(
+                eq(DocumentBizTypeConstants.REIMBURSE), eq(REIMBURSE_ID), attachmentCaptor.capture());
+        assertThat(attachmentCaptor.getValue()).singleElement()
+                .satisfies(att -> assertThat(att.fileUrl()).isEqualTo("https://example.com/fuel.png"));
     }
 
     @Test
@@ -1192,20 +1174,17 @@ class ErpFinReimburseServiceImplTest {
     }
 
     @Test
-    void approveReimburse_linkedPurchaseIn_skipsProjectCost() {
+    void approveReimburse_linkedPurchaseIn_delegatesValidationAndSkipsProjectCost() {
         ErpFinReimburseDO reimburse = reimburseDraft(new BigDecimal("800.000000"));
         when(reimburseMapper.selectByIdForUpdate(REIMBURSE_ID)).thenReturn(reimburse);
         when(reimburseItemMapper.selectListByReimburseId(REIMBURSE_ID))
                 .thenReturn(List.of(reimburseItem(1L, "800.000000", 1L)));
-        when(reimbursePurchaseInMapper.selectListByReimburseId(REIMBURSE_ID))
-                .thenReturn(List.of(ErpFinReimbursePurchaseInDO.builder()
-                        .id(9L).reimburseId(REIMBURSE_ID).purchaseInId(88L)
-                        .amount(new BigDecimal("800.000000")).build()));
-        when(purchaseInMapper.selectByIdForUpdate(88L)).thenReturn(privateAdvancePurchaseIn("1000", "0"));
         when(reimburseMapper.update(isNull(), any())).thenReturn(1);
 
         reimburseService.approveReimburse(approveReq("800.00", "0"));
 
+        verify(purchaseAdvanceService).validateAvailabilityForApproval(
+                REIMBURSE_ID, new BigDecimal("800.000000"));
         verifyNoInteractions(projectCostService);
         verify(finLoanService, never()).offsetLoans(any(), any(), any(), any(), any());
     }
@@ -1219,12 +1198,7 @@ class ErpFinReimburseServiceImplTest {
         when(reimburseMapper.selectByIdForUpdate(REIMBURSE_ID)).thenReturn(draft);
         when(reimburseItemMapper.selectListByReimburseId(REIMBURSE_ID))
                 .thenReturn(List.of(reimburseItem(1L, "800.000000", 1L)));
-        when(reimbursePurchaseInMapper.selectListByReimburseId(REIMBURSE_ID))
-                .thenReturn(List.of(ErpFinReimbursePurchaseInDO.builder()
-                        .id(9L).reimburseId(REIMBURSE_ID).purchaseInId(88L)
-                        .amount(new BigDecimal("800.000000")).build()));
-        ErpPurchaseInDO purchaseIn = privateAdvancePurchaseIn("1000", "0");
-        when(purchaseInMapper.selectByIdForUpdate(88L)).thenReturn(purchaseIn);
+        when(purchaseAdvanceService.settleLinksIfPresent(any())).thenReturn(true);
         when(reimburseMapper.update(any(), any())).thenReturn(1);
         ErpFinReimburseDO approved = reimburseDraft(new BigDecimal("800.000000"));
         approved.setStatus(ReimburseStatusEnum.APPROVED.getStatus());
@@ -1242,11 +1216,7 @@ class ErpFinReimburseServiceImplTest {
 
         reimburseService.batchSettleReimburse(settleReqVO);
 
-        ArgumentCaptor<ErpPurchaseInDO> purchaseCaptor =
-                ArgumentCaptor.forClass(ErpPurchaseInDO.class);
-        verify(purchaseInMapper).updateById(purchaseCaptor.capture());
-        assertThat(purchaseCaptor.getValue().getPaymentPrice()).isEqualByComparingTo("800.000000");
-        assertThat(purchaseCaptor.getValue().getAdvanceReimburseId()).isEqualTo(REIMBURSE_ID);
+        verify(purchaseAdvanceService).settleLinksIfPresent(any(ErpFinReimburseDO.class));
         ArgumentCaptor<cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payment.PaymentSaveReqVO>
                 paymentCaptor = ArgumentCaptor.forClass(
                 cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payment.PaymentSaveReqVO.class);
@@ -1270,25 +1240,12 @@ class ErpFinReimburseServiceImplTest {
         paid.setClaimantId(WORKER_ID);
         when(reimburseMapper.selectByIdForUpdate(REIMBURSE_ID)).thenReturn(paid);
         when(reimburseMapper.selectById(REIMBURSE_ID)).thenReturn(paid);
-        when(reimbursePurchaseInMapper.selectListByReimburseId(REIMBURSE_ID))
-                .thenReturn(List.of(ErpFinReimbursePurchaseInDO.builder()
-                        .id(9L).reimburseId(REIMBURSE_ID).purchaseInId(88L)
-                        .amount(new BigDecimal("800.000000")).build()));
-        ErpPurchaseInDO purchaseIn = privateAdvancePurchaseIn("1000", "800");
-        purchaseIn.setAdvanceReimburseId(REIMBURSE_ID);
-        when(purchaseInMapper.selectByIdForUpdate(88L)).thenReturn(purchaseIn);
+        when(purchaseAdvanceService.hasLinks(REIMBURSE_ID)).thenReturn(true);
         when(reimburseMapper.update(any(), any())).thenReturn(1);
 
         reimburseService.unsettleReimburse(REIMBURSE_ID);
 
-        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ErpPurchaseInDO>>
-                wrapperCaptor = ArgumentCaptor.forClass(
-                com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
-        verify(purchaseInMapper).update(isNull(), wrapperCaptor.capture());
-        assertThat(wrapperCaptor.getValue().getSqlSet()).contains("advance_reimburse_id");
-        assertThat(wrapperCaptor.getValue().getParamNameValuePairs().values())
-                .anyMatch(value -> value instanceof BigDecimal amount
-                        && amount.compareTo(BigDecimal.ZERO) == 0);
+        verify(purchaseAdvanceService).revertLinks(paid);
         verify(finLoanService).reverseOffset(DocumentBizTypeConstants.REIMBURSE, REIMBURSE_ID);
         verify(projectCostService, never()).reverseCost(anyString(), any());
     }
@@ -1388,7 +1345,7 @@ class ErpFinReimburseServiceImplTest {
         approved.setPaidAmount(BigDecimal.ZERO);
         when(reimburseMapper.selectByIdForUpdate(REIMBURSE_ID)).thenReturn(approved);
         when(reimburseMapper.update(isNull(), any())).thenReturn(1);
-        when(reimbursePurchaseInMapper.selectListByReimburseId(REIMBURSE_ID)).thenReturn(List.of());
+        when(purchaseAdvanceService.hasLinks(REIMBURSE_ID)).thenReturn(false);
 
         reimburseService.returnReimburse(REIMBURSE_ID);
 
@@ -1398,20 +1355,6 @@ class ErpFinReimburseServiceImplTest {
         verify(documentEventService).record(eq(DocumentBizTypeConstants.REIMBURSE), eq(REIMBURSE_ID),
                 eq("RETURN"), eq(ReimburseStatusEnum.APPROVED.getStatus()),
                 eq(ReimburseStatusEnum.DRAFT.getStatus()), isNull(), isNull(), isNull());
-    }
-
-    private static ErpPurchaseInDO privateAdvancePurchaseIn(String totalPrice, String paymentPrice) {
-        return ErpPurchaseInDO.builder()
-                .id(88L)
-                .no("CGRK20261118000001")
-                .status(ErpAuditStatus.APPROVE.getStatus())
-                .projectId(1L)
-                .supplierId(5L)
-                .settlementMode("PRIVATE_ADVANCE")
-                .advancePayerName("张三")
-                .totalPrice(new BigDecimal(totalPrice))
-                .paymentPrice(new BigDecimal(paymentPrice))
-                .build();
     }
 
     private static ReimburseSaveReqVO buildSaveReqVO(boolean payWithSalary) {
@@ -1499,15 +1442,15 @@ class ErpFinReimburseServiceImplTest {
                 + "?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=20261213T015036Z"
                 + "&X-Amz-SignedHeaders=host&X-Amz-Credential=ak_workbench%2F20261213%2Fus-east-1%2Fs3%2Faws4_request"
                 + "&X-Amz-Expires=86400&X-Amz-Signature=2b90d9b86126a08783209e6fb11e355c5cb6337d2daaef73f6f8da2f9213019f";
-        assertThat(ErpFinReimburseServiceImpl.extractFileNameFromUrl(presignedUrl))
+        assertThat(ErpDocumentAttachmentService.extractFileNameFromUrl(presignedUrl))
                 .isEqualTo("2fbe3eb2535a069d124895722f6ab681.jpg");
 
         String proxyUrl = "/admin-api/infra/file/36/get/20261213/%E5%8F%91%E7%A5%A8.jpg";
-        assertThat(ErpFinReimburseServiceImpl.extractFileNameFromUrl(proxyUrl))
+        assertThat(ErpDocumentAttachmentService.extractFileNameFromUrl(proxyUrl))
                 .isEqualTo("发票.jpg");
 
         String longName = "a".repeat(300) + ".png";
-        String normalized = ErpFinReimburseServiceImpl.normalizeAttachmentFileName(longName, proxyUrl);
+        String normalized = ErpDocumentAttachmentService.normalizeFileName(longName, proxyUrl);
         assertThat(normalized.length()).isEqualTo(255);
         assertThat(normalized).endsWith(".png");
     }
@@ -1629,14 +1572,12 @@ class ErpFinReimburseServiceImplTest {
         when(reimburseMapper.selectPage(any(ReimbursePageReqVO.class)))
                 .thenReturn(new PageResult<>(List.of(approved), 1L));
         when(projectService.getProjectList(anyCollection())).thenReturn(List.of());
-        when(reimbursePurchaseInMapper.selectListByReimburseIds(anyCollection())).thenReturn(List.of());
-        when(paymentItemMapper.selectListByBizIds(eq(DocumentBizTypeConstants.REIMBURSE), anyCollection()))
-                .thenReturn(List.of(ErpFinPaymentItemDO.builder()
-                        .id(3L).paymentId(3L).bizType("REIMBURSE").bizId(REIMBURSE_ID)
-                        .amount(new BigDecimal("230.00")).build()));
-        when(paymentMapper.selectBatchIds(anyCollection())).thenReturn(List.of(
-                ErpFinPaymentDO.builder().id(3L).no("FK20261214000001")
-                        .status(PaymentStatusEnum.DRAFT.getStatus()).build()));
+        when(purchaseAdvanceService.buildPurchaseInRespVOMap(any())).thenReturn(Map.of());
+        when(paymentReservationQuery.getPendingReservations(
+                eq(DocumentBizTypeConstants.REIMBURSE), eq(Set.of(REIMBURSE_ID))))
+                .thenReturn(Map.of(REIMBURSE_ID, new PendingPaymentReservation(
+                        new BigDecimal("230.00"), new BigDecimal("230.00"),
+                        List.of("FK20261214000001"))));
 
         PageResult<ReimburseRespVO> page = reimburseService.getReimbursePage(new ReimbursePageReqVO());
         assertThat(page.getList()).hasSize(1);

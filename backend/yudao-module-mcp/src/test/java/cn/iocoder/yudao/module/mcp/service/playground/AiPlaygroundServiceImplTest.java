@@ -8,6 +8,14 @@ import cn.iocoder.yudao.module.mcp.controller.admin.playground.vo.AiPlaygroundMe
 import cn.iocoder.yudao.module.mcp.dal.dataobject.model.ErpAiModelConfigDO;
 import cn.iocoder.yudao.module.mcp.enums.McpErrorCodeConstants;
 import cn.iocoder.yudao.module.mcp.framework.config.McpServerProperties;
+import cn.iocoder.yudao.module.mcp.framework.provider.AiModelsFetchRequest;
+import cn.iocoder.yudao.module.mcp.framework.provider.AiModelsFetchResult;
+import cn.iocoder.yudao.module.mcp.framework.provider.AiProviderClient;
+import cn.iocoder.yudao.module.mcp.framework.provider.AiProviderRequest;
+import cn.iocoder.yudao.module.mcp.framework.provider.AiProviderResponse;
+import cn.iocoder.yudao.module.mcp.framework.security.McpGatewayIdentityExecutor;
+import cn.iocoder.yudao.module.mcp.framework.support.AiUploadImageStager;
+import cn.iocoder.yudao.module.mcp.framework.support.McpAuditContext;
 import cn.iocoder.yudao.module.mcp.framework.support.ModelCryptoService;
 import cn.iocoder.yudao.module.mcp.service.model.ErpAiModelConfigService;
 import cn.iocoder.yudao.module.mcp.tool.gateway.ErpResourceCatalog;
@@ -65,12 +73,13 @@ class AiPlaygroundServiceImplTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private McpServerProperties properties;
-    private Queue<AiPlaygroundServiceImpl.ProviderTurnResponse> scriptedResponses;
+    private Queue<AiProviderResponse> scriptedResponses;
     private List<String> capturedToolInputs;
     private AiPlaygroundServiceImpl service;
 
     @BeforeEach
     void setUp() {
+        McpAuditContext.clear();
         properties = new McpServerProperties();
         properties.setGatewayUsername("ai-gateway");
         properties.setPlaygroundMediaDir(tempDir.resolve("playground-media").toString());
@@ -78,29 +87,32 @@ class AiPlaygroundServiceImplTest {
         scriptedResponses = new ArrayDeque<>();
         capturedToolInputs = new ArrayList<>();
 
+        AiProviderClient fakeProviderClient = new AiProviderClient() {
+            @Override
+            public AiProviderResponse chat(AiProviderRequest request) {
+                assertThat(scriptedResponses).isNotEmpty();
+                return scriptedResponses.poll();
+            }
+
+            @Override
+            public AiModelsFetchResult listModels(AiModelsFetchRequest request) {
+                throw new UnsupportedOperationException();
+            }
+        };
+        McpGatewayIdentityExecutor identityExecutor = new McpGatewayIdentityExecutor(
+                properties, adminUserService, permissionService, roleService);
+        AiUploadImageStager imageStager = new AiUploadImageStager(properties, fileService);
+
         service = new AiPlaygroundServiceImpl(
                 modelConfigService,
                 modelCryptoService,
                 toolCallbackProvider,
-                properties,
                 new ErpResourceCatalog(),
-                adminUserService,
-                permissionService,
-                roleService,
-                fileService,
+                fakeProviderClient,
+                identityExecutor,
+                imageStager,
                 objectMapper
-        ) {
-            @Override
-            protected ProviderTurnResponse invokeChatProvider(
-                    ErpAiModelConfigDO config,
-                    String apiKey,
-                    List<Map<String, Object>> messages,
-                    List<Map<String, Object>> openAiTools,
-                    String primaryFilename) {
-                assertThat(scriptedResponses).isNotEmpty();
-                return scriptedResponses.poll();
-            }
-        };
+        );
 
         lenient().when(modelCryptoService.decrypt("enc")).thenReturn("fake-key");
     }
@@ -155,15 +167,15 @@ class AiPlaygroundServiceImplTest {
         when(toolCallbackProvider.getToolCallbacks()).thenReturn(new ToolCallback[]{schemaTool, deniedTool});
 
         // Round 1 -> erp_schema; Round 2 -> erp_write (denied); Round 3 -> final reply
-        scriptedResponses.add(new AiPlaygroundServiceImpl.ProviderTurnResponse(null, List.of(Map.of(
+        scriptedResponses.add(new AiProviderResponse(null, List.of(Map.of(
                 "id", "call_1", "type", "function",
                 "function", Map.of("name", "erp_schema", "arguments", "{\"resources\":[\"PURCHASE_IN\"]}")
-        ))));
-        scriptedResponses.add(new AiPlaygroundServiceImpl.ProviderTurnResponse(null, List.of(Map.of(
+        )), null));
+        scriptedResponses.add(new AiProviderResponse(null, List.of(Map.of(
                 "id", "call_2", "type", "function",
                 "function", Map.of("name", "erp_write", "arguments", "{\"resource\":\"FIN_PAYMENT\",\"recordsJson\":\"[{}]\"}")
-        ))));
-        scriptedResponses.add(new AiPlaygroundServiceImpl.ProviderTurnResponse("已查阅手册，且财务越权操作已被拦截。", Collections.emptyList()));
+        )), null));
+        scriptedResponses.add(new AiProviderResponse("已查阅手册，且财务越权操作已被拦截。", Collections.emptyList(), null));
 
         // Outer admin auth must remain intact after gateway tool swap
         LoginUser adminUser = new LoginUser().setId(1L).setUserType(1);
@@ -188,8 +200,11 @@ class AiPlaygroundServiceImplTest {
             assertThat(capturedToolInputs).containsExactly("{\"resources\":[\"PURCHASE_IN\"]}");
             assertThat(((LoginUser) SecurityContextHolder.getContext().getAuthentication().getPrincipal()).getId())
                     .isEqualTo(1L);
+            assertThat(McpAuditContext.getTraceId()).isNull();
+            assertThat(McpAuditContext.get().getProjectId()).isNull();
         } finally {
             SecurityContextHolder.clearContext();
+            McpAuditContext.clear();
         }
     }
 

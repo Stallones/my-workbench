@@ -14,8 +14,7 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealre
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealRecordRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealRecordSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealRecordSummaryRespVO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
+import cn.iocoder.yudao.module.erp.construction.service.finance.payable.PaymentReservationQuery;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpMealRecordDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpMealRecordItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkLogDO;
@@ -23,8 +22,6 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkLogI
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkTypeDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealRecordItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealRecordMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkLogItemMapper;
@@ -98,9 +95,7 @@ public class ErpMealRecordServiceImpl implements ErpMealRecordService {
     @Resource
     private ErpDocumentEventService documentEventService;
     @Resource
-    private ErpFinPaymentItemMapper paymentItemMapper;
-    @Resource
-    private ErpFinPaymentMapper paymentMapper;
+    private PaymentReservationQuery paymentReservationQuery;
     @Resource
     private ErpNoRedisDAO noRedisDAO;
 
@@ -543,19 +538,8 @@ public class ErpMealRecordServiceImpl implements ErpMealRecordService {
     }
 
     private boolean hasPendingPayment(Long recordId) {
-        if (paymentItemMapper == null || paymentMapper == null) {
-            return false;
-        }
-        List<ErpFinPaymentItemDO> items = paymentItemMapper.selectListByBiz(
-                PaymentItemBizTypeEnum.MEAL_RECORD.getBizType(), recordId);
-        if (CollUtil.isEmpty(items)) {
-            return false;
-        }
-        Set<Long> paymentIds = convertSet(items, ErpFinPaymentItemDO::getPaymentId);
-        List<ErpFinPaymentDO> payments = paymentMapper.selectBatchIds(paymentIds);
-        return payments.stream().anyMatch(payment ->
-                PaymentStatusEnum.DRAFT.getStatus().equals(payment.getStatus())
-                        || PaymentStatusEnum.APPROVED.getStatus().equals(payment.getStatus()));
+        return paymentReservationQuery != null
+                && paymentReservationQuery.hasPendingPayment(PaymentItemBizTypeEnum.MEAL_RECORD.getBizType(), recordId);
     }
 
     private MealRecordRespVO buildDetailRespVO(ErpMealRecordDO record) {

@@ -15,6 +15,8 @@ import cn.iocoder.yudao.module.agent.service.tool.ErpAgentToolBridge;
 import cn.iocoder.yudao.module.infra.service.file.FileService;
 import cn.iocoder.yudao.module.mcp.dal.dataobject.model.ErpAiModelConfigDO;
 import cn.iocoder.yudao.module.mcp.framework.config.McpServerProperties;
+import cn.iocoder.yudao.module.mcp.framework.security.McpGatewayIdentityExecutor;
+import cn.iocoder.yudao.module.mcp.framework.support.AiUploadImageStager;
 import cn.iocoder.yudao.module.mcp.framework.support.ModelCryptoService;
 import cn.iocoder.yudao.module.mcp.service.model.ErpAiModelConfigService;
 import cn.iocoder.yudao.module.mcp.tool.gateway.ErpGatewayTool;
@@ -188,8 +190,10 @@ class ErpAgentCompactionAndDetachTest {
         service = new ErpAgentServiceImpl(
                 props, sessionMapper, turnLogMapper, stateStore, modelFactory,
                 new ErpAgentPromptBuilder(resourceCatalog), modelConfigService,
-                erpGatewayTool, mcpProps, adminUserService, permissionService, roleService,
-                fileService, objectMapper
+                erpGatewayTool,
+                new McpGatewayIdentityExecutor(mcpProps, adminUserService, permissionService, roleService),
+                new AiUploadImageStager(mcpProps, fileService),
+                objectMapper
         );
     }
 
@@ -262,8 +266,10 @@ class ErpAgentCompactionAndDetachTest {
                 new ErpAgentProperties(), sessionMapper, turnLogMapper, stateStore,
                 new AgentModelFactory(new ModelCryptoService(new McpServerProperties()), new ErpAgentProperties()),
                 new ErpAgentPromptBuilder(resourceCatalog), modelConfigService,
-                erpGatewayTool, new McpServerProperties(), adminUserService, permissionService, roleService,
-                fileService, objectMapper
+                erpGatewayTool,
+                new McpGatewayIdentityExecutor(new McpServerProperties(), adminUserService, permissionService, roleService),
+                new AiUploadImageStager(new McpServerProperties(), fileService),
+                objectMapper
         ) {
             @Override
             protected Optional<List<Msg>> runNativeCompaction(
@@ -351,8 +357,10 @@ class ErpAgentCompactionAndDetachTest {
                 new ErpAgentProperties(), sessionMapper, turnLogMapper, stateStore,
                 new AgentModelFactory(new ModelCryptoService(new McpServerProperties()), new ErpAgentProperties()),
                 new ErpAgentPromptBuilder(resourceCatalog), modelConfigService,
-                erpGatewayTool, new McpServerProperties(), adminUserService, permissionService, roleService,
-                fileService, objectMapper
+                erpGatewayTool,
+                new McpGatewayIdentityExecutor(new McpServerProperties(), adminUserService, permissionService, roleService),
+                new AiUploadImageStager(new McpServerProperties(), fileService),
+                objectMapper
         ) {
             @Override
             protected Optional<List<Msg>> runNativeCompaction(
@@ -403,8 +411,10 @@ class ErpAgentCompactionAndDetachTest {
                 new ErpAgentProperties(), sessionMapper, turnLogMapper, stateStore,
                 new AgentModelFactory(new ModelCryptoService(new McpServerProperties()), new ErpAgentProperties()),
                 new ErpAgentPromptBuilder(resourceCatalog), modelConfigService,
-                erpGatewayTool, new McpServerProperties(), adminUserService, permissionService, roleService,
-                fileService, objectMapper
+                erpGatewayTool,
+                new McpGatewayIdentityExecutor(new McpServerProperties(), adminUserService, permissionService, roleService),
+                new AiUploadImageStager(new McpServerProperties(), fileService),
+                objectMapper
         ) {
             @Override
             protected Optional<List<Msg>> runNativeCompaction(
@@ -460,8 +470,10 @@ class ErpAgentCompactionAndDetachTest {
                 new ErpAgentProperties(), sessionMapper, turnLogMapper, stateStore,
                 new AgentModelFactory(new ModelCryptoService(new McpServerProperties()), new ErpAgentProperties()),
                 new ErpAgentPromptBuilder(resourceCatalog), modelConfigService,
-                erpGatewayTool, new McpServerProperties(), adminUserService, permissionService, roleService,
-                fileService, objectMapper
+                erpGatewayTool,
+                new McpGatewayIdentityExecutor(new McpServerProperties(), adminUserService, permissionService, roleService),
+                new AiUploadImageStager(new McpServerProperties(), fileService),
+                objectMapper
         ) {
             @Override
             protected Optional<List<Msg>> runNativeCompaction(
@@ -552,8 +564,10 @@ class ErpAgentCompactionAndDetachTest {
         ErpAgentServiceImpl detachedService = new ErpAgentServiceImpl(
                 props, sessionMapper, turnLogMapper, stateStore, fakeFactory,
                 new ErpAgentPromptBuilder(resourceCatalog), modelConfigService,
-                erpGatewayTool, mcpProps, adminUserService, permissionService, roleService,
-                fileService, objectMapper
+                erpGatewayTool,
+                new McpGatewayIdentityExecutor(mcpProps, adminUserService, permissionService, roleService),
+                new AiUploadImageStager(mcpProps, fileService),
+                objectMapper
         ) {
             @Override
             protected SseEmitter createSseEmitter() {
@@ -647,8 +661,10 @@ class ErpAgentCompactionAndDetachTest {
         ErpAgentServiceImpl stopService = new ErpAgentServiceImpl(
                 props, sessionMapper, turnLogMapper, stateStore, fakeFactory,
                 new ErpAgentPromptBuilder(resourceCatalog), modelConfigService,
-                erpGatewayTool, mcpProps, adminUserService, permissionService, roleService,
-                fileService, objectMapper
+                erpGatewayTool,
+                new McpGatewayIdentityExecutor(mcpProps, adminUserService, permissionService, roleService),
+                new AiUploadImageStager(mcpProps, fileService),
+                objectMapper
         ) {
             @Override
             protected SseEmitter createSseEmitter() {
@@ -757,8 +773,10 @@ class ErpAgentCompactionAndDetachTest {
                 props, sessionMapper, turnLogMapper, stateStore,
                 new AgentModelFactory(new ModelCryptoService(mcpProps), props),
                 new ErpAgentPromptBuilder(resourceCatalog), modelConfigService,
-                erpGatewayTool, mcpProps, adminUserService, permissionService, roleService,
-                fileService, objectMapper
+                erpGatewayTool,
+                new McpGatewayIdentityExecutor(mcpProps, adminUserService, permissionService, roleService),
+                new AiUploadImageStager(mcpProps, fileService),
+                objectMapper
         ) {
             @Override
             protected SseEmitter createSseEmitter() {
