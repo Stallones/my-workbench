@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.erp.construction.service.finance;
 
 import cn.hutool.core.collection.CollUtil;
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpAccountDO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.fundledger.FundAccountBalanceRespVO;
@@ -49,6 +50,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -446,6 +448,7 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
             }
             LedgerLine line = LedgerLine.builder()
                     .sourceType(resolvePaymentSourceType(payment.getPaymentType()))
+                    .paymentType(payment.getPaymentType())
                     .sourceId(payment.getId())
                     .lineNo(1)
                     .bizNo(payment.getNo())
@@ -635,6 +638,35 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
                 }
             }
         }
+        fillFallbackPaymentCounterpartyNames(lines);
+    }
+
+    private void fillFallbackPaymentCounterpartyNames(List<LedgerLine> lines) {
+        Map<Long, String> missingTypesById = new LinkedHashMap<>();
+        for (LedgerLine line : lines) {
+            if (line.getPaymentType() != null
+                    && line.getSourceId() != null
+                    && StrUtil.isBlank(line.getCounterpartyName())) {
+                missingTypesById.put(line.getSourceId(), line.getPaymentType());
+            }
+        }
+        if (missingTypesById.isEmpty()) {
+            return;
+        }
+        Map<Long, String> fallbackNames = counterpartyResolver.resolveFallbackPaymentPayeeNames(missingTypesById);
+        if (CollUtil.isEmpty(fallbackNames)) {
+            return;
+        }
+        for (LedgerLine line : lines) {
+            if (line.getPaymentType() != null
+                    && line.getSourceId() != null
+                    && StrUtil.isBlank(line.getCounterpartyName())) {
+                String fallback = fallbackNames.get(line.getSourceId());
+                if (StrUtil.isNotBlank(fallback)) {
+                    line.setCounterpartyName(fallback);
+                }
+            }
+        }
     }
 
     private static boolean matchesDisplayFilter(LedgerLine line, FundLedgerLinePageReqVO reqVO) {
@@ -713,6 +745,7 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
                     : line.getDirection();
             result.add(LedgerLine.builder()
                     .sourceType(line.getSourceType())
+                    .paymentType(line.getPaymentType())
                     .sourceId(line.getSourceId())
                     .lineNo(line.getLineNo())
                     .bizNo(line.getBizNo())
@@ -976,6 +1009,7 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
     private static class LedgerLine {
 
         private String sourceType;
+        private String paymentType;
         private Long sourceId;
         private int lineNo;
         private String bizNo;

@@ -718,6 +718,76 @@ class ErpFundLedgerServiceImplTest {
     }
 
     @Test
+    void ledgerPage_reimburseOtherPayee_resolvesFallbackCounterpartyAndSupportsKeywordSearch() {
+        FundLedgerLinePageReqVO reqVO = ledgerPageReq();
+        reqVO.setProjectId(9L);
+        reqVO.setKeyword("张三");
+        when(accountOpeningMapper.selectByAccountId(ACCOUNT_ID)).thenReturn(opening("0.000000"));
+        when(ownerReceiptMapper.selectListForLedger(ACCOUNT_ID, null, null, END_DATE))
+                .thenReturn(List.of());
+        ErpFinPaymentDO payment = constructionPayment(31L, "FK-RB-OTHER",
+                LocalDate.of(2026, 11, 10), "500.000000", PaymentTypeEnum.REIMBURSE.getType());
+        payment.setPayeeType("OTHER");
+        payment.setPayeeId(null);
+        when(paymentMapper.selectListForLedger(ACCOUNT_ID, null, null, END_DATE))
+                .thenReturn(List.of(payment));
+        when(paymentItemMapper.selectListSuccessByPaymentIds(anyCollection()))
+                .thenReturn(List.of(paymentItem(1L, 31L, "500.000000", 10)));
+        when(paymentItemProjectMapper.selectListByProjectId(9L)).thenReturn(List.of(
+                paymentItemProject(31L, 1L, 9L, "300.000000", "PROPORTIONAL")));
+        when(accountTransferMapper.selectListForLedger(ACCOUNT_ID, END_DATE)).thenReturn(List.of());
+        when(otherEntryMapper.selectListForLedger(ACCOUNT_ID, END_DATE)).thenReturn(List.of());
+        when(projectService.getProjectList(anyCollection())).thenReturn(List.of(project(9L, "项目A")));
+        when(erpAdapter.getAccountMap(anyCollection())).thenReturn(Map.of(ACCOUNT_ID, account()));
+        when(counterpartyResolver.resolveFallbackPaymentPayeeNames(Map.of(31L, PaymentTypeEnum.REIMBURSE.getType())))
+                .thenReturn(Map.of(31L, "第三方张三"));
+
+        FundLedgerPageRespVO result = fundLedgerService.getFundLedgerPage(reqVO);
+
+        assertThat(result.getList()).hasSize(1);
+        FundLedgerLineRespVO line = result.getList().get(0);
+        assertThat(line.getCounterpartyName()).isEqualTo("第三方张三");
+        assertThat(line.getProjectId()).isEqualTo(9L);
+        assertThat(line.getAmount()).isEqualByComparingTo("300.000000");
+        assertThat(line.getAllocationBasis()).isEqualTo("PROPORTIONAL");
+    }
+
+    @Test
+    void ledgerPage_fallbackCounterpartySkipsAlreadyResolvedAndCoversMeal() {
+        FundLedgerLinePageReqVO reqVO = ledgerPageReq();
+        when(accountOpeningMapper.selectByAccountId(ACCOUNT_ID)).thenReturn(opening("0.000000"));
+        when(ownerReceiptMapper.selectListForLedger(ACCOUNT_ID, null, null, END_DATE))
+                .thenReturn(List.of());
+        ErpFinPaymentDO archivedPayment = constructionPayment(41L, "FK-RB-WORKER",
+                LocalDate.of(2026, 11, 10), "200.000000", PaymentTypeEnum.REIMBURSE.getType());
+        archivedPayment.setPayeeType("WORKER");
+        archivedPayment.setPayeeId(101L);
+        ErpFinPaymentDO mealPayment = constructionPayment(42L, "FK-MEAL-OTHER",
+                LocalDate.of(2026, 11, 11), "150.000000", PaymentTypeEnum.MEAL.getType());
+        mealPayment.setPayeeType("OTHER");
+        mealPayment.setPayeeId(null);
+        when(paymentMapper.selectListForLedger(ACCOUNT_ID, null, null, END_DATE))
+                .thenReturn(List.of(archivedPayment, mealPayment));
+        when(paymentItemMapper.selectListSuccessByPaymentIds(anyCollection())).thenReturn(List.of(
+                paymentItem(1L, 41L, "200.000000", 10),
+                paymentItem(2L, 42L, "150.000000", 10)));
+        when(accountTransferMapper.selectListForLedger(ACCOUNT_ID, END_DATE)).thenReturn(List.of());
+        when(otherEntryMapper.selectListForLedger(ACCOUNT_ID, END_DATE)).thenReturn(List.of());
+        when(erpAdapter.getAccountMap(anyCollection())).thenReturn(Map.of(ACCOUNT_ID, account()));
+        when(counterpartyResolver.resolveNames(anyCollection())).thenReturn(Map.of(
+                new CounterpartyKey("WORKER", 101L), "李四"));
+        when(counterpartyResolver.resolveFallbackPaymentPayeeNames(Map.of(42L, PaymentTypeEnum.MEAL.getType())))
+                .thenReturn(Map.of(42L, "王五食堂"));
+
+        FundLedgerPageRespVO result = fundLedgerService.getFundLedgerPage(reqVO);
+
+        assertThat(result.getList()).hasSize(3);
+        assertThat(result.getList().get(1).getCounterpartyName()).isEqualTo("李四");
+        assertThat(result.getList().get(2).getCounterpartyName()).isEqualTo("王五食堂");
+        verify(counterpartyResolver).resolveFallbackPaymentPayeeNames(Map.of(42L, PaymentTypeEnum.MEAL.getType()));
+    }
+
+    @Test
     void ledgerPage_ownerReceiptWithQualDeductions_usesNetCashAmount() {
         FundLedgerLinePageReqVO reqVO = ledgerPageReq();
         ErpFinOwnerReceiptDO receipt = ownerReceiptWithNetCash(71L, ACCOUNT_ID,
