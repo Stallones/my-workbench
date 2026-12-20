@@ -295,4 +295,42 @@ class ReimburseToolTest {
         assertThat(captor.getValue().getClaimantId()).isEqualTo(88L);
     }
 
+    @Test
+    void createReimburseDraft_explicitOther_withSameNameWorker_keepsManualClaimant() {
+        when(reimburseService.createReimburse(any())).thenReturn(905L);
+        ReimburseRespVO created = new ReimburseRespVO();
+        created.setId(905L);
+        created.setNo("BX20261205004");
+        created.setStatus(0);
+        when(reimburseService.getReimburse(905L)).thenReturn(created);
+
+        McpToolResult result = reimburseTool.erpCreateReimburseDraft(
+                1024L, "2026-12-05", "张三", "OTHER", 88L,
+                "MEAL", new BigDecimal("100.00"), null, "第三方人员工作餐",
+                null, false, null, false, null, null, null, null);
+
+        assertThat(result.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
+        ArgumentCaptor<ReimburseSaveReqVO> captor = ArgumentCaptor.forClass(ReimburseSaveReqVO.class);
+        verify(reimburseService).createReimburse(captor.capture());
+        assertThat(captor.getValue().getClaimantType()).isEqualTo("OTHER");
+        assertThat(captor.getValue().getClaimantId()).isNull();
+        assertThat(captor.getValue().getClaimantName()).isEqualTo("张三");
+        verify(workerService, never()).getWorkerPage(any());
+        verify(workerService, never()).validateWorkerExists(any());
+    }
+
+    @Test
+    void createReimburseDraft_explicitWorkerWithoutMatch_rejectsInsteadOfDowngradingToOther() {
+        when(workerService.getWorkerPage(any())).thenReturn(new PageResult<>(Collections.emptyList(), 0L));
+
+        McpToolResult result = reimburseTool.erpCreateReimburseDraft(
+                1024L, "2026-12-05", "外部司机", "WORKER", null,
+                "TRAVEL", new BigDecimal("120.00"), null, "过路费",
+                null, false, null, false, null, null, null, null);
+
+        assertThat(result.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
+        assertThat(result.getSummary()).contains("claimantType=OTHER");
+        verify(reimburseService, never()).createReimburse(any());
+    }
+
 }

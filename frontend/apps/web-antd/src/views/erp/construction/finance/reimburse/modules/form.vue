@@ -29,18 +29,31 @@ import { applyDefaultProjectToForm } from '#/views/erp/construction/shared/use-d
 
 import { toDateString } from '../../owner-constants';
 import {
+  buildReimburseClaimantPayload,
+  DEFAULT_REIMBURSE_CLAIMANT_TYPE,
+  normalizeReimburseClaimantType,
+  THIRD_PARTY_CLAIMANT_TYPE,
+} from '../claimant';
+import {
   getExpenseCategoryOptions,
   isMachineExpenseCategory,
   useReimburseFormSchema,
 } from '../data';
 
 interface ReimburseFormData {
+  defaultClaimantId?: number;
   defaultClaimantName?: string;
+  defaultClaimantType?: string;
   defaultPayWithSalary?: boolean;
   defaultProjectId?: number;
   fixedExpenseCategory?: string;
   id?: number;
   unassignedProject?: boolean;
+}
+
+interface ClaimantOption {
+  label: string;
+  value: number;
 }
 
 const emit = defineEmits(['success']);
@@ -56,60 +69,73 @@ const legacyAttachments = ref<ErpConstructionFinanceApi.ReimburseAttachment[]>(
 const uploading = ref(false);
 const extracting = ref(false);
 const aiWarnings = ref<string[]>([]);
-const workerNameToId = ref<Map<string, number>>(new Map());
+const claimantOptionsByType = ref<Record<string, ClaimantOption[]>>({
+  EMPLOYEE: [],
+  OTHER: [],
+  TEAM: [],
+  WORKER: [],
+});
 
-/** 加载工人/班组/员工候选姓名供 AutoComplete 快速选择 */
+function getClaimantOptions(type?: string): ClaimantOption[] {
+  const normalized = normalizeReimburseClaimantType(type);
+  return claimantOptionsByType.value[normalized] ?? [];
+}
+
+/** 加载工人/班组/员工候选档案，档案报销人始终按编号提交 */
 async function loadClaimantCandidates() {
   const [workers, teams, users] = await Promise.all([
     getWorkerSimpleList().catch(() => []),
     getTeamSimpleList().catch(() => []),
     getSimpleUserList().catch(() => []),
   ]);
-  const workerMap = new Map<string, number>();
-  const seen = new Set<string>();
-  const options: Array<{ label: string; value: string }> = [];
-
-  for (const w of workers) {
-    const name = w.name?.trim();
-    if (!name) {
-      continue;
+  const options: Record<string, ClaimantOption[]> = {
+    EMPLOYEE: [],
+    OTHER: [],
+    TEAM: [],
+    WORKER: [],
+  };
+  const appendOptions = (
+    type: string,
+    items: Array<{ id?: number; name?: string; no?: string }>,
+  ) => {
+    const seenIds = new Set<number>();
+    for (const item of items) {
+      const id = Number(item.id);
+      const name = item.name?.trim();
+      if (!Number.isFinite(id) || id <= 0 || !name || seenIds.has(id)) {
+        continue;
+      }
+      seenIds.add(id);
+      const no = item.no?.trim();
+      options[type]?.push({
+        label: no ? `${name}（${no}）` : name,
+        value: id,
+      });
     }
-    if (w.id && !workerMap.has(name)) {
-      workerMap.set(name, w.id);
-    }
-    if (!seen.has(name)) {
-      seen.add(name);
-      options.push({ label: `${name}（工人）`, value: name });
-    }
-  }
-  for (const u of users) {
-    const name = u.nickname?.trim();
-    if (name && !seen.has(name)) {
-      seen.add(name);
-      options.push({ label: `${name}（员工）`, value: name });
-    }
-  }
-  for (const t of teams) {
-    const name = t.name?.trim();
-    if (name && !seen.has(name)) {
-      seen.add(name);
-      options.push({ label: `${name}（班组）`, value: name });
-    }
-  }
-  workerNameToId.value = workerMap;
-  formApi.updateSchema([
-    {
-      fieldName: 'claimantName',
-      componentProps: {
-        options,
-      },
-    },
-  ]);
-}
-
-function isWorkerClaimant(name?: string) {
-  const trimmed = name?.trim();
-  return Boolean(trimmed && workerNameToId.value.has(trimmed));
+  };
+  appendOptions(
+    'WORKER',
+    workers.map((item) => ({
+      id: item.id,
+      name: item.name,
+      no: item.no,
+    })),
+  );
+  appendOptions(
+    'TEAM',
+    teams.map((item) => ({
+      id: item.id,
+      name: item.name,
+    })),
+  );
+  appendOptions(
+    'EMPLOYEE',
+    users.map((item) => ({
+      id: item.id,
+      name: item.nickname,
+    })),
+  );
+  claimantOptionsByType.value = options;
 }
 
 /** 根据文件名/URL 判断是否图片附件 */
@@ -219,18 +245,24 @@ const [Form, formApi] = useVbenForm({
   },
   wrapperClass: 'grid-cols-2',
   layout: 'horizontal',
-  schema: useReimburseFormSchema({ isWorkerClaimant }),
+  schema: useReimburseFormSchema(),
   showDefaultActions: false,
   handleValuesChange: (values, changedFields) => {
     if (initializing.value) {
       return;
     }
-    if (
-      changedFields.includes('claimantName') &&
-      !isWorkerClaimant(values.claimantName) &&
-      values.payWithSalary
-    ) {
-      void setValuesSilently({ payWithSalary: false });
+    if (changedFields.includes('claimantType')) {
+      syncClaimantOptions(values.claimantType);
+      const patch: Record<string, any> = {};
+      if (values.claimantId !== undefined) {
+        patch.claimantId = undefined;
+      }
+      if (values.claimantType !== 'WORKER' && values.payWithSalary) {
+        patch.payWithSalary = false;
+      }
+      if (Object.keys(patch).length > 0) {
+        void setValuesSilently(patch);
+      }
     }
     if (
       values.allowIncludedOverride &&
@@ -253,6 +285,17 @@ async function setValuesSilently(values: Record<string, any>) {
   }
 }
 
+function syncClaimantOptions(type?: string) {
+  formApi.updateSchema([
+    {
+      fieldName: 'claimantId',
+      componentProps: {
+        options: getClaimantOptions(type),
+      },
+    },
+  ]);
+}
+
 const [Modal, modalApi] = useVbenModal({
   async onConfirm() {
     const { valid } = await formApi.validate();
@@ -260,17 +303,19 @@ const [Modal, modalApi] = useVbenModal({
       return;
     }
     const values = await formApi.getValues();
-    const claimantName = String(values.claimantName ?? '').trim();
-    if (!claimantName) {
-      message.error('请输入报销人姓名');
+    const claimantResult = buildReimburseClaimantPayload(
+      values.claimantType,
+      values.claimantId,
+      values.claimantName,
+    );
+    if (!claimantResult.success) {
+      message.error(claimantResult.error);
       return;
     }
-    const matchedWorkerId = workerNameToId.value.get(claimantName);
-    const claimantType = matchedWorkerId ? 'WORKER' : 'OTHER';
-    const claimantId = matchedWorkerId;
-    const payWithSalary = matchedWorkerId
-      ? Boolean(values.payWithSalary)
-      : false;
+    const { claimantId, claimantName, claimantType } =
+      claimantResult.payload;
+    const payWithSalary =
+      claimantType === 'WORKER' ? Boolean(values.payWithSalary) : false;
 
     if (payWithSalary && !values.projectId) {
       message.error('随工资发放时，项目必填');
@@ -355,20 +400,34 @@ const [Modal, modalApi] = useVbenModal({
     await loadClaimantCandidates();
     if (!data?.id) {
       formData.value = undefined;
+      const defaultClaimantType = data?.defaultClaimantType
+        ? normalizeReimburseClaimantType(data.defaultClaimantType)
+        : DEFAULT_REIMBURSE_CLAIMANT_TYPE;
       initializing.value = true;
       try {
         await formApi.reset();
         await formApi.setValues({
-          claimantName: data?.defaultClaimantName ?? '',
+          claimantType: defaultClaimantType,
+          claimantId:
+            defaultClaimantType === THIRD_PARTY_CLAIMANT_TYPE
+              ? undefined
+              : data?.defaultClaimantId,
+          claimantName:
+            defaultClaimantType === THIRD_PARTY_CLAIMANT_TYPE
+              ? (data?.defaultClaimantName ?? '')
+              : undefined,
           expenseDate: dayjs().format('YYYY-MM-DD'),
           expenseCategory: data?.fixedExpenseCategory ?? 'OTHER',
           machineId: undefined,
           allowIncludedOverride: false,
-          payWithSalary: Boolean(data?.defaultPayWithSalary),
+          payWithSalary:
+            defaultClaimantType === 'WORKER' &&
+            Boolean(data?.defaultPayWithSalary),
           projectId: data?.unassignedProject
             ? undefined
             : data?.defaultProjectId,
         });
+        syncClaimantOptions(defaultClaimantType);
         if (!data?.unassignedProject && !data?.defaultProjectId) {
           await applyDefaultProjectToForm(formApi);
         }
@@ -383,10 +442,21 @@ const [Modal, modalApi] = useVbenModal({
       const detail = await getReimburse(data.id);
       formData.value = detail;
       const primaryItem = detail.items?.[0];
+      const claimantType = normalizeReimburseClaimantType(
+        detail.claimantType || detail.applicantType,
+      );
       initializing.value = true;
       await formApi.setValues({
         ...detail,
-        claimantName: detail.claimantName || detail.applicantName || '',
+        claimantType,
+        claimantId:
+          claimantType === THIRD_PARTY_CLAIMANT_TYPE
+            ? undefined
+            : (detail.claimantId ?? detail.applicantId),
+        claimantName:
+          claimantType === THIRD_PARTY_CLAIMANT_TYPE
+            ? (detail.claimantName || detail.applicantName || '')
+            : undefined,
         expenseDate:
           toDateString(detail.expenseDate) ??
           toDateString(detail.reimburseDate) ??
@@ -396,9 +466,11 @@ const [Modal, modalApi] = useVbenModal({
         allowIncludedOverride: Boolean(primaryItem?.allowIncludedOverride),
         summary: detail.summary,
         amount: detail.amount,
-        payWithSalary: Boolean(detail.payWithSalary),
+        payWithSalary:
+          claimantType === 'WORKER' && Boolean(detail.payWithSalary),
         remark: detail.remark || primaryItem?.remark || '',
       });
+      syncClaimantOptions(claimantType);
       const attached = await getReimburseAttachmentList(data.id);
       legacyAttachments.value = attached.filter(
         (item) => !isImageAttachment(item.fileName, item.fileUrl),
@@ -439,7 +511,7 @@ const [Modal, modalApi] = useVbenModal({
     <div
       class="mx-3 mb-2 rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
     >
-      流水账式录入：选日期、填报销人、选分类、写摘要和金额即可。零星采购选「采购」，机械维修/机械用油选「机械」，车辆或一般加油选「加油/车辆」，审批后统一进入应付台账付款。
+      流水账式录入：选日期、选报销人类型并填写报销人、选分类、写摘要和金额即可；第三方人员切到「第三方人员」后手写姓名。零星采购选「采购」，机械维修/机械用油选「机械」，车辆或一般加油选「加油/车辆」，审批后统一进入应付台账付款。
     </div>
     <Form class="mx-3" />
     <div class="mx-3 mt-2">

@@ -1,8 +1,8 @@
 <script lang="ts" setup>
+import type { PayableSourceDetailPayload } from './types';
+
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionFinanceApi } from '#/api/erp/construction/finance';
-
-import type { PayableSourceDetailPayload } from './types';
 
 import { computed, onMounted, ref, watch } from 'vue';
 
@@ -16,6 +16,7 @@ import {
 
 import { formatMoney } from '../../../constants';
 import { toDateString } from '../../../owner-constants';
+import { getReimburseClaimantTypeLabel } from '../../../reimburse/claimant';
 import {
   getReimburseStatusColor,
   getReimburseStatusLabel,
@@ -106,6 +107,13 @@ watch(
       </Descriptions.Item>
       <Descriptions.Item label="报销人">
         {{ reimburse.claimantName || reimburse.applicantName || '-' }}
+      </Descriptions.Item>
+      <Descriptions.Item label="报销人类型">
+        {{
+          getReimburseClaimantTypeLabel(
+            reimburse.claimantType || reimburse.applicantType,
+          )
+        }}
       </Descriptions.Item>
       <Descriptions.Item label="项目">
         {{ reimburse.projectName || '公司公共费用' }}

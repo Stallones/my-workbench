@@ -156,7 +156,9 @@ function handleCreate() {
       fixedExpenseCategory: props.expenseCategory,
       defaultPayWithSalary: props.defaultPayWithSalary,
       defaultProjectId: treeSelection.value.projectId,
+      defaultClaimantId: treeSelection.value.claimantId,
       defaultClaimantName: treeSelection.value.claimantName,
+      defaultClaimantType: treeSelection.value.claimantType,
       unassignedProject: treeSelection.value.unassignedProject,
     })
     .open();

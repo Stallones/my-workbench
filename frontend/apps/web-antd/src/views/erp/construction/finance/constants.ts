@@ -87,7 +87,7 @@ export const REIMBURSE_APPLICANT_TYPE_OPTIONS = [
   { label: '工人', value: 'WORKER' },
   { label: '班组', value: 'TEAM' },
   { label: '员工', value: 'EMPLOYEE' },
-  { label: '其他', value: 'OTHER' },
+  { label: '第三方人员', value: 'OTHER' },
 ];
 
 /** 付款收款对象类型（后端 PayeeTypeEnum） */

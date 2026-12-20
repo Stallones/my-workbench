@@ -11,6 +11,8 @@ import { Input, Spin, Tree } from 'ant-design-vue';
 
 import { getReimburseTree } from '#/api/erp/construction/finance';
 
+import { getReimburseClaimantTypeLabel } from '../claimant';
+
 defineOptions({ name: 'ReimburseTree' });
 
 const props = withDefaults(
@@ -130,26 +132,32 @@ function buildTreeNodes(
       ? 'project:unassigned'
       : `project:${project.projectId}`;
     const children: ReimburseTreeNode[] = (project.children ?? []).map(
-      (child) => ({
-        key: child.claimantId
-          ? `${projKey}:claimant:${child.claimantType}:id:${child.claimantId}`
-          : `${projKey}:claimant:${child.claimantType}:name:${child.claimantName}`,
-        level: 'claimant',
-        isLeaf: true,
-        projectId: project.projectId,
-        projectName: project.projectName,
-        unassignedProject: project.unassignedProject,
-        claimantType: child.claimantType,
-        claimantId: child.claimantId,
-        claimantName: child.claimantName,
-        count: child.count,
-        searchText: `${project.projectName} ${child.claimantName}`,
-        title: createTitle(
-          child.claimantName,
-          `${project.projectName} · ${child.claimantName}（${child.count} 笔）`,
-          child.count,
-        ),
-      }),
+      (child) => {
+        const displayName =
+          child.claimantType && child.claimantType !== 'WORKER'
+            ? `${child.claimantName}（${getReimburseClaimantTypeLabel(child.claimantType)}）`
+            : child.claimantName;
+        return {
+          key: child.claimantId
+            ? `${projKey}:claimant:${child.claimantType}:id:${child.claimantId}`
+            : `${projKey}:claimant:${child.claimantType}:name:${child.claimantName}`,
+          level: 'claimant',
+          isLeaf: true,
+          projectId: project.projectId,
+          projectName: project.projectName,
+          unassignedProject: project.unassignedProject,
+          claimantType: child.claimantType,
+          claimantId: child.claimantId,
+          claimantName: child.claimantName,
+          count: child.count,
+          searchText: `${project.projectName} ${child.claimantName} ${displayName}`,
+          title: createTitle(
+            displayName,
+            `${project.projectName} · ${displayName}（${child.count} 笔）`,
+            child.count,
+          ),
+        };
+      },
     );
     totalCount += project.count ?? 0;
     return {

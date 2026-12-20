@@ -316,19 +316,25 @@ public class ReimburseTool {
             if (!ReimburseApplicantTypeEnum.isValid(type)) {
                 throw new IllegalArgumentException("不合法的报销人类型：" + rawType);
             }
-            if (rawId == null && !ReimburseApplicantTypeEnum.OTHER.getType().equals(type) && trimmedName != null) {
-                if (ReimburseApplicantTypeEnum.WORKER.getType().equals(type)) {
-                    Long matchedWorkerId = findSingleWorkerIdByName(trimmedName);
-                    if (matchedWorkerId != null) {
-                        return new ResolvedClaimant(ReimburseApplicantTypeEnum.WORKER.getType(), matchedWorkerId, trimmedName);
-                    }
-                    return new ResolvedClaimant(ReimburseApplicantTypeEnum.OTHER.getType(), null, trimmedName);
+            if (ReimburseApplicantTypeEnum.OTHER.getType().equals(type)) {
+                if (trimmedName == null) {
+                    throw new IllegalArgumentException("第三方人员必须手写 claimantName，claimantId 留空");
                 }
+                return new ResolvedClaimant(type, null, trimmedName);
             }
-            if (rawId != null && ReimburseApplicantTypeEnum.WORKER.getType().equals(type)) {
-                return resolveWorkerClaimant(rawId, trimmedName);
+            if (rawId != null) {
+                return ReimburseApplicantTypeEnum.WORKER.getType().equals(type)
+                        ? resolveWorkerClaimant(rawId, trimmedName)
+                        : new ResolvedClaimant(type, rawId, trimmedName);
             }
-            return new ResolvedClaimant(type, rawId, trimmedName);
+            if (ReimburseApplicantTypeEnum.WORKER.getType().equals(type) && trimmedName != null) {
+                Long matchedWorkerId = findSingleWorkerIdByName(trimmedName);
+                if (matchedWorkerId != null) {
+                    return new ResolvedClaimant(type, matchedWorkerId, trimmedName);
+                }
+                throw new IllegalArgumentException("未找到唯一同名工人；报销人若为第三方人员，请传 claimantType=OTHER 并手写 claimantName");
+            }
+            throw new IllegalArgumentException("报销人类型 " + type + " 必须提供 claimantId");
         }
         if (rawId != null) {
             return resolveWorkerClaimant(rawId, trimmedName);

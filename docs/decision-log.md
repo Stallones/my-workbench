@@ -385,6 +385,19 @@
 - **影响**：四份评审修订设计文档（`docs/erp-domain-architecture-design.md`、`docs/erp-stage1-finance-cost-design.md`、`docs/erp-stage2-machine-lease-design.md`、`docs/erp-stage3-engineering-measurement-design.md`）；阶段一前置 Spike 及后续 `V33–V38` 开发。
 - **状态**：**评审修订稿（v1.1，已吸收评审全部意见，待最终确认后按阶段开工；尚未写代码与 SQL）**。
 
+## D-029 报销第三方人员身份链路（2026-12-18）
+
+- **来源**：用户反馈报销有时是第三方人员，需要手写姓名，不能按工人处理；随后发现页面与 MCP 写入都依赖姓名反推身份，同名第三方会被误绑为工人。
+- **决策**：
+  - 第三方人员继续复用既有 `claimant_type=OTHER` 作为一次性事实快照，不新增第三方人员档案或同步清单；`claimant_id` 必须为空，`claimant_name` 必填。
+  - 页面报销表单恢复显式报销人类型：工人 `WORKER`、班组 `TEAM`、员工 `EMPLOYEE`、第三方人员 `OTHER`。前三类按 `claimant_id` 关联档案，只有 `OTHER` 展示手写姓名字段，编辑时保持原类型，不再按姓名推断。
+  - `OTHER` 不得随工资发放，也不得冲借支；付款侧继续按 `payee_type=OTHER + payee_name` 生成自由文本收款人。
+  - `/erp_write` 的 `REIMBURSE` 白名单恢复 `claimantType`，枚举为 `WORKER/TEAM/EMPLOYEE/OTHER`；显式 `OTHER` 不查询同名工人，显式 `WORKER` 未匹配唯一工人时拒绝而不是静默降级为 `OTHER`。未传类型时保留原“按姓名精确匹配唯一工人，否则 `OTHER`”的兼容行为。
+  - 报销左侧树与详情展示报销人类型，同名工人与第三方节点可区分；无迁移、无新表。
+- **备选**：新增第三方人员主数据表（否决，第三方多为一次性往来，需求是手写事实而非档案维护）；继续单字段按姓名推断（否决，同名会误绑工人且无法强制第三方）。
+- **影响**：`ReimburseTool`、`ErpGatewayTool`、`erp-resources.yml`、前端报销表单/左侧树/详情与应付来源详情、`reimburse/claimant.ts`；新增 `claimant.test.ts` 与 MCP 第三方/同名回归测试。
+- **状态**：已完成（2026-12-18）。MCP 定向测试 33 项通过；前端全量单测 756 项、`typecheck`、`build` 通过。
+
 ## 待定事项（阶段二/三前需要定）
 
 | 编号 | 事项 | 当前建议 | 阻塞阶段 |
@@ -406,8 +419,6 @@
 | P-15 | 5 个 ERP 页面缺 `defineOptions` | 先运行时验证 keep-alive，异常再补 | 阶段四 |
 | P-16 | Flyway `baseline-version` | `0`（让 V1 执行）；实测不接受则改 `1` 并从 V2 起 | 阶段三；baseline 0 已验证（D-008） |
 | P-17 | Node / pnpm 版本 | corepack 固定 `pnpm@11.16.0`，Node 取 `.node-version`（24.16.0） | 阶段二 |
-
----
 
 ## 附录：阶段一问答原文（2026-11-15）
 

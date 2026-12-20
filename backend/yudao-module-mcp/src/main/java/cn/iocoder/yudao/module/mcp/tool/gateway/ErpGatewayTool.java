@@ -682,7 +682,7 @@ public class ErpGatewayTool {
                     effectiveProjectId,
                     McpToolSupport.toStr(row.get("expenseDate")),
                     McpToolSupport.toStr(row.get("claimantName")),
-                    null,
+                    McpToolSupport.toStr(row.get("claimantType")),
                     McpToolSupport.toLong(row.get("claimantId")),
                     McpToolSupport.toStr(row.get("expenseCategory")),
                     McpToolSupport.toBigDecimal(row.get("amount")),
@@ -908,6 +908,18 @@ public class ErpGatewayTool {
                 }
                 if (StrUtil.isBlank(McpToolSupport.toStr(row.get("claimantName"))) && McpToolSupport.toLong(row.get("claimantId")) == null) {
                     errors.add("claimantName 与 claimantId 不能同时为空");
+                }
+                String claimantType = StrUtil.trimToNull(McpToolSupport.toStr(row.get("claimantType")));
+                if (claimantType != null) {
+                    claimantType = claimantType.toUpperCase(Locale.ROOT);
+                    if ("OTHER".equals(claimantType)
+                            && StrUtil.isBlank(McpToolSupport.toStr(row.get("claimantName")))) {
+                        errors.add("第三方人员（claimantType=OTHER）必须手写 claimantName");
+                    }
+                    if (("TEAM".equals(claimantType) || "EMPLOYEE".equals(claimantType))
+                            && McpToolSupport.toLong(row.get("claimantId")) == null) {
+                        errors.add(claimantType + " 报销人必须提供档案编号 claimantId");
+                    }
                 }
                 Long machineId = McpToolSupport.toLong(row.get("machineId"));
                 if (machineId != null && machineId <= 0) {

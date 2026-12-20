@@ -14,14 +14,15 @@ import {
   getReimburseAttachmentList,
 } from '#/api/erp/construction/finance';
 
+import DocFlowTimeline from '../../../shared/doc-flow-timeline.vue';
 import { formatMoney } from '../../constants';
 import { toDateString } from '../../owner-constants';
+import { getReimburseClaimantTypeLabel } from '../claimant';
 import {
   getExpenseCategoryLabel,
   getReimburseStatusColor,
   getReimburseStatusLabel,
 } from '../data';
-import DocFlowTimeline from '../../../shared/doc-flow-timeline.vue';
 import Attachment from './attachment.vue';
 
 const currentReimburseId = ref<number>();
@@ -143,6 +144,13 @@ const [Drawer, drawerApi] = useVbenDrawer({
         </Descriptions.Item>
         <Descriptions.Item label="报销人">
           {{ reimburse.claimantName || reimburse.applicantName || '-' }}
+        </Descriptions.Item>
+        <Descriptions.Item label="报销人类型">
+          {{
+            getReimburseClaimantTypeLabel(
+              reimburse.claimantType || reimburse.applicantType,
+            )
+          }}
         </Descriptions.Item>
         <Descriptions.Item label="项目">
           {{ reimburse.projectName || '公司公共费用' }}

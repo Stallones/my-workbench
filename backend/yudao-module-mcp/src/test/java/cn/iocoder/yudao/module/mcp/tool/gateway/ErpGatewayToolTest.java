@@ -485,6 +485,22 @@ class ErpGatewayToolTest {
     }
 
     @Test
+    void validate_reimburseThirdPartyRequiresManualName() {
+        McpToolResult missingName = gatewayTool.erpWrite(
+                "REIMBURSE", "VALIDATE", 2L,
+                McpIsoJsonSupport.toJsonNode("{\"claimantType\":\"OTHER\",\"claimantId\":88,\"amount\":100,\"summary\":\"临时用餐\"}"),
+                null);
+        assertThat(missingName.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
+        assertThat(missingName.getSummary()).contains("claimantName");
+
+        McpToolResult valid = gatewayTool.erpWrite(
+                "REIMBURSE", "VALIDATE", 2L,
+                McpIsoJsonSupport.toJsonNode("{\"claimantType\":\"OTHER\",\"claimantName\":\"张三\",\"amount\":100,\"summary\":\"临时用餐\"}"),
+                null);
+        assertThat(valid.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
+    }
+
+    @Test
     void write_batchWorkersAndSuppliersForceDisabledStatusAndAllowPartialSuccess() {
         when(idempotencyService.claimReservation(anyString(), anyString(), anyString()))
                 .thenReturn(McpIdempotencyService.ReservationClaim.acquired("tok-batch"));
@@ -752,7 +768,7 @@ class ErpGatewayToolTest {
         when(idempotencyService.claimReservation(anyString(), anyString(), anyString()))
                 .thenReturn(McpIdempotencyService.ReservationClaim.acquired("tok-whitelist"));
 
-        // 1. REIMBURSE 传入已下线字段 originalPayChannel / claimantType -> 被白名单拦截
+        // 1. REIMBURSE 传入已下线字段 originalPayChannel -> 被白名单拦截
         McpToolResult retiredPayChannel = gatewayTool.erpWrite(
                 "REIMBURSE", "CREATE", 2L,
                 McpIsoJsonSupport.toJsonNode("{\"expenseDate\":\"2026-12-05\",\"claimantName\":\"张三\",\"expenseCategory\":\"MEAL\",\"amount\":328.5,\"summary\":\"加班工作餐\",\"originalPayChannel\":\"WECHAT\"}"),
@@ -760,12 +776,12 @@ class ErpGatewayToolTest {
         assertThat(retiredPayChannel.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
         assertThat(retiredPayChannel.getSummary()).contains("originalPayChannel");
 
-        McpToolResult retiredClaimantType = gatewayTool.erpWrite(
+        McpToolResult invalidClaimantType = gatewayTool.erpWrite(
                 "REIMBURSE", "CREATE", 2L,
-                McpIsoJsonSupport.toJsonNode("{\"expenseDate\":\"2026-12-05\",\"claimantName\":\"张三\",\"claimantType\":\"WORKER\",\"expenseCategory\":\"MEAL\",\"amount\":100,\"summary\":\"加班餐\"}"),
-                "idem-retired-claimant-type");
-        assertThat(retiredClaimantType.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
-        assertThat(retiredClaimantType.getSummary()).contains("claimantType");
+                McpIsoJsonSupport.toJsonNode("{\"expenseDate\":\"2026-12-05\",\"claimantName\":\"张三\",\"claimantType\":\"THIRD_PARTY\",\"expenseCategory\":\"MEAL\",\"amount\":100,\"summary\":\"加班餐\"}"),
+                "idem-invalid-claimant-type");
+        assertThat(invalidClaimantType.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
+        assertThat(invalidClaimantType.getSummary()).contains("claimantType").contains("OTHER");
 
         // 2. WORK_LOG 传入已移除的 attendanceType=OVERTIME -> 被白名单拦截
         McpToolResult badAttendance = gatewayTool.erpWrite(
@@ -790,8 +806,11 @@ class ErpGatewayToolTest {
                 null);
         assertThat(machineUpdateDryRun.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
 
-        // 4. 无支付渠道、无报销人类型的批量报销清单直接写入成功（status=0 待审批）
-        when(workerService.getWorkerPage(any())).thenReturn(new PageResult<>(Collections.emptyList(), 0L));
+        // 4. 无支付渠道的批量报销清单直接写入成功；显式 OTHER 保留手写第三方身份
+        WorkerRespVO sameNameWorker = new WorkerRespVO();
+        sameNameWorker.setId(99L);
+        sameNameWorker.setName("张三");
+        when(workerService.getWorkerPage(any())).thenReturn(new PageResult<>(List.of(sameNameWorker), 1L));
         when(reimburseService.createReimburse(any())).thenReturn(501L, 502L, 503L);
         when(reimburseService.getReimburse(anyLong())).thenAnswer(inv -> {
             Long id = inv.getArgument(0);
@@ -806,7 +825,7 @@ class ErpGatewayToolTest {
         String batchReimburseJson = """
                 [
                   {"expenseDate":"2026-12-05","claimantName":"张三","expenseCategory":"MEAL","amount":328.5,"summary":"加班工作餐"},
-                  {"expenseDate":"2026-12-04","claimantName":"李四","expenseCategory":"FUEL","amount":800,"summary":"工地皮卡加油","machineId":88,"allowIncludedOverride":true,"remark":"租赁合同约定不含油"},
+                  {"expenseDate":"2026-12-04","claimantType":"OTHER","claimantName":"张三","expenseCategory":"FUEL","amount":800,"summary":"工地皮卡加油","machineId":88,"allowIncludedOverride":true,"remark":"租赁合同约定不含油"},
                   {"expenseDate":"2026-12-03","claimantName":"王五","expenseCategory":"PURCHASE_ADVANCE","amount":1250,"summary":"垫付水泥款"}
                 ]
                 """;
@@ -822,6 +841,8 @@ class ErpGatewayToolTest {
                 ArgumentCaptor.forClass(ReimburseSaveReqVO.class);
         verify(reimburseService, times(3)).createReimburse(reimburseCaptor.capture());
         List<ReimburseSaveReqVO> savedReimburseReqs = reimburseCaptor.getAllValues();
+        assertThat(savedReimburseReqs.get(1).getClaimantType()).isEqualTo("OTHER");
+        assertThat(savedReimburseReqs.get(1).getClaimantId()).isNull();
         assertThat(savedReimburseReqs.get(1).getMachineId()).isEqualTo(88L);
         assertThat(savedReimburseReqs.get(1).getAllowIncludedOverride()).isTrue();
         assertThat(savedReimburseReqs.get(1).getRemark()).isEqualTo("租赁合同约定不含油");

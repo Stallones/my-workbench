@@ -5,7 +5,11 @@ import type { ErpConstructionFinanceApi } from '#/api/erp/construction/finance';
 import { getMachineSimpleList } from '#/api/erp/construction/machine';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 
-import { formatMoney, REIMBURSE_STATUS } from '../constants';
+import {
+  formatMoney,
+  REIMBURSE_APPLICANT_TYPE_OPTIONS,
+  REIMBURSE_STATUS,
+} from '../constants';
 import { toDateString } from '../owner-constants';
 
 /** 报销预设 7 大费用分类 */
@@ -186,10 +190,8 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionFinanceApi.
   ];
 }
 
-/** 新增/修改报销单的表单（去掉报销人类型与支付方式，单字段报销人支持选人或手输） */
-export function useReimburseFormSchema(options?: {
-  isWorkerClaimant?: (name?: string) => boolean;
-}): VbenFormSchema[] {
+/** 新增/修改报销单的表单（档案报销人按 ID 绑定，第三方人员手写姓名） */
+export function useReimburseFormSchema(): VbenFormSchema[] {
   return [
     {
       component: 'Input',
@@ -211,19 +213,49 @@ export function useReimburseFormSchema(options?: {
       rules: 'required',
     },
     {
-      fieldName: 'claimantName',
+      fieldName: 'claimantType',
+      label: '报销人类型',
+      component: 'Select',
+      defaultValue: 'WORKER',
+      componentProps: {
+        options: REIMBURSE_APPLICANT_TYPE_OPTIONS,
+        placeholder: '请选择报销人类型',
+      },
+      rules: 'selectRequired',
+    },
+    {
+      fieldName: 'claimantId',
       label: '报销人',
-      component: 'AutoComplete',
+      component: 'Select',
+      dependencies: {
+        triggerFields: ['claimantType'],
+        show: (values) => values.claimantType !== 'OTHER',
+        rules: (values) =>
+          values.claimantType !== 'OTHER' ? 'selectRequired' : null,
+      },
       componentProps: {
         allowClear: true,
         options: [],
-        placeholder: '选择或输入报销人姓名',
-        filterOption: (input: string, option: { value?: string }) =>
-          (option?.value ?? '')
-            .toLowerCase()
-            .includes(input.trim().toLowerCase()),
+        optionFilterProp: 'label',
+        placeholder: '请选择档案报销人',
+        showSearch: true,
       },
-      rules: 'required',
+    },
+    {
+      fieldName: 'claimantName',
+      label: '第三方人员姓名',
+      component: 'Input',
+      dependencies: {
+        triggerFields: ['claimantType'],
+        show: (values) => values.claimantType === 'OTHER',
+        rules: (values) =>
+          values.claimantType === 'OTHER' ? 'required' : null,
+      },
+      componentProps: {
+        allowClear: true,
+        maxlength: 64,
+        placeholder: '请输入第三方人员姓名',
+      },
     },
     {
       fieldName: 'projectId',
@@ -312,9 +344,8 @@ export function useReimburseFormSchema(options?: {
       label: '随工资发放',
       component: 'Switch',
       dependencies: {
-        triggerFields: ['claimantName'],
-        show: (values) =>
-          Boolean(options?.isWorkerClaimant?.(values.claimantName)),
+        triggerFields: ['claimantType'],
+        show: (values) => values.claimantType === 'WORKER',
       },
       defaultValue: false,
       componentProps: {

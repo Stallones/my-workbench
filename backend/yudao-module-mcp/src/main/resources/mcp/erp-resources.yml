@@ -340,8 +340,10 @@ resources:
     rules:
       - 传了 ocrAmount 且与 amount 不一致时，若未传 confirmAmountMismatch=true，将返回 NEED_CONFIRM 拦截
       - status 不在可写字段内，AI 无权审批或标记已付款
-      - 当前报销单已移除支付渠道与报销人类型字段；向用户收集单条或批量报销清单时，仅需：报销人姓名(claimantName)或工人编号(claimantId，二选一)、消费日期(expenseDate，默认今天)、费用类别(expenseCategory，预设7类)、金额(amount)、摘要/事由(summary)，以及可选的关联机械(machineId)、随工资发放(payWithSalary)与备注(remark)
-      - 若同时传入 claimantId 与 claimantName，姓名必须与系统工人档案一致；仅传 claimantId 时自动回填工人姓名
+      - 支付渠道已移除；报销人支持显式类型：工人(WORKER)、班组(TEAM)、员工(EMPLOYEE)与第三方人员(OTHER)。向用户收集单条或批量报销清单所需字段：报销人类型(claimantType，可选)、报销人姓名(claimantName)或档案编号(claimantId)、消费日期(expenseDate，默认今天)、费用类别(expenseCategory，预设7类)、金额(amount)、摘要/事由(summary)，以及可选的关联机械(machineId)、随工资发放(payWithSalary)与备注(remark)
+      - 第三方人员必须传 claimantType=OTHER 并手写 claimantName，claimantId 留空；显式 OTHER 不会按同名工人自动绑定。未传 claimantType 时才按 claimantName 精确匹配唯一工人，匹配不到按 OTHER 记账
+      - 显式 claimantType=WORKER 且未传 claimantId 时，claimantName 必须精确匹配唯一工人，否则返回校验错误；第三方人员不能用 WORKER 兜底
+      - 若同时传入 claimantId 与 claimantName，姓名必须与对应档案一致；仅传 claimantId 时由档案回填姓名
       - 油料/机械维修报销可传 machineId 关联具体机械；若所选机械租金已含油/含修，默认拦截，确需覆盖必须传 allowIncludedOverride=true 且在 remark 填写覆盖原因
       - 支付截图/票据(receiptImagePaths)建草稿时可选，但在报销页面人工审批前必须上传凭证图片
       - payWithSalary=true(随工资发放)仅在报销人匹配为系统工人且指定 projectId 时允许
@@ -354,8 +356,9 @@ resources:
     writeFields:
       - { name: projectId, type: long, desc: "项目ID（为空表示公司公共费用）" }
       - { name: expenseDate, type: string, desc: "实际消费日期 yyyy-MM-dd，留空默认今天" }
-      - { name: claimantName, type: string, requiredMode: CONDITIONAL, desc: "报销人姓名（与 claimantId 至少填一项；与系统工人姓名精确匹配则自动关联为工人，否则按其他人员记账；传 claimantId 时可按档案回填）" }
-      - { name: claimantId, type: long, desc: "可选，已知系统工人ID时传入以精确关联工人" }
+      - { name: claimantType, type: string, enumValues: ["WORKER", "TEAM", "EMPLOYEE", "OTHER"], desc: "报销人类型；第三方人员固定传 OTHER（claimantId 留空、claimantName 必填，不按同名工人绑定）；不传时按 claimantName 精确匹配唯一工人，匹配不到按 OTHER 记账" }
+      - { name: claimantName, type: string, requiredMode: CONDITIONAL, desc: "报销人姓名。第三方人员传 OTHER 时必须手写；档案报销人可不传，由 claimantId 回填" }
+      - { name: claimantId, type: long, desc: "档案报销人编号；配合 claimantType=WORKER/TEAM/EMPLOYEE 使用，未传类型时按工人解析；第三方人员 OTHER 留空" }
       - { name: expenseCategory, type: string, enumValues: ["MEAL", "HOTEL", "PURCHASE_ADVANCE", "REPAIR", "FUEL", "TRAVEL", "OTHER"], desc: "费用类别（预设7类，默认 OTHER）：MEAL 吃饭 / HOTEL 住宿 / PURCHASE_ADVANCE 采购 / REPAIR 机械维修或机械用油 / FUEL 车辆加油 / TRAVEL 路费 / OTHER 其他" }
       - { name: machineId, type: long, desc: "关联机械ID（油料/机械维修报销可选；为空表示公共/未指定机械）" }
       - { name: allowIncludedOverride, type: boolean, desc: "所选机械租金已含油/含修时是否显式覆盖（默认 false；true 时必须在 remark 填写原因）" }

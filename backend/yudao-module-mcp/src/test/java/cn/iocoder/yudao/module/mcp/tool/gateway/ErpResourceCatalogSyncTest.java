@@ -50,9 +50,14 @@ class ErpResourceCatalogSyncTest {
                 .map(ErpResourceSpec.FieldSpec::getName)
                 .toList();
         assertThat(writeFieldNames)
-                .contains("claimantName", "payWithSalary", "expenseCategory",
+                .contains("claimantName", "claimantType", "payWithSalary", "expenseCategory",
                         "machineId", "allowIncludedOverride")
-                .doesNotContain("originalPayChannel", "claimantType", "status");
+                .doesNotContain("originalPayChannel", "status");
+        ErpResourceSpec.FieldSpec claimantTypeField = spec.getWriteFields().stream()
+                .filter(f -> "claimantType".equals(f.getName()))
+                .findFirst().orElseThrow();
+        assertThat(claimantTypeField.getEnumValues())
+                .containsExactly("WORKER", "TEAM", "EMPLOYEE", "OTHER");
         ErpResourceSpec.FieldSpec claimantNameField = spec.getWriteFields().stream()
                 .filter(f -> "claimantName".equals(f.getName()))
                 .findFirst().orElseThrow();
