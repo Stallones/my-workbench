@@ -815,67 +815,6 @@ export namespace ErpConstructionOwnerFinanceApi {
   }
 }
 
-// ==================== BOQ 清单 ====================
-
-/** 查询 BOQ 分页 */
-export function getBoqItemPage(
-  params: ErpConstructionOwnerFinanceApi.BoqItemPageParam,
-) {
-  return requestClient.get<PageResult<ErpConstructionOwnerFinanceApi.BoqItem>>(
-    '/erp/boq-item/page',
-    { params },
-  );
-}
-
-/** 查询 BOQ 详情 */
-export function getBoqItem(id: number) {
-  return requestClient.get<ErpConstructionOwnerFinanceApi.BoqItem>(
-    `/erp/boq-item/get?id=${id}`,
-  );
-}
-
-/** 查询项目下可用材料项（采购/甲供/消耗选择器） */
-export function getBoqMaterialList(params: {
-  contractId?: number;
-  projectId: number;
-  status?: number;
-}) {
-  return requestClient.get<ErpConstructionOwnerFinanceApi.BoqItemSimple[]>(
-    '/erp/boq-item/material-list',
-    { params },
-  );
-}
-
-/** 按合同查询 BOQ 清单（默认仅启用叶子行） */
-export function getBoqItemListByContract(
-  contractId: number,
-  params?: { onlyLeaf?: boolean; status?: number },
-) {
-  return requestClient.get<ErpConstructionOwnerFinanceApi.BoqItemSimple[]>(
-    '/erp/boq-item/list-by-contract',
-    { params: { contractId, ...params } },
-  );
-}
-
-/** 创建 BOQ 清单项 */
-export function createBoqItem(
-  data: ErpConstructionOwnerFinanceApi.BoqItemSaveReq,
-) {
-  return requestClient.post<number>('/erp/boq-item/create', data);
-}
-
-/** 更新 BOQ 清单项 */
-export function updateBoqItem(
-  data: ErpConstructionOwnerFinanceApi.BoqItemSaveReq,
-) {
-  return requestClient.put<boolean>('/erp/boq-item/update', data);
-}
-
-/** 删除 BOQ 清单项 */
-export function deleteBoqItem(id: number) {
-  return requestClient.delete<boolean>(`/erp/boq-item/delete?id=${id}`);
-}
-
 // ==================== 月度计量 ====================
 
 /** 查询计量分页 */

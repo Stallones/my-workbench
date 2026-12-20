@@ -54,7 +54,7 @@ public class ErpFinMeasurementItemDO extends BaseDO {
     /**
      * BOQ 清单项编号（定额行或纯变更行为空）
      *
-     * 关联 {@link ErpBoqItemDO#getId()}
+     * 历史合同清单项编号（归档列，新写入恒为空）
      */
     private Long boqItemId;
     /**

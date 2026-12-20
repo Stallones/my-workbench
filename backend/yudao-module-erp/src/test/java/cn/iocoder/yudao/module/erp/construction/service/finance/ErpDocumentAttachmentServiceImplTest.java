@@ -120,4 +120,50 @@ class ErpDocumentAttachmentServiceImplTest {
         verify(attachmentMapper).deleteByBiz(DocumentBizTypeConstants.REWORK, 8L);
     }
 
+    @Test
+    void createAppendReplace_deduplicateByUrlAndPreferRicherMetadata() {
+        ErpFinAttachmentDO existing = ErpFinAttachmentDO.builder()
+                .id(501L).bizType(DocumentBizTypeConstants.REIMBURSE).bizId(1L)
+                .fileUrl("https://example.com/dup.jpg").fileName("dup.jpg").build();
+        when(attachmentMapper.selectByBizAndUrl(DocumentBizTypeConstants.REIMBURSE, 1L,
+                "https://example.com/dup.jpg")).thenReturn(existing);
+
+        Long id = attachmentService.create(DocumentBizTypeConstants.REIMBURSE, 1L,
+                DocumentAttachmentCreateReq.from(null, "  https://example.com/dup.jpg  ", null, null, null));
+        assertThat(id).isEqualTo(501L);
+        verify(attachmentMapper, never()).insert(any(ErpFinAttachmentDO.class));
+
+        when(attachmentMapper.selectListByBiz(DocumentBizTypeConstants.REIMBURSE, 2L))
+                .thenReturn(List.of(existing));
+        attachmentService.appendAll(DocumentBizTypeConstants.REIMBURSE, 2L, List.of(
+                DocumentAttachmentCreateReq.from(null, "  ", null, null, null),
+                DocumentAttachmentCreateReq.from(null, "https://example.com/dup.jpg", null, null, null),
+                DocumentAttachmentCreateReq.from(null, "https://example.com/new.jpg", null, null, null),
+                DocumentAttachmentCreateReq.from(99L, " https://example.com/new.jpg ", "receipt.jpg", 4096L, "票据")
+        ));
+        ArgumentCaptor<ErpFinAttachmentDO> captor = ArgumentCaptor.forClass(ErpFinAttachmentDO.class);
+        verify(attachmentMapper).insert(captor.capture());
+        assertThat(captor.getValue().getFileUrl()).isEqualTo("https://example.com/new.jpg");
+        assertThat(captor.getValue().getFileId()).isEqualTo(99L);
+        assertThat(captor.getValue().getFileName()).isEqualTo("receipt.jpg");
+        assertThat(captor.getValue().getFileSize()).isEqualTo(4096L);
+        assertThat(captor.getValue().getRemark()).isEqualTo("票据");
+
+        ErpFinAttachmentDO a1 = ErpFinAttachmentDO.builder()
+                .id(1L).bizType(DocumentBizTypeConstants.REIMBURSE).bizId(10L)
+                .fileUrl("https://example.com/a1.jpg").build();
+        ErpFinAttachmentDO a2 = ErpFinAttachmentDO.builder()
+                .id(2L).bizType(DocumentBizTypeConstants.REIMBURSE).bizId(10L)
+                .fileUrl("https://example.com/a2.jpg").build();
+        ErpFinAttachmentDO b1 = ErpFinAttachmentDO.builder()
+                .id(3L).bizType(DocumentBizTypeConstants.REIMBURSE).bizId(20L)
+                .fileUrl("https://example.com/b1.jpg").build();
+        when(attachmentMapper.selectListByBizIds(DocumentBizTypeConstants.REIMBURSE, List.of(10L, 20L)))
+                .thenReturn(List.of(a1, a2, b1));
+
+        assertThat(attachmentService.listUrlsByBizIds(DocumentBizTypeConstants.REIMBURSE, List.of(10L, 20L)))
+                .containsEntry(10L, List.of("https://example.com/a1.jpg", "https://example.com/a2.jpg"))
+                .containsEntry(20L, List.of("https://example.com/b1.jpg"));
+    }
+
 }

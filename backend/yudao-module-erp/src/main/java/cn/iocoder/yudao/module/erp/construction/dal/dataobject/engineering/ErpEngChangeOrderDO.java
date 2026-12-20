@@ -113,10 +113,5 @@ public class ErpEngChangeOrderDO extends BaseDO {
      */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private BigDecimal hourlyRate;
-    /**
-     * 现场签证图片 URL 列表（JSON 数组）
-     */
-    @TableField("image_urls")
-    private String imageUrlsJson;
 
 }

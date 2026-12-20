@@ -9,7 +9,6 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.pric
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.pricing.PricingItemRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.pricing.PricingItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.pricing.PricingItemSimpleRespVO;
-import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.pricing.PricingSyncRespVO;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -41,14 +40,14 @@ public class ErpPricingItemController {
     private ErpPricingItemService pricingItemService;
 
     @PostMapping("/create")
-    @Operation(summary = "新增合同外计价项")
+    @Operation(summary = "新增计价项（支持合同内/合同外）")
     @PreAuthorize("@ss.hasPermission('erp:pricing:create')")
     public CommonResult<Long> createPricingItem(@Valid @RequestBody PricingItemSaveReqVO createReqVO) {
         return success(pricingItemService.createPricingItem(createReqVO));
     }
 
     @PutMapping("/update")
-    @Operation(summary = "修改计价项（合同内锁定编码/单位/数量/单价）")
+    @Operation(summary = "修改计价项（未引用全字段可改；已引用锁定商业字段）")
     @PreAuthorize("@ss.hasPermission('erp:pricing:update')")
     public CommonResult<Boolean> updatePricingItem(@Valid @RequestBody PricingItemSaveReqVO updateReqVO) {
         pricingItemService.updatePricingItem(updateReqVO);
@@ -56,20 +55,12 @@ public class ErpPricingItemController {
     }
 
     @DeleteMapping("/delete")
-    @Operation(summary = "删除合同外计价项")
+    @Operation(summary = "删除计价项（未被引用的合同内/合同外项均可删除）")
     @Parameter(name = "id", description = "编号", required = true, example = "1024")
     @PreAuthorize("@ss.hasPermission('erp:pricing:delete')")
     public CommonResult<Boolean> deletePricingItem(@RequestParam("id") Long id) {
         pricingItemService.deletePricingItem(id);
         return success(true);
-    }
-
-    @PostMapping("/sync-from-boq")
-    @Operation(summary = "从合同清单同步未入库的合同工作项（只读合同清单）")
-    @Parameter(name = "contractId", description = "合同编号", required = true, example = "2048")
-    @PreAuthorize("@ss.hasPermission('erp:pricing:sync')")
-    public CommonResult<PricingSyncRespVO> syncFromContractBoq(@RequestParam("contractId") Long contractId) {
-        return success(pricingItemService.syncFromContractBoq(contractId));
     }
 
     @GetMapping("/get")

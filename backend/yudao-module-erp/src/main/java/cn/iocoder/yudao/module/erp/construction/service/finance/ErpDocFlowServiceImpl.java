@@ -217,8 +217,7 @@ public class ErpDocFlowServiceImpl implements ErpDocFlowService {
         step.setDocId(reimburse.getId());
         step.setDocNo(reimburse.getNo());
         step.setRoutePath(ROUTE_REIMBURSE);
-        BigDecimal displayAmount = firstNonNull(reimburse.getApprovedAmount(),
-                reimburse.getAmount(), reimburse.getTotalAmount());
+        BigDecimal displayAmount = firstNonNull(reimburse.getApprovedAmount(), reimburse.getTotalAmount());
         step.setAmountSummary(formatMoney(displayAmount));
 
         Integer status = reimburse.getStatus();
@@ -273,7 +272,7 @@ public class ErpDocFlowServiceImpl implements ErpDocFlowService {
             return;
         }
         BigDecimal payableAmount = ErpReimburseAllocator.calculatePayableAmount(
-                firstNonNull(reimburse.getApprovedAmount(), reimburse.getAmount(), reimburse.getTotalAmount()),
+                firstNonNull(reimburse.getApprovedAmount(), reimburse.getTotalAmount()),
                 reimburse.getLoanOffsetAmount());
         boolean settledByOffsetOnly = payableAmount.signum() == 0
                 && Objects.equals(status, ReimburseStatusEnum.PAID.getStatus());

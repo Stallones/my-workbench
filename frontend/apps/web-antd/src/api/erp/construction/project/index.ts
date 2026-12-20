@@ -268,33 +268,3 @@ export function updateProjectWarehouse(
 export function deleteProjectWarehouse(id: number) {
   return requestClient.delete(`/erp/project-warehouse/delete?id=${id}`);
 }
-
-/** 查询项目 ERP 单据关联分页 */
-export function getProjectDocPage(params: PageParam) {
-  return requestClient.get<PageResult<ErpConstructionProjectApi.ProjectDoc>>(
-    '/erp/project-doc/page',
-    { params },
-  );
-}
-
-/** 查询项目 ERP 单据关联详情 */
-export function getProjectDoc(id: number) {
-  return requestClient.get<ErpConstructionProjectApi.ProjectDoc>(
-    `/erp/project-doc/get?id=${id}`,
-  );
-}
-
-/** 新增项目 ERP 单据关联 */
-export function createProjectDoc(data: ErpConstructionProjectApi.ProjectDoc) {
-  return requestClient.post('/erp/project-doc/create', data);
-}
-
-/** 修改项目 ERP 单据关联 */
-export function updateProjectDoc(data: ErpConstructionProjectApi.ProjectDoc) {
-  return requestClient.put('/erp/project-doc/update', data);
-}
-
-/** 删除项目 ERP 单据关联 */
-export function deleteProjectDoc(id: number) {
-  return requestClient.delete(`/erp/project-doc/delete?id=${id}`);
-}

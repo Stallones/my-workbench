@@ -57,6 +57,7 @@ const props = defineProps<{
     name?: string;
   };
   defaultCategory?: string;
+  defaultScopeType?: ErpConstructionPricingApi.PricingScopeType;
   editUnlocked?: boolean;
   facets: ErpConstructionPricingApi.PricingFacet[];
   mode?: 'awaiting' | 'create' | 'edit';
@@ -100,6 +101,7 @@ const draft = reactive({
   name: '',
   quantity: 0 as number | undefined,
   remark: '',
+  scopeType: 'CONTRACT_OUT' as ErpConstructionPricingApi.PricingScopeType,
   specMode: 'STANDARD' as ErpConstructionPricingApi.PricingSpecMode,
   status: 0,
   unit: '',
@@ -110,31 +112,30 @@ const isEditMode = computed(() => Boolean(editingItem.value?.id));
 const isAwaitingSelection = computed(
   () => props.mode === 'awaiting' && !isEditMode.value,
 );
-const isContractIn = computed(
-  () => editingItem.value?.scopeType === 'CONTRACT_IN',
-);
+const isContractIn = computed(() => draft.scopeType === 'CONTRACT_IN');
 const isFieldsLocked = computed(
   () => isAwaitingSelection.value || (isEditMode.value && !props.editUnlocked),
 );
 const isStandard = computed(() => draft.specMode === 'STANDARD');
 
+const scopeOptions = [
+  { label: '合同内', value: 'CONTRACT_IN' },
+  { label: '合同外', value: 'CONTRACT_OUT' },
+];
+
 const headerTitle = computed(() => {
   if (isAwaitingSelection.value) {
-    return '已解锁编辑（请点击上方清单行载入编辑，或点击「新增合同外项」）';
+    return '已解锁编辑（请点击上方清单行载入编辑，或点击「新增计价项」）';
   }
+  const scopeLabel = isContractIn.value ? '合同内' : '合同外';
   if (!editingItem.value?.id) {
-    return '新增合同外计价项（对照上方清单逐列录入）';
+    return `新增${scopeLabel}计价项（对照上方清单逐列录入）`;
   }
-  return isContractIn.value
-    ? `校准合同内口径 - ${editingItem.value.code ?? ''}`
-    : `编辑合同外计价项 - ${editingItem.value.code ?? ''}`;
+  return `编辑${scopeLabel}计价项 - ${editingItem.value.code ?? ''}`;
 });
 
 const saveButtonLabel = computed(() => {
-  if (!isEditMode.value) {
-    return '保存新增';
-  }
-  return isContractIn.value ? '保存校准' : '保存修改';
+  return isEditMode.value ? '保存修改' : '保存新增';
 });
 
 const contractLabel = computed(() => {
@@ -274,6 +275,7 @@ function prefillFromFilters(
   const nextCategory =
     category || props.defaultCategory || draft.category || 'LOW_PRESSURE_PIPE';
   draft.category = nextCategory;
+  draft.scopeType = props.defaultScopeType ?? 'CONTRACT_OUT';
   draft.specMode = getDefaultSpecMode(nextCategory);
   draft.status = 0;
   if (filterValues?.name !== undefined) {
@@ -301,6 +303,7 @@ async function openEdit(id: number) {
     emit('editingChange', item.id);
     const cat = item.category || 'LOW_PRESSURE_PIPE';
     draft.category = cat;
+    draft.scopeType = item.scopeType || 'CONTRACT_OUT';
     draft.specMode = item.specMode || getDefaultSpecMode(cat);
     draft.code = item.code ?? '';
     draft.name = item.name ?? '';
@@ -327,6 +330,7 @@ function resetToCreate() {
   emit('switchCreate');
   const nextCategory = props.defaultCategory || 'LOW_PRESSURE_PIPE';
   draft.category = nextCategory;
+  draft.scopeType = props.defaultScopeType ?? 'CONTRACT_OUT';
   draft.specMode = getDefaultSpecMode(nextCategory);
   handleClearAll();
 }
@@ -386,9 +390,6 @@ function validateBeforeSave(): boolean {
     );
     return false;
   }
-  if (isContractIn.value) {
-    return true;
-  }
   if (isStandard.value) {
     if (
       !draft.material.trim() ||
@@ -427,24 +428,21 @@ function syncEditingItemAfterSave() {
   }
   editingItem.value = {
     ...editingItem.value,
+    scopeType: draft.scopeType,
     category: draft.category as ErpConstructionPricingApi.PricingCategory,
     specMode: draft.specMode,
+    code: draft.code.trim() || editingItem.value.code,
     name: draft.name.trim(),
     material: draft.material.trim(),
     materialGrade: draft.materialGrade,
     connMethod: draft.connMethod.trim(),
     dn: draft.dn,
+    unit: draft.unit.trim(),
+    quantity: Number(draft.quantity ?? 0),
+    unitPrice: Number(draft.unitPrice ?? 0),
     description: draft.description.trim(),
     status: draft.status,
     remark: draft.remark.trim(),
-    ...(isContractIn.value
-      ? {}
-      : {
-          code: draft.code.trim() || editingItem.value.code,
-          unit: draft.unit.trim(),
-          quantity: Number(draft.quantity ?? 0),
-          unitPrice: Number(draft.unitPrice ?? 0),
-        }),
   };
 }
 
@@ -459,6 +457,10 @@ async function handleSave() {
     if (isEditMode.value && editingItem.value?.id) {
       const payload: ErpConstructionPricingApi.PricingItemSaveReq = {
         id: editingItem.value.id,
+        projectId: editingItem.value.projectId ?? props.projectId,
+        contractId: editingItem.value.contractId ?? props.contractId,
+        scopeType: draft.scopeType,
+        code: draft.code.trim() || undefined,
         category: draft.category,
         specMode: draft.specMode,
         name: draft.name.trim(),
@@ -466,23 +468,18 @@ async function handleSave() {
         materialGrade: draft.materialGrade,
         connMethod: draft.connMethod.trim(),
         dn: draft.dn,
+        unit: draft.unit.trim(),
+        quantity: Number(draft.quantity ?? 0),
+        unitPrice: Number(draft.unitPrice ?? 0),
         description: draft.description.trim() || undefined,
         status: draft.status,
         remark: draft.remark.trim(),
       };
-      if (!isContractIn.value) {
-        payload.projectId = editingItem.value.projectId ?? props.projectId;
-        payload.contractId = editingItem.value.contractId ?? props.contractId;
-        payload.code = draft.code.trim() || undefined;
-        payload.unit = draft.unit.trim();
-        payload.quantity = Number(draft.quantity ?? 0);
-        payload.unitPrice = Number(draft.unitPrice ?? 0);
-      }
       await updatePricingItem(payload);
       syncEditingItemAfterSave();
       const savedPayload: PricingSavedPayload = {
         mode: 'edit',
-        scopeType: isContractIn.value ? 'CONTRACT_IN' : 'CONTRACT_OUT',
+        scopeType: draft.scopeType,
         specMode: draft.specMode,
         category: draft.category,
         name: draft.name.trim(),
@@ -492,16 +489,14 @@ async function handleSave() {
         dn: draft.dn,
         status: draft.status,
       };
-      message.success(
-        isContractIn.value ? '合同内口径校准成功' : '合同外计价项修改成功',
-      );
+      message.success('计价项修改成功');
       emit('saved', savedPayload);
       return;
     }
 
     const savedPayload: PricingSavedPayload = {
       mode: 'create',
-      scopeType: 'CONTRACT_OUT',
+      scopeType: draft.scopeType,
       specMode: draft.specMode,
       category: draft.category,
       name: draft.name.trim(),
@@ -514,6 +509,7 @@ async function handleSave() {
     await createPricingItem({
       projectId: props.projectId,
       contractId: props.contractId,
+      scopeType: draft.scopeType,
       category: draft.category,
       specMode: draft.specMode,
       code: draft.code.trim() || undefined,
@@ -529,7 +525,7 @@ async function handleSave() {
       remark: draft.remark.trim(),
       status: 0,
     });
-    message.success('合同外计价项新增成功');
+    message.success(`${draft.scopeType === 'CONTRACT_IN' ? '合同内' : '合同外'}计价项新增成功`);
     resetVolatileAfterCreate();
     emit('saved', savedPayload);
   } catch (error: unknown) {
@@ -586,8 +582,8 @@ defineExpose({
               duplicateFacet.scopeType === 'CONTRACT_IN' ? '合同内' : '合同外'
             }}），禁止重复保存
           </Tag>
-          <span v-else-if="isContractIn" class="text-xs text-blue-600">
-            合同内已锁定编号/单位/数量/价格，绝不改动原合同清单
+          <span v-else-if="isEditMode" class="text-xs text-muted-foreground">
+            未被引用的计价项可全字段修改或删除；已被业务引用的商业字段由后端锁定
           </span>
           <Tag v-else-if="allStandardSpecFilled" color="success" class="mr-0">
             6 维规格唯一，可保存
@@ -622,7 +618,7 @@ defineExpose({
           <div class="mb-0.5 text-xs text-muted-foreground">编号</div>
           <Input
             v-model:value="draft.code"
-            :disabled="isFieldsLocked || isContractIn"
+            :disabled="isFieldsLocked"
             allow-clear
             placeholder="自动 JJ"
           />
@@ -662,7 +658,7 @@ defineExpose({
         <div class="w-[95px] max-w-[115px] shrink-0">
           <div class="mb-0.5 text-xs text-muted-foreground">
             材质
-            <span v-if="isStandard && !isContractIn" class="text-red-500">*</span>
+            <span v-if="isStandard" class="text-red-500">*</span>
           </div>
           <AutoComplete
             v-model:value="draft.material"
@@ -678,7 +674,7 @@ defineExpose({
         <div class="w-[95px] max-w-[115px] shrink-0">
           <div class="mb-0.5 text-xs text-muted-foreground">
             牌号
-            <span v-if="isStandard && !isContractIn" class="text-red-500">*</span>
+            <span v-if="isStandard" class="text-red-500">*</span>
           </div>
           <AutoComplete
             v-model:value="draft.materialGrade"
@@ -695,7 +691,7 @@ defineExpose({
         <div class="w-[105px] max-w-[125px] shrink-0">
           <div class="mb-0.5 text-xs text-muted-foreground">
             连接方式
-            <span v-if="isStandard && !isContractIn" class="text-red-500">*</span>
+            <span v-if="isStandard" class="text-red-500">*</span>
           </div>
           <AutoComplete
             v-model:value="draft.connMethod"
@@ -711,7 +707,7 @@ defineExpose({
         <div class="w-[82px] max-w-[96px] shrink-0">
           <div class="mb-0.5 text-xs text-muted-foreground">
             DN
-            <span v-if="isStandard && !isContractIn" class="text-red-500">*</span>
+            <span v-if="isStandard" class="text-red-500">*</span>
           </div>
           <AutoComplete
             v-model:value="draft.dn"
@@ -727,12 +723,11 @@ defineExpose({
 
         <div class="w-[74px] max-w-[88px] shrink-0">
           <div class="mb-0.5 text-xs text-muted-foreground">
-            单位
-            <span v-if="!isContractIn" class="text-red-500">*</span>
+            单位 <span class="text-red-500">*</span>
           </div>
           <AutoComplete
             v-model:value="draft.unit"
-            :disabled="isFieldsLocked || isContractIn"
+            :disabled="isFieldsLocked"
             :options="PRICING_UNIT_OPTIONS"
             :filter-option="filterAutoCompleteOption"
             allow-clear
@@ -745,7 +740,7 @@ defineExpose({
           <div class="mb-0.5 text-xs text-muted-foreground">数量</div>
           <InputNumber
             v-model:value="draft.quantity"
-            :disabled="isFieldsLocked || isContractIn"
+            :disabled="isFieldsLocked"
             class="w-full!"
             :min="0"
             :precision="1"
@@ -756,11 +751,11 @@ defineExpose({
 
         <div class="w-[100px] max-w-[120px] shrink-0">
           <div class="mb-0.5 text-xs text-muted-foreground">
-            价格 <span v-if="!isContractIn" class="text-red-500">*</span>
+            价格 <span class="text-red-500">*</span>
           </div>
           <InputNumber
             v-model:value="draft.unitPrice"
-            :disabled="isFieldsLocked || isContractIn"
+            :disabled="isFieldsLocked"
             class="w-full!"
             :min="0"
             :precision="2"
@@ -774,14 +769,13 @@ defineExpose({
           <Input :value="computedAmountText" disabled class="text-right" />
         </div>
 
-        <div class="w-[78px] max-w-[88px] shrink-0">
+        <div class="w-[88px] max-w-[100px] shrink-0">
           <div class="mb-0.5 text-xs text-muted-foreground">标签</div>
-          <Input
-            :value="
-              isEditMode ? (isContractIn ? '合同内' : '合同外') : '合同外'
-            "
-            disabled
-            class="text-center"
+          <Select
+            v-model:value="draft.scopeType"
+            :disabled="isFieldsLocked"
+            :options="scopeOptions"
+            class="w-full"
           />
         </div>
 
@@ -798,7 +792,7 @@ defineExpose({
         <div class="min-w-[180px] max-w-[260px] flex-1">
           <div class="mb-0.5 text-xs text-muted-foreground">
             描述
-            <span v-if="!isStandard && !isContractIn" class="text-red-500">*</span>
+            <span v-if="!isStandard" class="text-red-500">*</span>
           </div>
           <Input
             v-model:value="draft.description"
@@ -846,12 +840,11 @@ defineExpose({
           <Popconfirm
             v-if="
               isEditMode &&
-              !isContractIn &&
               editUnlocked &&
               canDelete &&
               editingItem?.id
             "
-            :title="`确认删除合同外计价项 ${editingItem.code ?? ''} 吗？`"
+            :title="`确认删除计价项 ${editingItem.code ?? ''} 吗？`"
             @confirm="emit('delete', editingItem.id!)"
           >
             <Button danger>删除</Button>

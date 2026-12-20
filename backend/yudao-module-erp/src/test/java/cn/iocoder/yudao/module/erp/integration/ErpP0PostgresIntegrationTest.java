@@ -1,6 +1,11 @@
 package cn.iocoder.yudao.module.erp.integration;
 
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinAttachmentDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpMasterDataReferenceMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAttachmentMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinMeasurementItemMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
 import org.apache.ibatis.datasource.unpooled.UnpooledDataSource;
 import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.session.Configuration;
@@ -386,6 +391,431 @@ class ErpP0PostgresIntegrationTest {
             verifyV71MasterReferenceCounts(v71, v71Schema);
         } finally {
             execute("DROP SCHEMA IF EXISTS " + v71Schema + " CASCADE");
+        }
+    }
+
+    // ==================== V72 计价清单单源深化迁移 ====================
+
+    @Test
+    void v72_pricingSingleSource_replaysMigrationAndEnforcesSemantics() throws Exception {
+        String v72Schema = schema + "_v72";
+        execute("CREATE SCHEMA " + v72Schema);
+        try (Connection v72 = openSchemaConnection(v72Schema)) {
+            replayMigrationsThrough(v72, 71);
+            String v72Sql = readMigrationFile("V72__erp_pricing_single_source.sql");
+
+            // 夹具：项目、合同、旧清单、旧定额、计价清单（合同内/合同外）、计量/变更/返工历史明细
+            executeSqlScript(v72, """
+                    INSERT INTO erp_project (id, no, name, deleted)
+                    VALUES (72001, 'V72-P', 'V72单源项目', 0);
+                    INSERT INTO erp_contract (id, no, name, project_id, contract_type, party_type, party_id, status, deleted)
+                    VALUES (72002, 'V72-C', 'V72单源合同', 72001, 'OWNER', 'CUSTOMER', 1, 10, 0);
+                    INSERT INTO erp_boq_item (id, no, project_id, contract_id, parent_id, item_code, item_name, unit, quantity, unit_price, amount, deleted)
+                    VALUES (72010, 'V72-QD-1', 72001, 72002, 0, 'DY-7201', '无缝钢管', 'm', 100, 50, 5000, 0);
+                    INSERT INTO erp_eng_quota (id, project_id, contract_id, code, name, spec, unit, unit_price, status, deleted)
+                    VALUES (72020, 72001, 72002, 'DE-7201', '旧管拆除', 'DN50', 'm', 30, 0, 0);
+                    INSERT INTO erp_pricing_item (id, project_id, contract_id, scope_type, spec_mode, boq_item_id, legacy_quota_id, code, category, name, description, unit, quantity, unit_price, amount, status, deleted)
+                    VALUES
+                      (72101, 72001, 72002, 'CONTRACT_IN', 'CUSTOM', 72010, NULL, 'DY-7201', 'OTHER', '无缝钢管', '无缝钢管', 'm', 100, 50, 5000, 0, 0),
+                      (72102, 72001, 72002, 'CONTRACT_OUT', 'CUSTOM', NULL, 72020, 'DE-7201', 'OTHER', '旧管拆除', 'DN50', 'm', 10, 30, 300, 0, 0),
+                      (72103, 72001, 72002, 'CONTRACT_OUT', 'CUSTOM', NULL, NULL, 'JJ-7203', 'OTHER', '已软删计价项', '已软删', '项', 1, 10, 10, 0, 1),
+                      (72104, 72001, 72002, 'CONTRACT_IN', 'CUSTOM', NULL, NULL, 'JJ-7204', 'OTHER', '可删草稿计价项', '草稿', '项', 10, 10, 100, 0, 0);
+                    INSERT INTO erp_fin_measurement (id, no, project_id, contract_id, period_ym, measure_date, status, deleted)
+                    VALUES
+                      (72201, 'V72-JL-1', 72001, 72002, '2026-11', '2026-11-30', 20, 0),
+                      (72202, 'V72-JL-2', 72001, 72002, '2026-12', '2026-12-30', 0, 0);
+                    INSERT INTO erp_fin_measurement_item (id, measurement_id, project_id, work_category, pricing_source, boq_item_id, quota_id, pricing_item_id, item_code, item_name, unit, declared_quantity, approved_quantity, unit_price, declared_amount, approved_amount, deleted)
+                    VALUES
+                      (72301, 72201, 72001, 'NEW_INSTALL', 'BOQ', 72010, NULL, NULL, 'DY-7201', '无缝钢管', 'm', 40, 40, 50, 2000, 2000, 0),
+                      (72302, 72201, 72001, 'DEMOLITION', 'QUOTA', NULL, 72020, NULL, 'DE-7201', '旧管拆除', 'm', 5, 5, 30, 150, 150, 0),
+                      (72303, 72202, 72001, 'NEW_INSTALL', 'BOQ', NULL, NULL, 72104, 'JJ-7204', '可删草稿计价项', '项', 2, 0, 10, 20, 0, 0);
+                    INSERT INTO erp_eng_change_order (id, no, project_id, contract_id, change_type, title, occur_date, period_ym, status, deleted)
+                    VALUES (72401, 'V72-BG-1', 72001, 72002, 'SITE_VISA', 'V72变更', '2026-11-20', '2026-11', 10, 0);
+                    INSERT INTO erp_eng_change_order_item (id, change_order_id, project_id, direction, pricing_source, boq_item_id, pricing_item_id, item_name, unit, quantity, unit_price, amount, deleted)
+                    VALUES (72402, 72401, 72001, 1, 'BOQ', 72010, NULL, '无缝钢管', 'm', 2, 50, 100, 0);
+                    INSERT INTO erp_eng_rework (id, no, project_id, contract_id, liability_type, title, occur_date, period_ym, status, deleted)
+                    VALUES (72501, 'V72-FG-1', 72001, 72002, 'OWNER', 'V72返工', '2026-11-21', '2026-11', 10, 0);
+                    INSERT INTO erp_eng_rework_item (id, rework_id, project_id, pricing_source, quota_id, pricing_item_id, item_name, unit, quantity, unit_price, amount, deleted)
+                    VALUES (72502, 72501, 72001, 'QUOTA', 72020, NULL, '旧管拆除', 'm', 1, 30, 30, 0);
+                    """);
+
+            // 1. 存在未迁移活动 erp_eng_quota 时必须失败阻断（在事务内验证并回滚）
+            v72.setAutoCommit(false);
+            try {
+                execute(v72, """
+                        INSERT INTO erp_eng_quota (id, project_id, contract_id, code, name, spec, unit, unit_price, status, deleted)
+                        VALUES (72999, 72001, 72002, 'DE-UNMIG', '未迁移定额', 'DN100', 'm', 10, 0, 0)
+                        """);
+                assertThatThrownBy(() -> executeSqlScript(v72, v72Sql))
+                        .isInstanceOf(SQLException.class)
+                        .hasMessageContaining("erp_eng_quota");
+            } finally {
+                v72.rollback();
+                v72.setAutoCommit(true);
+            }
+
+            // 2. 存在重复 (contract_id, scope_type, code, description) 时必须失败阻断
+            v72.setAutoCommit(false);
+            try {
+                execute(v72, """
+                        INSERT INTO erp_pricing_item (id, project_id, contract_id, scope_type, spec_mode, code, category, name, description, unit, quantity, unit_price, amount, status, deleted)
+                        VALUES (72998, 72001, 72002, 'CONTRACT_IN', 'CUSTOM', 'DY-7201', 'OTHER', '无缝钢管', '无缝钢管', 'm', 10, 50, 500, 0, 0)
+                        """);
+                assertThatThrownBy(() -> executeSqlScript(v72, v72Sql))
+                        .isInstanceOf(SQLException.class)
+                        .hasMessageContaining("contract_id, scope_type, code, description");
+            } finally {
+                v72.rollback();
+                v72.setAutoCommit(true);
+            }
+
+            // 3. 正式执行 V72 迁移（并验证二次执行幂等）
+            executeSqlScript(v72, v72Sql);
+            executeSqlScript(v72, v72Sql);
+
+            // 4. 校验派生列已删、唯一索引与约束就绪、菜单 31300 已停用隐藏
+            assertThat(queryLong(v72, """
+                    SELECT COUNT(*) FROM information_schema.columns
+                    WHERE table_schema = current_schema()
+                      AND table_name = 'erp_pricing_item'
+                      AND column_name IN ('measured_quantity', 'measured_amount')
+                    """)).isZero();
+            assertThat(queryLong(v72, """
+                    SELECT COUNT(*) FROM pg_indexes
+                    WHERE schemaname = current_schema()
+                      AND indexname = 'uk_erp_pricing_item_scope_code'
+                    """)).isEqualTo(1L);
+            assertThat(queryLong(v72, """
+                    SELECT COUNT(*) FROM pg_constraint
+                    WHERE conrelid = 'erp_pricing_item'::regclass
+                      AND conname = 'uk_erp_pricing_item_id_deleted'
+                    """)).isEqualTo(1L);
+            assertThat(queryLong(v72, """
+                    SELECT COUNT(*) FROM system_menu
+                    WHERE id = 31300 AND status = 1 AND visible = false
+                    """)).isEqualTo(1L);
+
+            // 5. 校验确定性回填
+            assertThat(queryLong(v72, "SELECT pricing_item_id FROM erp_fin_measurement_item WHERE id = 72301"))
+                    .isEqualTo(72101L);
+            assertThat(queryLong(v72, "SELECT pricing_item_id FROM erp_fin_measurement_item WHERE id = 72302"))
+                    .isEqualTo(72102L);
+            assertThat(queryLong(v72, "SELECT pricing_item_id FROM erp_eng_change_order_item WHERE id = 72402"))
+                    .isEqualTo(72101L);
+            assertThat(queryLong(v72, "SELECT pricing_item_id FROM erp_eng_rework_item WHERE id = 72502"))
+                    .isEqualTo(72102L);
+
+            // 6. 校验 active_ref 复合外键语义：拒指软删、拒软删在用父项、允许先软删子项再软删父项
+            assertThatThrownBy(() -> execute(v72, """
+                    INSERT INTO erp_fin_measurement_item (id, measurement_id, project_id, work_category, pricing_item_id, item_code, item_name, unit, declared_quantity, unit_price, declared_amount, deleted)
+                    VALUES (72399, 72202, 72001, 'NEW_INSTALL', 72103, 'JJ-7203', '已软删计价项', '项', 1, 10, 10, 0)
+                    """))
+                    .isInstanceOf(SQLException.class)
+                    .hasMessageContaining("fk_measurement_item_pricing_live");
+
+            assertThatThrownBy(() -> execute(v72, "UPDATE erp_pricing_item SET deleted = 1 WHERE id = 72104"))
+                    .isInstanceOf(SQLException.class)
+                    .hasMessageContaining("fk_measurement_item_pricing_live");
+
+            execute(v72, "UPDATE erp_fin_measurement_item SET deleted = 1 WHERE id = 72303");
+            execute(v72, "UPDATE erp_pricing_item SET deleted = 1 WHERE id = 72104");
+
+            // 7. 通过真实 MyBatis Mapper 验证实时聚合 SQL
+            UnpooledDataSource ds = new UnpooledDataSource();
+            ds.setDriver("org.postgresql.Driver");
+            ds.setUrl(jdbcUrl);
+            ds.setUsername(jdbcUsername);
+            ds.setPassword(jdbcPassword);
+            Configuration cfg = new Configuration(new Environment(
+                    "v72-integration", new JdbcTransactionFactory(), ds));
+            cfg.addMapper(ErpFinMeasurementItemMapper.class);
+            SqlSessionFactory factory = new SqlSessionFactoryBuilder().build(cfg);
+            try (SqlSession session = factory.openSession(true)) {
+                session.getConnection().setSchema(v72Schema);
+                ErpFinMeasurementItemMapper mapper = session.getMapper(ErpFinMeasurementItemMapper.class);
+                List<ErpFinMeasurementItemMapper.PricingMeasuredStatRow> newInstallRows =
+                        mapper.selectApprovedNewInstallQtyByPricingItemIds(List.of(72101L, 72102L));
+                assertThat(newInstallRows).hasSize(1);
+                assertThat(newInstallRows.get(0).getPricingItemId()).isEqualTo(72101L);
+                assertThat(newInstallRows.get(0).getMeasuredQuantity()).isEqualByComparingTo("40");
+
+                List<ErpFinMeasurementItemMapper.PricingMeasuredStatRow> statRows =
+                        mapper.selectApprovedMeasuredStatsByPricingItemIds(List.of(72101L, 72102L));
+                assertThat(statRows).hasSize(2);
+                assertThat(statRows).anySatisfy(r -> {
+                    assertThat(r.getPricingItemId()).isEqualTo(72101L);
+                    assertThat(r.getWorkCategory()).isEqualTo("NEW_INSTALL");
+                    assertThat(r.getMeasuredAmount()).isEqualByComparingTo("2000");
+                });
+                assertThat(statRows).anySatisfy(r -> {
+                    assertThat(r.getPricingItemId()).isEqualTo(72102L);
+                    assertThat(r.getWorkCategory()).isEqualTo("DEMOLITION");
+                    assertThat(r.getMeasuredQuantity()).isEqualByComparingTo("5");
+                });
+            }
+        } finally {
+            execute("DROP SCHEMA IF EXISTS " + v72Schema + " CASCADE");
+        }
+    }
+
+    @Test
+    void v73_reimburseAndAttachmentSingleSource_replaysMigrationAndDeduplicates() throws Exception {
+        String v73Schema = schema + "_v73";
+        execute("CREATE SCHEMA " + v73Schema);
+        try (Connection v73 = openSchemaConnection(v73Schema)) {
+            replayMigrationsThrough(v73, 72);
+            String v73Sql = readMigrationFile("V73__erp_reimburse_and_attachment_single_source.sql");
+
+            // 夹具：含重复列 amount / expense_date 与双重存储 proof_images / image_urls 及历史重复附件
+            executeSqlScript(v73, """
+                    INSERT INTO erp_project (id, no, name, deleted)
+                    VALUES (73001, 'V73-P', 'V73单源项目', 0);
+                    INSERT INTO erp_contract (id, no, name, project_id, contract_type, party_type, party_id, status, deleted)
+                    VALUES (73002, 'V73-C', 'V73单源合同', 73001, 'OWNER', 'CUSTOMER', 1, 10, 0);
+                    INSERT INTO erp_fin_reimburse (id, no, project_id, reimburse_date, expense_date, total_amount, amount, approved_amount, paid_amount, status, proof_images, deleted)
+                    VALUES
+                      (73101, 'V73-BX-1', 73001, '2026-12-01', '2026-11-28', 0, 125.50, 125.50, 0, 10,
+                       '["https://oss.example/a.jpg?x=1", " https://oss.example/b.png ", "https://oss.example/a.jpg?x=1"]', 0),
+                      (73102, 'V73-BX-2', 73001, '2026-12-02', '2026-12-02', 80.00, 999.00, 80.00, 0, 0,
+                       'https://oss.example/single.pdf#page=1', 0);
+                    INSERT INTO erp_eng_change_order (id, no, project_id, contract_id, change_type, title, occur_date, period_ym, status, image_urls, deleted)
+                    VALUES
+                      (73201, 'V73-BG-1', 73001, 73002, 'SITE_VISA', 'V73变更单', '2026-12-03', '2026-12', 0,
+                       '["https://oss.example/chg1.jpg", "https://oss.example/chg2.jpg"]', 0);
+                    INSERT INTO erp_fin_attachment (id, biz_type, biz_id, file_url, file_name, deleted)
+                    VALUES
+                      (73301, 'REIMBURSE', 73101, ' https://oss.example/a.jpg?x=1 ', 'first-a.jpg', 0),
+                      (73302, 'REIMBURSE', 73101, 'https://oss.example/a.jpg?x=1', 'dup-a.jpg', 0),
+                      (73303, 'REIMBURSE', 73101, 'https://oss.example/already-del.jpg', 'del.jpg', 1);
+                    """);
+
+            // 执行 V73 两次验证幂等
+            executeSqlScript(v73, v73Sql);
+            executeSqlScript(v73, v73Sql);
+
+            // 1. 重复列与双写 JSON 列已移除
+            assertThat(queryLong(v73, """
+                    SELECT COUNT(*) FROM information_schema.columns
+                    WHERE table_schema = current_schema()
+                      AND ((table_name = 'erp_fin_reimburse' AND column_name IN ('amount', 'expense_date', 'proof_images'))
+                        OR (table_name = 'erp_eng_change_order' AND column_name = 'image_urls'))
+                    """)).isZero();
+
+            // 2. total_amount 回填（仅在 total_amount = 0 时用 amount 补齐，已有非零值不被覆盖）
+            assertThat(queryBigDecimal(v73, "SELECT total_amount FROM erp_fin_reimburse WHERE id = 73101"))
+                    .isEqualByComparingTo("125.50");
+            assertThat(queryBigDecimal(v73, "SELECT total_amount FROM erp_fin_reimburse WHERE id = 73102"))
+                    .isEqualByComparingTo("80.00");
+
+            // 3. 历史重复附件被软删（保留最小 id），JSON 数组/单 URL 已迁移且无重复
+            assertThat(queryLong(v73, "SELECT deleted FROM erp_fin_attachment WHERE id = 73301")).isZero();
+            assertThat(queryLong(v73, "SELECT deleted FROM erp_fin_attachment WHERE id = 73302")).isEqualTo(1L);
+            assertThat(queryLong(v73, """
+                    SELECT COUNT(*) FROM erp_fin_attachment
+                    WHERE deleted = 0 AND biz_type = 'REIMBURSE' AND biz_id = 73101
+                    """)).isEqualTo(2L);
+            assertThat(queryLong(v73, """
+                    SELECT COUNT(*) FROM erp_fin_attachment
+                    WHERE deleted = 0 AND biz_type = 'REIMBURSE' AND biz_id = 73102
+                      AND file_url = 'https://oss.example/single.pdf#page=1'
+                      AND file_name = 'single.pdf'
+                    """)).isEqualTo(1L);
+            assertThat(queryLong(v73, """
+                    SELECT COUNT(*) FROM erp_fin_attachment
+                    WHERE deleted = 0 AND biz_type = 'CHANGE_ORDER' AND biz_id = 73201
+                    """)).isEqualTo(2L);
+
+            // 4. 部分唯一索引 uk_erp_fin_attachment_biz_url 拒绝同单据重复有效 URL，但允许软删后重插
+            assertThat(queryLong(v73, """
+                    SELECT COUNT(*) FROM pg_indexes
+                    WHERE schemaname = current_schema()
+                      AND indexname = 'uk_erp_fin_attachment_biz_url'
+                    """)).isEqualTo(1L);
+            assertThatThrownBy(() -> execute(v73, """
+                    INSERT INTO erp_fin_attachment (id, biz_type, biz_id, file_url, file_name, deleted)
+                    VALUES (73399, 'REIMBURSE', 73101, 'https://oss.example/a.jpg?x=1', 'dup.jpg', 0)
+                    """))
+                    .isInstanceOf(SQLException.class)
+                    .hasMessageContaining("uk_erp_fin_attachment_biz_url");
+            execute(v73, """
+                    INSERT INTO erp_fin_attachment (id, biz_type, biz_id, file_url, file_name, deleted)
+                    VALUES (73398, 'REIMBURSE', 73101, 'https://oss.example/already-del.jpg', 'readd.jpg', 0)
+                    """);
+
+            // 5. 校验真实 MyBatis Mapper 在 V73 结构下正常查询（不含已删列）
+            UnpooledDataSource ds = new UnpooledDataSource();
+            ds.setDriver("org.postgresql.Driver");
+            ds.setUrl(jdbcUrl);
+            ds.setUsername(jdbcUsername);
+            ds.setPassword(jdbcPassword);
+            Configuration cfg = new Configuration(new Environment(
+                    "v73-integration", new JdbcTransactionFactory(), ds));
+            cfg.setMapUnderscoreToCamelCase(true);
+            com.baomidou.mybatisplus.core.MybatisConfiguration mpCfg =
+                    new com.baomidou.mybatisplus.core.MybatisConfiguration(cfg.getEnvironment());
+            mpCfg.setMapUnderscoreToCamelCase(true);
+            mpCfg.addMapper(ErpFinAttachmentMapper.class);
+            mpCfg.addMapper(ErpFinReimburseMapper.class);
+            SqlSessionFactory factory = new com.baomidou.mybatisplus.core.MybatisSqlSessionFactoryBuilder().build(mpCfg);
+            try (SqlSession session = factory.openSession(true)) {
+                session.getConnection().setSchema(v73Schema);
+                ErpFinAttachmentMapper attMapper = session.getMapper(ErpFinAttachmentMapper.class);
+                List<ErpFinAttachmentDO> rows = attMapper.selectListByBizIds("REIMBURSE", List.of(73101L, 73102L));
+                assertThat(rows).hasSize(4);
+
+                ErpFinReimburseMapper reimbMapper = session.getMapper(ErpFinReimburseMapper.class);
+                ErpFinReimburseDO reimb = reimbMapper.selectById(73101L);
+                assertThat(reimb).isNotNull();
+                assertThat(reimb.getTotalAmount()).isEqualByComparingTo("125.50");
+            }
+        } finally {
+            execute("DROP SCHEMA IF EXISTS " + v73Schema + " CASCADE");
+        }
+    }
+
+    @Test
+    void v74_schemaIntegrityClosure_replaysMigrationAndEnforcesConstraints() throws Exception {
+        String v74Schema = schema + "_v74";
+        execute("CREATE SCHEMA " + v74Schema);
+        try (Connection v74 = openSchemaConnection(v74Schema)) {
+            replayMigrationsThrough(v74, 73);
+            String v74Sql = readMigrationFile("V74__erp_schema_integrity_closure.sql");
+
+            // 夹具：基础主数据与有效父单据
+            executeSqlScript(v74, """
+                    INSERT INTO erp_project (id, no, name, deleted)
+                    VALUES (74001, 'V74-P', 'V74收口项目', 0);
+                    INSERT INTO erp_contract (id, no, name, project_id, contract_type, party_type, party_id, status, deleted)
+                    VALUES (74002, 'V74-C', 'V74收口合同', 74001, 'OWNER', 'CUSTOMER', 1, 10, 0);
+                    INSERT INTO erp_warehouse (id, name, sort, status, deleted)
+                    VALUES (74003, 'V74仓库', 1, 0, 0);
+                    INSERT INTO erp_supplier (id, name, deleted)
+                    VALUES (74004, 'V74供应商', 0);
+                    INSERT INTO erp_account (id, name, sort, status, deleted)
+                    VALUES (74005, 'V74账户', 1, 0, 0);
+                    INSERT INTO erp_fin_reimburse (id, no, project_id, reimburse_date, total_amount, approved_amount, paid_amount, status, deleted)
+                    VALUES (74101, 'V74-BX-1', 74001, '2026-12-01', 100, 100, 0, 0, 0);
+                    INSERT INTO erp_fin_payment (id, no, payment_type, payee_type, payment_date, account_id, project_id, deleted)
+                    VALUES (74102, 'V74-FK-1', 'PAY', 'SUPPLIER', '2026-12-01', 74005, 74001, 0);
+                    INSERT INTO erp_purchase_order (id, no, supplier_id, order_time, project_id, warehouse_id, deleted)
+                    VALUES (74110, 'V74-PO-1', 74004, CURRENT_TIMESTAMP, 74001, 74003, 0);
+                    INSERT INTO erp_purchase_order_items (id, order_id, count, deleted)
+                    VALUES (74111, 74110, 1, 0);
+                    INSERT INTO erp_purchase_in (id, no, supplier_id, in_time, order_id, order_no, project_id, warehouse_id, deleted)
+                    VALUES (74103, 'V74-IN-1', 74004, CURRENT_TIMESTAMP, 74110, 'V74-PO-1', 74001, 74003, 0);
+                    INSERT INTO erp_stock_batch (id, batch_no, project_id, warehouse_id, owner_type, source_type, arrival_date, deleted)
+                    VALUES (74104, 'V74-B-1', 74001, 74003, 'B', 'PURCHASE_IN', '2026-12-01', 0);
+                    INSERT INTO erp_agent_session (id, session_key, user_id, project_id, deleted)
+                    VALUES (74105, 'v74-sess-1', 1, 74001, 0);
+                    INSERT INTO erp_agent_session (id, session_key, user_id, project_id, deleted)
+                    VALUES (74106, 'v74-sess-del', 1, 74001, 1);
+                    """);
+
+            // 1. 零行退役守卫：存在有效退役表记录时必须中止（事务内回滚）
+            v74.setAutoCommit(false);
+            try {
+                execute(v74, """
+                        INSERT INTO erp_fin_loan (id, no, borrower_type, loan_date, amount, deleted)
+                        VALUES (74999, 'V74-LOAN-1', 'WORKER', '2026-12-01', 500, 0)
+                        """);
+                assertThatThrownBy(() -> executeSqlScript(v74, v74Sql))
+                        .isInstanceOf(SQLException.class)
+                        .hasMessageContaining("V74 aborted: retired table erp_fin_loan");
+            } finally {
+                v74.rollback();
+                v74.setAutoCommit(true);
+            }
+
+            // 软删除行不阻塞 V74，且二次执行幂等
+            execute(v74, """
+                    INSERT INTO erp_fin_loan (id, no, borrower_type, loan_date, amount, deleted)
+                    VALUES (74998, 'V74-LOAN-DEL', 'WORKER', '2026-12-01', 500, 1)
+                    """);
+            executeSqlScript(v74, v74Sql);
+            executeSqlScript(v74, v74Sql);
+
+            // 2. 核验复合外键：拒绝孤儿有效行，允许软删除历史行
+            assertThatThrownBy(() -> execute(v74, """
+                    INSERT INTO erp_fin_reimburse_item (id, reimburse_id, expense_category, amount, deleted)
+                    VALUES (74201, 999999, 'OTHER', 10, 0)
+                    """))
+                    .isInstanceOf(SQLException.class)
+                    .hasMessageContaining("fk_reimb_item_hdr_live");
+            execute(v74, """
+                    INSERT INTO erp_fin_reimburse_item (id, reimburse_id, expense_category, amount, deleted)
+                    VALUES (74202, 999999, 'OTHER', 10, 1)
+                    """);
+
+            assertThatThrownBy(() -> execute(v74, """
+                    INSERT INTO erp_fin_payment_item (id, payment_id, biz_type, biz_id, amount, deleted)
+                    VALUES (74203, 999999, 'REIMBURSE', 74101, 10, 0)
+                    """))
+                    .isInstanceOf(SQLException.class)
+                    .hasMessageContaining("fk_pay_item_hdr_live");
+
+            assertThatThrownBy(() -> execute(v74, """
+                    INSERT INTO erp_purchase_in_items (id, in_id, order_item_id, warehouse_id, count, deleted)
+                    VALUES (74204, 999999, 74111, 74003, 1, 0)
+                    """))
+                    .isInstanceOf(SQLException.class)
+                    .hasMessageContaining("fk_pini_hdr_live");
+
+            assertThatThrownBy(() -> execute(v74, """
+                    INSERT INTO erp_stock_batch_item (id, batch_id, in_count, remain_count, deleted)
+                    VALUES (74205, 999999, 1, 1, 0)
+                    """))
+                    .isInstanceOf(SQLException.class)
+                    .hasMessageContaining("fk_sbatchi_hdr_live");
+
+            assertThatThrownBy(() -> execute(v74, """
+                    INSERT INTO erp_agent_turn_log (id, session_key, user_id, role, deleted)
+                    VALUES (74206, 'v74-sess-del', 1, 'user', 0)
+                    """))
+                    .isInstanceOf(SQLException.class)
+                    .hasMessageContaining("fk_aturn_sess_live");
+            execute(v74, """
+                    INSERT INTO erp_agent_turn_log (id, session_key, user_id, role, deleted)
+                    VALUES (74207, 'v74-sess-1', 1, 'user', 0)
+                    """);
+
+            // 3. 核验余额与非负 CHECK 约束
+            assertThatThrownBy(() -> execute(v74, """
+                    INSERT INTO erp_fin_receivable (id, no, project_id, contract_id, source_type, receivable_date, due_date, amount, received_amount, unreceived_amount, deleted)
+                    VALUES (74301, 'V74-AR-BAD', 74001, 74002, 'MEASURE', '2026-12-01', '2026-12-31', 100, 30, 50, 0)
+                    """))
+                    .isInstanceOf(SQLException.class)
+                    .hasMessageContaining("chk_erp_fin_receivable_balance");
+            execute(v74, """
+                    INSERT INTO erp_fin_receivable (id, no, project_id, contract_id, source_type, receivable_date, due_date, amount, received_amount, unreceived_amount, deleted)
+                    VALUES (74302, 'V74-AR-OK', 74001, 74002, 'MEASURE', '2026-12-01', '2026-12-31', 100, 30, 70, 0)
+                    """);
+
+            assertThatThrownBy(() -> execute(v74, """
+                    INSERT INTO erp_fin_owner_receipt (id, no, project_id, receipt_type, receipt_date, amount, net_cash_amount, allocated_amount, unallocated_amount, deleted)
+                    VALUES (74303, 'V74-OR-BAD', 74001, 'NORMAL', '2026-12-01', 100, 100, 40, 40, 0)
+                    """))
+                    .isInstanceOf(SQLException.class)
+                    .hasMessageContaining("chk_erp_fin_owner_receipt_allocation");
+
+            assertThatThrownBy(() -> execute(v74, """
+                    INSERT INTO erp_fin_retention (id, no, project_id, contract_id, retained_amount, adjusted_amount, released_amount, balance_amount, deleted)
+                    VALUES (74304, 'V74-RET-BAD', 74001, 74002, 100, 10, 20, 99, 0)
+                    """))
+                    .isInstanceOf(SQLException.class)
+                    .hasMessageContaining("chk_erp_fin_retention_balance");
+
+            assertThatThrownBy(() -> execute(v74, """
+                    INSERT INTO erp_fin_reimburse (id, no, project_id, reimburse_date, total_amount, approved_amount, paid_amount, deleted)
+                    VALUES (74305, 'V74-BX-BAD', 74001, '2026-12-01', -1, 0, 0, 0)
+                    """))
+                    .isInstanceOf(SQLException.class)
+                    .hasMessageContaining("chk_erp_fin_reimburse_amounts");
+
+            // 4. 只读审计视图应返回 0 行
+            assertThat(queryLong(v74, "SELECT COUNT(*) FROM v_erp_schema_integrity_closure_audit"))
+                    .isZero();
+        } finally {
+            execute("DROP SCHEMA IF EXISTS " + v74Schema + " CASCADE");
         }
     }
 

@@ -1,15 +1,11 @@
 package cn.iocoder.yudao.module.erp.construction.framework.masterdata;
 
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpAccountDO;
-import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpFinancePaymentDO;
-import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpFinanceReceiptDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.customer.ErpCustomerDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpWarehouseDO;
 
-import java.time.LocalDateTime;
 import java.util.Collection;
-import java.util.List;
 import java.util.Map;
 
 /**
@@ -104,29 +100,5 @@ public interface ErpMasterDataAdapter {
      * @return 结算账户 Map
      */
     Map<Long, ErpAccountDO> getAccountMap(Collection<Long> ids);
-
-    /**
-     * 查询指定账户、时间范围内已审核的 ERP 收款单
-     *
-     * @param accountId 账户编号，为空时不过滤
-     * @param beginTime 开始时间（含），为空时不过滤
-     * @param endTime   结束时间（不含），为空时不过滤
-     * @return 收款单列表
-     */
-    List<ErpFinanceReceiptDO> getApprovedReceiptList(Long accountId, LocalDateTime beginTime, LocalDateTime endTime);
-
-    /**
-     * 查询指定账户、时间范围内已审核的 ERP 付款单
-     *
-     * @param accountId 账户编号，为空时不过滤
-     * @param beginTime 开始时间（含），为空时不过滤
-     * @param endTime   结束时间（不含），为空时不过滤
-     * @return 付款单列表
-     */
-    List<ErpFinancePaymentDO> getApprovedPaymentList(Long accountId, LocalDateTime beginTime, LocalDateTime endTime);
-
-    // P3 再补：
-    // ErpStockDO getStock(Long productId, Long warehouseId);
-    // void createStockRecord(ErpStockRecordCreateBO bo);
 
 }

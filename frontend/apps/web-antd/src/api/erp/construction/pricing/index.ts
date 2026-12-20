@@ -108,6 +108,7 @@ export namespace ErpConstructionPricingApi {
     id?: number;
     projectId?: number;
     contractId?: number;
+    scopeType?: PricingScopeType;
     code?: string;
     category: string;
     specMode?: string;
@@ -132,13 +133,6 @@ export namespace ErpConstructionPricingApi {
     materialGrades: string[];
     connMethods: string[];
     dns: string[];
-  }
-
-  /** 同步合同清单响应 */
-  export interface PricingSyncResp {
-    contractId: number;
-    createdCount: number;
-    skippedCount: number;
   }
 
   /** 分类计数（供左侧三级树展示） */
@@ -212,16 +206,7 @@ export function getPricingFilterOptions(params?: {
   );
 }
 
-/** 从合同清单同步未入库的合同工作项 */
-export function syncPricingFromBoq(contractId: number) {
-  return requestClient.post<ErpConstructionPricingApi.PricingSyncResp>(
-    `${PREFIX}/sync-from-boq`,
-    undefined,
-    { params: { contractId } },
-  );
-}
-
-/** 新增合同外计价项 */
+/** 新增计价项（支持合同内/合同外） */
 export function createPricingItem(
   data: ErpConstructionPricingApi.PricingItemSaveReq,
 ) {

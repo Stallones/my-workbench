@@ -2,7 +2,6 @@ package cn.iocoder.yudao.module.erp.construction.service.engineering;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
-import cn.hutool.json.JSONUtil;
 import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
@@ -20,20 +19,16 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjec
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngChangeOrderDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngChangeOrderItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngChangeOrderWorkerDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngQuotaDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinAttachmentDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinMeasurementDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpPricingItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkTypeDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
-import cn.iocoder.yudao.module.erp.construction.enums.PricingScopeTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpArchiveLookupMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderWorkerMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngQuotaMapper;
 import cn.iocoder.yudao.module.erp.construction.service.common.ErpConfirmUserSupport;
 import cn.iocoder.yudao.module.erp.construction.service.finance.DocumentAttachmentCreateReq;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpDocumentAttachmentService;
@@ -47,7 +42,6 @@ import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.enums.EngChangeStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.EngChangeTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MeasurementPricingSourceEnum;
-import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -87,9 +81,6 @@ import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.CHANGE_ORDER_UNCONFIRM_FAIL_STATUS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.CHANGE_ORDER_UPDATE_FAIL_STATUS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.CHANGE_ORDER_VOID_FAIL_STATUS;
-import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.QUOTA_DISABLED;
-import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.QUOTA_NOT_BELONG_CONTRACT;
-import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.QUOTA_NOT_EXISTS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.WORKER_NOT_EXISTS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.WORK_TYPE_NOT_EXISTS;
 
@@ -117,13 +108,9 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
     @Resource
     private ErpWorkTypeMapper workTypeMapper;
     @Resource
-    private ErpEngQuotaMapper quotaMapper;
-    @Resource
     private ErpDocumentAttachmentService documentAttachmentService;
     @Resource
     private ErpFinMeasurementMapper measurementMapper;
-    @Resource
-    private ErpBoqItemService boqItemService;
     @Resource
     private ErpPricingItemService pricingItemService;
     @Resource
@@ -159,7 +146,12 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
         changeOrderMapper.insert(order);
         saveChangeOrderItems(order.getId(), items);
         saveChangeOrderWorkers(order.getId(), workers);
-        replaceAttachments(order.getId(), createReqVO.getAttachments());
+        List<DocumentAttachmentCreateReq> mergedAttachments =
+                mergeAttachmentReqs(createReqVO.getAttachments(), createReqVO.getImageUrls());
+        if (!mergedAttachments.isEmpty()) {
+            documentAttachmentService.appendAll(
+                    DocumentBizTypeConstants.CHANGE_ORDER, order.getId(), mergedAttachments);
+        }
         return order.getId();
     }
 
@@ -201,7 +193,11 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
             changeOrderWorkerMapper.deleteByChangeOrderId(updateReqVO.getId());
         }
         saveChangeOrderWorkers(updateReqVO.getId(), workers);
-        replaceAttachments(updateReqVO.getId(), updateReqVO.getAttachments());
+        if (updateReqVO.getAttachments() != null || updateReqVO.getImageUrls() != null) {
+            documentAttachmentService.replaceAll(DocumentBizTypeConstants.CHANGE_ORDER,
+                    updateReqVO.getId(),
+                    mergeAttachmentReqs(updateReqVO.getAttachments(), updateReqVO.getImageUrls()));
+        }
     }
 
     @Override
@@ -311,7 +307,7 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
         List<ErpFinAttachmentDO> attachments = documentAttachmentService.listByBiz(
                 DocumentBizTypeConstants.CHANGE_ORDER, id);
         EngChangeOrderRespVO respVO = BeanUtils.toBean(order, EngChangeOrderRespVO.class);
-        respVO.setImageUrls(parseImageUrls(order.getImageUrlsJson()));
+        respVO.setImageUrls(extractAttachmentUrls(attachments));
         fillChangeOrderNames(respVO);
         fillConfirmUserDisplay(respVO, order, order.getConfirmUserId() == null
                 ? Collections.emptyMap()
@@ -501,7 +497,6 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
                 .occurDate(reqVO.getOccurDate())
                 .periodYm(periodYm)
                 .workContent(workContent)
-                .imageUrlsJson(encodeImageUrls(reqVO.getImageUrls()))
                 .reason(StrUtil.blankToDefault(reqVO.getReason(), ""))
                 .remark(StrUtil.blankToDefault(reqVO.getRemark(), ""))
                 .build();
@@ -659,27 +654,16 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
         return total;
     }
 
-    private static String encodeImageUrls(List<String> imageUrls) {
-        if (CollUtil.isEmpty(imageUrls)) {
-            return "[]";
+    private static List<String> extractAttachmentUrls(List<ErpFinAttachmentDO> attachments) {
+        if (CollUtil.isEmpty(attachments)) {
+            return Collections.emptyList();
         }
-        List<String> clean = imageUrls.stream()
+        return attachments.stream()
+                .map(ErpFinAttachmentDO::getFileUrl)
                 .filter(StrUtil::isNotBlank)
                 .map(String::trim)
+                .distinct()
                 .toList();
-        return clean.isEmpty() ? "[]" : JSONUtil.toJsonStr(clean);
-    }
-
-    private static List<String> parseImageUrls(String json) {
-        if (StrUtil.isBlank(json)) {
-            return Collections.emptyList();
-        }
-        try {
-            List<String> parsed = JSONUtil.toList(json, String.class);
-            return parsed != null ? parsed : Collections.emptyList();
-        } catch (Exception ignored) {
-            return Collections.emptyList();
-        }
     }
 
     /**
@@ -719,67 +703,27 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
             Long quotaId = null;
             Long pricingItemId = itemReqVO.getPricingItemId();
             if (pricingItemId != null) {
-                ErpPricingItemDO pricingItem = pricingItemService.validatePricingItemUsable(
+                ErpPricingItemService.ResolvedPricingItem resolved = pricingItemService.resolveForDocument(
                         pricingItemId, projectId, contractId);
-                if (PricingScopeTypeEnum.CONTRACT_IN.getScopeType().equals(pricingItem.getScopeType())) {
-                    pricingSource = MeasurementPricingSourceEnum.BOQ.getSource();
-                    boqItemId = pricingItem.getBoqItemId();
-                } else {
-                    pricingSource = MeasurementPricingSourceEnum.QUOTA.getSource();
-                    quotaId = pricingItem.getLegacyQuotaId();
-                }
+                ErpPricingItemDO pricingItem = resolved.item();
+                pricingSource = resolved.legacyPricingSource();
                 itemCode = pricingItem.getCode();
                 itemName = pricingItem.getName();
-                spec = ErpPricingItemService.buildSnapshotSpec(pricingItem);
+                spec = resolved.snapshotSpec();
                 material = pricingItem.getMaterial();
                 unit = pricingItem.getUnit();
                 unitPrice = itemReqVO.getUnitPrice() == null ? pricingItem.getUnitPrice() : itemReqVO.getUnitPrice();
-            } else if (MeasurementPricingSourceEnum.BOQ.getSource().equals(pricingSource)) {
-                if (itemReqVO.getBoqItemId() == null) {
-                    throw exception(CHANGE_ORDER_ITEM_INVALID, index);
-                }
-                ErpBoqItemDO boqItem = boqItemService.validateBoqItemMeasurable(
-                        itemReqVO.getBoqItemId(), contractId, projectId);
-                boqItemId = boqItem.getId();
-                itemCode = boqItem.getItemCode();
-                itemName = boqItem.getItemName();
-                spec = boqItem.getSpec();
-                material = boqItem.getMaterial();
-                unit = boqItem.getUnit();
-                unitPrice = itemReqVO.getUnitPrice() == null ? boqItem.getUnitPrice() : itemReqVO.getUnitPrice();
-            } else if (MeasurementPricingSourceEnum.QUOTA.getSource().equals(pricingSource)) {
-                if (itemReqVO.getQuotaId() == null) {
-                    // 定额关联可选：未关联时按手工清单外行录入手工编码/名称/单价
-                    itemCode = itemReqVO.getItemCode();
-                    itemName = itemReqVO.getItemName();
-                    spec = itemReqVO.getSpec();
-                    material = itemReqVO.getMaterial();
-                    unit = itemReqVO.getUnit();
-                    unitPrice = itemReqVO.getUnitPrice();
-                } else {
-                    ErpEngQuotaDO quota = quotaMapper.selectById(itemReqVO.getQuotaId());
-                    if (quota == null) {
-                        throw exception(QUOTA_NOT_EXISTS);
-                    }
-                    if (!CommonStatusEnum.isEnable(quota.getStatus())) {
-                        throw exception(QUOTA_DISABLED, quota.getId());
-                    }
-                    // 定额归属当前项目/合同（兼容历史 contractId = 0 公共定额）
-                    if (quota.getContractId() != null && quota.getContractId() != 0
-                            && (!Objects.equals(quota.getProjectId(), projectId)
-                            || !Objects.equals(quota.getContractId(), contractId))) {
-                        throw exception(QUOTA_NOT_BELONG_CONTRACT, quota.getId());
-                    }
-                    quotaId = quota.getId();
-                    itemCode = quota.getCode();
-                    itemName = quota.getName();
-                    spec = quota.getSpec();
-                    material = quota.getMaterial();
-                    unit = quota.getUnit();
-                    unitPrice = itemReqVO.getUnitPrice() == null ? quota.getUnitPrice() : itemReqVO.getUnitPrice();
-                }
+            } else if (MeasurementPricingSourceEnum.QUOTA.getSource().equals(pricingSource)
+                    && itemReqVO.getQuotaId() == null) {
+                // 纯手工清单外描述行（不再查旧 erp_eng_quota）
+                itemCode = itemReqVO.getItemCode();
+                itemName = itemReqVO.getItemName();
+                spec = itemReqVO.getSpec();
+                material = itemReqVO.getMaterial();
+                unit = itemReqVO.getUnit();
+                unitPrice = itemReqVO.getUnitPrice();
             } else if (MeasurementPricingSourceEnum.NEGOTIATED.getSource().equals(pricingSource)) {
-                // 协商定价：不关联清单/定额，直接按工作内容 + 协商单价录入；单位留空默认「项」
+                // 协商定价：不关联计价清单，直接按工作内容 + 协商单价录入；单位留空默认「项」
                 itemCode = itemReqVO.getItemCode();
                 itemName = itemReqVO.getItemName();
                 spec = itemReqVO.getSpec();
@@ -831,11 +775,25 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
         }
     }
 
-    private void replaceAttachments(Long changeOrderId, List<EngChangeOrderAttachmentSaveReqVO> attachments) {
-        List<DocumentAttachmentCreateReq> reqs = CollUtil.isEmpty(attachments)
-                ? Collections.emptyList()
-                : attachments.stream().map(ErpEngChangeOrderServiceImpl::toAttachmentCreateReq).toList();
-        documentAttachmentService.replaceAll(DocumentBizTypeConstants.CHANGE_ORDER, changeOrderId, reqs);
+    private List<DocumentAttachmentCreateReq> mergeAttachmentReqs(
+            List<EngChangeOrderAttachmentSaveReqVO> attachments, List<String> imageUrls) {
+        List<DocumentAttachmentCreateReq> reqs = new ArrayList<>();
+        if (CollUtil.isNotEmpty(attachments)) {
+            for (EngChangeOrderAttachmentSaveReqVO reqVO : attachments) {
+                reqs.add(toAttachmentCreateReq(reqVO));
+            }
+        }
+        if (CollUtil.isNotEmpty(imageUrls)) {
+            for (String url : imageUrls) {
+                if (StrUtil.isBlank(url)) {
+                    continue;
+                }
+                String trimmedUrl = url.trim();
+                reqs.add(DocumentAttachmentCreateReq.from(null, trimmedUrl,
+                        ErpDocumentAttachmentService.extractFileNameFromUrl(trimmedUrl), null, null));
+            }
+        }
+        return reqs;
     }
 
     private static DocumentAttachmentCreateReq toAttachmentCreateReq(EngChangeOrderAttachmentSaveReqVO reqVO) {
@@ -898,11 +856,15 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
         Map<Long, String> confirmUserNicknameMap = confirmUserIds.isEmpty()
                 ? Collections.emptyMap()
                 : confirmUserSupport.resolveUserNicknameMap(confirmUserIds);
+        Map<Long, List<String>> imageUrlsByOrder = orderIds.isEmpty()
+                ? Collections.emptyMap()
+                : documentAttachmentService.listUrlsByBizIds(
+                        DocumentBizTypeConstants.CHANGE_ORDER, orderIds);
         // 3. 组装 VO
         List<EngChangeOrderRespVO> result = new ArrayList<>(list.size());
         for (ErpEngChangeOrderDO order : list) {
             EngChangeOrderRespVO respVO = BeanUtils.toBean(order, EngChangeOrderRespVO.class);
-            respVO.setImageUrls(parseImageUrls(order.getImageUrlsJson()));
+            respVO.setImageUrls(imageUrlsByOrder.getOrDefault(order.getId(), Collections.emptyList()));
             fillChangeOrderNames(respVO);
             fillConfirmUserDisplay(respVO, order, confirmUserNicknameMap);
             ErpProjectDO project = projectMap.get(order.getProjectId());

@@ -13,7 +13,6 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worker
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkTypeDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpMasterDataReferenceMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinLoanMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkTypeMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkerMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.TaxTypeEnum;
@@ -52,8 +51,6 @@ public class ErpWorkerServiceImpl implements ErpWorkerService {
     private ErpWorkTypeMapper workTypeMapper;
     @Resource
     private SecurityFrameworkService securityFrameworkService;
-    @Resource
-    private ErpFinLoanMapper finLoanMapper;
     @Resource
     private ErpMasterDataReferenceMapper referenceMapper;
 
@@ -97,16 +94,6 @@ public class ErpWorkerServiceImpl implements ErpWorkerService {
         validateWorkerTaxType(updateReqVO.getTaxType());
         validateWorkerReferences(updateReqVO.getWorkTypeId());
         validateWorkerDailyWage(updateReqVO.getDefaultDailyWage());
-        // 1.1 退场前检查未结清借支：有余额则拒绝，先走结清流程
-        if (WorkerStatusEnum.LEFT.getStatus().equals(updateReqVO.getStatus())
-                && !WorkerStatusEnum.LEFT.getStatus().equals(oldWorker.getStatus())) {
-            boolean hasOutstandingLoan = finLoanMapper.selectListOutstanding(updateReqVO.getId()).stream()
-                    .anyMatch(loan -> loan.getBalanceAmount() != null
-                            && loan.getBalanceAmount().signum() > 0);
-            if (hasOutstandingLoan) {
-                throw exception(WORKER_LEAVE_HAS_LOAN, updateReqVO.getId());
-            }
-        }
         // 2. 身份证、银行卡传空（或回传脱敏值）表示不修改；传值时计算 hash 并校验唯一
         ErpWorkerDO updateObj = BeanUtils.toBean(updateReqVO, ErpWorkerDO.class);
         updateObj.setNo(null); // 工号不允许修改，置空后 updateById 会保留数据库原值

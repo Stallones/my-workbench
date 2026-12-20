@@ -61,7 +61,7 @@ public interface ErpFinReimburseMapper extends BaseMapperX<ErpFinReimburseDO> {
         query
                 .eqIfPresent(ErpFinReimburseDO::getPayWithSalary, reqVO.getPayWithSalary())
                 .betweenIfPresent(ErpFinReimburseDO::getReimburseDate, reqVO.getReimburseDate())
-                .betweenIfPresent(ErpFinReimburseDO::getExpenseDate, reqVO.getExpenseDate())
+                .betweenIfPresent(ErpFinReimburseDO::getReimburseDate, reqVO.getExpenseDate())
                 .orderByDesc(ErpFinReimburseDO::getReimburseDate)
                 .orderByDesc(ErpFinReimburseDO::getId);
         applyClaimantNameFilters(query, reqVO, claimantSearch);
@@ -136,13 +136,12 @@ public interface ErpFinReimburseMapper extends BaseMapperX<ErpFinReimburseDO> {
                                 + "WHERE i.reimburse_id = erp_fin_reimburse.id "
                                 + "AND i.expense_category = {0} AND i.deleted = 0",
                         filter.getExpenseCategory())
-                .betweenIfPresent(ErpFinReimburseDO::getExpenseDate, filter.getExpenseDate())
+                .betweenIfPresent(ErpFinReimburseDO::getReimburseDate, filter.getExpenseDate())
                 .select(ErpFinReimburseDO::getId,
                         ErpFinReimburseDO::getProjectId,
                         ErpFinReimburseDO::getClaimantType,
                         ErpFinReimburseDO::getClaimantId,
                         ErpFinReimburseDO::getClaimantName,
-                        ErpFinReimburseDO::getAmount,
                         ErpFinReimburseDO::getTotalAmount)
                 .orderByAsc(ErpFinReimburseDO::getId));
     }
@@ -234,7 +233,7 @@ public interface ErpFinReimburseMapper extends BaseMapperX<ErpFinReimburseDO> {
                 .eq(ErpFinReimburseDO::getPayrollId, payrollId)
                 .eq(ErpFinReimburseDO::getStatus, ReimburseStatusEnum.APPROVED.getStatus())
                 .set(ErpFinReimburseDO::getStatus, ReimburseStatusEnum.PAID.getStatus())
-                .setSql("paid_amount = GREATEST(approved_amount - loan_offset_amount, 0)"));
+                .setSql("paid_amount = GREATEST(approved_amount, 0)"));
     }
 
     /**

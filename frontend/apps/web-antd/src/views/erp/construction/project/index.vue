@@ -22,7 +22,6 @@ import { invalidateDefaultProjectCache } from '#/views/erp/construction/shared/u
 import { useResizablePane } from '#/views/erp/construction/shared/use-resizable-pane';
 
 import { useGridColumns, useGridFormSchema } from './data';
-import BoqSubTable from './modules/boq-sub-table.vue';
 import ContractSubTable from './modules/contract-sub-table.vue';
 import Form from './modules/form.vue';
 import ProjectDetail from './modules/project-detail.vue';
@@ -32,7 +31,7 @@ import WarehouseSubTable from './modules/warehouse-sub-table.vue';
 defineOptions({ name: 'ErpConstructionProject' });
 
 const selectedProject = ref<ErpConstructionProjectApi.Project>();
-const activeSubTab = ref<'boq' | 'contracts' | 'warehouses'>('contracts');
+const activeSubTab = ref<'contracts' | 'warehouses'>('contracts');
 
 /** 主表高度（可拖拽调整），默认约占可视区 45% */
 const {
@@ -267,7 +266,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
         ></span>
       </div>
 
-      <!-- 子表：项目合同 / 合同清单 -->
+      <!-- 子表：项目合同 / 项目现场仓 -->
       <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
         <Tabs
           v-model:active-key="activeSubTab"
@@ -275,13 +274,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
         >
           <Tabs.TabPane key="contracts" tab="项目合同">
             <ContractSubTable :project-id="selectedProject?.id" />
-          </Tabs.TabPane>
-          <Tabs.TabPane
-            v-if="hasAccessByCodes(['erp:boq:query'])"
-            key="boq"
-            tab="合同清单"
-          >
-            <BoqSubTable :project-id="selectedProject?.id" />
           </Tabs.TabPane>
           <Tabs.TabPane
             v-if="hasAccessByCodes(['erp:project-warehouse:query'])"

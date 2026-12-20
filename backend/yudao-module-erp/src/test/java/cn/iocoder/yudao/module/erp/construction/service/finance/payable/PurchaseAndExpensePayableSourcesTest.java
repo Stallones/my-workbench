@@ -5,7 +5,6 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payable.PayableRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payment.PaymentItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payment.PaymentSaveReqVO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinLoanDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
@@ -15,9 +14,7 @@ import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseReturnMapper;
 import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
 import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
-import cn.iocoder.yudao.module.erp.construction.enums.LoanStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentItemBizTypeEnum;
-import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinLoanService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -73,8 +70,6 @@ class PurchaseAndExpensePayableSourcesTest {
     private ErpPurchaseReturnMapper purchaseReturnMapper;
     @Mock
     private ReimbursePurchaseAdvanceService purchaseAdvanceService;
-    @Mock
-    private ErpFinLoanService finLoanService;
     @Mock
     private ErpProjectCostService projectCostService;
     @Mock
@@ -174,31 +169,6 @@ class PurchaseAndExpensePayableSourcesTest {
         byProject.put(2L, new BigDecimal("1000"));
         source.accumulateUnpaidByProject(List.of(2L), byProject, new LinkedHashSet<>());
         assertThat(byProject.get(2L)).isEqualByComparingTo("600.000000");
-    }
-
-    @Test
-    void loanSource_requiresExactMatchAndReverseCallsService() {
-        LoanPayableSource source = new LoanPayableSource(finLoanService);
-        when(finLoanService.validateLoanExists(30L)).thenReturn(
-                ErpFinLoanDO.builder().id(30L).no("JZ-30").status(LoanStatusEnum.PENDING.getStatus())
-                        .amount(new BigDecimal("1000")).build());
-
-        assertThatThrownBy(() -> source.resolveSnapshot(30L, new BigDecimal("100")))
-                .isInstanceOf(ServiceException.class)
-                .hasFieldOrPropertyWithValue("code", PAYMENT_LOAN_AMOUNT_MISMATCH.getCode());
-
-        ErpFinPaymentDO payment = ErpFinPaymentDO.builder().id(PAYMENT_ID).build();
-        ErpFinPaymentItemDO item = ErpFinPaymentItemDO.builder()
-                .id(3L).bizType("LOAN").bizId(30L).amount(new BigDecimal("1000")).build();
-        when(finLoanService.getLoanForUpdate(30L)).thenReturn(
-                ErpFinLoanDO.builder().id(30L).status(LoanStatusEnum.PENDING.getStatus())
-                        .amount(new BigDecimal("1000")).build());
-
-        source.post(payment, item);
-        verify(finLoanService).payLoanWithPayment(30L, PAYMENT_ID);
-
-        source.reverse(payment, item);
-        verify(finLoanService).reverseLoanPayment(30L, PAYMENT_ID);
     }
 
     @Test

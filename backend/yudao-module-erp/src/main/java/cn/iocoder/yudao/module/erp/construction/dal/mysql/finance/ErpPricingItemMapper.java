@@ -141,12 +141,12 @@ public interface ErpPricingItemMapper extends BaseMapperX<ErpPricingItemDO> {
                 .eq(ErpPricingItemDO::getContractId, contractId));
     }
 
-    default ErpPricingItemDO selectByContractOutCodeDesc(Long contractId, String code, String description) {
+    default ErpPricingItemDO selectByScopeCodeDesc(Long contractId, String scopeType, String code, String description) {
         return selectOne(new LambdaQueryWrapperX<ErpPricingItemDO>()
                 .eq(ErpPricingItemDO::getContractId, contractId)
-                .eq(ErpPricingItemDO::getScopeType, "CONTRACT_OUT")
+                .eq(ErpPricingItemDO::getScopeType, scopeType)
                 .eq(ErpPricingItemDO::getCode, code)
-                .apply("COALESCE(description, '') = {0}", description));
+                .apply("COALESCE(description, '') = {0}", description != null ? description : ""));
     }
 
     default ErpPricingItemDO selectByIdForUpdate(Long id) {

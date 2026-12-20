@@ -158,7 +158,9 @@ public interface ErpArchiveLookupMapper {
     List<ArchiveItemRow> selectPurchaseCatalogsIncludingDeleted(@Param("ids") Collection<Long> ids);
 
     @Select("<script>"
-            + "SELECT id, item_code AS code, item_name AS name, deleted "
+            + "SELECT id, item_code AS code, item_name AS name, "
+            + "       COALESCE(NULLIF(stock_unit, ''), unit) AS unit, "
+            + "       spec, material_source AS materialSource, quantity, deleted "
             + "FROM erp_boq_item "
             + "<where>"
             + "<choose>"
@@ -187,6 +189,10 @@ public interface ErpArchiveLookupMapper {
         private Long id;
         private String code;
         private String name;
+        private String unit;
+        private String spec;
+        private String materialSource;
+        private java.math.BigDecimal quantity;
         private Integer deleted;
 
     }

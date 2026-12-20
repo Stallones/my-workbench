@@ -180,7 +180,7 @@ class ErpDocFlowServiceImplTest {
         reimburse.setNo("BX20261201000003");
         reimburse.setStatus(ReimburseStatusEnum.DRAFT.getStatus());
         reimburse.setPayWithSalary(false);
-        reimburse.setAmount(new BigDecimal("3200.00"));
+        reimburse.setTotalAmount(new BigDecimal("3200.00"));
         when(reimburseMapper.selectById(12L)).thenReturn(reimburse);
 
         DocFlowTraceRespVO trace = docFlowService.getTrace("PURCHASE_IN", 40L);
@@ -363,7 +363,7 @@ class ErpDocFlowServiceImplTest {
         reimburse.setNo("BX20261201000015");
         reimburse.setStatus(ReimburseStatusEnum.DRAFT.getStatus());
         reimburse.setPayWithSalary(false);
-        reimburse.setAmount(new BigDecimal("2100.00"));
+        reimburse.setTotalAmount(new BigDecimal("2100.00"));
         when(reimburseMapper.selectById(15L)).thenReturn(reimburse);
 
         ErpFinReimbursePurchaseInDO link = new ErpFinReimbursePurchaseInDO();

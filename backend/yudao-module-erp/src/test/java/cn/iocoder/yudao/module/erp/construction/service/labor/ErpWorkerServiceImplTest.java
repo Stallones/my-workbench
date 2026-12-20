@@ -5,10 +5,8 @@ import cn.iocoder.yudao.framework.security.core.service.SecurityFrameworkService
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worker.WorkerRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worker.WorkerSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worker.WorkerSimpleRespVO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinLoanDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkTypeDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinLoanMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkTypeMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkerMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.WorkerStatusEnum;
@@ -25,7 +23,6 @@ import java.time.LocalDate;
 import java.util.List;
 
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.WORKER_DAILY_WAGE_INVALID;
-import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.WORKER_LEAVE_HAS_LOAN;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyCollection;
@@ -49,8 +46,6 @@ class ErpWorkerServiceImplTest {
     private ErpWorkTypeMapper workTypeMapper;
     @Mock
     private SecurityFrameworkService securityFrameworkService;
-    @Mock
-    private ErpFinLoanMapper finLoanMapper;
 
     @InjectMocks
     private ErpWorkerServiceImpl workerService;
@@ -206,31 +201,6 @@ class ErpWorkerServiceImplTest {
         assertThatThrownBy(() -> workerService.updateWorker(updateReqVO))
                 .isInstanceOf(ServiceException.class)
                 .hasFieldOrPropertyWithValue("code", WORKER_DAILY_WAGE_INVALID.getCode());
-    }
-
-    @Test
-    void updateWorker_toLeftWithOutstandingLoan_throws() {
-        when(workerMapper.selectById(WORKER_ID)).thenReturn(buildWorker());
-        when(finLoanMapper.selectListOutstanding(WORKER_ID)).thenReturn(List.of(
-                ErpFinLoanDO.builder()
-                        .id(1L)
-                        .borrowerType("WORKER")
-                        .borrowerId(WORKER_ID)
-                        .amount(new BigDecimal("1000"))
-                        .offsetAmount(new BigDecimal("300"))
-                        .balanceAmount(new BigDecimal("700"))
-                        .status(20)
-                        .build()));
-
-        WorkerSaveReqVO updateReqVO = new WorkerSaveReqVO();
-        updateReqVO.setId(WORKER_ID);
-        updateReqVO.setNo("W0001");
-        updateReqVO.setName("张三");
-        updateReqVO.setStatus(WorkerStatusEnum.LEFT.getStatus());
-
-        assertThatThrownBy(() -> workerService.updateWorker(updateReqVO))
-                .isInstanceOf(ServiceException.class)
-                .hasFieldOrPropertyWithValue("code", WORKER_LEAVE_HAS_LOAN.getCode());
     }
 
     private static ErpWorkerDO buildWorker() {

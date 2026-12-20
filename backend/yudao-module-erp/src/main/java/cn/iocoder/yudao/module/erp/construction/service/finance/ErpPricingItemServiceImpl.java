@@ -12,24 +12,23 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.pric
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.pricing.PricingItemRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.pricing.PricingItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.pricing.PricingItemSimpleRespVO;
-import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.pricing.PricingSyncRespVO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpPricingItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderItemMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngDailyMeasureItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngReworkItemMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpBoqItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpEngineeringConsumptionMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinMeasurementItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpPricingItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.MeasurementPricingSourceEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.MeasurementWorkCategoryEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PricingCategoryEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PricingScopeTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PricingSpecModeEnum;
-import cn.iocoder.yudao.module.erp.construction.service.finance.pricing.ErpPricingItemParser;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpContractService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockInItemMapper;
@@ -47,6 +46,7 @@ import java.math.RoundingMode;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -54,15 +54,16 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertMap;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.BOQ_ITEM_OVER_MEASURE;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_CATEGORY_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_CODE_DUPLICATE;
-import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_CONTRACT_IN_DELETE_FORBIDDEN;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_CONTRACT_IN_LOCKED_FIELDS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_CONTRACT_REQUIRED;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_CUSTOM_FIELDS_REQUIRED;
@@ -71,13 +72,14 @@ import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_NOT_BELONG_CONTRACT;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_NOT_EXISTS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_PRICE_OR_QTY_INVALID;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_SCOPE_TYPE_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_SPEC_MODE_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_STANDARD_FIELDS_REQUIRED;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_STANDARD_SPEC_DUPLICATE;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_STATUS_INVALID;
 
 /**
- * erp 统一口径计价清单 Service 实现类
+ * erp 统一口径计价清单 Service 实现类（PricingCatalog 单源端口）
  */
 @Service
 @Validated
@@ -91,9 +93,9 @@ public class ErpPricingItemServiceImpl implements ErpPricingItemService {
     @Resource
     private ErpPricingItemMapper pricingItemMapper;
     @Resource
-    private ErpBoqItemMapper boqItemMapper;
-    @Resource
     private ErpFinMeasurementItemMapper measurementItemMapper;
+    @Resource
+    private ErpEngDailyMeasureItemMapper dailyMeasureItemMapper;
     @Resource
     private ErpEngChangeOrderItemMapper changeOrderItemMapper;
     @Resource
@@ -120,6 +122,7 @@ public class ErpPricingItemServiceImpl implements ErpPricingItemService {
     public Long createPricingItem(PricingItemSaveReqVO createReqVO) {
         PricingCategoryEnum categoryEnum = validateCategory(createReqVO.getCategory());
         String specMode = resolveSpecMode(createReqVO.getSpecMode(), categoryEnum);
+        String scopeType = resolveScopeType(createReqVO.getScopeType(), PricingScopeTypeEnum.CONTRACT_OUT.getScopeType());
         Long projectId = createReqVO.getProjectId();
         Long contractId = createReqVO.getContractId();
         validateProjectContract(projectId, contractId, false);
@@ -161,12 +164,12 @@ public class ErpPricingItemServiceImpl implements ErpPricingItemService {
         if (code == null) {
             code = noRedisDAO.generate(ErpNoRedisDAO.PRICING_ITEM_NO_PREFIX);
         }
-        validateContractOutUnique(contractId, code, description, null);
+        validateScopeCodeUnique(contractId, scopeType, code, description, null);
 
         ErpPricingItemDO entity = ErpPricingItemDO.builder()
                 .projectId(projectId)
                 .contractId(contractId)
-                .scopeType(PricingScopeTypeEnum.CONTRACT_OUT.getScopeType())
+                .scopeType(scopeType)
                 .specMode(specMode)
                 .boqItemId(null)
                 .legacyQuotaId(null)
@@ -182,8 +185,6 @@ public class ErpPricingItemServiceImpl implements ErpPricingItemService {
                 .quantity(quantity)
                 .unitPrice(unitPrice)
                 .amount(normalizeAmount(quantity.multiply(unitPrice)))
-                .measuredQuantity(BigDecimal.ZERO)
-                .measuredAmount(BigDecimal.ZERO)
                 .ext1("")
                 .ext2("")
                 .sort(createReqVO.getSort() != null ? createReqVO.getSort() : 0)
@@ -200,6 +201,7 @@ public class ErpPricingItemServiceImpl implements ErpPricingItemService {
         ErpPricingItemDO existing = validatePricingItemExists(updateReqVO.getId());
         PricingCategoryEnum categoryEnum = validateCategory(updateReqVO.getCategory());
         String specMode = resolveSpecMode(updateReqVO.getSpecMode(), categoryEnum);
+        String scopeType = resolveScopeType(updateReqVO.getScopeType(), existing.getScopeType());
         Integer status = updateReqVO.getStatus() != null ? updateReqVO.getStatus() : existing.getStatus();
         validateStatus(status);
 
@@ -209,8 +211,9 @@ public class ErpPricingItemServiceImpl implements ErpPricingItemService {
         String connMethod = StrUtil.trimToEmpty(updateReqVO.getConnMethod());
         String dn = normalizeDn(updateReqVO.getDn());
 
-        if (PricingScopeTypeEnum.CONTRACT_IN.getScopeType().equals(existing.getScopeType())) {
-            validateContractInLockedFieldsUnchanged(existing, updateReqVO);
+        // 统一按是否已被业务引用判定可修改范围（不再对 CONTRACT_IN 做特殊永久锁死）
+        if (isLocked(existing)) {
+            validateLockedCommercialFieldsUnchanged(existing, scopeType, updateReqVO);
             if (PricingSpecModeEnum.STANDARD.getSpecMode().equals(specMode)
                     && StrUtil.isNotBlank(name)
                     && StrUtil.isNotBlank(material)
@@ -220,6 +223,9 @@ public class ErpPricingItemServiceImpl implements ErpPricingItemService {
                 validateStandardSpecUnique(existing.getContractId(), categoryEnum.getCategory(),
                         name, material, materialGrade, connMethod, dn, existing.getId());
             }
+            String description = resolveDescription(updateReqVO.getDescription(), name);
+            validateScopeCodeUnique(existing.getContractId(), existing.getScopeType(),
+                    existing.getCode(), description, existing.getId());
             ErpPricingItemDO updateObj = ErpPricingItemDO.builder()
                     .id(existing.getId())
                     .category(categoryEnum.getCategory())
@@ -229,7 +235,7 @@ public class ErpPricingItemServiceImpl implements ErpPricingItemService {
                     .materialGrade(materialGrade)
                     .connMethod(connMethod)
                     .dn(dn)
-                    .description(resolveDescription(updateReqVO.getDescription(), name))
+                    .description(description)
                     .sort(updateReqVO.getSort() != null ? updateReqVO.getSort() : existing.getSort())
                     .status(status)
                     .remark(updateReqVO.getRemark() != null
@@ -239,7 +245,7 @@ public class ErpPricingItemServiceImpl implements ErpPricingItemService {
             return;
         }
 
-        // 合同外项允许全字段维护
+        // 未被引用项：CONTRACT_IN / CONTRACT_OUT 均允许全字段修改
         Long oldProjectId = existing.getProjectId() != null ? existing.getProjectId() : 0L;
         Long oldContractId = existing.getContractId() != null ? existing.getContractId() : 0L;
         Long projectId = updateReqVO.getProjectId() != null ? updateReqVO.getProjectId() : oldProjectId;
@@ -247,10 +253,6 @@ public class ErpPricingItemServiceImpl implements ErpPricingItemService {
         boolean allowLegacyZero = oldContractId == 0 && projectId == 0 && contractId == 0;
         if (!allowLegacyZero) {
             validateProjectContract(projectId, contractId, false);
-        }
-        if (isLocked(existing)
-                && (!Objects.equals(projectId, oldProjectId) || !Objects.equals(contractId, oldContractId))) {
-            throw exception(PRICING_ITEM_IN_USE, existing.getId());
         }
 
         String unit = updateReqVO.getUnit() != null
@@ -273,7 +275,7 @@ public class ErpPricingItemServiceImpl implements ErpPricingItemService {
         if (code == null) {
             code = existing.getCode();
         }
-        validateContractOutUnique(contractId, code, description, existing.getId());
+        validateScopeCodeUnique(contractId, scopeType, code, description, existing.getId());
 
         BigDecimal unitPrice = updateReqVO.getUnitPrice() != null
                 ? normalizeAmount(updateReqVO.getUnitPrice()) : nullToZero(existing.getUnitPrice());
@@ -287,6 +289,7 @@ public class ErpPricingItemServiceImpl implements ErpPricingItemService {
                 .id(existing.getId())
                 .projectId(projectId)
                 .contractId(contractId)
+                .scopeType(scopeType)
                 .category(categoryEnum.getCategory())
                 .specMode(specMode)
                 .code(code)
@@ -312,89 +315,10 @@ public class ErpPricingItemServiceImpl implements ErpPricingItemService {
     @Transactional(rollbackFor = Exception.class)
     public void deletePricingItem(Long id) {
         ErpPricingItemDO existing = validatePricingItemExists(id);
-        if (PricingScopeTypeEnum.CONTRACT_IN.getScopeType().equals(existing.getScopeType())) {
-            throw exception(PRICING_ITEM_CONTRACT_IN_DELETE_FORBIDDEN, id);
-        }
         if (isLocked(existing)) {
             throw exception(PRICING_ITEM_IN_USE, id);
         }
         pricingItemMapper.deleteById(id);
-    }
-
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public PricingSyncRespVO syncFromContractBoq(Long contractId) {
-        if (contractId == null || contractId <= 0) {
-            throw exception(PRICING_ITEM_CONTRACT_REQUIRED);
-        }
-        ErpContractDO contract = contractService.validateContractExists(contractId);
-        if ((!ContractTypeEnum.OWNER.getType().equals(contract.getContractType())
-                && !ContractTypeEnum.SUPPLEMENT.getType().equals(contract.getContractType()))
-                || !ContractStatusEnum.EFFECTIVE.getStatus().equals(contract.getStatus())) {
-            throw exception(PRICING_ITEM_CONTRACT_REQUIRED);
-        }
-
-        List<ErpBoqItemDO> boqItems = boqItemMapper.selectListByContractId(contractId);
-        List<ErpPricingItemDO> existingList = pricingItemMapper.selectListByContractId(contractId);
-        Set<Long> existingBoqIds = existingList.stream()
-                .map(ErpPricingItemDO::getBoqItemId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
-
-        int createdCount = 0;
-        int skippedCount = 0;
-        for (ErpBoqItemDO boqItem : boqItems) {
-            if (!isSyncableContractWorkItem(boqItem)) {
-                continue;
-            }
-            if (existingBoqIds.contains(boqItem.getId())) {
-                skippedCount++;
-                continue;
-            }
-            ErpPricingItemParser.ParsedFields parsed = ErpPricingItemParser.parse(boqItem);
-            BigDecimal qty = positiveOrZero(boqItem.getQuantity());
-            BigDecimal price = positiveOrZero(boqItem.getUnitPrice());
-            BigDecimal amount = boqItem.getAmount() != null
-                    ? positiveOrZero(boqItem.getAmount()) : normalizeAmount(qty.multiply(price));
-            String code = StrUtil.blankToDefault(StrUtil.trimToNull(boqItem.getItemCode()),
-                    StrUtil.blankToDefault(StrUtil.trimToNull(boqItem.getNo()), "QD-" + boqItem.getId()));
-            ErpPricingItemDO entity = ErpPricingItemDO.builder()
-                    .projectId(contract.getProjectId())
-                    .contractId(contractId)
-                    .scopeType(PricingScopeTypeEnum.CONTRACT_IN.getScopeType())
-                    .specMode(parsed.specMode())
-                    .boqItemId(boqItem.getId())
-                    .legacyQuotaId(null)
-                    .code(code)
-                    .category(parsed.category())
-                    .name(parsed.name())
-                    .material(parsed.material())
-                    .materialGrade(parsed.materialGrade())
-                    .connMethod(parsed.connMethod())
-                    .dn(parsed.dn())
-                    .description(parsed.description())
-                    .unit(StrUtil.trimToEmpty(boqItem.getUnit()))
-                    .quantity(qty)
-                    .unitPrice(price)
-                    .amount(amount)
-                    .measuredQuantity(positiveOrZero(boqItem.getMeasuredQuantity()))
-                    .measuredAmount(positiveOrZero(boqItem.getMeasuredAmount()))
-                    .ext1(StrUtil.trimToEmpty(boqItem.getExt1()))
-                    .ext2(StrUtil.trimToEmpty(boqItem.getExt2()))
-                    .sort(boqItem.getSort() != null ? boqItem.getSort() : 0)
-                    .status(Objects.equals(boqItem.getStatus(), CommonStatusEnum.ENABLE.getStatus())
-                            ? CommonStatusEnum.ENABLE.getStatus() : CommonStatusEnum.DISABLE.getStatus())
-                    .remark(StrUtil.trimToEmpty(boqItem.getRemark()))
-                    .build();
-            pricingItemMapper.insert(entity);
-            existingBoqIds.add(boqItem.getId());
-            createdCount++;
-        }
-        return PricingSyncRespVO.builder()
-                .contractId(contractId)
-                .createdCount(createdCount)
-                .skippedCount(skippedCount)
-                .build();
     }
 
     @Override
@@ -414,9 +338,17 @@ public class ErpPricingItemServiceImpl implements ErpPricingItemService {
                                                                   String scopeType, String category, String keyword) {
         List<ErpPricingItemDO> list = pricingItemMapper.selectSimpleList(
                 projectId, contractId, scopeType, category, keyword);
+        if (list.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Map<Long, String> scopeTypeMap = convertMap(list, ErpPricingItemDO::getId, ErpPricingItemDO::getScopeType);
+        Map<Long, PricingMeasuredSummary> summaryMap = getMeasuredSummaryMap(scopeTypeMap.keySet(), scopeTypeMap);
         return BeanUtils.toBean(list, PricingItemSimpleRespVO.class, vo -> {
+            PricingMeasuredSummary summary = summaryMap.getOrDefault(vo.getId(), PricingMeasuredSummary.ZERO);
+            BigDecimal measuredQty = normalizeAmount(summary.measuredQuantity());
+            vo.setMeasuredQuantity(measuredQty);
             if (PricingScopeTypeEnum.CONTRACT_IN.getScopeType().equals(vo.getScopeType())) {
-                BigDecimal remaining = nullToZero(vo.getQuantity()).subtract(nullToZero(vo.getMeasuredQuantity()));
+                BigDecimal remaining = nullToZero(vo.getQuantity()).subtract(measuredQty);
                 vo.setRemainingQuantity(remaining.signum() > 0 ? remaining : BigDecimal.ZERO);
             }
         });
@@ -532,6 +464,161 @@ public class ErpPricingItemServiceImpl implements ErpPricingItemService {
         if (!CommonStatusEnum.isEnable(item.getStatus())) {
             throw exception(PRICING_ITEM_DISABLED, id);
         }
+        validateBelongsToProjectContract(item, projectId, contractId);
+        return item;
+    }
+
+    @Override
+    public ResolvedPricingItem resolveForDocument(Long pricingItemId, Long projectId, Long contractId) {
+        ErpPricingItemDO item = validatePricingItemUsable(pricingItemId, projectId, contractId);
+        boolean contractIn = PricingScopeTypeEnum.CONTRACT_IN.getScopeType().equals(item.getScopeType());
+        String legacyPricingSource = contractIn
+                ? MeasurementPricingSourceEnum.BOQ.getSource()
+                : MeasurementPricingSourceEnum.QUOTA.getSource();
+        return new ResolvedPricingItem(item, contractIn, legacyPricingSource,
+                ErpPricingItemService.buildSnapshotSpec(item));
+    }
+
+    @Override
+    public Map<Long, ErpPricingItemDO> getPricingItemMap(Collection<Long> ids) {
+        if (CollUtil.isEmpty(ids)) {
+            return Collections.emptyMap();
+        }
+        return convertMap(pricingItemMapper.selectBatchIds(ids), ErpPricingItemDO::getId);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<Long, ErpPricingItemDO> lockAndValidateForMeasurementApproval(
+            Long projectId, Long contractId, Map<Long, BigDecimal> newInstallQuantitiesByPricingItemId) {
+        if (newInstallQuantitiesByPricingItemId == null || newInstallQuantitiesByPricingItemId.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Set<Long> sortedIds = new TreeSet<>();
+        for (Long id : newInstallQuantitiesByPricingItemId.keySet()) {
+            if (id != null) {
+                sortedIds.add(id);
+            }
+        }
+        if (sortedIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        // DB-1：按 pricing_item_id 升序加 FOR UPDATE 行锁，串行化并发审批与反审
+        Map<Long, ErpPricingItemDO> lockedMap = convertMap(
+                pricingItemMapper.selectListByIdsForUpdate(sortedIds), ErpPricingItemDO::getId);
+        Set<Long> contractInIds = new LinkedHashSet<>();
+        for (Long id : sortedIds) {
+            ErpPricingItemDO item = lockedMap.get(id);
+            if (item == null) {
+                throw exception(PRICING_ITEM_NOT_EXISTS);
+            }
+            validateBelongsToProjectContract(item, projectId, contractId);
+            if (PricingScopeTypeEnum.CONTRACT_IN.getScopeType().equals(item.getScopeType())) {
+                contractInIds.add(id);
+            }
+        }
+        if (!contractInIds.isEmpty()) {
+            Map<Long, BigDecimal> existingApprovedMap = new HashMap<>();
+            List<ErpFinMeasurementItemMapper.PricingMeasuredStatRow> rows =
+                    measurementItemMapper.selectApprovedNewInstallQtyByPricingItemIds(contractInIds);
+            if (CollUtil.isNotEmpty(rows)) {
+                for (ErpFinMeasurementItemMapper.PricingMeasuredStatRow row : rows) {
+                    if (row.getPricingItemId() != null) {
+                        existingApprovedMap.merge(row.getPricingItemId(),
+                                nullToZero(row.getMeasuredQuantity()), BigDecimal::add);
+                    }
+                }
+            }
+            for (Long id : contractInIds) {
+                ErpPricingItemDO item = lockedMap.get(id);
+                BigDecimal currentDelta = normalizeAmount(newInstallQuantitiesByPricingItemId.get(id));
+                BigDecimal existingQty = normalizeAmount(existingApprovedMap.get(id));
+                BigDecimal cumulative = normalizeAmount(existingQty.add(currentDelta));
+                if (cumulative.compareTo(normalizeAmount(item.getQuantity())) > 0) {
+                    throw exception(BOQ_ITEM_OVER_MEASURE, id);
+                }
+            }
+        }
+        return lockedMap;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void lockPricingItemsInOrder(Collection<Long> pricingItemIds) {
+        if (CollUtil.isEmpty(pricingItemIds)) {
+            return;
+        }
+        Set<Long> sortedIds = new TreeSet<>();
+        for (Long id : pricingItemIds) {
+            if (id != null) {
+                sortedIds.add(id);
+            }
+        }
+        if (!sortedIds.isEmpty()) {
+            pricingItemMapper.selectListByIdsForUpdate(sortedIds);
+        }
+    }
+
+    @Override
+    public Map<Long, PricingMeasuredSummary> getMeasuredSummaryMap(
+            Collection<Long> pricingItemIds, Map<Long, String> scopeTypeMap) {
+        if (CollUtil.isEmpty(pricingItemIds)) {
+            return Collections.emptyMap();
+        }
+        Set<Long> uniqueIds = pricingItemIds.stream().filter(Objects::nonNull).collect(Collectors.toSet());
+        if (uniqueIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<ErpFinMeasurementItemMapper.PricingMeasuredStatRow> rows =
+                measurementItemMapper.selectApprovedMeasuredStatsByPricingItemIds(uniqueIds);
+        if (CollUtil.isEmpty(rows)) {
+            return Collections.emptyMap();
+        }
+        Map<Long, BigDecimal[]> totals = new HashMap<>();
+        for (ErpFinMeasurementItemMapper.PricingMeasuredStatRow row : rows) {
+            Long id = row.getPricingItemId();
+            if (id == null) {
+                continue;
+            }
+            String scopeType = scopeTypeMap != null ? scopeTypeMap.get(id) : null;
+            boolean contractIn = PricingScopeTypeEnum.CONTRACT_IN.getScopeType().equals(scopeType);
+            String category = row.getWorkCategory();
+            // 口径：CONTRACT_IN 仅累计 NEW_INSTALL；CONTRACT_OUT 累计 NEW_INSTALL + DEMOLITION
+            if (contractIn) {
+                if (!MeasurementWorkCategoryEnum.NEW_INSTALL.getCategory().equals(category)) {
+                    continue;
+                }
+            } else {
+                if (!MeasurementWorkCategoryEnum.NEW_INSTALL.getCategory().equals(category)
+                        && !MeasurementWorkCategoryEnum.DEMOLITION.getCategory().equals(category)) {
+                    continue;
+                }
+            }
+            BigDecimal[] acc = totals.computeIfAbsent(id, k -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO});
+            acc[0] = acc[0].add(nullToZero(row.getMeasuredQuantity()));
+            acc[1] = acc[1].add(nullToZero(row.getMeasuredAmount()));
+        }
+        Map<Long, PricingMeasuredSummary> result = new HashMap<>(totals.size());
+        totals.forEach((id, acc) -> result.put(id, new PricingMeasuredSummary(
+                normalizeAmount(acc[0]), normalizeAmount(acc[1]))));
+        return result;
+    }
+
+    // ========== 内部校验与构建 ==========
+
+    private ErpPricingItemDO validatePricingItemExists(Long id) {
+        if (id == null) {
+            throw exception(PRICING_ITEM_NOT_EXISTS);
+        }
+        ErpPricingItemDO item = pricingItemMapper.selectById(id);
+        if (item == null) {
+            throw exception(PRICING_ITEM_NOT_EXISTS);
+        }
+        return item;
+    }
+
+    private void validateBelongsToProjectContract(ErpPricingItemDO item, Long projectId, Long contractId) {
+        Long id = item.getId();
         if (projectId != null && item.getProjectId() != null
                 && !Objects.equals(item.getProjectId(), 0L)
                 && !Objects.equals(item.getProjectId(), projectId)) {
@@ -548,55 +635,14 @@ public class ErpPricingItemServiceImpl implements ErpPricingItemService {
                 throw exception(PRICING_ITEM_NOT_BELONG_CONTRACT, id);
             }
         }
-        return item;
-    }
-
-    @Override
-    public Map<Long, ErpPricingItemDO> getPricingItemMap(Collection<Long> ids) {
-        if (CollUtil.isEmpty(ids)) {
-            return Collections.emptyMap();
-        }
-        return convertMap(pricingItemMapper.selectBatchIds(ids), ErpPricingItemDO::getId);
-    }
-
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public void accumulateMeasured(Long id, BigDecimal quantityDelta, BigDecimal amountDelta) {
-        ErpPricingItemDO item = pricingItemMapper.selectByIdForUpdate(id);
-        if (item == null) {
-            throw exception(PRICING_ITEM_NOT_EXISTS);
-        }
-        BigDecimal newQty = nullToZero(item.getMeasuredQuantity()).add(nullToZero(quantityDelta));
-        BigDecimal newAmt = nullToZero(item.getMeasuredAmount()).add(nullToZero(amountDelta));
-        if (newQty.signum() < 0) {
-            newQty = BigDecimal.ZERO;
-        }
-        if (newAmt.signum() < 0) {
-            newAmt = BigDecimal.ZERO;
-        }
-        pricingItemMapper.updateById(ErpPricingItemDO.builder()
-                .id(id)
-                .measuredQuantity(normalizeAmount(newQty))
-                .measuredAmount(normalizeAmount(newAmt))
-                .build());
-    }
-
-    // ========== 内部校验与构建 ==========
-
-    private ErpPricingItemDO validatePricingItemExists(Long id) {
-        ErpPricingItemDO entity = id != null ? pricingItemMapper.selectById(id) : null;
-        if (entity == null) {
-            throw exception(PRICING_ITEM_NOT_EXISTS);
-        }
-        return entity;
     }
 
     private static PricingCategoryEnum validateCategory(String category) {
-        PricingCategoryEnum value = PricingCategoryEnum.of(category);
-        if (value == null) {
+        PricingCategoryEnum categoryEnum = PricingCategoryEnum.of(category);
+        if (categoryEnum == null) {
             throw exception(PRICING_ITEM_CATEGORY_INVALID, category);
         }
-        return value;
+        return categoryEnum;
     }
 
     private static String resolveSpecMode(String specMode, PricingCategoryEnum categoryEnum) {
@@ -610,17 +656,33 @@ public class ErpPricingItemServiceImpl implements ErpPricingItemService {
         return trimmed;
     }
 
+    private static String resolveScopeType(String scopeType, String defaultScopeType) {
+        String trimmed = StrUtil.trimToNull(scopeType);
+        if (trimmed == null) {
+            return defaultScopeType;
+        }
+        if (!PricingScopeTypeEnum.isValid(trimmed)) {
+            throw exception(PRICING_ITEM_SCOPE_TYPE_INVALID, scopeType);
+        }
+        return trimmed;
+    }
+
     private static void validateStatus(Integer status) {
         if (!CommonStatusEnum.isEnable(status) && !CommonStatusEnum.isDisable(status)) {
             throw exception(PRICING_ITEM_STATUS_INVALID, status);
         }
     }
 
-    private static void validateContractInLockedFieldsUnchanged(ErpPricingItemDO existing, PricingItemSaveReqVO req) {
+    private static void validateLockedCommercialFieldsUnchanged(ErpPricingItemDO existing,
+                                                                String requestedScopeType,
+                                                                PricingItemSaveReqVO req) {
         if (req.getProjectId() != null && !Objects.equals(req.getProjectId(), existing.getProjectId())) {
             throw exception(PRICING_ITEM_CONTRACT_IN_LOCKED_FIELDS, existing.getId());
         }
         if (req.getContractId() != null && !Objects.equals(req.getContractId(), existing.getContractId())) {
+            throw exception(PRICING_ITEM_CONTRACT_IN_LOCKED_FIELDS, existing.getId());
+        }
+        if (!Objects.equals(requestedScopeType, existing.getScopeType())) {
             throw exception(PRICING_ITEM_CONTRACT_IN_LOCKED_FIELDS, existing.getId());
         }
         String reqCode = StrUtil.trimToNull(req.getCode());
@@ -641,8 +703,10 @@ public class ErpPricingItemServiceImpl implements ErpPricingItemService {
         }
     }
 
-    private void validateContractOutUnique(Long contractId, String code, String description, Long excludeId) {
-        ErpPricingItemDO existing = pricingItemMapper.selectByContractOutCodeDesc(contractId, code, description);
+    private void validateScopeCodeUnique(Long contractId, String scopeType, String code,
+                                         String description, Long excludeId) {
+        ErpPricingItemDO existing = pricingItemMapper.selectByScopeCodeDesc(
+                contractId, scopeType, code, description);
         if (existing != null && !Objects.equals(existing.getId(), excludeId)) {
             throw exception(PRICING_ITEM_CODE_DUPLICATE, code, description);
         }
@@ -726,41 +790,20 @@ public class ErpPricingItemServiceImpl implements ErpPricingItemService {
     }
 
     private boolean isLocked(ErpPricingItemDO item) {
-        if (nullToZero(item.getMeasuredQuantity()).signum() > 0) {
+        Long id = item.getId();
+        if (isPositive(measurementItemMapper.selectCountActiveByPricingItemId(id))
+                || (dailyMeasureItemMapper != null
+                && isPositive(dailyMeasureItemMapper.selectCountActiveByPricingItemId(id)))
+                || isPositive(changeOrderItemMapper.selectCountActiveByPricingItemId(id))
+                || isPositive(reworkItemMapper.selectCountActiveByPricingItemId(id))) {
             return true;
         }
-        if (isPositive(measurementItemMapper.selectCountActiveByPricingItemId(item.getId()))
-                || isPositive(changeOrderItemMapper.selectCountActiveByPricingItemId(item.getId()))
-                || isPositive(reworkItemMapper.selectCountActiveByPricingItemId(item.getId()))) {
-            return true;
-        }
-        if ((stockInItemMapper != null && isPositive(stockInItemMapper.selectCountByPricingItemId(item.getId())))
-                || (stockOutItemMapper != null && isPositive(stockOutItemMapper.selectCountByPricingItemId(item.getId())))
+        return (stockInItemMapper != null && isPositive(stockInItemMapper.selectCountByPricingItemId(id)))
+                || (stockOutItemMapper != null && isPositive(stockOutItemMapper.selectCountByPricingItemId(id)))
                 || (stockMapper != null && isPositive(stockMapper.selectCountByItemKey(
-                        ErpStockItemSourceEnum.PRICING.getSource(), item.getId())))
+                        ErpStockItemSourceEnum.PRICING.getSource(), id)))
                 || (consumptionMapper != null && isPositive(consumptionMapper.selectCountActiveByItemKey(
-                        ErpStockItemSourceEnum.PRICING.getSource(), item.getId())))) {
-            return true;
-        }
-        return item.getLegacyQuotaId() != null
-                && (isPositive(measurementItemMapper.selectCountActiveByQuotaId(item.getLegacyQuotaId()))
-                || isPositive(changeOrderItemMapper.selectCountActiveByQuotaId(item.getLegacyQuotaId()))
-                || isPositive(reworkItemMapper.selectCountActiveByQuotaId(item.getLegacyQuotaId())));
-    }
-
-    private static boolean isSyncableContractWorkItem(ErpBoqItemDO boqItem) {
-        if (boqItem == null) {
-            return false;
-        }
-        String itemType = StrUtil.blankToDefault(boqItem.getItemType(), "WORK");
-        String materialSource = StrUtil.blankToDefault(boqItem.getMaterialSource(), "CONTRACT");
-        if (!"WORK".equals(itemType) || !"CONTRACT".equals(materialSource)) {
-            return false;
-        }
-        boolean isZeroChildComponent = boqItem.getParentId() != null && boqItem.getParentId() > 0
-                && nullToZero(boqItem.getQuantity()).signum() == 0
-                && nullToZero(boqItem.getUnitPrice()).signum() == 0;
-        return !isZeroChildComponent;
+                        ErpStockItemSourceEnum.PRICING.getSource(), id)));
     }
 
     private List<PricingItemRespVO> buildRespVOList(List<ErpPricingItemDO> entities) {
@@ -768,6 +811,8 @@ public class ErpPricingItemServiceImpl implements ErpPricingItemService {
         if (list.isEmpty()) {
             return list;
         }
+        Map<Long, String> scopeTypeMap = convertMap(entities, ErpPricingItemDO::getId, ErpPricingItemDO::getScopeType);
+        Map<Long, PricingMeasuredSummary> summaryMap = getMeasuredSummaryMap(scopeTypeMap.keySet(), scopeTypeMap);
         Set<Long> projectIds = list.stream().map(PricingItemRespVO::getProjectId)
                 .filter(id -> id != null && id > 0).collect(Collectors.toSet());
         Map<Long, ErpProjectDO> projectMap = projectIds.isEmpty() ? Collections.emptyMap()
@@ -783,8 +828,13 @@ public class ErpPricingItemServiceImpl implements ErpPricingItemService {
             vo.setCategoryName(PricingCategoryEnum.resolveName(vo.getCategory()));
             vo.setStatusName(CommonStatusEnum.isEnable(vo.getStatus())
                     ? CommonStatusEnum.ENABLE.getName() : CommonStatusEnum.DISABLE.getName());
+            PricingMeasuredSummary summary = summaryMap.getOrDefault(vo.getId(), PricingMeasuredSummary.ZERO);
+            BigDecimal measuredQty = normalizeAmount(summary.measuredQuantity());
+            BigDecimal measuredAmt = normalizeAmount(summary.measuredAmount());
+            vo.setMeasuredQuantity(measuredQty);
+            vo.setMeasuredAmount(measuredAmt);
             if (PricingScopeTypeEnum.CONTRACT_IN.getScopeType().equals(vo.getScopeType())) {
-                BigDecimal remaining = nullToZero(vo.getQuantity()).subtract(nullToZero(vo.getMeasuredQuantity()));
+                BigDecimal remaining = nullToZero(vo.getQuantity()).subtract(measuredQty);
                 vo.setRemainingQuantity(remaining.signum() > 0 ? remaining : BigDecimal.ZERO);
             }
             ErpProjectDO project = projectMap.get(vo.getProjectId());
@@ -820,11 +870,6 @@ public class ErpPricingItemServiceImpl implements ErpPricingItemService {
 
     private static BigDecimal normalizeAmount(BigDecimal value) {
         return nullToZero(value).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
-    }
-
-    private static BigDecimal positiveOrZero(BigDecimal value) {
-        BigDecimal normalized = normalizeAmount(value);
-        return normalized.signum() > 0 ? normalized : BigDecimal.ZERO;
     }
 
     private static BigDecimal nullToZero(BigDecimal value) {

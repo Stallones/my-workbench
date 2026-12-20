@@ -4,14 +4,11 @@ import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpEngineeringConsumptionDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpPricingItemDO;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpBoqItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpEngineeringConsumptionMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpPricingItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
-import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpConsumptionPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpProjectStockMetricsRespVO;
@@ -92,15 +89,11 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
     @Resource
     private ErpEngineeringConsumptionMapper consumptionMapper;
     @Resource
-    private ErpBoqItemService boqItemService;
-    @Resource
     private ErpPricingItemService pricingItemService;
     @Resource
     private ErpPurchaseCatalogService purchaseCatalogService;
     @Resource
     private ErpProjectWarehouseMapper projectWarehouseMapper;
-    @Resource
-    private ErpBoqItemMapper boqItemMapper;
     @Resource
     private ErpPricingItemMapper pricingItemMapper;
     @Resource
@@ -768,27 +761,15 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
             ErpPricingItemDO pricingItem = pricingItemService.validatePricingItemUsable(
                     itemId, projectId, contractId);
             return new ResolvedLedgerItem(pricingItem.getCode(), pricingItem.getName(),
-                    ErpPricingItemService.buildSnapshotSpec(pricingItem), pricingItem.getUnit(),
-                    pricingItem.getBoqItemId());
+                    ErpPricingItemService.buildSnapshotSpec(pricingItem), pricingItem.getUnit(), null);
         }
         if (ErpStockItemSourceEnum.CATALOG.getSource().equals(itemSource)) {
             ErpPurchaseCatalogDO catalog = purchaseCatalogService.validatePurchaseCatalogUsable(itemId);
             return new ResolvedLedgerItem(catalog.getCode(), catalog.getName(),
                     StrUtil.nullToEmpty(catalog.getSpec()), catalog.getUnit(), null);
         }
-        // BOQ_LEGACY 历史库存反冲/兼容路径
-        ErpBoqItemDO boqItem;
-        if (isProjectConsumptionSource(sourceType)) {
-            boqItem = boqItemService.validateStockConsumptionItem(itemId, projectId, ownerType);
-        } else if (isOwnerSuppliedSource(sourceType) && OWNER_TYPE_A.equals(ownerType)) {
-            boqItem = boqItemService.validateStockItemForOwnerA(itemId, projectId);
-        } else {
-            boqItem = boqItemService.validateStockItemForPurchaseB(
-                    itemId, projectId, contractId != null ? contractId : 0L);
-        }
-        return new ResolvedLedgerItem(boqItem.getItemCode(), boqItem.getItemName(),
-                StrUtil.nullToEmpty(boqItem.getSpec()), boqItemService.resolveEffectiveStockUnit(boqItem),
-                boqItem.getId());
+        // BOQ_LEGACY 已退场：不再允许新写入或更正
+        throw exception(STOCK_LEDGER_SOURCE_INVALID, sourceType, itemId);
     }
 
     private record ResolvedLedgerItem(String code, String name, String spec, String unit, Long boqItemId) {

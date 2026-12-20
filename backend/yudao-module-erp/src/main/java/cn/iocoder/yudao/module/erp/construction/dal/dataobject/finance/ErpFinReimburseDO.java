@@ -45,7 +45,7 @@ public class ErpFinReimburseDO extends BaseDO {
      */
     private LocalDate reimburseDate;
     /**
-     * 报销总金额，单位：元
+     * 报销总金额，单位：元（唯一金额事实列；快捷模式 amount 在 VO 层映射至此）
      */
     private BigDecimal totalAmount;
     /**
@@ -53,7 +53,7 @@ public class ErpFinReimburseDO extends BaseDO {
      */
     private BigDecimal approvedAmount;
     /**
-     * 冲借支金额，单位：元
+     * 冲借支金额，单位：元（借支模块已退役，恒为 0；列暂归档保留）
      */
     private BigDecimal loanOffsetAmount;
     /**
@@ -88,10 +88,6 @@ public class ErpFinReimburseDO extends BaseDO {
     private String remark;
 
     /**
-     * 实际消费日期（V52 快捷报销）
-     */
-    private LocalDate expenseDate;
-    /**
      * 报销人类型：WORKER/TEAM/EMPLOYEE/OTHER（V52）
      */
     private String claimantType;
@@ -114,21 +110,13 @@ public class ErpFinReimburseDO extends BaseDO {
      */
     private String summary;
     /**
-     * 单条报销金额（V52）
-     */
-    private BigDecimal amount;
-    /**
      * 原私下支付方式（V52）
      *
      * 枚举 {@link cn.iocoder.yudao.module.erp.construction.enums.ReimbursePayChannelEnum}
      */
     private String originalPayChannel;
     /**
-     * 支付截图/票据 URL 列表 JSON（V52）
-     */
-    private String proofImages;
-    /**
-     * 核销方式：ACCOUNT/LOAN_OFFSET/MIXED（V52）
+     * 核销方式：ACCOUNT（V52；LOAN_OFFSET/MIXED 已退役）
      */
     private String settlementMode;
     /**

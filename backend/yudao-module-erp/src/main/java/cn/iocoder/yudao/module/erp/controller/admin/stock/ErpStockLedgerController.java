@@ -5,12 +5,9 @@ import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpPricingItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpArchiveLookupMapper;
-import cn.iocoder.yudao.module.erp.construction.enums.BoqMaterialSourceEnum;
-import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpConsumptionPageReqVO;
@@ -71,8 +68,6 @@ public class ErpStockLedgerController {
     @Resource
     private ErpStockReconciliationService reconciliationService;
     @Resource
-    private ErpBoqItemService boqItemService;
-    @Resource
     private ErpPricingItemService pricingItemService;
     @Resource
     private ErpArchiveLookupMapper archiveLookupMapper;
@@ -122,8 +117,10 @@ public class ErpStockLedgerController {
                 : purchaseCatalogService.getPurchaseCatalogMap(catalogIds);
         Map<Long, ErpSupplierDO> supplierMap = catalogMap.isEmpty() ? Collections.emptyMap()
                 : supplierService.getSupplierMap(convertSet(catalogMap.values(), ErpPurchaseCatalogDO::getSupplierId));
-        Map<Long, ErpBoqItemDO> boqItemMap = legacyBoqIds.isEmpty() ? Collections.emptyMap()
-                : convertMap(boqItemService.getBoqItemList(legacyBoqIds), ErpBoqItemDO::getId);
+        Map<Long, ErpArchiveLookupMapper.ArchiveItemRow> boqItemMap = legacyBoqIds.isEmpty()
+                ? Collections.emptyMap()
+                : convertMap(archiveLookupMapper.selectBoqItemsIncludingDeleted(legacyBoqIds),
+                        ErpArchiveLookupMapper.ArchiveItemRow::getId);
         Map<Long, ErpProjectDO> projectMap = convertMap(
                 projectService.getProjectList(convertSet(pageResult.getList(),
                         ErpProjectStockRespVO::getProjectId)),
@@ -161,14 +158,14 @@ public class ErpStockLedgerController {
                     }
                 }
             } else if (itemId != null) {
-                ErpBoqItemDO boqItem = boqItemMap.get(itemId);
+                ErpArchiveLookupMapper.ArchiveItemRow boqItem = boqItemMap.get(itemId);
                 if (boqItem != null) {
-                    stock.setItemCode(boqItem.getItemCode());
-                    stock.setItemName(boqItem.getItemName());
-                    stock.setUnit(StrUtil.blankToDefault(boqItem.getStockUnit(), boqItem.getUnit()));
+                    stock.setItemCode(boqItem.getCode());
+                    stock.setItemName(boqItem.getName());
+                    stock.setUnit(boqItem.getUnit());
                     stock.setSpec(boqItem.getSpec());
                     stock.setMaterialSource(boqItem.getMaterialSource());
-                    if (BoqMaterialSourceEnum.CONTRACT.getSource().equals(boqItem.getMaterialSource())) {
+                    if ("CONTRACT".equals(boqItem.getMaterialSource())) {
                         stock.setContractQuantity(boqItem.getQuantity());
                     }
                 }

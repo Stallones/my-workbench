@@ -26,11 +26,9 @@ import {
   deletePricingItem,
   getPricingFacets,
   getPricingItemPage,
-  syncPricingFromBoq,
 } from '#/api/erp/construction/pricing';
 
 import {
-  getErrorMessage,
   getPricingCategoryLabel,
   getPricingScopeTag,
   getPricingSpecModeTag,
@@ -73,7 +71,6 @@ const creatingNew = ref(false);
 const editingId = ref<number | undefined>();
 const treeSelection = ref<PricingTreeSelection>({});
 const activeTab = ref<PricingTabKey>('ALL');
-const syncing = ref(false);
 const facets = ref<PricingFacet[]>([]);
 let loadedFacetScopeKey = '';
 
@@ -86,6 +83,14 @@ const filters = reactive({
   name: undefined as string | undefined,
   status: undefined as number | undefined,
 });
+
+const defaultCreateScopeType = computed<ErpConstructionPricingApi.PricingScopeType>(
+  () =>
+    activeTab.value === 'CONTRACT_IN_STANDARD' ||
+    activeTab.value === 'CONTRACT_IN_CUSTOM'
+      ? 'CONTRACT_IN'
+      : 'CONTRACT_OUT',
+);
 
 const tabFilterParams = computed(() => {
   switch (activeTab.value) {
@@ -275,7 +280,14 @@ async function handleAfterMutation(payload?: PricingSavedPayload) {
     }
 
     if (payload.mode === 'create') {
-      activeTab.value = 'CONTRACT_OUT';
+      if (payload.scopeType === 'CONTRACT_IN') {
+        activeTab.value =
+          payload.specMode === 'STANDARD'
+            ? 'CONTRACT_IN_STANDARD'
+            : 'CONTRACT_IN_CUSTOM';
+      } else {
+        activeTab.value = 'CONTRACT_OUT';
+      }
       if (filters.keyword.trim()) {
         filters.keyword = '';
       }
@@ -353,28 +365,9 @@ function handleResetFilters() {
   handleReload();
 }
 
-async function handleSyncFromBoq() {
-  if (!treeSelection.value.contractId) {
-    message.warning('请先在左侧选择具体业主合同，再从合同清单同步');
-    return;
-  }
-  syncing.value = true;
-  try {
-    const res = await syncPricingFromBoq(treeSelection.value.contractId);
-    message.success(
-      `同步完成：新增 ${res.createdCount} 条，已存在跳过 ${res.skippedCount} 条`,
-    );
-    await handleAfterMutation();
-  } catch (error: unknown) {
-    message.error(getErrorMessage(error, '同步合同清单失败'));
-  } finally {
-    syncing.value = false;
-  }
-}
-
 function handleCreate() {
   if (!treeSelection.value.contractId) {
-    message.warning('请先在左侧选择具体业主合同，再新增合同外项');
+    message.warning('请先在左侧选择具体业主合同，再新增计价项');
     return;
   }
   editingId.value = undefined;
@@ -448,7 +441,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
   gridOptions: {
     columns: useGridColumns(),
     emptyText:
-      '暂无计价清单数据，可选择具体合同点击「从合同清单同步」或「新增合同外项」',
+      '暂无计价清单数据，可选择具体合同点击「新增计价项」',
     height: 'auto',
     keepSource: true,
     rowClassName: ({ row }) =>
@@ -602,19 +595,11 @@ const [Grid, gridApi] = useVbenVxeGrid({
                   />
                 </Tabs>
                 <Button
-                  v-access:code="['erp:pricing:sync']"
-                  :disabled="!treeSelection.contractId"
-                  :loading="syncing"
-                  @click="handleSyncFromBoq"
-                >
-                  从合同清单同步
-                </Button>
-                <Button
                   v-access:code="['erp:pricing:create']"
                   type="primary"
                   @click="handleCreate"
                 >
-                  新增合同外项
+                  新增计价项
                 </Button>
                 <Button
                   v-access:code="['erp:pricing:update']"
@@ -648,8 +633,8 @@ const [Grid, gridApi] = useVbenVxeGrid({
                 <span>
                   {{
                     treeSelection.contractId
-                      ? '当前筛选条件下暂无计价清单数据，可对照条件在下方新增合同外项'
-                      : '暂无计价清单数据，可选择具体合同点击「从合同清单同步」或「新增合同外项」'
+                      ? '当前筛选条件下暂无计价清单数据，可对照条件在下方新增计价项'
+                      : '暂无计价清单数据，可选择具体合同点击「新增计价项」'
                   }}
                 </span>
                 <Button
@@ -660,7 +645,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
                   ghost
                   @click="handleCreate"
                 >
-                  按当前筛选在下方新增合同外项
+                  按当前筛选在下方新增计价项
                 </Button>
               </div>
             </template>
@@ -681,6 +666,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
           :contract-name="treeSelection.contractName"
           :facets="facets"
           :default-category="treeSelection.category"
+          :default-scope-type="defaultCreateScopeType"
           :current-filters="filters"
           :mode="inlineBarMode"
           :edit-unlocked="editUnlocked"

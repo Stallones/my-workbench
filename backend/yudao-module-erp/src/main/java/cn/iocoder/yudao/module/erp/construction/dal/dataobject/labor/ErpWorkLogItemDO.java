@@ -74,9 +74,7 @@ public class ErpWorkLogItemDO extends BaseDO {
      */
     private BigDecimal overtimeHours;
     /**
-     * 工价编号（已退役，仅保留历史数据；新记工不再写入）
-     *
-     * 关联 {@link ErpWorkRateDO#getId()}
+     * 工价编号（已退役，仅保留历史列；新记工不再写入）
      */
     private Long rateId;
     /**

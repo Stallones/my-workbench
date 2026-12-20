@@ -1,11 +1,9 @@
 package cn.iocoder.yudao.module.erp.service.stock;
 
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpPricingItemDO;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpBoqItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpEngineeringConsumptionMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpPricingItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
-import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpProjectStockPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpStockSummaryRespVO;
@@ -53,15 +51,11 @@ class ErpStockLedgerServiceImplTest {
     @Mock
     private ErpEngineeringConsumptionMapper consumptionMapper;
     @Mock
-    private ErpBoqItemService boqItemService;
-    @Mock
     private ErpPricingItemService pricingItemService;
     @Mock
     private ErpPurchaseCatalogService purchaseCatalogService;
     @Mock
     private ErpProjectWarehouseMapper projectWarehouseMapper;
-    @Mock
-    private ErpBoqItemMapper boqItemMapper;
     @Mock
     private ErpPricingItemMapper pricingItemMapper;
     @Mock

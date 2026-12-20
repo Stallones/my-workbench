@@ -14,13 +14,16 @@ public class PricingItemSaveReqVO {
     @Schema(description = "计价清单编号（修改时必填）", example = "1024")
     private Long id;
 
-    @Schema(description = "项目编号（新增合同外项必填）", example = "1024")
+    @Schema(description = "项目编号（新增必填）", example = "1024")
     private Long projectId;
 
-    @Schema(description = "业主合同/补充协议编号（新增合同外项必填）", example = "2048")
+    @Schema(description = "业主合同/补充协议编号（新增必填）", example = "2048")
     private Long contractId;
 
-    @Schema(description = "编号（合同外留空自动生成 JJ 流水；合同内锁定不可改）", example = "JJ20261122000001")
+    @Schema(description = "范围类型：CONTRACT_IN 合同内 / CONTRACT_OUT 合同外（新增缺省 CONTRACT_OUT）", example = "CONTRACT_OUT")
+    private String scopeType;
+
+    @Schema(description = "编号（留空自动生成 JJ 流水；已被业务引用后锁定不可改）", example = "JJ20261122000001")
     private String code;
 
     @Schema(description = "11 大精细分类", requiredMode = Schema.RequiredMode.REQUIRED, example = "LOW_PRESSURE_PIPE")
@@ -49,14 +52,14 @@ public class PricingItemSaveReqVO {
     @Schema(description = "原规格说明/工作描述", example = "低压碳钢管电弧焊直径15mm内")
     private String description;
 
-    @Schema(description = "单位（合同内锁定不可改）", example = "米")
+    @Schema(description = "单位（已被业务引用后锁定不可改）", example = "米")
     private String unit;
 
-    @Schema(description = "数量（合同内锁定不可改）", example = "10.000000")
+    @Schema(description = "数量（已被业务引用后锁定不可改）", example = "10.000000")
     @DecimalMin(value = "0", message = "数量不能为负")
     private BigDecimal quantity;
 
-    @Schema(description = "单价（合同内锁定不可改）", example = "5.190000")
+    @Schema(description = "单价（已被业务引用后锁定不可改）", example = "5.190000")
     @DecimalMin(value = "0", message = "单价不能为负")
     private BigDecimal unitPrice;
 

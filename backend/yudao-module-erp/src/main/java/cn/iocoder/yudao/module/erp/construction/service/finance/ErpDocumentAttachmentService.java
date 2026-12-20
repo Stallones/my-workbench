@@ -5,10 +5,12 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinAtt
 
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 /**
- * erp 单据附件单写者服务（承载 STO-2 文件名归一化与 bizType 归属语义）。
+ * erp 单据附件单写者服务（承载 STO-2 文件名归一化、按 URL 去重、批量读取与 bizType 归属语义）。
  */
 public interface ErpDocumentAttachmentService {
 
@@ -30,6 +32,12 @@ public interface ErpDocumentAttachmentService {
     void deleteByBiz(String bizType, Long bizId);
 
     List<ErpFinAttachmentDO> listByBiz(String bizType, Long bizId);
+
+    Map<Long, List<ErpFinAttachmentDO>> listByBizIds(String bizType, Collection<Long> bizIds);
+
+    List<String> listUrlsByBiz(String bizType, Long bizId);
+
+    Map<Long, List<String>> listUrlsByBizIds(String bizType, Collection<Long> bizIds);
 
     boolean hasAttachments(String bizType, Long bizId);
 

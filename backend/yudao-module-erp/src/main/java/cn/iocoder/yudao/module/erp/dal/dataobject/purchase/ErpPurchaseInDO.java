@@ -136,9 +136,7 @@ public class ErpPurchaseInDO extends BaseDO {
      */
     private BigDecimal totalPrice;
     /**
-     * 已支付金额，单位：元
-     *
-     * 目的：和 {@link cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpFinancePaymentDO} 结合，记录已支付金额
+     * 已支付金额，单位：元（旧 erp_finance_payment 已退役，现由施工统一付款单维护）
      */
     private BigDecimal paymentPrice;
 

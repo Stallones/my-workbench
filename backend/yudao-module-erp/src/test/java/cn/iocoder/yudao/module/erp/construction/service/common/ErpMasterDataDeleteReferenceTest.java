@@ -6,7 +6,6 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpTeamDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkTypeDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpMasterDataReferenceMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinLoanMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpTeamMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkTypeMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkerMapper;
@@ -64,8 +63,6 @@ class ErpMasterDataDeleteReferenceTest {
     private ErpAccountMapper accountMapper;
     @Mock
     private ErpWarehouseMapper warehouseMapper;
-    @Mock
-    private ErpFinLoanMapper finLoanMapper;
     @Mock
     private SecurityFrameworkService securityFrameworkService;
 

@@ -5,14 +5,12 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.rework.EngReworkLinkDeductReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.rework.EngReworkRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.rework.EngReworkSaveReqVO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngQuotaDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngReworkDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngReworkItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpPricingItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngQuotaMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngReworkItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngReworkMapper;
-import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpDocumentAttachmentService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinMeasurementMapper;
@@ -45,7 +43,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
-import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.QUOTA_NOT_BELONG_CONTRACT;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_NOT_BELONG_CONTRACT;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_DEDUCT_EXCEED_TOTAL;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_DEDUCT_SOURCE_MANUAL_FORBIDDEN;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_HAS_DEDUCT_CANNOT_CHANGE;
@@ -88,13 +86,9 @@ class ErpEngReworkServiceImplTest {
     @Mock
     private ErpEngReworkItemMapper reworkItemMapper;
     @Mock
-    private ErpEngQuotaMapper quotaMapper;
-    @Mock
     private ErpDocumentAttachmentService documentAttachmentService;
     @Mock
     private ErpFinMeasurementMapper measurementMapper;
-    @Mock
-    private ErpBoqItemService boqItemService;
     @Mock
     private ErpPricingItemService pricingItemService;
     @Mock
@@ -343,31 +337,33 @@ class ErpEngReworkServiceImplTest {
     }
 
     @Test
-    void createRework_selfWithoutContract_allowsSameProjectAndPublicQuota() {
+    void createRework_selfWithoutContract_allowsSameProjectAndPublicPricingItem() {
         when(noRedisDAO.generate(ErpNoRedisDAO.REWORK_NO_PREFIX)).thenReturn("FG20261121000003");
         doAnswer(invocation -> {
             ErpEngReworkDO rework = invocation.getArgument(0);
             rework.setId(REWORK_ID);
             return 1;
         }).when(reworkMapper).insert(any(ErpEngReworkDO.class));
-        when(quotaMapper.selectById(77L)).thenReturn(ErpEngQuotaDO.builder()
-                .id(77L).projectId(PROJECT_ID).contractId(CONTRACT_ID)
-                .code("DE-PROJ").name("项目定额").unit("m").unitPrice(new BigDecimal("100"))
-                .status(0).build());
-        when(quotaMapper.selectById(78L)).thenReturn(ErpEngQuotaDO.builder()
-                .id(78L).projectId(0L).contractId(0L)
-                .code("DE-PUB").name("通用定额").unit("项").unitPrice(new BigDecimal("200"))
-                .status(0).build());
+        ErpPricingItemDO projItem = ErpPricingItemDO.builder()
+                .id(77L).projectId(PROJECT_ID).contractId(CONTRACT_ID).scopeType("CONTRACT_OUT")
+                .code("DE-PROJ").name("项目计价项").unit("m").unitPrice(new BigDecimal("100"))
+                .status(0).build();
+        ErpPricingItemDO pubItem = ErpPricingItemDO.builder()
+                .id(78L).projectId(0L).contractId(0L).scopeType("CONTRACT_OUT")
+                .code("DE-PUB").name("通用计价项").unit("项").unitPrice(new BigDecimal("200"))
+                .status(0).build();
+        when(pricingItemService.resolveForDocument(77L, PROJECT_ID, null))
+                .thenReturn(new ErpPricingItemService.ResolvedPricingItem(projItem, false, "QUOTA", ""));
+        when(pricingItemService.resolveForDocument(78L, PROJECT_ID, null))
+                .thenReturn(new ErpPricingItemService.ResolvedPricingItem(pubItem, false, "QUOTA", ""));
 
         EngReworkSaveReqVO reqVO = reworkReq(EngReworkLiabilityEnum.SELF.getType());
         reqVO.setContractId(null);
         EngReworkItemSaveReqVO item1 = new EngReworkItemSaveReqVO();
-        item1.setPricingSource("QUOTA");
-        item1.setQuotaId(77L);
+        item1.setPricingItemId(77L);
         item1.setQuantity(new BigDecimal("1"));
         EngReworkItemSaveReqVO item2 = new EngReworkItemSaveReqVO();
-        item2.setPricingSource("QUOTA");
-        item2.setQuotaId(78L);
+        item2.setPricingItemId(78L);
         item2.setQuantity(new BigDecimal("1"));
         reqVO.setItems(List.of(item1, item2));
 
@@ -378,12 +374,25 @@ class ErpEngReworkServiceImplTest {
     }
 
     @Test
-    void createRework_selfWithoutContract_otherProjectQuota_throws() {
-        when(quotaMapper.selectById(79L)).thenReturn(ErpEngQuotaDO.builder()
-                .id(79L).projectId(999L).contractId(888L)
-                .code("DE-OTHER").name("他项目定额").unit("m").unitPrice(new BigDecimal("100"))
-                .status(0).build());
+    void createRework_selfWithoutContract_otherProjectPricingItem_throws() {
+        when(pricingItemService.resolveForDocument(79L, PROJECT_ID, null))
+                .thenThrow(new ServiceException(PRICING_ITEM_NOT_BELONG_CONTRACT));
 
+        EngReworkSaveReqVO reqVO = reworkReq(EngReworkLiabilityEnum.SELF.getType());
+        reqVO.setContractId(null);
+        EngReworkItemSaveReqVO item = new EngReworkItemSaveReqVO();
+        item.setPricingItemId(79L);
+        item.setQuantity(new BigDecimal("1"));
+        reqVO.setItems(List.of(item));
+
+        assertThatThrownBy(() -> reworkService.createRework(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PRICING_ITEM_NOT_BELONG_CONTRACT.getCode());
+        verify(reworkMapper, never()).insert(any(ErpEngReworkDO.class));
+    }
+
+    @Test
+    void createRework_legacyQuotaIdWithoutPricingItemId_rejected() {
         EngReworkSaveReqVO reqVO = reworkReq(EngReworkLiabilityEnum.SELF.getType());
         reqVO.setContractId(null);
         EngReworkItemSaveReqVO item = new EngReworkItemSaveReqVO();
@@ -393,8 +402,7 @@ class ErpEngReworkServiceImplTest {
         reqVO.setItems(List.of(item));
 
         assertThatThrownBy(() -> reworkService.createRework(reqVO))
-                .isInstanceOf(ServiceException.class)
-                .hasFieldOrPropertyWithValue("code", QUOTA_NOT_BELONG_CONTRACT.getCode());
+                .isInstanceOf(ServiceException.class);
         verify(reworkMapper, never()).insert(any(ErpEngReworkDO.class));
     }
 
@@ -409,11 +417,13 @@ class ErpEngReworkServiceImplTest {
             ((ErpEngReworkDO) inv.getArgument(0)).setId(REWORK_ID);
             return 1;
         }).when(reworkMapper).insert(any(ErpEngReworkDO.class));
-        when(pricingItemService.validatePricingItemUsable(802L, PROJECT_ID, CONTRACT_ID))
-                .thenReturn(cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpPricingItemDO.builder()
-                        .id(802L).scopeType("CONTRACT_OUT").specMode("STANDARD").legacyQuotaId(77L)
-                        .code("JJ001").name("弯头三通").material("PP").materialGrade("PP")
-                        .connMethod("热风焊").dn("50mm").unit("件").unitPrice(new BigDecimal("22.94")).build());
+        ErpPricingItemDO pricingItem = ErpPricingItemDO.builder()
+                .id(802L).scopeType("CONTRACT_OUT").specMode("STANDARD")
+                .code("JJ001").name("弯头三通").material("PP").materialGrade("PP")
+                .connMethod("热风焊").dn("50mm").unit("件").unitPrice(new BigDecimal("22.94")).build();
+        when(pricingItemService.resolveForDocument(802L, PROJECT_ID, CONTRACT_ID))
+                .thenReturn(new ErpPricingItemService.ResolvedPricingItem(
+                        pricingItem, false, "QUOTA", "PP 热风焊 50mm"));
 
         EngReworkSaveReqVO reqVO = reworkReq(EngReworkLiabilityEnum.OWNER.getType());
         reqVO.setContractId(CONTRACT_ID);
@@ -429,7 +439,8 @@ class ErpEngReworkServiceImplTest {
         ErpEngReworkItemDO saved = itemCaptor.getValue();
         assertThat(saved.getPricingItemId()).isEqualTo(802L);
         assertThat(saved.getPricingSource()).isEqualTo("QUOTA");
-        assertThat(saved.getQuotaId()).isEqualTo(77L);
+        assertThat(saved.getBoqItemId()).isNull();
+        assertThat(saved.getQuotaId()).isNull();
         assertThat(saved.getSpec()).isEqualTo("PP 热风焊 50mm");
         assertThat(saved.getAmount()).isEqualByComparingTo("45.88");
     }

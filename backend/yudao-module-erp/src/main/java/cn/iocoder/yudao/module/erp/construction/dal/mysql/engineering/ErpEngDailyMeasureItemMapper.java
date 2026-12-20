@@ -5,6 +5,8 @@ import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngDailyMeasureItemDO;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 import java.util.Collection;
 import java.util.List;
@@ -35,5 +37,10 @@ public interface ErpEngDailyMeasureItemMapper extends BaseMapperX<ErpEngDailyMea
         delete(new LambdaQueryWrapper<ErpEngDailyMeasureItemDO>()
                 .eq(ErpEngDailyMeasureItemDO::getDailyMeasureId, dailyMeasureId));
     }
+
+    @Select("SELECT COUNT(1) FROM erp_eng_daily_measure_item i "
+            + "JOIN erp_eng_daily_measure d ON d.id = i.daily_measure_id AND d.deleted = 0 "
+            + "WHERE i.deleted = 0 AND i.pricing_item_id = #{pricingItemId}")
+    Long selectCountActiveByPricingItemId(@Param("pricingItemId") Long pricingItemId);
 
 }

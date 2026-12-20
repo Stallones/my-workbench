@@ -187,6 +187,24 @@ class RepositoryInvariantsTest {
         assertThat(findReimburseIdentityNameSearchViolations(mapperSource)).isEmpty();
     }
 
+    @Test
+    void pricingSingleSource_forbidsLegacyBoqOrQuotaWritesAndMeasuredAccumulators() throws IOException {
+        Path repoRoot = resolveRepoRoot();
+        Map<String, String> sources = readJavaSources(
+                repoRoot.resolve("backend/yudao-module-erp/src/main/java"));
+
+        assertThat(findPricingSingleSourceViolations(sources)).isEmpty();
+    }
+
+    @Test
+    void reimburseAndAttachmentSingleSource_forbidsDualColumnsAndRetiredTableWrites() throws IOException {
+        Path repoRoot = resolveRepoRoot();
+        Map<String, String> sources = readJavaSources(
+                repoRoot.resolve("backend/yudao-module-erp/src/main/java"));
+
+        assertThat(findReimburseAndRetiredSingleSourceViolations(sources)).isEmpty();
+    }
+
     // ========== 2. Negative Self-Tests (Proving Each Enforcer Catches Real Violations) ==========
 
     @Test
@@ -224,6 +242,53 @@ class RepositoryInvariantsTest {
         assertThat(findAttachmentWriteViolations(badSources))
                 .singleElement()
                 .satisfies(msg -> assertThat(msg).contains("ErpDocumentAttachmentService"));
+    }
+
+    @Test
+    void negativeSelfTest_pricingSingleSource_catchesLegacyWritesAndMeasuredAccumulators() {
+        Map<String, String> badSources = Map.of(
+                "ErpBadBoqWriter.java",
+                "public void save() { boqItemMapper.updateById(item); }",
+                "ErpBadQuotaSql.java",
+                "@Update(\"UPDATE erp_eng_quota SET measured_quantity = 1 WHERE id = #{id}\") void hack();",
+                "ErpBadAccumulator.java",
+                "public void acc() { pricingItemService.accumulateMeasured(1L, qty, amt); }",
+                "ErpPricingItemDO.java",
+                "public class ErpPricingItemDO { private BigDecimal measuredQuantity; }",
+                "ErpBadPricingSql.java",
+                "@Update(\"UPDATE erp_pricing_item SET measured_amount = 0 WHERE id = #{id}\") void reset();"
+        );
+
+        assertThat(findPricingSingleSourceViolations(badSources))
+                .hasSize(5)
+                .anyMatch(msg -> msg.contains("ErpBadBoqWriter.java"))
+                .anyMatch(msg -> msg.contains("ErpBadQuotaSql.java"))
+                .anyMatch(msg -> msg.contains("ErpBadAccumulator.java"))
+                .anyMatch(msg -> msg.contains("ErpPricingItemDO.java"))
+                .anyMatch(msg -> msg.contains("ErpBadPricingSql.java"));
+    }
+
+    @Test
+    void negativeSelfTest_reimburseAndRetiredSingleSource_catchesDualColumnsAndRetiredWrites() {
+        Map<String, String> badSources = Map.of(
+                "ErpFinReimburseDO.java",
+                "public class ErpFinReimburseDO { private BigDecimal amount; private LocalDate expenseDate; private String proofImages; }",
+                "ErpEngChangeOrderDO.java",
+                "public class ErpEngChangeOrderDO { private String imageUrlsJson; }",
+                "ErpBadLoanDao.java",
+                "@Update(\"UPDATE erp_fin_loan SET balance_amount = 0 WHERE id = #{id}\") void hack();",
+                "ErpBadLegacyPayDao.java",
+                "@Insert(\"INSERT INTO erp_finance_payment (id) VALUES (1)\") void hack();"
+        );
+
+        assertThat(findReimburseAndRetiredSingleSourceViolations(badSources))
+                .hasSize(6)
+                .anyMatch(msg -> msg.contains("amount"))
+                .anyMatch(msg -> msg.contains("expenseDate"))
+                .anyMatch(msg -> msg.contains("proofImages"))
+                .anyMatch(msg -> msg.contains("imageUrlsJson"))
+                .anyMatch(msg -> msg.contains("ErpBadLoanDao.java"))
+                .anyMatch(msg -> msg.contains("ErpBadLegacyPayDao.java"));
     }
 
     @Test
@@ -776,6 +841,73 @@ class RepositoryInvariantsTest {
                         + "claimant_id IS NULL; identity rows must match by resolved claimant IDs.");
             }
         }
+        return violations;
+    }
+
+    private static List<String> findPricingSingleSourceViolations(Map<String, String> sources) {
+        Pattern legacyMapperWrite = Pattern.compile(
+                "\\b(?:boqItemMapper|engQuotaMapper|quotaMapper)\\.(?:insert|update|delete)\\w*\\s*\\(");
+        Pattern legacySqlWrite = Pattern.compile(
+                "(?i)\\b(?:INSERT\\s+INTO|UPDATE|DELETE\\s+FROM)\\s+(?:erp_boq_item|erp_eng_quota)\\b");
+        Pattern accumulatorCall = Pattern.compile(
+                "\\baccumulateMeasured\\s*\\(");
+        Pattern pricingDoField = Pattern.compile(
+                "\\b(?:measuredQuantity|measuredAmount)\\b");
+        Pattern pricingBuilderOrRef = Pattern.compile(
+                "(?:ErpPricingItemDO\\s*\\.\\s*builder\\s*\\([^;]*?\\.measured(?:Quantity|Amount)\\s*\\(|"
+                        + "ErpPricingItemDO::getMeasured(?:Quantity|Amount))");
+        Pattern pricingSqlWrite = Pattern.compile(
+                "(?i)\\bUPDATE\\s+erp_pricing_item\\b[^;]*?\\bmeasured_(?:quantity|amount)\\b");
+
+        List<String> violations = new ArrayList<>();
+        sources.forEach((path, source) -> {
+            String stripped = stripCommentsAndStrings(source);
+            if (legacyMapperWrite.matcher(stripped).find()) {
+                violations.add(path + ": forbidden write to retired boq/quota mapper");
+            }
+            if (legacySqlWrite.matcher(source).find()) {
+                violations.add(path + ": forbidden SQL write to retired table erp_boq_item/erp_eng_quota");
+            }
+            if (accumulatorCall.matcher(stripped).find()) {
+                violations.add(path + ": forbidden accumulateMeasured() call; PricingCatalog aggregates live");
+            }
+            if (path.endsWith("ErpPricingItemDO.java") && pricingDoField.matcher(stripped).find()) {
+                violations.add(path + ": forbidden measuredQuantity/measuredAmount field on ErpPricingItemDO");
+            }
+            if (pricingBuilderOrRef.matcher(stripped).find() || pricingSqlWrite.matcher(source).find()) {
+                violations.add(path + ": forbidden measuredQuantity/measuredAmount write/reference on erp_pricing_item");
+            }
+        });
+        return violations;
+    }
+
+    private static List<String> findReimburseAndRetiredSingleSourceViolations(Map<String, String> sources) {
+        Pattern reimburseDualField = Pattern.compile("\\b(amount|expenseDate|proofImages)\\b");
+        Pattern changeOrderDualField = Pattern.compile("\\b(imageUrlsJson|imageUrls)\\b");
+        Pattern retiredSqlWrite = Pattern.compile(
+                "(?i)\\b(?:INSERT\\s+INTO|UPDATE|DELETE\\s+FROM)\\s+"
+                        + "(?:erp_finance_payment|erp_finance_payment_item|erp_finance_receipt|"
+                        + "erp_finance_receipt_item|erp_fin_loan|erp_fin_loan_offset|"
+                        + "erp_work_rate|erp_project_doc)\\b");
+        List<String> violations = new ArrayList<>();
+        sources.forEach((path, source) -> {
+            String stripped = stripCommentsAndStrings(source);
+            if (path.endsWith("ErpFinReimburseDO.java")) {
+                Matcher m = reimburseDualField.matcher(stripped);
+                while (m.find()) {
+                    violations.add(path + ": forbidden dual/removed field " + m.group(1) + " on ErpFinReimburseDO");
+                }
+            }
+            if (path.endsWith("ErpEngChangeOrderDO.java")) {
+                Matcher m = changeOrderDualField.matcher(stripped);
+                while (m.find()) {
+                    violations.add(path + ": forbidden dual/removed field " + m.group(1) + " on ErpEngChangeOrderDO");
+                }
+            }
+            if (retiredSqlWrite.matcher(source).find()) {
+                violations.add(path + ": forbidden SQL write to retired table");
+            }
+        });
         return violations;
     }
 

@@ -13,20 +13,16 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.rework.EngReworkPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.rework.EngReworkRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.rework.EngReworkSaveReqVO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngQuotaDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngReworkDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngReworkItemDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinAttachmentDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinMeasurementDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpPricingItemDO;
-import cn.iocoder.yudao.module.erp.construction.enums.PricingScopeTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpTeamDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngQuotaMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngReworkItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngReworkMapper;
 import cn.iocoder.yudao.module.erp.construction.service.finance.DocumentAttachmentCreateReq;
@@ -41,7 +37,6 @@ import cn.iocoder.yudao.module.erp.construction.enums.EngReworkLiabilityEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.EngReworkStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MeasurementPricingSourceEnum;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
-import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpTeamService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpWorkerService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
@@ -67,9 +62,6 @@ import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionU
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertMap;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertSet;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.CHANGE_ORDER_CONTRACT_INVALID;
-import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.QUOTA_DISABLED;
-import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.QUOTA_NOT_BELONG_CONTRACT;
-import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.QUOTA_NOT_EXISTS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_ALREADY_MEASURED;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_CONFIRM_FAIL_STATUS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.REWORK_CONTRACT_REQUIRED;
@@ -110,13 +102,9 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
     @Resource
     private ErpEngReworkItemMapper reworkItemMapper;
     @Resource
-    private ErpEngQuotaMapper quotaMapper;
-    @Resource
     private ErpDocumentAttachmentService documentAttachmentService;
     @Resource
     private ErpFinMeasurementMapper measurementMapper;
-    @Resource
-    private ErpBoqItemService boqItemService;
     @Resource
     private ErpPricingItemService pricingItemService;
     @Resource
@@ -658,73 +646,27 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
             Long quotaId = null;
             Long pricingItemId = itemReqVO.getPricingItemId();
             if (pricingItemId != null) {
-                ErpPricingItemDO pricingItem = pricingItemService.validatePricingItemUsable(
+                ErpPricingItemService.ResolvedPricingItem resolved = pricingItemService.resolveForDocument(
                         pricingItemId, projectId, contractId);
-                if (PricingScopeTypeEnum.CONTRACT_IN.getScopeType().equals(pricingItem.getScopeType())) {
-                    pricingSource = MeasurementPricingSourceEnum.BOQ.getSource();
-                    boqItemId = pricingItem.getBoqItemId();
-                } else {
-                    pricingSource = MeasurementPricingSourceEnum.QUOTA.getSource();
-                    quotaId = pricingItem.getLegacyQuotaId();
-                }
+                ErpPricingItemDO pricingItem = resolved.item();
+                pricingSource = resolved.legacyPricingSource();
                 itemCode = pricingItem.getCode();
                 itemName = pricingItem.getName();
-                spec = ErpPricingItemService.buildSnapshotSpec(pricingItem);
+                spec = resolved.snapshotSpec();
                 material = pricingItem.getMaterial();
                 unit = pricingItem.getUnit();
                 unitPrice = itemReqVO.getUnitPrice() == null ? pricingItem.getUnitPrice() : itemReqVO.getUnitPrice();
-            } else if (MeasurementPricingSourceEnum.BOQ.getSource().equals(pricingSource)) {
-                if (itemReqVO.getBoqItemId() == null) {
-                    throw exception(REWORK_ITEM_INVALID, index);
-                }
-                ErpBoqItemDO boqItem = boqItemService.validateBoqItemMeasurable(
-                        itemReqVO.getBoqItemId(), contractId, projectId);
-                boqItemId = boqItem.getId();
-                itemCode = boqItem.getItemCode();
-                itemName = boqItem.getItemName();
-                spec = boqItem.getSpec();
-                material = boqItem.getMaterial();
-                unit = boqItem.getUnit();
-                unitPrice = itemReqVO.getUnitPrice() == null ? boqItem.getUnitPrice() : itemReqVO.getUnitPrice();
-            } else if (MeasurementPricingSourceEnum.QUOTA.getSource().equals(pricingSource)) {
-                if (itemReqVO.getQuotaId() == null) {
-                    // 定额关联可选：未关联时按手工清单外行录入手工编码/名称/单价
-                    itemCode = itemReqVO.getItemCode();
-                    itemName = itemReqVO.getItemName();
-                    spec = itemReqVO.getSpec();
-                    material = itemReqVO.getMaterial();
-                    unit = itemReqVO.getUnit();
-                    unitPrice = itemReqVO.getUnitPrice();
-                } else {
-                    ErpEngQuotaDO quota = quotaMapper.selectById(itemReqVO.getQuotaId());
-                    if (quota == null) {
-                        throw exception(QUOTA_NOT_EXISTS);
-                    }
-                    if (!CommonStatusEnum.isEnable(quota.getStatus())) {
-                        throw exception(QUOTA_DISABLED, quota.getId());
-                    }
-                    // 定额归属当前项目/合同（兼容历史 contractId = 0 公共定额；本方/供应商返工无合同时仅校验项目归属）
-                    if (quota.getContractId() != null && quota.getContractId() != 0) {
-                        if (contractId == null) {
-                            if (!Objects.equals(quota.getProjectId(), 0L)
-                                    && !Objects.equals(quota.getProjectId(), projectId)) {
-                                throw exception(QUOTA_NOT_BELONG_CONTRACT, quota.getId());
-                            }
-                        } else if (!Objects.equals(quota.getProjectId(), projectId)
-                                || !Objects.equals(quota.getContractId(), contractId)) {
-                            throw exception(QUOTA_NOT_BELONG_CONTRACT, quota.getId());
-                        }
-                    }
-                    quotaId = quota.getId();
-                    itemCode = quota.getCode();
-                    itemName = quota.getName();
-                    spec = quota.getSpec();
-                    material = quota.getMaterial();
-                    unit = quota.getUnit();
-                    unitPrice = itemReqVO.getUnitPrice() == null ? quota.getUnitPrice() : itemReqVO.getUnitPrice();
-                }
+            } else if (MeasurementPricingSourceEnum.QUOTA.getSource().equals(pricingSource)
+                    && itemReqVO.getQuotaId() == null) {
+                // 纯手工清单外描述行（不再查旧 erp_eng_quota）
+                itemCode = itemReqVO.getItemCode();
+                itemName = itemReqVO.getItemName();
+                spec = itemReqVO.getSpec();
+                material = itemReqVO.getMaterial();
+                unit = itemReqVO.getUnit();
+                unitPrice = itemReqVO.getUnitPrice();
             } else if (MeasurementPricingSourceEnum.NEGOTIATED.getSource().equals(pricingSource)) {
-                // 协商定价：不关联清单/定额，直接按工作内容 + 协商单价录入；单位留空默认「项」
+                // 协商定价：不关联计价清单，直接按工作内容 + 协商单价录入；单位留空默认「项」
                 itemCode = itemReqVO.getItemCode();
                 itemName = itemReqVO.getItemName();
                 spec = itemReqVO.getSpec();

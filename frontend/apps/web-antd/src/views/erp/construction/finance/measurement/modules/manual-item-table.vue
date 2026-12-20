@@ -1,7 +1,6 @@
 <script lang="ts" setup>
 import type { StockSelectableItem } from '../../../../stock/shared/stock-item-select.vue';
 import type {
-  EngineeringQuotaSimple,
   MeasurementConsumptionRow,
   MeasurementManualRow,
 } from '../data';
@@ -12,7 +11,7 @@ import type { ErpConstructionPricingApi } from '#/api/erp/construction/pricing';
 
 import { computed, nextTick, ref, watch } from 'vue';
 
-import { Button, Input, InputNumber, message, Select } from 'ant-design-vue';
+import { Button, Input, InputNumber, message } from 'ant-design-vue';
 
 import { TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import { buildPricingSpecSummary } from '#/views/erp/construction/finance/pricing/data';
@@ -20,57 +19,22 @@ import PricingItemPicker from '#/views/erp/construction/shared/pricing-item-pick
 
 import StockItemSelect from '../../../../stock/shared/stock-item-select.vue';
 import { formatMoney } from '../../owner-constants';
-import {
-  getPricingSourceLabel,
-  MEASUREMENT_PRICING_SOURCE_OPTIONS,
-  nextManualRowKey,
-} from '../data';
+import { getPricingSourceLabel, nextManualRowKey } from '../data';
 
 const props = defineProps<{
-  boqOptions: ErpConstructionOwnerFinanceApi.BoqItemSimple[];
   category: 'DEMOLITION' | 'NEW_INSTALL';
   contractId?: number;
   pricingOptions: ErpConstructionPricingApi.PricingItemSimple[];
   projectId?: number;
-  quotaOptions: EngineeringQuotaSimple[];
 }>();
 
 const rows = defineModel<MeasurementManualRow[]>('rows', { required: true });
 
 const isNewInstall = computed(() => props.category === 'NEW_INSTALL');
 
-/** 手工录入行只允许合同清单价与定额价（协商定价仅来自变更/返工导入） */
-const MANUAL_PRICING_SOURCE_OPTIONS = MEASUREMENT_PRICING_SOURCE_OPTIONS.filter(
-  (option) => option.value === 'BOQ' || option.value === 'QUOTA',
-);
 /** 当前维护消耗的计量行 */
 const activeRow = ref<MeasurementManualRow>();
 const activeConsumptions = ref<MeasurementConsumptionRow[]>([]);
-
-const boqSelectOptions = computed(() =>
-  props.boqOptions.map((item) => ({
-    label: `${item.itemCode ?? ''} ${item.itemName ?? ''}`.trim(),
-    value: item.id as number,
-  })),
-);
-
-const quotaSelectOptions = computed(() =>
-  props.quotaOptions.map((item) => ({
-    label: `${item.code ?? ''} ${item.name ?? ''} ${item.spec ?? ''}`.trim(),
-    value: item.id,
-  })),
-);
-
-/** 计算 BOQ 剩余可计量合同量 */
-function getBoqRemaining(item: ErpConstructionOwnerFinanceApi.BoqItemSimple) {
-  if (item.remainingQuantity !== undefined && item.remainingQuantity !== null) {
-    return Number(item.remainingQuantity);
-  }
-  return Math.max(
-    Number(item.quantity ?? 0) - Number(item.measuredQuantity ?? 0),
-    0,
-  );
-}
 
 function isOverRemaining(row: MeasurementManualRow) {
   if (!isNewInstall.value || row.pricingSource !== 'BOQ') {
@@ -328,8 +292,6 @@ async function handlePricingPick(
     workCategory: props.category,
     pricingSource: contractIn ? 'BOQ' : 'QUOTA',
     pricingItemId: picked.id,
-    boqItemId: contractIn ? picked.boqItemId : undefined,
-    quotaId: contractIn ? undefined : picked.legacyQuotaId,
     itemCode: picked.code,
     itemName: picked.name,
     spec: buildPricingSpecSummary(picked),
@@ -341,122 +303,6 @@ async function handlePricingPick(
     consumptions: [],
   };
   rows.value = [...rows.value, row];
-  await syncGrid();
-}
-
-/** 应用 BOQ 清单快照 */
-function applyBoqOption(
-  row: MeasurementManualRow,
-  option: ErpConstructionOwnerFinanceApi.BoqItemSimple,
-) {
-  row.boqItemId = option.id;
-  row.quotaId = undefined;
-  row.itemCode = option.itemCode;
-  row.itemName = option.itemName;
-  row.spec = option.spec;
-  row.material = option.material;
-  row.unit = option.unit;
-  row.unitPrice = Number(option.unitPrice ?? 0);
-  row.remainingQuantity = getBoqRemaining(option);
-}
-
-/** 应用定额快照 */
-function applyQuotaOption(
-  row: MeasurementManualRow,
-  option: EngineeringQuotaSimple,
-) {
-  row.quotaId = option.id;
-  row.boqItemId = undefined;
-  row.itemCode = option.code;
-  row.itemName = option.name;
-  row.spec = option.spec;
-  row.material = option.material;
-  row.unit = option.unit;
-  row.unitPrice = Number(option.unitPrice ?? 0);
-  row.remainingQuantity = undefined;
-}
-
-/** 清空行内来源快照（切换计价来源/清空选择用） */
-function clearRowSnapshot(row: MeasurementManualRow) {
-  row.boqItemId = undefined;
-  row.quotaId = undefined;
-  row.itemCode = undefined;
-  row.itemName = undefined;
-  row.spec = undefined;
-  row.material = undefined;
-  row.unit = undefined;
-  row.unitPrice = 0;
-  row.remainingQuantity = undefined;
-}
-
-/** 行内切换计价来源（清空原来源快照） */
-async function handleRowPricingSourceChange(row: MeasurementManualRow) {
-  clearRowSnapshot(row);
-  await syncGrid();
-}
-
-/** 单选值归一为数字 id */
-function toOptionalId(value: unknown) {
-  const raw = Array.isArray(value) ? value[0] : value;
-  if (raw === undefined || raw === null || raw === '') {
-    return undefined;
-  }
-  const id = Number(raw);
-  return Number.isFinite(id) ? id : undefined;
-}
-
-/** 行内选择 BOQ 清单项 */
-async function handleRowBoqChange(row: MeasurementManualRow, value?: unknown) {
-  const boqItemId = toOptionalId(value);
-  if (boqItemId === undefined) {
-    clearRowSnapshot(row);
-    await syncGrid();
-    return;
-  }
-  const option = props.boqOptions.find((item) => item.id === boqItemId);
-  if (!option) {
-    return;
-  }
-  if (
-    rows.value.some(
-      (item) => item._rowKey !== row._rowKey && item.boqItemId === boqItemId,
-    )
-  ) {
-    message.warning('该清单项已在当前页签中');
-    clearRowSnapshot(row);
-    await syncGrid();
-    return;
-  }
-  applyBoqOption(row, option);
-  await syncGrid();
-}
-
-/** 行内选择定额项 */
-async function handleRowQuotaChange(
-  row: MeasurementManualRow,
-  value?: unknown,
-) {
-  const quotaId = toOptionalId(value);
-  if (quotaId === undefined) {
-    clearRowSnapshot(row);
-    await syncGrid();
-    return;
-  }
-  const option = props.quotaOptions.find((item) => item.id === quotaId);
-  if (!option) {
-    return;
-  }
-  if (
-    rows.value.some(
-      (item) => item._rowKey !== row._rowKey && item.quotaId === quotaId,
-    )
-  ) {
-    message.warning('该定额项已在当前页签中');
-    clearRowSnapshot(row);
-    await syncGrid();
-    return;
-  }
-  applyQuotaOption(row, option);
   await syncGrid();
 }
 
@@ -476,12 +322,7 @@ function validate() {
   rows.value.forEach((row, index) => {
     const prefix = `第 ${index + 1} 行：`;
     if (!row.pricingItemId) {
-      if (row.pricingSource === 'BOQ' && !row.boqItemId) {
-        throw new Error(`${prefix}请选择合同清单项`);
-      }
-      if (row.pricingSource === 'QUOTA' && !row.quotaId) {
-        throw new Error(`${prefix}请选择定额项`);
-      }
+      throw new Error(`${prefix}请选择计价清单项`);
     }
     const declared = Number(row.declaredQuantity ?? 0);
     if (!Number.isFinite(declared) || declared < 0) {
@@ -519,8 +360,6 @@ function getSaveItems(): ErpConstructionOwnerFinanceApi.MeasurementItemSaveReq[]
     workCategory: props.category,
     pricingSource: row.pricingSource,
     pricingItemId: row.pricingItemId,
-    boqItemId: row.pricingSource === 'BOQ' ? row.boqItemId : undefined,
-    quotaId: row.pricingSource === 'QUOTA' ? row.quotaId : undefined,
     unitPrice:
       row.pricingSource === 'BOQ' ? undefined : Number(row.unitPrice ?? 0),
     declaredQuantity: Number(row.declaredQuantity ?? 0),
@@ -557,13 +396,6 @@ defineExpose({ getSaveItems, validate });
         <span v-if="row.pricingItemId">
           {{ row.pricingSource === 'BOQ' ? '合同内' : '合同外' }}
         </span>
-        <Select
-          v-else-if="isNewInstall"
-          v-model:value="row.pricingSource"
-          :options="MANUAL_PRICING_SOURCE_OPTIONS"
-          class="w-full"
-          @change="handleRowPricingSourceChange(row)"
-        />
         <span v-else>{{ getPricingSourceLabel(row.pricingSource) }}</span>
       </template>
       <template #unitPrice="{ row }">
@@ -579,35 +411,9 @@ defineExpose({ getSaveItems, validate });
         <span v-else>{{ formatMoney(row.unitPrice) }}</span>
       </template>
       <template #item="{ row }">
-        <span v-if="row.pricingItemId">
-          {{ [row.itemCode, row.itemName].filter(Boolean).join(' ') }}
+        <span>
+          {{ [row.itemCode, row.itemName].filter(Boolean).join(' ') || '-' }}
         </span>
-        <Select
-          v-else-if="row.pricingSource === 'BOQ'"
-          v-model:value="row.boqItemId"
-          :options="boqSelectOptions"
-          :disabled="!boqSelectOptions.length"
-          show-search
-          allow-clear
-          class="w-full"
-          :placeholder="
-            boqSelectOptions.length ? '请选择合同清单项' : '请先选择项目与合同'
-          "
-          @change="handleRowBoqChange(row, $event)"
-        />
-        <Select
-          v-else
-          v-model:value="row.quotaId"
-          :options="quotaSelectOptions"
-          :disabled="!quotaSelectOptions.length"
-          show-search
-          allow-clear
-          class="w-full"
-          :placeholder="
-            quotaSelectOptions.length ? '请选择定额项' : '暂无启用定额'
-          "
-          @change="handleRowQuotaChange(row, $event)"
-        />
       </template>
       <template #remainingQuantity="{ row }">
         <span v-if="row.pricingSource === 'BOQ'">

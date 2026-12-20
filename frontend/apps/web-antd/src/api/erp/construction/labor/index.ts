@@ -444,46 +444,6 @@ export function deleteTeamMember(id: number) {
   return requestClient.delete(`/erp/team-member/delete?id=${id}`);
 }
 
-// ==================== 工价 ====================
-
-/** 查询工价分页 */
-export function getWorkRatePage(params: PageParam) {
-  return requestClient.get<PageResult<ErpConstructionLaborApi.WorkRate>>(
-    '/erp/work-rate/page',
-    { params },
-  );
-}
-
-/** 查询工价列表 */
-export function getWorkRateList(params?: Record<string, any>) {
-  return requestClient.get<ErpConstructionLaborApi.WorkRate[]>(
-    '/erp/work-rate/list',
-    { params },
-  );
-}
-
-/** 查询工价详情 */
-export function getWorkRate(id: number) {
-  return requestClient.get<ErpConstructionLaborApi.WorkRate>(
-    `/erp/work-rate/get?id=${id}`,
-  );
-}
-
-/** 新增工价 */
-export function createWorkRate(data: ErpConstructionLaborApi.WorkRate) {
-  return requestClient.post('/erp/work-rate/create', data);
-}
-
-/** 修改工价 */
-export function updateWorkRate(data: ErpConstructionLaborApi.WorkRate) {
-  return requestClient.put('/erp/work-rate/update', data);
-}
-
-/** 删除工价 */
-export function deleteWorkRate(id: number) {
-  return requestClient.delete(`/erp/work-rate/delete?id=${id}`);
-}
-
 // ==================== 记工 ====================
 
 /** 查询记工单分页 */
@@ -645,41 +605,4 @@ export function returnPayroll(id: number) {
 /** 作废工资单 */
 export function voidPayroll(id: number) {
   return requestClient.post(`/erp/payroll/void?id=${id}`);
-}
-
-// ==================== 借支 ====================
-
-/** 查询借支分页 */
-export function getLoanPage(params: PageParam) {
-  return requestClient.get<PageResult<ErpConstructionLaborApi.Loan>>(
-    '/erp/loan/page',
-    { params },
-  );
-}
-
-/** 查询借支详情 */
-export function getLoan(id: number) {
-  return requestClient.get<ErpConstructionLaborApi.Loan>(
-    `/erp/loan/get?id=${id}`,
-  );
-}
-
-/** 新增借支 */
-export function createLoan(data: ErpConstructionLaborApi.Loan) {
-  return requestClient.post('/erp/loan/create', data);
-}
-
-/** 修改借支 */
-export function updateLoan(data: ErpConstructionLaborApi.Loan) {
-  return requestClient.put('/erp/loan/update', data);
-}
-
-/** 删除借支 */
-export function deleteLoan(id: number) {
-  return requestClient.delete(`/erp/loan/delete?id=${id}`);
-}
-
-/** 借支放款 */
-export function payLoan(id: number) {
-  return requestClient.post(`/erp/loan/pay?id=${id}`);
 }

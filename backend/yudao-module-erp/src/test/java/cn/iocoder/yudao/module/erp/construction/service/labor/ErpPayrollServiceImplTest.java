@@ -8,7 +8,6 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.payrol
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.payroll.PayrollItemUpdateReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.payroll.PayrollPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.payroll.PayrollUpdateReqVO;
-import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinLoanService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinReimburseService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.payable.PaymentReservationQuery;
@@ -50,7 +49,7 @@ import java.util.Set;
 
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYMENT_ITEM_EXCEED_PAYABLE;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYROLL_DRAFT_EXISTS;
-import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYROLL_LOAN_OFFSET_EXCEED;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYROLL_LOAN_OFFSET_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYROLL_VOID_FAIL_PAID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYROLL_WORK_LOG_CHANGED;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -108,8 +107,6 @@ class ErpPayrollServiceImplTest {
     private ErpWorkTypeService workTypeService;
     @Mock
     private ErpProjectService projectService;
-    @Mock
-    private ErpFinLoanService finLoanService;
     @Mock
     private ErpProjectCostService projectCostService;
     @Mock
@@ -404,12 +401,11 @@ class ErpPayrollServiceImplTest {
     }
 
     @Test
-    void updatePayroll_loanOffsetExceed_throws() {
+    void updatePayroll_nonZeroLoanOffset_rejectedBecauseLoanRetired() {
         ErpPayrollDO payroll = payroll(PayrollStatusEnum.DRAFT.getStatus(), false);
         ErpPayrollItemDO item = payrollItem(1L, WORKER_ID, 1L, "1000.000000");
         when(payrollMapper.selectByIdForUpdate(PAYROLL_ID)).thenReturn(payroll);
         when(payrollItemMapper.selectListByPayrollId(PAYROLL_ID)).thenReturn(List.of(item));
-        when(finLoanService.getOutstandingBalance(WORKER_ID)).thenReturn(new BigDecimal("100.000000"));
         PayrollUpdateReqVO reqVO = new PayrollUpdateReqVO();
         reqVO.setId(PAYROLL_ID);
         reqVO.setTaxEnabled(false);
@@ -417,7 +413,7 @@ class ErpPayrollServiceImplTest {
 
         assertThatThrownBy(() -> payrollService.updatePayroll(reqVO))
                 .isInstanceOf(ServiceException.class)
-                .hasFieldOrPropertyWithValue("code", PAYROLL_LOAN_OFFSET_EXCEED.getCode());
+                .hasFieldOrPropertyWithValue("code", PAYROLL_LOAN_OFFSET_INVALID.getCode());
         verify(payrollItemMapper, never()).updateById(any(ErpPayrollItemDO.class));
         verify(payrollMapper, never()).updateById(any(ErpPayrollDO.class));
     }
@@ -445,7 +441,6 @@ class ErpPayrollServiceImplTest {
                 });
         assertThat(costCaptor.getAllValues().get(0).getSourceItemId()).isEqualTo(1L);
         assertThat(costCaptor.getAllValues().get(1).getSourceItemId()).isEqualTo(2L);
-        verifyNoInteractions(finLoanService);
         verify(documentEventService).record(eq(DocumentBizTypeConstants.PAYROLL), eq(PAYROLL_ID),
                 eq("CONFIRM"), eq(PayrollStatusEnum.DRAFT.getStatus()),
                 eq(PayrollStatusEnum.CONFIRMED.getStatus()), isNull(), isNull(), isNull());
@@ -460,7 +455,6 @@ class ErpPayrollServiceImplTest {
         payrollService.voidPayroll(PAYROLL_ID);
 
         verify(projectCostService).reverseCost(DocumentBizTypeConstants.PAYROLL, PAYROLL_ID);
-        verify(finLoanService).reverseOffset(DocumentBizTypeConstants.PAYROLL, PAYROLL_ID);
         verify(workLogItemMapper).clearPayrollId(PAYROLL_ID);
         verify(reimburseService).releasePayroll(PAYROLL_ID);
         verify(documentEventService).record(eq(DocumentBizTypeConstants.PAYROLL), eq(PAYROLL_ID),
@@ -627,7 +621,7 @@ class ErpPayrollServiceImplTest {
                 .isInstanceOf(ServiceException.class)
                 .hasFieldOrPropertyWithValue("code", PAYROLL_VOID_FAIL_PAID.getCode());
         verify(payrollMapper, never()).update(isNull(), any());
-        verifyNoInteractions(projectCostService, finLoanService, workLogItemMapper, reimburseService);
+        verifyNoInteractions(projectCostService, workLogItemMapper, reimburseService);
     }
 
     // ========== 构造辅助 ==========
@@ -822,7 +816,6 @@ class ErpPayrollServiceImplTest {
         payrollService.withdrawConfirmedWorkLog(workLog(100L, 1L), List.of(workLogItem));
 
         verify(projectCostService).reverseCost(DocumentBizTypeConstants.PAYROLL, PAYROLL_ID);
-        verify(finLoanService).reverseOffset(DocumentBizTypeConstants.PAYROLL, PAYROLL_ID);
         ArgumentCaptor<LambdaUpdateWrapper<ErpPayrollDO>> wrapperCaptor =
                 ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
         verify(payrollMapper).update(isNull(), wrapperCaptor.capture());
@@ -844,7 +837,7 @@ class ErpPayrollServiceImplTest {
                 .hasFieldOrPropertyWithValue("code",
                         cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants
                                 .PAYROLL_WORK_LOG_PAYROLL_LOCKED.getCode());
-        verifyNoInteractions(projectCostService, finLoanService);
+        verifyNoInteractions(projectCostService);
     }
 
     @Test
@@ -858,7 +851,6 @@ class ErpPayrollServiceImplTest {
 
         verify(payrollMapper).update(isNull(), any());
         verify(projectCostService).reverseCost(DocumentBizTypeConstants.PAYROLL, PAYROLL_ID);
-        verify(finLoanService).reverseOffset(DocumentBizTypeConstants.PAYROLL, PAYROLL_ID);
         verify(reimburseService).releasePayroll(PAYROLL_ID);
         verify(documentEventService).record(eq(DocumentBizTypeConstants.PAYROLL), eq(PAYROLL_ID),
                 eq("RETURN"), eq(PayrollStatusEnum.CONFIRMED.getStatus()),
@@ -875,7 +867,7 @@ class ErpPayrollServiceImplTest {
                 .isInstanceOf(ServiceException.class)
                 .hasFieldOrPropertyWithValue("code", PAYROLL_VOID_FAIL_PAID.getCode());
         verify(payrollMapper, never()).update(any(), any());
-        verifyNoInteractions(projectCostService, finLoanService);
+        verifyNoInteractions(projectCostService);
     }
 
     @Test

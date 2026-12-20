@@ -32,14 +32,12 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkLogMapper
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
-import cn.iocoder.yudao.module.erp.construction.enums.LoanOffsetBizTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentItemBizTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayrollScopeTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayrollStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.TaxTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.WorkLogStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.framework.tax.ErpTaxCalculator;
-import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinLoanService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinReimburseService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpReimburseAllocator;
@@ -105,8 +103,6 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
     private ErpWorkTypeService workTypeService;
     @Resource
     private ErpProjectService projectService;
-    @Resource
-    private ErpFinLoanService finLoanService;
     @Resource
     private ErpProjectCostService projectCostService;
     @Resource
@@ -331,14 +327,10 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
             }
             loanOffsetByWorker.merge(item.getWorkerId(), item.getLoanOffsetAmount(), BigDecimal::add);
         }
-        // 4. 每个工人所有明细的借支冲销合计不得超过未结清借支余额合计
+        // 4. 借支模块已退役，拒绝任何非零借支冲销
         for (Map.Entry<Long, BigDecimal> entry : loanOffsetByWorker.entrySet()) {
-            if (entry.getValue().signum() <= 0) {
-                continue;
-            }
-            BigDecimal outstanding = finLoanService.getOutstandingBalance(entry.getKey());
-            if (entry.getValue().compareTo(outstanding) > 0) {
-                throw exception(PAYROLL_LOAN_OFFSET_EXCEED, entry.getKey());
+            if (entry.getValue().signum() != 0) {
+                throw exception(PAYROLL_LOAN_OFFSET_INVALID);
             }
         }
         // 5. 先按状态条件更新单头，抢占草稿；受影响行数为 0 说明已被并发确认/删除
@@ -513,7 +505,6 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
                     throw exception(PAYROLL_WORK_LOG_PAYROLL_LOCKED, workLog.getId());
                 }
                 projectCostService.reverseCost(DocumentBizTypeConstants.PAYROLL, payrollId);
-                finLoanService.reverseOffset(DocumentBizTypeConstants.PAYROLL, payrollId);
                 documentEventService.record(DocumentBizTypeConstants.PAYROLL, payrollId, "WITHDRAW_WORK_LOG",
                         PayrollStatusEnum.CONFIRMED.getStatus(), PayrollStatusEnum.DRAFT.getStatus(),
                         null, "记工单 " + workLog.getNo() + " 作废退出，工资单退回草稿", null);
@@ -748,20 +739,7 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
             throw exception(PAYROLL_CONFIRM_FAIL_STATUS, id);
         }
         List<ErpPayrollItemDO> items = payrollItemMapper.selectListByPayrollId(id);
-        // 4. 按工人汇总借支冲销；按 workerId 升序加锁冲销，避免死锁
-        Map<Long, BigDecimal> loanOffsetByWorker = new TreeMap<>();
-        for (ErpPayrollItemDO item : items) {
-            loanOffsetByWorker.merge(item.getWorkerId(),
-                    nullToZero(item.getLoanOffsetAmount()), BigDecimal::add);
-        }
-        LocalDate confirmDate = LocalDate.now();
-        for (Map.Entry<Long, BigDecimal> entry : loanOffsetByWorker.entrySet()) {
-            if (entry.getValue().signum() > 0) {
-                finLoanService.offsetLoans(entry.getKey(), LoanOffsetBizTypeEnum.PAYROLL.getBizType(),
-                        id, entry.getValue(), confirmDate);
-            }
-        }
-        // 5. 按明细写项目成本，业务日期取该月最后一天
+        // 4. 按明细写项目成本，业务日期取该月最后一天（借支模块已退役）
         LocalDate businessDate = parsePeriod(payroll.getPeriodYm()).atEndOfMonth();
         for (ErpPayrollItemDO item : items) {
             BigDecimal workAmount = nullToZero(item.getWorkAmount());
@@ -808,9 +786,8 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
         if (updated == 0) {
             throw exception(PAYROLL_VOID_FAIL_STATUS, id);
         }
-        // 3. 反冲项目成本与借支冲销（幂等），并释放随工资发放报销
+        // 3. 反冲项目成本（幂等），并释放随工资发放报销（借支模块已退役）
         projectCostService.reverseCost(DocumentBizTypeConstants.PAYROLL, id);
-        finLoanService.reverseOffset(DocumentBizTypeConstants.PAYROLL, id);
         reimburseService.releasePayroll(id);
         // 4. 记录单据事件
         documentEventService.record(DocumentBizTypeConstants.PAYROLL, id, "RETURN",
@@ -842,11 +819,9 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
         if (updated == 0) {
             throw exception(PAYROLL_VOID_FAIL_STATUS, id);
         }
-        // 3. 反冲项目成本（幂等）
+        // 3. 反冲项目成本（幂等；借支模块已退役）
         projectCostService.reverseCost(DocumentBizTypeConstants.PAYROLL, id);
-        // 4. 回滚借支冲销（幂等）
-        finLoanService.reverseOffset(DocumentBizTypeConstants.PAYROLL, id);
-        // 5. 释放记工明细，使工时重新可被生成工资
+        // 4. 释放记工明细，使工时重新可被生成工资
         workLogItemMapper.clearPayrollId(id);
         // 5.1 释放随工资发放的报销，报销状态保持已审批
         reimburseService.releasePayroll(id);

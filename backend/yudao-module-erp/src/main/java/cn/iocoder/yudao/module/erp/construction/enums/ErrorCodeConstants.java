@@ -619,15 +619,16 @@ public interface ErrorCodeConstants {
     ErrorCode PRICING_ITEM_SPEC_MODE_INVALID = new ErrorCode(1_031_114_003, "计价清单口径模式({})不合法");
     ErrorCode PRICING_ITEM_PRICE_OR_QTY_INVALID = new ErrorCode(1_031_114_004, "计价清单单价和数量不能为负");
     ErrorCode PRICING_ITEM_CONTRACT_REQUIRED = new ErrorCode(1_031_114_005, "请选择有效的项目与业主合同/补充协议");
-    ErrorCode PRICING_ITEM_CODE_DUPLICATE = new ErrorCode(1_031_114_006, "同合同下合同外编号({})与描述({})已存在");
-    ErrorCode PRICING_ITEM_CONTRACT_IN_LOCKED_FIELDS = new ErrorCode(1_031_114_007, "合同内计价项({})已锁定编码、单位、数量及单价，不能修改");
-    ErrorCode PRICING_ITEM_CONTRACT_IN_DELETE_FORBIDDEN = new ErrorCode(1_031_114_008, "合同内计价项({})不允许删除");
-    ErrorCode PRICING_ITEM_IN_USE = new ErrorCode(1_031_114_009, "计价清单项({})已被计量/变更/返工引用或已有审定量，不能删除或变更合同");
+    ErrorCode PRICING_ITEM_CODE_DUPLICATE = new ErrorCode(1_031_114_006, "同合同下同范围编号({})与描述({})已存在");
+    ErrorCode PRICING_ITEM_CONTRACT_IN_LOCKED_FIELDS = new ErrorCode(1_031_114_007, "计价清单项({})已被业务引用，已锁定项目、合同、范围、编码、单位、数量及单价");
+    ErrorCode PRICING_ITEM_CONTRACT_IN_DELETE_FORBIDDEN = new ErrorCode(1_031_114_008, "计价清单项({})不允许删除");
+    ErrorCode PRICING_ITEM_IN_USE = new ErrorCode(1_031_114_009, "计价清单项({})已被计量/每日计量/变更/返工/库存引用，不能删除或变更商业字段");
     ErrorCode PRICING_ITEM_NOT_BELONG_CONTRACT = new ErrorCode(1_031_114_010, "计价清单项({})不属于当前项目/合同");
     ErrorCode PRICING_ITEM_STATUS_INVALID = new ErrorCode(1_031_114_011, "计价清单状态({})不合法");
     ErrorCode PRICING_ITEM_STANDARD_FIELDS_REQUIRED = new ErrorCode(1_031_114_012, "统一口径计价项必须完整填写名称、材质、牌号、连接方式、DN 及单位");
     ErrorCode PRICING_ITEM_STANDARD_SPEC_DUPLICATE = new ErrorCode(1_031_114_013, "同合同下已存在相同统一口径规格（编号：{}，{}），不允许重复添加");
     ErrorCode PRICING_ITEM_CUSTOM_FIELDS_REQUIRED = new ErrorCode(1_031_114_014, "非标计价项必须填写名称、描述及单位");
+    ErrorCode PRICING_ITEM_SCOPE_TYPE_INVALID = new ErrorCode(1_031_114_015, "计价清单范围类型({})不合法");
 
     // ========== 每日计量（1-031-115-000） ==========
     ErrorCode DAILY_MEASURE_NOT_EXISTS = new ErrorCode(1_031_115_000, "每日计量单不存在");

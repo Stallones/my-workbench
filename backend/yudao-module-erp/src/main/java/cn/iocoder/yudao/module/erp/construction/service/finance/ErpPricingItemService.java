@@ -8,7 +8,6 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.pric
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.pricing.PricingItemRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.pricing.PricingItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.pricing.PricingItemSimpleRespVO;
-import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.pricing.PricingSyncRespVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpPricingItemDO;
 
 import java.math.BigDecimal;
@@ -17,29 +16,41 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * erp 统一口径计价清单 Service 接口
+ * erp 统一口径计价清单 Service 接口（PricingCatalog 单源端口）
  */
 public interface ErpPricingItemService {
 
     /**
-     * 新增合同外计价项
+     * 已计量实时聚合结果
+     */
+    record PricingMeasuredSummary(BigDecimal measuredQuantity, BigDecimal measuredAmount) {
+
+        public static final PricingMeasuredSummary ZERO =
+                new PricingMeasuredSummary(BigDecimal.ZERO, BigDecimal.ZERO);
+
+    }
+
+    /**
+     * 下游单据引用计价清单项的统一解析结果
+     */
+    record ResolvedPricingItem(ErpPricingItemDO item, boolean contractIn,
+                               String legacyPricingSource, String snapshotSpec) {
+    }
+
+    /**
+     * 新增计价项（CONTRACT_IN / CONTRACT_OUT 统一维护，缺省 CONTRACT_OUT）
      */
     Long createPricingItem(PricingItemSaveReqVO createReqVO);
 
     /**
-     * 修改计价项（合同内锁定编码/单位/数量/单价/合价，合同外全字段可改）
+     * 修改计价项（未引用全字段可改；已引用锁定商业核心字段）
      */
     void updatePricingItem(PricingItemSaveReqVO updateReqVO);
 
     /**
-     * 删除合同外计价项（合同内或已被引用的禁止删除）
+     * 删除计价项（已被业务引用的禁止删除）
      */
     void deletePricingItem(Long id);
-
-    /**
-     * 从指定合同清单同步未入库的 WORK + CONTRACT 项（幂等，只读合同清单）
-     */
-    PricingSyncRespVO syncFromContractBoq(Long contractId);
 
     /**
      * 获得计价项详情
@@ -78,14 +89,36 @@ public interface ErpPricingItemService {
     ErpPricingItemDO validatePricingItemUsable(Long id, Long projectId, Long contractId);
 
     /**
+     * 统一解析下游单据引用的计价项（校验启用与归属，并返回 API-1 兼容的 legacyPricingSource 与快照规格）
+     */
+    ResolvedPricingItem resolveForDocument(Long pricingItemId, Long projectId, Long contractId);
+
+    /**
      * 按 ID 集合查询映射
      */
     Map<Long, ErpPricingItemDO> getPricingItemMap(Collection<Long> ids);
 
     /**
-     * 累加或反冲累计已审定计量数量与金额（下限为 0）
+     * 审批锁内按 pricing_item_id 升序加行锁并实时聚合校验 CONTRACT_IN 装新审定量不超合同数量（DB-1）
+     *
+     * @param projectId                          项目编号
+     * @param contractId                         合同编号
+     * @param newInstallQuantitiesByPricingItemId 本次装新明细按计价项汇总的审定数量
+     * @return 加锁后的计价项映射
      */
-    void accumulateMeasured(Long id, BigDecimal quantityDelta, BigDecimal amountDelta);
+    Map<Long, ErpPricingItemDO> lockAndValidateForMeasurementApproval(
+            Long projectId, Long contractId, Map<Long, BigDecimal> newInstallQuantitiesByPricingItemId);
+
+    /**
+     * 按 ID 升序锁定计价项行（供计量作废/退回草稿与并发审批串行化）
+     */
+    void lockPricingItemsInOrder(Collection<Long> pricingItemIds);
+
+    /**
+     * 批量实时聚合已审定计量数量与金额：CONTRACT_IN 仅累计 NEW_INSTALL；CONTRACT_OUT 累计 NEW_INSTALL + DEMOLITION
+     */
+    Map<Long, PricingMeasuredSummary> getMeasuredSummaryMap(
+            Collection<Long> pricingItemIds, Map<Long, String> scopeTypeMap);
 
     /**
      * 拼装计价清单用于下游单据（计量/变更/返工）的规格快照

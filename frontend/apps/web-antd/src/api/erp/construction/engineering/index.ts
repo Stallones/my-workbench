@@ -501,63 +501,6 @@ export namespace ErpConstructionEngineeringApi {
   }
 }
 
-// ==================== 定额参考库 ====================
-
-/** 查询定额参考库分页 */
-export function getEngQuotaPage(
-  params: ErpConstructionEngineeringApi.QuotaPageParam,
-) {
-  return requestClient.get<PageResult<ErpConstructionEngineeringApi.Quota>>(
-    '/erp/eng-quota/page',
-    { params },
-  );
-}
-
-/** 查询启用定额精简列表（选价弹窗/明细行，可按项目+合同过滤） */
-export function getEngQuotaSimpleList(params?: {
-  contractId?: number;
-  keyword?: string;
-  projectId?: number;
-}) {
-  return requestClient.get<ErpConstructionEngineeringApi.QuotaSimple[]>(
-    '/erp/eng-quota/simple-list',
-    { params },
-  );
-}
-
-/** 查询定额参考库详情 */
-export function getEngQuota(id: number) {
-  return requestClient.get<ErpConstructionEngineeringApi.Quota>(
-    `/erp/eng-quota/get?id=${id}`,
-  );
-}
-
-/** 新增定额参考库 */
-export function createEngQuota(
-  data: ErpConstructionEngineeringApi.QuotaSaveReq,
-) {
-  return requestClient.post<number>('/erp/eng-quota/create', data);
-}
-
-/** 修改定额参考库 */
-export function updateEngQuota(
-  data: ErpConstructionEngineeringApi.QuotaSaveReq,
-) {
-  return requestClient.put<boolean>('/erp/eng-quota/update', data);
-}
-
-/** 启用 / 停用定额参考库 */
-export function updateEngQuotaStatus(id: number, status: number) {
-  return requestClient.put<boolean>(
-    `/erp/eng-quota/update-status?id=${id}&status=${status}`,
-  );
-}
-
-/** 删除定额参考库（被引用时后端会提示改为停用） */
-export function deleteEngQuota(id: number) {
-  return requestClient.delete<boolean>(`/erp/eng-quota/delete?id=${id}`);
-}
-
 // ==================== 变更签证单 ====================
 
 /** 查询变更签证分页 */

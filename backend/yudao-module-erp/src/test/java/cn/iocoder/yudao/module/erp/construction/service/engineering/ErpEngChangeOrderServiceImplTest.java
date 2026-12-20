@@ -10,17 +10,15 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngChangeOrderDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngChangeOrderItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.engineering.ErpEngChangeOrderWorkerDO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpPricingItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkTypeDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderWorkerMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngQuotaMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpArchiveLookupMapper;
 import cn.iocoder.yudao.module.erp.construction.service.common.ErpConfirmUserSupport;
-import cn.iocoder.yudao.module.erp.construction.service.finance.ErpBoqItemService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpDocumentAttachmentService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinMeasurementMapper;
@@ -29,6 +27,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkerMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ContractTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.enums.EngChangeStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
@@ -55,6 +54,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
@@ -92,13 +93,9 @@ class ErpEngChangeOrderServiceImplTest {
     @Mock
     private ErpWorkTypeMapper workTypeMapper;
     @Mock
-    private ErpEngQuotaMapper quotaMapper;
-    @Mock
     private ErpDocumentAttachmentService documentAttachmentService;
     @Mock
     private ErpFinMeasurementMapper measurementMapper;
-    @Mock
-    private ErpBoqItemService boqItemService;
     @Mock
     private ErpPricingItemService pricingItemService;
     @Mock
@@ -124,10 +121,10 @@ class ErpEngChangeOrderServiceImplTest {
                 .contractType(ContractTypeEnum.OWNER.getType())
                 .status(ContractStatusEnum.EFFECTIVE.getStatus())
                 .build());
-        when(boqItemService.validateBoqItemMeasurable(BOQ_ITEM_ID_ADD, CONTRACT_ID, PROJECT_ID))
-                .thenReturn(boqItem(BOQ_ITEM_ID_ADD, "100.000000"));
-        when(boqItemService.validateBoqItemMeasurable(BOQ_ITEM_ID_SUBTRACT, CONTRACT_ID, PROJECT_ID))
-                .thenReturn(boqItem(BOQ_ITEM_ID_SUBTRACT, "50.000000"));
+        when(pricingItemService.resolveForDocument(BOQ_ITEM_ID_ADD, PROJECT_ID, CONTRACT_ID))
+                .thenReturn(resolvedPricing(BOQ_ITEM_ID_ADD, true, "100.000000"));
+        when(pricingItemService.resolveForDocument(BOQ_ITEM_ID_SUBTRACT, PROJECT_ID, CONTRACT_ID))
+                .thenReturn(resolvedPricing(BOQ_ITEM_ID_SUBTRACT, true, "50.000000"));
         when(noRedisDAO.generate(ErpNoRedisDAO.CHANGE_ORDER_NO_PREFIX)).thenReturn("BG20261121000001");
         doAnswer(invocation -> {
             ErpEngChangeOrderDO order = invocation.getArgument(0);
@@ -163,8 +160,8 @@ class ErpEngChangeOrderServiceImplTest {
                 .contractType(ContractTypeEnum.OWNER.getType())
                 .status(ContractStatusEnum.EFFECTIVE.getStatus())
                 .build());
-        when(boqItemService.validateBoqItemMeasurable(BOQ_ITEM_ID_ADD, CONTRACT_ID, PROJECT_ID))
-                .thenReturn(boqItem(BOQ_ITEM_ID_ADD, "100.000000"));
+        when(pricingItemService.resolveForDocument(BOQ_ITEM_ID_ADD, PROJECT_ID, CONTRACT_ID))
+                .thenReturn(resolvedPricing(BOQ_ITEM_ID_ADD, true, "100.000000"));
         when(noRedisDAO.generate(ErpNoRedisDAO.CHANGE_ORDER_NO_PREFIX)).thenReturn("BG20261121000002");
         doAnswer(invocation -> {
             ErpEngChangeOrderDO order = invocation.getArgument(0);
@@ -371,11 +368,13 @@ class ErpEngChangeOrderServiceImplTest {
             ((ErpEngChangeOrderDO) inv.getArgument(0)).setId(CHANGE_ORDER_ID);
             return 1;
         }).when(changeOrderMapper).insert(any(ErpEngChangeOrderDO.class));
-        when(pricingItemService.validatePricingItemUsable(801L, PROJECT_ID, CONTRACT_ID))
-                .thenReturn(cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpPricingItemDO.builder()
-                        .id(801L).scopeType("CONTRACT_IN").specMode("STANDARD").boqItemId(BOQ_ITEM_ID_ADD)
-                        .code("DY-0001").name("无缝钢管").material("碳钢").materialGrade("20#")
-                        .connMethod("电弧焊").dn("15mm").unit("米").unitPrice(new BigDecimal("5.20")).build());
+        ErpPricingItemDO pricingItem = ErpPricingItemDO.builder()
+                .id(801L).scopeType("CONTRACT_IN").specMode("STANDARD")
+                .code("DY-0001").name("无缝钢管").material("碳钢").materialGrade("20#")
+                .connMethod("电弧焊").dn("15mm").unit("米").unitPrice(new BigDecimal("5.20")).build();
+        when(pricingItemService.resolveForDocument(801L, PROJECT_ID, CONTRACT_ID))
+                .thenReturn(new ErpPricingItemService.ResolvedPricingItem(
+                        pricingItem, true, "BOQ", "20# 电弧焊 15mm"));
 
         EngChangeOrderSaveReqVO reqVO = changeOrderReq();
         EngChangeOrderItemSaveReqVO item = new EngChangeOrderItemSaveReqVO();
@@ -392,7 +391,8 @@ class ErpEngChangeOrderServiceImplTest {
         ErpEngChangeOrderItemDO saved = itemCaptor.getValue();
         assertThat(saved.getPricingItemId()).isEqualTo(801L);
         assertThat(saved.getPricingSource()).isEqualTo("BOQ");
-        assertThat(saved.getBoqItemId()).isEqualTo(BOQ_ITEM_ID_ADD);
+        assertThat(saved.getBoqItemId()).isNull();
+        assertThat(saved.getQuotaId()).isNull();
         assertThat(saved.getSpec()).isEqualTo("20# 电弧焊 15mm");
         assertThat(saved.getAmount()).isEqualByComparingTo("52.00");
     }
@@ -428,7 +428,8 @@ class ErpEngChangeOrderServiceImplTest {
         assertThat(zeroSaved.getTotalAmount()).isEqualByComparingTo("0.00");
         assertThat(zeroSaved.getWorkerCount()).isEqualByComparingTo("2.00");
         assertThat(zeroSaved.getWorkHours()).isEqualByComparingTo("16.00");
-        assertThat(zeroSaved.getImageUrlsJson()).contains("visa1.jpg");
+        verify(documentAttachmentService).appendAll(eq(DocumentBizTypeConstants.CHANGE_ORDER), any(),
+                argThat(list -> list.size() == 1 && list.get(0).fileUrl().contains("visa1.jpg")));
 
         // 2) 有工人子表但主表显式填工时/人数/金额 -> 主表计量优先
         when(workerMapper.selectBatchIds(any())).thenReturn(List.of(
@@ -647,26 +648,30 @@ class ErpEngChangeOrderServiceImplTest {
         return reqVO;
     }
 
-    private static EngChangeOrderItemSaveReqVO changeOrderItem(Long boqItemId, int direction,
+    private static EngChangeOrderItemSaveReqVO changeOrderItem(Long pricingItemId, int direction,
                                                                String quantity) {
         EngChangeOrderItemSaveReqVO item = new EngChangeOrderItemSaveReqVO();
         item.setDirection(direction);
         item.setPricingSource("BOQ");
-        item.setBoqItemId(boqItemId);
+        item.setPricingItemId(pricingItemId);
         item.setQuantity(new BigDecimal(quantity));
         return item;
     }
 
-    private static ErpBoqItemDO boqItem(Long id, String unitPrice) {
-        return ErpBoqItemDO.builder()
+    private static ErpPricingItemService.ResolvedPricingItem resolvedPricing(
+            Long id, boolean contractIn, String unitPrice) {
+        ErpPricingItemDO pricingItem = ErpPricingItemDO.builder()
                 .id(id)
-                .itemCode("QD-" + id)
-                .itemName("清单项-" + id)
-                .spec("DN100")
+                .scopeType(contractIn ? "CONTRACT_IN" : "CONTRACT_OUT")
+                .code("QD-" + id)
+                .name("清单项-" + id)
+                .description("DN100")
                 .material("碳钢")
                 .unit("m")
                 .unitPrice(new BigDecimal(unitPrice))
                 .build();
+        return new ErpPricingItemService.ResolvedPricingItem(
+                pricingItem, contractIn, contractIn ? "BOQ" : "QUOTA", "DN100");
     }
 
     private static ErpArchiveLookupMapper.ArchiveNameRow archiveRow(Long id, String name) {

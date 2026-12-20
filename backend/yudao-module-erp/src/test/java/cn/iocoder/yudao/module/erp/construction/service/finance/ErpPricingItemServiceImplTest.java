@@ -5,13 +5,12 @@ import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.pricing.PricingCategoryCountRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.pricing.PricingFacetRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.pricing.PricingItemSaveReqVO;
-import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.pricing.PricingSyncRespVO;
-import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpBoqItemDO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.pricing.PricingItemSimpleRespVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpPricingItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngChangeOrderItemMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngDailyMeasureItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpEngReworkItemMapper;
-import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpBoqItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinMeasurementItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpPricingItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpContractMapper;
@@ -28,25 +27,28 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
-import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_CONTRACT_IN_DELETE_FORBIDDEN;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.BOQ_ITEM_OVER_MEASURE;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_CONTRACT_IN_LOCKED_FIELDS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_CUSTOM_FIELDS_REQUIRED;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_IN_USE;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_NOT_BELONG_CONTRACT;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_SCOPE_TYPE_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_STANDARD_FIELDS_REQUIRED;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PRICING_ITEM_STANDARD_SPEC_DUPLICATE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * {@link ErpPricingItemServiceImpl} 单元测试
+ * {@link ErpPricingItemServiceImpl}（PricingCatalog）单元测试
  */
 @ExtendWith(MockitoExtension.class)
 class ErpPricingItemServiceImplTest {
@@ -57,9 +59,9 @@ class ErpPricingItemServiceImplTest {
     @Mock
     private ErpPricingItemMapper pricingItemMapper;
     @Mock
-    private ErpBoqItemMapper boqItemMapper;
-    @Mock
     private ErpFinMeasurementItemMapper measurementItemMapper;
+    @Mock
+    private ErpEngDailyMeasureItemMapper dailyMeasureItemMapper;
     @Mock
     private ErpEngChangeOrderItemMapper changeOrderItemMapper;
     @Mock
@@ -75,6 +77,13 @@ class ErpPricingItemServiceImplTest {
 
     @InjectMocks
     private ErpPricingItemServiceImpl pricingItemService;
+
+    private void mockValidContract() {
+        when(contractService.validateContractExists(CONTRACT_ID)).thenReturn(ErpContractDO.builder()
+                .id(CONTRACT_ID).projectId(PROJECT_ID)
+                .contractType(ContractTypeEnum.OWNER.getType())
+                .status(ContractStatusEnum.EFFECTIVE.getStatus()).build());
+    }
 
     @Test
     void validatePricingItemUsable_legacyContractlessItem_cannotCrossProject() {
@@ -101,11 +110,45 @@ class ErpPricingItemServiceImplTest {
     }
 
     @Test
-    void createPricingItem_contractOutAutoGeneratesCodeAndAmount() {
-        when(contractService.validateContractExists(CONTRACT_ID)).thenReturn(ErpContractDO.builder()
-                .id(CONTRACT_ID).projectId(PROJECT_ID)
-                .contractType(ContractTypeEnum.OWNER.getType())
-                .status(ContractStatusEnum.EFFECTIVE.getStatus()).build());
+    void createPricingItem_contractInAllowedDirectlyWithAutoCode() {
+        mockValidContract();
+        when(noRedisDAO.generate(ErpNoRedisDAO.PRICING_ITEM_NO_PREFIX)).thenReturn("JJ20261219000001");
+        doAnswer(inv -> {
+            ErpPricingItemDO row = inv.getArgument(0);
+            row.setId(900L);
+            return 1;
+        }).when(pricingItemMapper).insert(any(ErpPricingItemDO.class));
+
+        PricingItemSaveReqVO req = new PricingItemSaveReqVO();
+        req.setProjectId(PROJECT_ID);
+        req.setContractId(CONTRACT_ID);
+        req.setScopeType("CONTRACT_IN");
+        req.setCategory("LOW_PRESSURE_PIPE");
+        req.setName("无缝钢管");
+        req.setMaterial("碳钢");
+        req.setMaterialGrade("20#");
+        req.setConnMethod("电弧焊");
+        req.setDn("50mm");
+        req.setUnit("米");
+        req.setQuantity(new BigDecimal("10"));
+        req.setUnitPrice(new BigDecimal("12.50"));
+
+        Long id = pricingItemService.createPricingItem(req);
+        assertThat(id).isEqualTo(900L);
+
+        ArgumentCaptor<ErpPricingItemDO> captor = ArgumentCaptor.forClass(ErpPricingItemDO.class);
+        verify(pricingItemMapper).insert(captor.capture());
+        ErpPricingItemDO saved = captor.getValue();
+        assertThat(saved.getScopeType()).isEqualTo("CONTRACT_IN");
+        assertThat(saved.getBoqItemId()).isNull();
+        assertThat(saved.getLegacyQuotaId()).isNull();
+        assertThat(saved.getCode()).isEqualTo("JJ20261219000001");
+        assertThat(saved.getAmount()).isEqualByComparingTo("125");
+    }
+
+    @Test
+    void createPricingItem_defaultsToContractOutAndRejectsInvalidScope() {
+        mockValidContract();
         when(noRedisDAO.generate(ErpNoRedisDAO.PRICING_ITEM_NO_PREFIX)).thenReturn("JJ20261122000001");
         doAnswer(inv -> {
             ErpPricingItemDO row = inv.getArgument(0);
@@ -129,49 +172,61 @@ class ErpPricingItemServiceImplTest {
         Long id = pricingItemService.createPricingItem(req);
         assertThat(id).isEqualTo(901L);
 
-        ArgumentCaptor<ErpPricingItemDO> captor = ArgumentCaptor.forClass(ErpPricingItemDO.class);
-        verify(pricingItemMapper).insert(captor.capture());
-        ErpPricingItemDO saved = captor.getValue();
-        assertThat(saved.getScopeType()).isEqualTo("CONTRACT_OUT");
-        assertThat(saved.getSpecMode()).isEqualTo("STANDARD");
-        assertThat(saved.getCode()).isEqualTo("JJ20261122000001");
-        assertThat(saved.getAmount()).isEqualByComparingTo("125");
+        req.setScopeType("INVALID_SCOPE");
+        assertThatThrownBy(() -> pricingItemService.createPricingItem(req))
+                .isInstanceOf(ServiceException.class)
+                .extracting("code").isEqualTo(PRICING_ITEM_SCOPE_TYPE_INVALID.getCode());
     }
 
     @Test
-    void updatePricingItem_contractInRejectsLockedPriceChange() {
-        ErpPricingItemDO existing = ErpPricingItemDO.builder()
+    void updatePricingItem_unreferencedContractInAllowsPriceChange_referencedLocksCommercialFields() {
+        mockValidContract();
+        ErpPricingItemDO unreferenced = ErpPricingItemDO.builder()
                 .id(10L).projectId(PROJECT_ID).contractId(CONTRACT_ID)
                 .scopeType("CONTRACT_IN").specMode("STANDARD")
-                .boqItemId(1001L).code("DY-0001").category("LOW_PRESSURE_PIPE")
-                .name("无缝钢管").unit("米")
+                .code("DY-0001").category("LOW_PRESSURE_PIPE")
+                .name("无缝钢管").material("碳钢").materialGrade("20#")
+                .connMethod("电弧焊").dn("50mm").unit("米")
                 .quantity(new BigDecimal("10")).unitPrice(new BigDecimal("5.19"))
                 .status(CommonStatusEnum.ENABLE.getStatus())
                 .build();
-        when(pricingItemMapper.selectById(10L)).thenReturn(existing);
+        when(pricingItemMapper.selectById(10L)).thenReturn(unreferenced);
 
         PricingItemSaveReqVO req = new PricingItemSaveReqVO();
         req.setId(10L);
         req.setCategory("LOW_PRESSURE_PIPE");
         req.setName("无缝钢管");
+        req.setMaterial("碳钢");
+        req.setMaterialGrade("20#");
+        req.setConnMethod("电弧焊");
+        req.setDn("50mm");
+        req.setUnit("米");
+        req.setQuantity(new BigDecimal("20"));
         req.setUnitPrice(new BigDecimal("9.99"));
 
+        pricingItemService.updatePricingItem(req);
+        ArgumentCaptor<ErpPricingItemDO> captor = ArgumentCaptor.forClass(ErpPricingItemDO.class);
+        verify(pricingItemMapper).updateById(captor.capture());
+        assertThat(captor.getValue().getUnitPrice()).isEqualByComparingTo("9.99");
+        assertThat(captor.getValue().getAmount()).isEqualByComparingTo("199.80");
+
+        // 一旦被有效每日计量/计量单引用，锁定商业核心字段
+        when(dailyMeasureItemMapper.selectCountActiveByPricingItemId(10L)).thenReturn(1L);
+        req.setUnitPrice(new BigDecimal("15.00"));
         assertThatThrownBy(() -> pricingItemService.updatePricingItem(req))
                 .isInstanceOf(ServiceException.class)
                 .extracting("code").isEqualTo(PRICING_ITEM_CONTRACT_IN_LOCKED_FIELDS.getCode());
-        verifyNoInteractions(boqItemMapper);
     }
 
     @Test
-    void deletePricingItem_contractInForbidden_and_contractOutInUseForbidden() {
+    void deletePricingItem_unreferencedContractInAllowed_referencedForbidden() {
         when(pricingItemMapper.selectById(1L)).thenReturn(ErpPricingItemDO.builder()
                 .id(1L).scopeType("CONTRACT_IN").build());
-        assertThatThrownBy(() -> pricingItemService.deletePricingItem(1L))
-                .isInstanceOf(ServiceException.class)
-                .extracting("code").isEqualTo(PRICING_ITEM_CONTRACT_IN_DELETE_FORBIDDEN.getCode());
+        pricingItemService.deletePricingItem(1L);
+        verify(pricingItemMapper).deleteById(1L);
 
         when(pricingItemMapper.selectById(2L)).thenReturn(ErpPricingItemDO.builder()
-                .id(2L).scopeType("CONTRACT_OUT").measuredQuantity(BigDecimal.ZERO).build());
+                .id(2L).scopeType("CONTRACT_IN").build());
         when(measurementItemMapper.selectCountActiveByPricingItemId(2L)).thenReturn(1L);
         assertThatThrownBy(() -> pricingItemService.deletePricingItem(2L))
                 .isInstanceOf(ServiceException.class)
@@ -179,55 +234,68 @@ class ErpPricingItemServiceImplTest {
     }
 
     @Test
-    void syncFromContractBoq_skipsExistingAndZeroChildren_readOnlyOnBoq() {
-        when(contractService.validateContractExists(CONTRACT_ID)).thenReturn(ErpContractDO.builder()
-                .id(CONTRACT_ID).projectId(PROJECT_ID)
-                .contractType(ContractTypeEnum.OWNER.getType())
-                .status(ContractStatusEnum.EFFECTIVE.getStatus()).build());
-        ErpBoqItemDO existingBoq = ErpBoqItemDO.builder().id(101L).itemType("WORK").materialSource("CONTRACT")
-                .category("LOW_PRESSURE").itemCode("DY-0001").itemName("无缝管")
-                .quantity(new BigDecimal("10")).unitPrice(new BigDecimal("5")).build();
-        ErpBoqItemDO zeroChild = ErpBoqItemDO.builder().id(102L).parentId(100L)
-                .itemType("WORK").materialSource("CONTRACT").category("OTHER")
-                .itemCode("QT-0001-01").itemName("扁铁")
-                .quantity(BigDecimal.ZERO).unitPrice(BigDecimal.ZERO).build();
-        ErpBoqItemDO newBoq = ErpBoqItemDO.builder().id(103L).itemType("WORK").materialSource("CONTRACT")
-                .category("NON_METAL").itemCode("FJS-0130").itemName("管件")
-                .spec("PP管弯头、三通热风焊直径50mm内").material("PP").unit("件")
-                .quantity(new BigDecimal("10")).unitPrice(new BigDecimal("22.94")).status(0).build();
-        when(boqItemMapper.selectListByContractId(CONTRACT_ID))
-                .thenReturn(List.of(existingBoq, zeroChild, newBoq));
-        when(pricingItemMapper.selectListByContractId(CONTRACT_ID))
-                .thenReturn(List.of(ErpPricingItemDO.builder().id(501L).boqItemId(101L).build()));
+    void lockAndValidateForMeasurementApproval_checksContractInOverMeasureAndSkipsContractOut() {
+        ErpPricingItemDO inItem = ErpPricingItemDO.builder()
+                .id(10L).projectId(PROJECT_ID).contractId(CONTRACT_ID)
+                .scopeType("CONTRACT_IN").quantity(new BigDecimal("100"))
+                .unitPrice(new BigDecimal("10")).status(0).build();
+        ErpPricingItemDO outItem = ErpPricingItemDO.builder()
+                .id(20L).projectId(PROJECT_ID).contractId(CONTRACT_ID)
+                .scopeType("CONTRACT_OUT").quantity(new BigDecimal("5"))
+                .unitPrice(new BigDecimal("20")).status(0).build();
+        when(pricingItemMapper.selectListByIdsForUpdate(anyCollection()))
+                .thenReturn(List.of(inItem, outItem));
 
-        PricingSyncRespVO resp = pricingItemService.syncFromContractBoq(CONTRACT_ID);
-        assertThat(resp.getCreatedCount()).isEqualTo(1);
-        assertThat(resp.getSkippedCount()).isEqualTo(1);
+        ErpFinMeasurementItemMapper.PricingMeasuredStatRow row =
+                new ErpFinMeasurementItemMapper.PricingMeasuredStatRow();
+        row.setPricingItemId(10L);
+        row.setMeasuredQuantity(new BigDecimal("80"));
+        when(measurementItemMapper.selectApprovedNewInstallQtyByPricingItemIds(anyCollection()))
+                .thenReturn(List.of(row));
 
-        ArgumentCaptor<ErpPricingItemDO> captor = ArgumentCaptor.forClass(ErpPricingItemDO.class);
-        verify(pricingItemMapper).insert(captor.capture());
-        assertThat(captor.getValue().getCategory()).isEqualTo("LOW_PRESSURE_FITTING");
-        assertThat(captor.getValue().getDn()).isEqualTo("50mm");
+        Map<Long, BigDecimal> deltas = new LinkedHashMap<>();
+        deltas.put(20L, new BigDecimal("50")); // CONTRACT_OUT 超参考量不拦截
+        deltas.put(10L, new BigDecimal("25")); // 80 + 25 > 100，应拦截
+        assertThatThrownBy(() -> pricingItemService.lockAndValidateForMeasurementApproval(
+                PROJECT_ID, CONTRACT_ID, deltas))
+                .isInstanceOf(ServiceException.class)
+                .extracting("code").isEqualTo(BOQ_ITEM_OVER_MEASURE.getCode());
+
+        deltas.put(10L, new BigDecimal("20")); // 80 + 20 == 100，放行
+        Map<Long, ErpPricingItemDO> locked = pricingItemService.lockAndValidateForMeasurementApproval(
+                PROJECT_ID, CONTRACT_ID, deltas);
+        assertThat(locked).containsKeys(10L, 20L);
     }
 
     @Test
-    void accumulateMeasured_clampsAtZeroOnReverse() {
-        when(pricingItemMapper.selectByIdForUpdate(88L)).thenReturn(ErpPricingItemDO.builder()
-                .id(88L).measuredQuantity(new BigDecimal("2")).measuredAmount(new BigDecimal("10")).build());
-        pricingItemService.accumulateMeasured(88L, new BigDecimal("-5"), new BigDecimal("-20"));
+    void getMeasuredSummaryMap_contractInOnlyNewInstall_contractOutIncludesDemolition() {
+        ErpFinMeasurementItemMapper.PricingMeasuredStatRow inNew = statRow(10L, "NEW_INSTALL", "10", "100");
+        ErpFinMeasurementItemMapper.PricingMeasuredStatRow inDemo = statRow(10L, "DEMOLITION", "5", "50");
+        ErpFinMeasurementItemMapper.PricingMeasuredStatRow outNew = statRow(20L, "NEW_INSTALL", "3", "60");
+        ErpFinMeasurementItemMapper.PricingMeasuredStatRow outDemo = statRow(20L, "DEMOLITION", "2", "40");
+        when(measurementItemMapper.selectApprovedMeasuredStatsByPricingItemIds(anyCollection()))
+                .thenReturn(List.of(inNew, inDemo, outNew, outDemo));
 
-        ArgumentCaptor<ErpPricingItemDO> captor = ArgumentCaptor.forClass(ErpPricingItemDO.class);
-        verify(pricingItemMapper).updateById(captor.capture());
-        assertThat(captor.getValue().getMeasuredQuantity()).isEqualByComparingTo("0");
-        assertThat(captor.getValue().getMeasuredAmount()).isEqualByComparingTo("0");
+        Map<Long, ErpPricingItemService.PricingMeasuredSummary> map = pricingItemService.getMeasuredSummaryMap(
+                List.of(10L, 20L), Map.of(10L, "CONTRACT_IN", 20L, "CONTRACT_OUT"));
+        assertThat(map.get(10L).measuredQuantity()).isEqualByComparingTo("10");
+        assertThat(map.get(10L).measuredAmount()).isEqualByComparingTo("100");
+        assertThat(map.get(20L).measuredQuantity()).isEqualByComparingTo("5");
+        assertThat(map.get(20L).measuredAmount()).isEqualByComparingTo("100");
+
+        ErpPricingItemDO inItem = ErpPricingItemDO.builder()
+                .id(10L).scopeType("CONTRACT_IN").quantity(new BigDecimal("15")).build();
+        when(pricingItemMapper.selectSimpleList(PROJECT_ID, CONTRACT_ID, null, null, null))
+                .thenReturn(List.of(inItem));
+        List<PricingItemSimpleRespVO> simples = pricingItemService.getPricingItemSimpleList(
+                PROJECT_ID, CONTRACT_ID, null, null, null);
+        assertThat(simples.get(0).getMeasuredQuantity()).isEqualByComparingTo("10");
+        assertThat(simples.get(0).getRemainingQuantity()).isEqualByComparingTo("5");
     }
 
     @Test
     void createPricingItem_standardRejectsMissingRequiredFields() {
-        when(contractService.validateContractExists(CONTRACT_ID)).thenReturn(ErpContractDO.builder()
-                .id(CONTRACT_ID).projectId(PROJECT_ID)
-                .contractType(ContractTypeEnum.OWNER.getType())
-                .status(ContractStatusEnum.EFFECTIVE.getStatus()).build());
+        mockValidContract();
 
         PricingItemSaveReqVO req = new PricingItemSaveReqVO();
         req.setProjectId(PROJECT_ID);
@@ -239,7 +307,6 @@ class ErpPricingItemServiceImplTest {
         req.setDn("100mm");
         req.setUnit("米");
         req.setUnitPrice(new BigDecimal("33.96"));
-        // 缺少 materialGrade
         assertThatThrownBy(() -> pricingItemService.createPricingItem(req))
                 .isInstanceOf(ServiceException.class)
                 .extracting("code").isEqualTo(PRICING_ITEM_STANDARD_FIELDS_REQUIRED.getCode());
@@ -247,10 +314,7 @@ class ErpPricingItemServiceImplTest {
 
     @Test
     void createPricingItem_standardRejectsDuplicateWithContractIn() {
-        when(contractService.validateContractExists(CONTRACT_ID)).thenReturn(ErpContractDO.builder()
-                .id(CONTRACT_ID).projectId(PROJECT_ID)
-                .contractType(ContractTypeEnum.OWNER.getType())
-                .status(ContractStatusEnum.EFFECTIVE.getStatus()).build());
+        mockValidContract();
         when(pricingItemMapper.selectListByContractStandardSpec(
                 CONTRACT_ID, "LOW_PRESSURE_PIPE", "无缝钢管", "不锈钢", "316L", "电弧焊", "100mm"))
                 .thenReturn(List.of(ErpPricingItemDO.builder()
@@ -275,10 +339,7 @@ class ErpPricingItemServiceImplTest {
 
     @Test
     void createPricingItem_customRequiresDescriptionAndUnit() {
-        when(contractService.validateContractExists(CONTRACT_ID)).thenReturn(ErpContractDO.builder()
-                .id(CONTRACT_ID).projectId(PROJECT_ID)
-                .contractType(ContractTypeEnum.OWNER.getType())
-                .status(ContractStatusEnum.EFFECTIVE.getStatus()).build());
+        mockValidContract();
 
         PricingItemSaveReqVO invalidReq = new PricingItemSaveReqVO();
         invalidReq.setProjectId(PROJECT_ID);
@@ -340,6 +401,17 @@ class ErpPricingItemServiceImplTest {
         assertThat(facets.get(1).getDn()).isEqualTo("50mm");
         assertThat(facets.get(1).getSampleCode()).isEqualTo("FJS-0130");
         assertThat(facets.get(1).getCount()).isEqualTo(1L);
+    }
+
+    private static ErpFinMeasurementItemMapper.PricingMeasuredStatRow statRow(
+            Long id, String category, String qty, String amt) {
+        ErpFinMeasurementItemMapper.PricingMeasuredStatRow row =
+                new ErpFinMeasurementItemMapper.PricingMeasuredStatRow();
+        row.setPricingItemId(id);
+        row.setWorkCategory(category);
+        row.setMeasuredQuantity(new BigDecimal(qty));
+        row.setMeasuredAmount(new BigDecimal(amt));
+        return row;
     }
 
 }

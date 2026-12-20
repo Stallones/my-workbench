@@ -11,7 +11,7 @@ import java.math.BigDecimal;
 /**
  * erp 统一口径计价清单 DO
  *
- * 整合合同内（CONTRACT_IN，源自 erp_boq_item 只读溯源）与合同外（CONTRACT_OUT）；
+ * 唯一计价数据源：整合合同内（CONTRACT_IN）与合同外（CONTRACT_OUT）；
  * 区分统一口径（STANDARD：8 大管道/法兰/阀门/管件分类，含非金属全低压）与非标（CUSTOM：电气仪表/设备/其他）。
  */
 @TableName("erp_pricing_item")
@@ -43,11 +43,11 @@ public class ErpPricingItemDO extends BaseDO {
      */
     private String specMode;
     /**
-     * 来源合同清单项编号（仅 CONTRACT_IN，只读溯源，不修改原表）
+     * 历史合同清单溯源编号（归档列，新写入恒为空）
      */
     private Long boqItemId;
     /**
-     * 历史定额迁移溯源编号（erp_eng_quota.id）
+     * 历史定额迁移溯源编号（归档列，新写入恒为空）
      */
     private Long legacyQuotaId;
     /**
@@ -87,25 +87,17 @@ public class ErpPricingItemDO extends BaseDO {
      */
     private String unit;
     /**
-     * 数量（合同内锁定合同工程量；合同外为参考工程量）
+     * 数量（合同内为合同工程量上限；合同外为参考工程量）
      */
     private BigDecimal quantity;
     /**
-     * 单价（合同内锁定合同单价）
+     * 单价（已引用后锁定）
      */
     private BigDecimal unitPrice;
     /**
      * 合价 = quantity × unitPrice
      */
     private BigDecimal amount;
-    /**
-     * 累计已审定计量数量
-     */
-    private BigDecimal measuredQuantity;
-    /**
-     * 累计已审定计量金额
-     */
-    private BigDecimal measuredAmount;
     /**
      * 扩展字段 1（设备类为单重(t)）
      */
