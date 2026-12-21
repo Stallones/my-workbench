@@ -373,5 +373,13 @@ yudao:
       - ${HERMES_MEDIA_DIR:/home/marcus/.hermes/media}
     max-media-bytes: 20971520
     memory-dir: ${ERP_AI_MEMORY_DIR:./data/ai-memory}
+  backup:
+    enabled: ${ERP_BACKUP_ENABLED:false}
+    environment: ${ERP_BACKUP_ENV:DEV}
+    allow-dev-refresh: ${ERP_BACKUP_ALLOW_DEV_REFRESH:false}
+    runner-base-url: ${ERP_BACKUP_RUNNER_URL:http://127.0.0.1:18990}
+    runner-token: ${ERP_BACKUP_RUNNER_TOKEN:}
+    connect-timeout-ms: 3000
+    read-timeout-ms: 30000
 
 debug: false

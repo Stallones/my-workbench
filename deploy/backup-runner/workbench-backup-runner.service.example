@@ -1,0 +1,16 @@
+[Unit]
+Description=my-workbench Layered Backup & Sync Runner
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/marcus/project/my-workbench
+ExecStart=/home/marcus/project/my-workbench/deploy/backup-runner/start-runner.sh
+Restart=on-failure
+RestartSec=10
+Environment=BACKUP_RUNNER_STATE_DIR=/home/marcus/project/my-workbench/.local/backup-runner
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target

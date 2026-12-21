@@ -180,3 +180,9 @@ yudao:
     max-media-bytes: 20971520
     memory-dir: ${ERP_AI_MEMORY_DIR:/data/ai-memory}
     playground-media-dir: ${ERP_AI_PLAYGROUND_MEDIA_DIR:/data/ai-playground-media}
+  backup:
+    enabled: ${ERP_BACKUP_ENABLED:false}
+    environment: PROD
+    allow-dev-refresh: false
+    runner-base-url: ${ERP_BACKUP_RUNNER_URL:http://host.docker.internal:18990}
+    runner-token: ${ERP_BACKUP_RUNNER_TOKEN:}

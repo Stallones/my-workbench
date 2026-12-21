@@ -10,7 +10,7 @@ import org.springframework.context.annotation.Configuration;
  * MCP 模块 Web 与 OpenAPI 分组配置
  */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(McpServerProperties.class)
+@EnableConfigurationProperties({McpServerProperties.class, BackupRunnerProperties.class})
 public class McpWebConfiguration {
 
     /**

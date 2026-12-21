@@ -53,6 +53,11 @@ services:
       AI_CRYPTO_KEY: ${AI_CRYPTO_KEY:?set AI_CRYPTO_KEY}
       ERP_MCP_API_KEY: ${ERP_MCP_API_KEY:-}
       YUDAO_CAPTCHA_ENABLE: ${YUDAO_CAPTCHA_ENABLE:-false}
+      ERP_BACKUP_ENABLED: ${ERP_BACKUP_ENABLED:-false}
+      ERP_BACKUP_ENV: PROD
+      ERP_BACKUP_ALLOW_DEV_REFRESH: "false"
+      ERP_BACKUP_RUNNER_URL: ${ERP_BACKUP_RUNNER_URL:-http://host.docker.internal:18990}
+      ERP_BACKUP_RUNNER_TOKEN: ${ERP_BACKUP_RUNNER_TOKEN:-}
       JAVA_OPTS: ${JAVA_OPTS:--Xms256m -Xmx768m -XX:+UseG1GC -Djava.awt.headless=true -Djava.security.egd=file:/dev/./urandom}
     extra_hosts:
       - "host.docker.internal:host-gateway"
