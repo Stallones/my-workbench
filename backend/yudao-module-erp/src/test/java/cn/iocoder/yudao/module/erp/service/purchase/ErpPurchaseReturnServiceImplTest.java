@@ -192,6 +192,23 @@ class ErpPurchaseReturnServiceImplTest {
         verify(purchaseOrderService).updatePurchaseOrderReturnCount(eq(ORDER_ID), anyMap());
     }
 
+    @Test
+    void returnPurchaseReturnFromPayable_withPendingPayment_throws() {
+        cn.iocoder.yudao.module.erp.construction.service.finance.payable.PaymentReservationQuery query =
+                org.mockito.Mockito.mock(cn.iocoder.yudao.module.erp.construction.service.finance.payable.PaymentReservationQuery.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(purchaseReturnService, "paymentReservationQuery", query);
+        ErpPurchaseReturnDO purchaseReturn = buildPurchaseReturn(ErpAuditStatus.APPROVE.getStatus(),
+                new BigDecimal("400"), 1);
+        when(purchaseReturnMapper.selectByIdForUpdate(RETURN_ID)).thenReturn(purchaseReturn);
+        when(query.hasPendingPayment(DocumentBizTypeConstants.PURCHASE_RETURN, RETURN_ID)).thenReturn(true);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> purchaseReturnService.returnPurchaseReturnFromPayable(RETURN_ID, "退货量有误"))
+                .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.PURCHASE_RETURN_PROCESS_FAIL_PENDING_PAYMENT.getCode());
+    }
+
     // ==================== helper ====================
 
     private ErpPurchaseReturnDO stubApprove(BigDecimal totalPrice) {

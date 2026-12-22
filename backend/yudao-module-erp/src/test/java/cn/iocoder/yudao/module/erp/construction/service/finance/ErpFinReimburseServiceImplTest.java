@@ -956,6 +956,37 @@ class ErpFinReimburseServiceImplTest {
         assertThat(costCaptor.getValue().getAmount()).isEqualByComparingTo("180.000000");
     }
 
+    @Test
+    void returnReimburseFromUpstream_regularPayable_throws() {
+        ErpFinReimburseDO approved = reimburseDraft(new BigDecimal("180.000000"));
+        approved.setStatus(ReimburseStatusEnum.APPROVED.getStatus());
+        approved.setPayWithSalary(false);
+        when(reimburseMapper.selectByIdForUpdate(REIMBURSE_ID)).thenReturn(approved);
+
+        assertThatThrownBy(() -> reimburseService.returnReimburseFromUpstream(REIMBURSE_ID))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYABLE_RETURN_MUST_USE_PAYABLE.getCode());
+        verify(reimburseMapper, never()).update(isNull(), any());
+    }
+
+    @Test
+    void returnReimburseFromUpstream_payWithSalary_allowsAndWithReasonRecordsComment() {
+        ErpFinReimburseDO approved = reimburseDraft(new BigDecimal("180.000000"));
+        approved.setStatus(ReimburseStatusEnum.APPROVED.getStatus());
+        approved.setPayWithSalary(true);
+        approved.setApprovedAmount(new BigDecimal("180.000000"));
+        when(reimburseMapper.selectByIdForUpdate(REIMBURSE_ID)).thenReturn(approved);
+        when(reimburseMapper.update(isNull(), any())).thenReturn(1);
+
+        reimburseService.returnReimburseFromUpstream(REIMBURSE_ID);
+        reimburseService.returnReimburse(REIMBURSE_ID, "发票不清");
+
+        verify(documentEventService).record(eq(DocumentBizTypeConstants.REIMBURSE), eq(REIMBURSE_ID),
+                eq("RETURN"), eq(ReimburseStatusEnum.APPROVED.getStatus()),
+                eq(ReimburseStatusEnum.DRAFT.getStatus()), isNull(), eq("发票不清"), isNull());
+    }
+
     // ========== 构造辅助 ==========
 
     private static ReimburseAttachmentSaveReqVO attachmentReq(String fileUrl) {

@@ -37,10 +37,12 @@ import cn.iocoder.yudao.module.erp.construction.enums.PaymentStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
 import cn.iocoder.yudao.module.erp.construction.service.common.ErpConfirmUserSupport;
+import cn.iocoder.yudao.module.erp.construction.service.project.ErpDocumentEventService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import jakarta.annotation.Resource;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
@@ -99,6 +101,8 @@ public class ErpMachineSettlementServiceImpl implements ErpMachineSettlementServ
     private PaymentReservationQuery paymentReservationQuery;
     @Resource
     private ErpConfirmUserSupport confirmUserSupport;
+    @Autowired(required = false)
+    private ErpDocumentEventService documentEventService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -266,6 +270,12 @@ public class ErpMachineSettlementServiceImpl implements ErpMachineSettlementServ
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void voidSettlement(Long id) {
+        voidSettlement(id, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void voidSettlement(Long id, String returnReason) {
         ErpMachineSettlementDO settlement = getSettlementForUpdate(id);
         if (!Objects.equals(settlement.getStatus(), MachineSettlementStatusEnum.CONFIRMED.getStatus())) {
             throw exception(MACHINE_SETTLEMENT_VOID_FAIL_STATUS, id);
@@ -287,6 +297,11 @@ public class ErpMachineSettlementServiceImpl implements ErpMachineSettlementServ
                         .set(ErpMachineSettlementDO::getStatus, MachineSettlementStatusEnum.VOID.getStatus()));
         if (updated == 0) {
             throw exception(MACHINE_SETTLEMENT_VOID_FAIL_STATUS, id);
+        }
+        if (documentEventService != null) {
+            documentEventService.record(DocumentBizTypeConstants.MACHINE_SETTLEMENT, id, "RETURN",
+                    MachineSettlementStatusEnum.CONFIRMED.getStatus(), MachineSettlementStatusEnum.VOID.getStatus(),
+                    null, StrUtil.trimToNull(returnReason), null);
         }
     }
 

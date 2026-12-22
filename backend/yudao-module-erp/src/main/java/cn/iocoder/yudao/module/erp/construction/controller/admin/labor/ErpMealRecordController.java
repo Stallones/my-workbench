@@ -131,12 +131,12 @@ public class ErpMealRecordController {
     }
 
     @PostMapping("/unconfirm")
-    @Operation(summary = "退回历史直进餐费记录回草稿")
+    @Operation(summary = "退回历史直进餐费记录（已收口至应付台账）")
     @Parameter(name = "id", description = "编号", required = true)
     @PreAuthorize("@ss.hasPermission('erp:meal-record:unconfirm')")
     public CommonResult<Boolean> unconfirmMealRecord(@RequestParam("id") Long id) {
-        mealRecordService.unconfirmMealRecord(id);
-        return success(true);
+        throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception(
+                cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYABLE_RETURN_MUST_USE_PAYABLE);
     }
 
     @GetMapping("/settlement/page")
@@ -164,12 +164,12 @@ public class ErpMealRecordController {
     }
 
     @PostMapping("/settlement/return")
-    @Operation(summary = "退回餐费汇总应付单（解绑全部子记录回草稿）")
+    @Operation(summary = "退回餐费汇总应付单（已收口至应付台账）")
     @Parameter(name = "id", description = "汇总单编号", required = true)
     @PreAuthorize("@ss.hasPermission('erp:meal-record:unconfirm')")
     public CommonResult<Boolean> returnMealSettlement(@RequestParam("id") Long id) {
-        mealRecordService.returnMealSettlement(id);
-        return success(true);
+        throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception(
+                cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYABLE_RETURN_MUST_USE_PAYABLE);
     }
 
     @DeleteMapping("/delete")

@@ -22,6 +22,7 @@ const ROUTES = {
   'attendance-meal-matrix': '/erp/labor/attendance-meal-matrix',
   'daily-record': '/erp/labor/daily-record',
   'meal-record': '/erp/labor/meal-record',
+  'payable-hub': '/erp/finance/payable-hub',
   'work-log-detail': '/erp/labor/work-log-detail',
 };
 
@@ -29,6 +30,8 @@ const FIXTURE_MEAL_RECORD_ID = 9003003;
 const FIXTURE_MEAL_RECORD_NO = 'WGVERIFY-CF-20261110-L';
 const FIXTURE_WORK_LOG_ID = 9001002;
 const FIXTURE_WORK_LOG_NO = 'WGVERIFY-WL-20261110';
+const MEAL_ACTIVE_TAB = '.meal-record-page .ant-tabs-tabpane-active';
+const PAYABLE_ACTIVE_TAB = '.finance-hub .ant-tabs-tabpane-active';
 
 const KNOWN_PRODUCT_ISSUES = [];
 
@@ -87,6 +90,26 @@ function dateStringFromApi(value) {
   throw new Error(
     `Cannot convert API date value ${shorten(value)} to YYYY-MM-DD.`,
   );
+}
+
+function mealSettlementQuery(settlementId) {
+  return [
+    'SELECT COALESCE(json_agg(json_build_object(',
+    "  'id', id,",
+    "  'no', no,",
+    "  'projectId', project_id,",
+    "  'recordCount', record_count,",
+    "  'mealCount', meal_count,",
+    "  'lunchCount', lunch_count,",
+    "  'dinnerCount', dinner_count,",
+    "  'totalAmount', total_amount,",
+    "  'paidAmount', paid_amount,",
+    "  'status', status,",
+    "  'deleted', deleted",
+    ") ORDER BY id), '[]'::json)",
+    'FROM erp_meal_settlement',
+    `WHERE id = ${Number(settlementId)}`,
+  ].join('\n');
 }
 
 function projectCostQuery(sourceType, sourceId) {
@@ -271,6 +294,26 @@ async function clickSegmented(scope, label) {
     .first();
   await item.waitFor({ state: 'visible', timeout: 10000 });
   await item.click();
+}
+
+async function clickAntTab(scope, label) {
+  const tab = scope
+    .locator('.ant-tabs-tab')
+    .filter({ hasText: exactMatcher(label) })
+    .first();
+  await tab.waitFor({ state: 'visible', timeout: 10000 });
+  await tab.click();
+  const page = scope.page();
+  await waitFor(
+    `tab ${label} active`,
+    async () => {
+      const activeTab = scope.locator('.ant-tabs-tab-active').first();
+      const text = compactText(await activeTab.innerText());
+      return exactMatcher(label).test(text);
+    },
+    { timeoutMs: 10000 },
+  );
+  await page.waitForTimeout(100);
 }
 
 async function selectAntOption(selectLocator, optionLabel) {
@@ -1060,19 +1103,19 @@ async function driveMealRecord(env) {
     ROUTES['meal-record'],
     'reached meal ledger via sidebar',
   );
-  await waitForVxeRow(page, '.meal-record-page', FIXTURE_MEAL_RECORD_NO);
+  await waitForVxeRow(page, MEAL_ACTIVE_TAB, FIXTURE_MEAL_RECORD_NO);
   await waitFor(
     'meal summary loaded',
     async () => {
       const summary = await readDescriptions(
-        page.locator('.meal-record-page .ant-descriptions').first(),
+        page.locator(`${MEAL_ACTIVE_TAB} .ant-descriptions`).first(),
       );
       return summary['记录数'] === '4';
     },
     { timeoutMs: 15000 },
   );
   const summary = await readDescriptions(
-    page.locator('.meal-record-page .ant-descriptions').first(),
+    page.locator(`${MEAL_ACTIVE_TAB} .ant-descriptions`).first(),
   );
   checker.equal(summary['记录数'], '4', 'meal ledger record count 4');
   checker.equal(
@@ -1081,12 +1124,20 @@ async function driveMealRecord(env) {
     'meal ledger total portions 8 (4 / 4)',
   );
   checker.equal(summary['餐费总额'], '¥186.00', 'meal ledger total amount');
-  checker.equal(summary['已付总额'], '¥0.00', 'meal ledger paid amount');
-  checker.equal(summary['未付总额'], '¥186.00', 'meal ledger unpaid amount');
+  checker.equal(
+    summary['待入应付总额'],
+    '¥116.00',
+    'meal ledger draft amount',
+  );
+  checker.equal(
+    summary['已入应付总额'],
+    '¥70.00',
+    'meal ledger confirmed amount',
+  );
 
   const expectedRows = [
     {
-      contains: ['2026-11-11', '晚餐', '25.00', '50.00', '已确认'],
+      contains: ['2026-11-11', '晚餐', '25.00', '50.00', '已入应付', '历史直进'],
       no: 'WGVERIFY-CF-20261111-D',
     },
     {
@@ -1098,12 +1149,12 @@ async function driveMealRecord(env) {
       no: 'WGVERIFY-CF-20261102-D',
     },
     {
-      contains: ['2026-11-02', '中餐', '20.00', '20.00', '已确认'],
+      contains: ['2026-11-02', '中餐', '20.00', '20.00', '已入应付', '历史直进'],
       no: 'WGVERIFY-CF-20261102-L',
     },
   ];
   for (const expectedRow of expectedRows) {
-    const row = await waitForVxeRow(page, '.meal-record-page', expectedRow.no);
+    const row = await waitForVxeRow(page, MEAL_ACTIVE_TAB, expectedRow.no);
     for (const part of expectedRow.contains) {
       checker.includes(
         row.text,
@@ -1114,12 +1165,7 @@ async function driveMealRecord(env) {
   }
   await snap(page, evidenceDir, 'screenshots/meal-record-ledger.png', checker);
 
-  await clickVxeAction(
-    page,
-    '.meal-record-page',
-    FIXTURE_MEAL_RECORD_NO,
-    '去登记页',
-  );
+  await clickVxeAction(page, MEAL_ACTIVE_TAB, FIXTURE_MEAL_RECORD_NO, '编辑');
   await page.waitForURL(
     (url) =>
       url.pathname === ROUTES['daily-record'] &&
@@ -1133,7 +1179,7 @@ async function driveMealRecord(env) {
     .locator('.daily-record-page')
     .waitFor({ state: 'visible', timeout: 15000 });
   await waitFor(
-    'meal ledger 去登记页 opens daily record meal context',
+    'meal ledger 编辑 opens daily record meal context',
     async () => {
       const text = compactText(
         await page.locator('.daily-record-page').innerText(),
@@ -1152,7 +1198,7 @@ async function driveMealRecord(env) {
   );
   checker.assert(
     true,
-    'meal ledger 去登记页 opens /erp/labor/daily-record for 2026-11-10 lunch',
+    'meal ledger 编辑 opens /erp/labor/daily-record for 2026-11-10 lunch',
     page.url(),
   );
   await snap(
@@ -1165,14 +1211,19 @@ async function driveMealRecord(env) {
   await page
     .locator('.meal-record-page')
     .waitFor({ state: 'visible', timeout: 15000 });
-  await waitForVxeRow(page, '.meal-record-page', FIXTURE_MEAL_RECORD_NO);
+  await waitForVxeRow(page, MEAL_ACTIVE_TAB, FIXTURE_MEAL_RECORD_NO);
 
-  await clickVxeAction(
+  const detailRowInfo = await waitForVxeRow(
     page,
-    '.meal-record-page',
+    MEAL_ACTIVE_TAB,
     FIXTURE_MEAL_RECORD_NO,
-    '明细',
   );
+  await vxeMainRows(page, MEAL_ACTIVE_TAB)
+    .nth(detailRowInfo.index)
+    .locator('button')
+    .filter({ hasText: exactMatcher(FIXTURE_MEAL_RECORD_NO) })
+    .first()
+    .click();
   const drawer = page
     .locator('div[role="dialog"].z-popup')
     .filter({ hasText: '餐费记录明细' })
@@ -1227,46 +1278,33 @@ async function driveMealRecord(env) {
     .click();
   await drawer.waitFor({ state: 'hidden', timeout: 5000 });
 
-  const beforeCosts = parseDbJson(
-    await dbQuery(projectCostQuery('MEAL_RECORD', FIXTURE_MEAL_RECORD_ID)),
-    'meal costs before confirm',
-  );
-  checker.equal(
-    beforeCosts.length,
-    0,
-    'fresh seed has no erp_project_cost rows for draft meal 9003003',
-  );
-  const beforeCostPage = await apiGet(
+  const beforeSettlementPage = await apiGet(
     backendUrl,
-    `/admin-api/erp/project-cost/page?projectId=900001&sourceType=MEAL_RECORD&sourceId=${FIXTURE_MEAL_RECORD_ID}&pageNo=1&pageSize=50`,
+    '/admin-api/erp/construction/meal-record/settlement/page?projectId=900001&pageNo=1&pageSize=20',
     token,
   );
   checker.equal(
-    beforeCostPage.total,
+    beforeSettlementPage.total,
     0,
-    'API project-cost page empty before meal confirm',
+    'API meal settlement page empty before confirm',
   );
 
-  await clickVxeAction(
-    page,
-    '.meal-record-page',
-    FIXTURE_MEAL_RECORD_NO,
-    '确认入应付',
-  );
+  await clickVxeAction(page, MEAL_ACTIVE_TAB, FIXTURE_MEAL_RECORD_NO, '确认');
   await confirmPopconfirm(
     page,
-    '确认入应付并计入项目费用成本吗？',
+    '确认后将生成 1 张餐费汇总应付单并计入项目成本，确认继续？',
     checker,
     'meal confirm popconfirm title',
   );
   await expectToast(
     page,
-    '确认成功，已进入应付台账',
+    '确认成功，生成汇总应付单',
     checker,
     'meal confirm toast',
   );
-  await waitForVxeRowText(page, '.meal-record-page', FIXTURE_MEAL_RECORD_NO, [
-    '已确认',
+  await waitForVxeRowText(page, MEAL_ACTIVE_TAB, FIXTURE_MEAL_RECORD_NO, [
+    '已入应付',
+    'CFHZ',
   ]);
   const confirmedMeal = await apiGet(
     backendUrl,
@@ -1283,40 +1321,135 @@ async function driveMealRecord(env) {
     'meal 9003003 confirmTime set after confirm',
     confirmedMeal.confirmTime,
   );
+  checker.assert(
+    Number(confirmedMeal.settlementId) > 0,
+    'meal 9003003 settlementId set after confirm',
+    confirmedMeal.settlementId,
+  );
+  checker.assert(
+    String(confirmedMeal.settlementNo ?? '').startsWith('CFHZ'),
+    'meal 9003003 settlementNo starts with CFHZ',
+    confirmedMeal.settlementNo,
+  );
+  const settlementId = Number(confirmedMeal.settlementId);
+  const settlementNo = String(confirmedMeal.settlementNo);
+  checker.recordApi('confirmedMeal', {
+    confirmTime: confirmedMeal.confirmTime,
+    id: confirmedMeal.id,
+    no: confirmedMeal.no,
+    settlementId,
+    settlementNo,
+    status: confirmedMeal.status,
+  });
+
+  const settlementDetail = await apiGet(
+    backendUrl,
+    `/admin-api/erp/construction/meal-record/settlement/get?id=${settlementId}`,
+    token,
+  );
+  checker.equal(
+    settlementDetail.no,
+    settlementNo,
+    'settlement detail no matches meal record',
+  );
+  checker.equal(
+    Number(settlementDetail.projectId),
+    900001,
+    'settlement detail projectId 900001',
+  );
+  checker.equal(
+    Number(settlementDetail.recordCount),
+    1,
+    'settlement detail recordCount 1',
+  );
+  checker.equal(
+    Number(settlementDetail.mealCount),
+    3,
+    'settlement detail mealCount 3',
+  );
+  checker.equal(
+    Number(settlementDetail.lunchCount),
+    3,
+    'settlement detail lunchCount 3',
+  );
+  checker.equal(
+    Number(settlementDetail.dinnerCount),
+    0,
+    'settlement detail dinnerCount 0',
+  );
+  checker.equal(
+    Number(settlementDetail.totalAmount),
+    66,
+    'settlement detail totalAmount 66',
+  );
+  checker.equal(
+    Number(settlementDetail.status),
+    10,
+    'settlement detail status 10',
+  );
+  checker.equal(
+    (settlementDetail.records ?? []).length,
+    1,
+    'settlement detail includes 1 record',
+  );
+  checker.recordApi('mealSettlement', {
+    dinnerCount: settlementDetail.dinnerCount,
+    id: settlementDetail.id,
+    lunchCount: settlementDetail.lunchCount,
+    mealCount: settlementDetail.mealCount,
+    no: settlementDetail.no,
+    projectId: settlementDetail.projectId,
+    recordCount: settlementDetail.recordCount,
+    status: settlementDetail.status,
+    totalAmount: settlementDetail.totalAmount,
+  });
+
   const costsAfterConfirm = parseDbJson(
-    await dbQuery(projectCostQuery('MEAL_RECORD', FIXTURE_MEAL_RECORD_ID)),
-    'meal costs after confirm',
+    await dbQuery(projectCostQuery('MEAL_SETTLEMENT', settlementId)),
+    'meal settlement costs after confirm',
   );
   checker.equal(
     costsAfterConfirm.length,
     1,
-    'meal confirm creates a single project cost row',
+    'meal confirm creates a single MEAL_SETTLEMENT project cost row',
   );
   const [originalCost] = costsAfterConfirm;
   checker.equal(
     Number(originalCost.projectId),
     900001,
-    'meal cost row projectId 900001',
+    'meal settlement cost row projectId 900001',
   );
-  checker.equal(Number(originalCost.amount), 66, 'meal cost row amount 66');
-  checker.equal(Number(originalCost.direction), 1, 'meal cost row direction 1');
+  checker.equal(
+    Number(originalCost.amount),
+    66,
+    'meal settlement cost row amount 66',
+  );
+  checker.equal(
+    Number(originalCost.direction),
+    1,
+    'meal settlement cost row direction 1',
+  );
   checker.assert(
     originalCost.reversalOf === null,
-    'meal cost row has no reversalOf',
+    'meal settlement cost row has no reversalOf',
     originalCost.reversalOf,
   );
-  checker.equal(Number(originalCost.deleted), 0, 'meal cost row not deleted');
+  checker.equal(
+    Number(originalCost.deleted),
+    0,
+    'meal settlement cost row not deleted',
+  );
   checker.recordDb('mealCostAfterConfirm', costsAfterConfirm);
 
   const costPageAfterConfirm = await apiGet(
     backendUrl,
-    `/admin-api/erp/project-cost/page?projectId=900001&sourceType=MEAL_RECORD&sourceId=${FIXTURE_MEAL_RECORD_ID}&pageNo=1&pageSize=50`,
+    `/admin-api/erp/project-cost/page?projectId=900001&sourceType=MEAL_SETTLEMENT&sourceId=${settlementId}&pageNo=1&pageSize=50`,
     token,
   );
   checker.equal(
     costPageAfterConfirm.total,
     1,
-    'API project-cost page shows 1 row after meal confirm',
+    'API project-cost page shows 1 MEAL_SETTLEMENT row after confirm',
   );
   checker.equal(
     Number(costPageAfterConfirm.list[0].amount),
@@ -1330,90 +1463,259 @@ async function driveMealRecord(env) {
     checker,
   );
 
-  await clickVxeAction(
-    page,
-    '.meal-record-page',
-    FIXTURE_MEAL_RECORD_NO,
-    '反确认',
-  );
-  await confirmPopconfirm(
-    page,
-    '反确认后将移出应付台账并反冲成本，确认继续？',
-    checker,
-    'meal unconfirm popconfirm title',
-  );
-  await expectToast(page, '已反确认回草稿', checker, 'meal unconfirm toast');
-  await waitForVxeRowText(page, '.meal-record-page', FIXTURE_MEAL_RECORD_NO, [
-    '草稿',
+  await clickAntTab(page.locator('.meal-record-page'), '餐费汇总单');
+  await waitForVxeRowText(page, MEAL_ACTIVE_TAB, settlementNo, [
+    '2026-11-10',
+    '66.00',
+    '未付',
   ]);
+  const settlementSummary = await readDescriptions(
+    page.locator(`${MEAL_ACTIVE_TAB} .ant-descriptions`).first(),
+  );
+  checker.equal(settlementSummary['汇总单数'], '1', 'settlement count 1');
+  checker.equal(
+    settlementSummary['含餐次记录'],
+    '1 条',
+    'settlement record count 1 条',
+  );
+  checker.equal(
+    settlementSummary['总餐次（中 / 晚）'],
+    '3（3 / 0）',
+    'settlement total portions 3 (3 / 0)',
+  );
+  checker.equal(
+    settlementSummary['应付总额'],
+    '¥66.00',
+    'settlement total amount ¥66.00',
+  );
+  checker.equal(
+    settlementSummary['已付总额'],
+    '¥0.00',
+    'settlement paid amount ¥0.00',
+  );
+  checker.equal(
+    settlementSummary['未付总额'],
+    '¥66.00',
+    'settlement unpaid amount ¥66.00',
+  );
+
+  const settlementRowInfo = await waitForVxeRow(
+    page,
+    MEAL_ACTIVE_TAB,
+    settlementNo,
+  );
+  await vxeMainRows(page, MEAL_ACTIVE_TAB)
+    .nth(settlementRowInfo.index)
+    .locator('button')
+    .filter({ hasText: exactMatcher(settlementNo) })
+    .first()
+    .click();
+  const settlementDrawer = page
+    .locator('div[role="dialog"].z-popup')
+    .filter({ hasText: '餐费汇总应付单详情' })
+    .first();
+  await settlementDrawer.waitFor({ state: 'visible', timeout: 10000 });
+  await waitFor(
+    'meal settlement detail drawer loaded',
+    async () => {
+      const count = await settlementDrawer
+        .locator('.vxe-table--main-wrapper .vxe-body--row')
+        .count();
+      const text = compactText(await settlementDrawer.innerText());
+      return count === 1 && text.includes(FIXTURE_MEAL_RECORD_NO);
+    },
+    { timeoutMs: 10000 },
+  );
+  const settlementDrawerText = compactText(await settlementDrawer.innerText());
+  for (const expected of [
+    settlementNo,
+    '验收项目 2026年11月',
+    '66.00',
+    '2026-11-10',
+    FIXTURE_MEAL_RECORD_NO,
+  ]) {
+    checker.includes(
+      settlementDrawerText,
+      expected,
+      `meal settlement drawer shows ${expected}`,
+    );
+  }
+  await snap(
+    page,
+    evidenceDir,
+    'screenshots/meal-record-settlement-detail.png',
+    checker,
+  );
+  await settlementDrawer
+    .locator('button')
+    .filter({ hasText: /取\s*消/ })
+    .first()
+    .click();
+  await settlementDrawer.waitFor({ state: 'hidden', timeout: 5000 });
+
+  await clickVxeAction(page, MEAL_ACTIVE_TAB, settlementNo, '去应付台账');
+  await page.waitForURL(
+    (url) =>
+      url.pathname === ROUTES['payable-hub'] &&
+      url.searchParams.get('tab') === 'payable',
+    { timeout: 15000 },
+  );
+  await page
+    .locator('.finance-hub')
+    .waitFor({ state: 'visible', timeout: 15000 });
+  await clickSegmented(page.locator(PAYABLE_ACTIVE_TAB), '餐费');
+  await waitForVxeRow(page, PAYABLE_ACTIVE_TAB, settlementNo);
+  await clickVxeAction(page, PAYABLE_ACTIVE_TAB, settlementNo, '退回');
+  const returnModal = page
+    .locator('div[role="dialog"]')
+    .filter({ hasText: `退回源单 - ${settlementNo}` })
+    .first();
+  await returnModal.waitFor({ state: 'visible', timeout: 10000 });
+  const returnModalText = compactText(await returnModal.innerText());
+  checker.includes(
+    returnModalText,
+    '退回后将解散该餐费汇总单、移出应付台账、反冲项目成本，并释放所含餐费记录回草稿。',
+    'payable return modal warning copy',
+  );
+  await returnModal
+    .locator(
+      'textarea[placeholder="请填写退回原因，便于业务端修改后重新推送"]',
+    )
+    .fill('验收退回测试');
+  const confirmReturnBtn = returnModal
+    .locator('button.ant-btn-primary')
+    .filter({ hasText: /确\s*认/ })
+    .first();
+  if ((await confirmReturnBtn.count()) > 0) {
+    await confirmReturnBtn.click();
+  } else {
+    await returnModal.locator('button.ant-btn-primary').last().click();
+  }
+  await expectToast(
+    page,
+    '已退回源单，业务端可修改后重新提交',
+    checker,
+    'payable return toast',
+  );
+  await returnModal.waitFor({ state: 'hidden', timeout: 10000 });
+  await waitForVxeRowAbsent(page, PAYABLE_ACTIVE_TAB, settlementNo);
+  await snap(
+    page,
+    evidenceDir,
+    'screenshots/meal-record-payable-returned.png',
+    checker,
+  );
+
+  await navigateViaSidebar(page, ROUTES['meal-record']);
+  await page
+    .locator('.meal-record-page')
+    .waitFor({ state: 'visible', timeout: 15000 });
+  await clickAntTab(page.locator('.meal-record-page'), '餐费明细');
+  const revertedRowText = await waitForVxeRowText(
+    page,
+    MEAL_ACTIVE_TAB,
+    FIXTURE_MEAL_RECORD_NO,
+    ['草稿'],
+  );
+  checker.assert(
+    !revertedRowText.includes(settlementNo),
+    'reverted meal record row no longer shows settlement no',
+    revertedRowText,
+  );
   const revertedMeal = await apiGet(
     backendUrl,
     `/admin-api/erp/construction/meal-record/get?id=${FIXTURE_MEAL_RECORD_ID}`,
     token,
   );
-  checker.equal(
-    revertedMeal.status,
-    0,
-    'meal 9003003 status 0 after unconfirm',
-  );
+  checker.equal(revertedMeal.status, 0, 'meal 9003003 status 0 after return');
   checker.assert(
     !revertedMeal.confirmTime,
-    'meal 9003003 confirmTime cleared after unconfirm',
+    'meal 9003003 confirmTime cleared after return',
     revertedMeal.confirmTime,
   );
+  checker.assert(
+    !revertedMeal.settlementId,
+    'meal 9003003 settlementId cleared after return',
+    revertedMeal.settlementId,
+  );
+  checker.assert(
+    !revertedMeal.settlementNo,
+    'meal 9003003 settlementNo cleared after return',
+    revertedMeal.settlementNo,
+  );
 
-  const costsAfterUnconfirm = parseDbJson(
-    await dbQuery(projectCostQuery('MEAL_RECORD', FIXTURE_MEAL_RECORD_ID)),
-    'meal costs after unconfirm',
+  const settlementAfterReturn = parseDbJson(
+    await dbQuery(mealSettlementQuery(settlementId)),
+    'meal settlement after return',
   );
-  checker.recordDb('mealCostAfterUnconfirm', costsAfterUnconfirm);
+  checker.recordDb('mealSettlementAfterReturn', settlementAfterReturn);
   checker.equal(
-    costsAfterUnconfirm.length,
-    2,
-    'meal unconfirm creates reversal cost row alongside original',
+    settlementAfterReturn.length,
+    1,
+    'meal settlement row remains for audit after return',
   );
-  const positiveCost = costsAfterUnconfirm.find(
+  checker.equal(
+    Number(settlementAfterReturn[0].deleted),
+    1,
+    'meal settlement row logically deleted after return',
+  );
+
+  const costsAfterReturn = parseDbJson(
+    await dbQuery(projectCostQuery('MEAL_SETTLEMENT', settlementId)),
+    'meal settlement costs after return',
+  );
+  checker.recordDb('mealCostAfterReturn', costsAfterReturn);
+  checker.equal(
+    costsAfterReturn.length,
+    2,
+    'meal settlement return creates reversal cost row alongside original',
+  );
+  const positiveCost = costsAfterReturn.find(
     (row) => Number(row.direction) === 1,
   );
-  const reversalCost = costsAfterUnconfirm.find(
+  const reversalCost = costsAfterReturn.find(
     (row) => Number(row.direction) === -1,
   );
   checker.assert(
     Boolean(positiveCost),
-    'original cost row remains',
-    costsAfterUnconfirm,
+    'original settlement cost row remains',
+    costsAfterReturn,
   );
   checker.assert(
     Boolean(reversalCost),
-    'reversal cost row exists',
-    costsAfterUnconfirm,
+    'reversal settlement cost row exists',
+    costsAfterReturn,
   );
-  checker.equal(Number(positiveCost.amount), 66, 'original cost row amount 66');
+  checker.equal(
+    Number(positiveCost.amount),
+    66,
+    'original settlement cost row amount 66',
+  );
   checker.equal(
     Number(reversalCost.amount),
     -66,
-    'reversal cost row amount -66',
+    'reversal settlement cost row amount -66',
   );
   checker.equal(
     Number(reversalCost.reversalOf),
     Number(positiveCost.id),
-    'reversal cost points at original cost id',
+    'reversal cost points at original settlement cost id',
   );
   checker.equal(
     Number(positiveCost.amount) + Number(reversalCost.amount),
     0,
-    'cost reversal nets to zero',
+    'settlement cost reversal nets to zero',
   );
   checker.equal(Number(reversalCost.deleted), 0, 'reversal row not deleted');
-  const costPageAfterUnconfirm = await apiGet(
+  const costPageAfterReturn = await apiGet(
     backendUrl,
-    `/admin-api/erp/project-cost/page?projectId=900001&sourceType=MEAL_RECORD&sourceId=${FIXTURE_MEAL_RECORD_ID}&pageNo=1&pageSize=50`,
+    `/admin-api/erp/project-cost/page?projectId=900001&sourceType=MEAL_SETTLEMENT&sourceId=${settlementId}&pageNo=1&pageSize=50`,
     token,
   );
   checker.equal(
-    costPageAfterUnconfirm.total,
+    costPageAfterReturn.total,
     2,
-    'API project-cost page shows original + reversal after unconfirm',
+    'API project-cost page shows original + reversal after settlement return',
   );
   await snap(
     page,
@@ -1839,49 +2141,48 @@ async function driveDailyRecord(env) {
 
   const saveMeal = page
     .locator('.daily-record-page button')
-    .filter({ hasText: exactMatcher('保存并确认入应付') })
+    .filter({ hasText: exactMatcher('保存草稿') })
     .first();
   await saveMeal.click();
   await expectToast(
     page,
-    '餐费已保存并确认入应付',
+    '餐费草稿已保存',
     checker,
-    'meal confirm toast from daily record',
+    'meal draft save toast from daily record',
   );
   await page
     .locator('.ant-tag')
-    .filter({ hasText: '中餐：已确认（已入应付）' })
+    .filter({ hasText: '中餐：草稿（可编辑）' })
     .first()
     .waitFor({ state: 'visible', timeout: 10000 });
   await waitFor(
-    'meal header status updated',
+    'meal header status updated to draft',
     async () => {
       const headerText = compactText(
         await page.locator('.daily-record-page .ant-card').first().innerText(),
       );
-      return headerText.includes('中餐：已确认');
+      return headerText.includes('中餐：草稿');
     },
     { timeoutMs: 10000 },
   );
   checker.assert(
-    await saveMeal.isDisabled(),
-    '保存并确认入应付 disabled after meal confirm',
-    'disabled',
+    await saveMeal.isEnabled(),
+    '保存草稿 remains enabled after draft save',
+    'enabled',
   );
   await page
     .locator('.daily-record-page button')
-    .filter({ hasText: /反确认回草稿/ })
+    .filter({ hasText: exactMatcher('删除草稿') })
     .first()
     .waitFor({ state: 'visible', timeout: 10000 });
-  for (const workerName of ['验收甲', '验收乙', '验收丙']) {
-    checker.assert(
-      (await dailyRow(page, workerName)
-        .locator('.ant-select-disabled')
-        .count()) > 0,
-      `${workerName} meal select disabled after confirm`,
-      'disabled',
-    );
-  }
+  await waitFor(
+    'saved meal draft number displayed',
+    async () =>
+      compactText(await page.locator('.daily-record-page').innerText()).includes(
+        '单号：CF',
+      ),
+    { timeoutMs: 10000 },
+  );
 
   const mealRecord = await apiGet(
     backendUrl,
@@ -1893,7 +2194,12 @@ async function driveDailyRecord(env) {
     'meal record created for 2026-11-09 LUNCH',
     mealRecord,
   );
-  checker.equal(mealRecord.status, 10, 'saved meal record status 10');
+  checker.equal(mealRecord.status, 0, 'saved meal record status 0 (草稿)');
+  checker.assert(
+    !mealRecord.settlementId,
+    'saved draft meal record has no settlementId',
+    mealRecord.settlementId,
+  );
   checker.equal(
     Number(mealRecord.mealCount),
     3,
@@ -1936,6 +2242,7 @@ async function driveDailyRecord(env) {
     })),
     mealCount: mealRecord.mealCount,
     no: mealRecord.no,
+    settlementId: mealRecord.settlementId ?? null,
     status: mealRecord.status,
     totalAmount: mealRecord.totalAmount,
   });
@@ -1946,29 +2253,50 @@ async function driveDailyRecord(env) {
   checker.recordDb('dailyMealCost', mealCosts);
   checker.equal(
     mealCosts.length,
-    1,
-    'daily record meal confirm creates one project cost row',
-  );
-  checker.equal(
-    Number(mealCosts[0].projectId),
-    900001,
-    'daily meal cost projectId 900001',
-  );
-  checker.equal(Number(mealCosts[0].amount), 66, 'daily meal cost amount 66');
-  checker.equal(
-    Number(mealCosts[0].direction),
-    1,
-    'daily meal cost direction 1',
-  );
-  checker.assert(
-    mealCosts[0].reversalOf === null,
-    'daily meal cost has no reversalOf',
-    mealCosts[0].reversalOf,
+    0,
+    'saving meal draft creates zero project cost rows',
   );
   await snap(
     page,
     evidenceDir,
-    'screenshots/daily-record-meal-confirmed.png',
+    'screenshots/daily-record-meal-saved.png',
+    checker,
+  );
+
+  const goMealLedger = page
+    .locator('.daily-record-page button')
+    .filter({ hasText: exactMatcher('前往餐费台账') })
+    .first();
+  await goMealLedger.waitFor({ state: 'visible', timeout: 10000 });
+  await goMealLedger.click();
+  await page.waitForURL((url) => url.pathname === ROUTES['meal-record'], {
+    timeout: 15000,
+  });
+  await page
+    .locator('.meal-record-page')
+    .waitFor({ state: 'visible', timeout: 15000 });
+  // Vben keeps an already-opened meal-record tab alive; refresh via the Search button.
+  await page
+    .locator(MEAL_ACTIVE_TAB)
+    .locator('button')
+    .filter({ hasText: /搜\s*索/ })
+    .first()
+    .click();
+  const linkedMealRow = await waitForVxeRowText(
+    page,
+    MEAL_ACTIVE_TAB,
+    mealRecord.no,
+    ['2026-11-09', '中餐', '66.00', '草稿'],
+  );
+  checker.includes(
+    linkedMealRow,
+    mealRecord.no,
+    'daily record 前往餐费台账 shows saved draft meal row',
+  );
+  await snap(
+    page,
+    evidenceDir,
+    'screenshots/daily-record-meal-ledger-link.png',
     checker,
   );
 }

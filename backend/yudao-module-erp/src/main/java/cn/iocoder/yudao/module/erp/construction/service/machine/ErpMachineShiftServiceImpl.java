@@ -32,6 +32,8 @@ import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import jakarta.annotation.Resource;
+import cn.iocoder.yudao.module.erp.construction.service.project.ErpDocumentEventService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
@@ -89,6 +91,8 @@ public class ErpMachineShiftServiceImpl implements ErpMachineShiftService {
     private PaymentReservationQuery paymentReservationQuery;
     @Resource
     private ErpConfirmUserSupport confirmUserSupport;
+    @Autowired(required = false)
+    private ErpDocumentEventService documentEventService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -360,6 +364,12 @@ public class ErpMachineShiftServiceImpl implements ErpMachineShiftService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void unconfirmShift(Long id) {
+        unconfirmShift(id, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void unconfirmShift(Long id, String returnReason) {
         // 1. 行锁并校验已确认且未被月结占用
         ErpMachineShiftDO shift = getShiftForUpdate(id);
         if (shift.getSettlementId() != null) {
@@ -387,6 +397,11 @@ public class ErpMachineShiftServiceImpl implements ErpMachineShiftService {
                 .set(ErpMachineShiftDO::getConfirmedBy, ""));
         if (updated == 0) {
             throw exception(MACHINE_SHIFT_UNCONFIRM_FAIL_STATUS, id);
+        }
+        if (documentEventService != null) {
+            documentEventService.record(DocumentBizTypeConstants.MACHINE_SHIFT, id, "RETURN",
+                    MachineShiftStatusEnum.CONFIRMED.getStatus(), MachineShiftStatusEnum.DRAFT.getStatus(),
+                    null, StrUtil.trimToNull(returnReason), null);
         }
     }
 

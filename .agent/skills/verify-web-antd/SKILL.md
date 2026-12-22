@@ -65,7 +65,7 @@ node .agent/skills/verify-web-antd/scripts/verify.mjs doctor --run-id <run-id>
 | `redisContainer` | The run's Redis container exists, is running, and carries the owner + run-id labels. |
 | `postgres` | `SELECT 1` succeeds through the run's database connection path. |
 | `migration` | Applied Flyway max version equals the latest `V*__*.sql` migration file. |
-| `fixtureSeed` | Read-only verification of exact fixture rows (`projects: 2`, `workers: 5`, `workLogs: 3`, `workLogItems: 4`, `mealRecords: 4`, `mealItems: 6`) and exactly one default project. |
+| `fixtureSeed` | Read-only verification of exact fixture rows (`projects: 3`, `workers: 6`, `workLogs: 4`, `workLogItems: 5`, `mealRecords: 4`, `mealItems: 6`) and exactly one default project. |
 | `redis` | `redis-cli ping` returns `PONG`. |
 | `backendProcess` | Recorded backend PID is alive, start time and PGID match, and cmdline includes `-Dverify.run.id=<run-id>`. |
 | `frontendProcess` | Recorded frontend PID is alive, start time and PGID match, and env includes `VERIFY_RUN_ID=<run-id>`. |
@@ -96,7 +96,7 @@ node .agent/skills/verify-web-antd/scripts/verify.mjs drive --run-id <run-id> --
 3. `daily-record`
 4. `work-log-detail`
 
-The order matters: `daily-record` creates the `2026-11-09` work log (status 5, total 435) and confirmed lunch meal; `work-log-detail` prefers that `2026-11-09` log when present and otherwise falls back to seed fixture `WGVERIFY-WL-20261110` (`2026-11-10`, total 470). Thus `work-log-detail` run alone proves the seed-fixture path, while `daily-record` followed by `work-log-detail` proves the cross-feature unlock path.
+The order matters: `daily-record` creates the `2026-11-09` work log (status 5, total 435) and draft lunch meal (status 0, total 66); `work-log-detail` prefers that `2026-11-09` log when present and otherwise falls back to seed fixture `WGVERIFY-WL-20261110` (`2026-11-10`, total 470). Thus `work-log-detail` run alone proves the seed-fixture path, while `daily-record` followed by `work-log-detail` proves the cross-feature unlock path.
 
 The driver:
 
@@ -109,8 +109,8 @@ The driver:
 Feature recipes:
 
 - [Attendance and meal matrix](./features/attendance-meal-matrix.md) — amount-free attendance/hours/overtime/meal cards, color-coded two-row cells, detail, search, filters, empty project, month bounds, 31-day no-horizontal-scroll layout, API readback.
-- [Meal ledger](./features/meal-record.md) — ledger summary/rows, item drawer, `去登记页` cross-link, confirm into cost ledger, unconfirm reversal.
-- [Daily attendance and meal record](./features/daily-record.md) — attendance capture/lock, `前往工单详情` cross-link, meal capture/confirm, project cost creation.
+- [Meal ledger](./features/meal-record.md) — two-tab ledger (`餐费明细` + `餐费汇总单`), item/settlement drawers, `编辑` cross-link, confirm into `CFHZ` meal settlement + `MEAL_SETTLEMENT` project cost, `去应付台账` handoff to `/erp/finance/payable-hub?tab=payable` for reason-required return reversal and soft-delete.
+- [Daily attendance and meal record](./features/daily-record.md) — attendance capture/lock, `前往工单详情` cross-link, draft meal save (0 cost rows), `前往餐费台账` cross-link.
 - [Work log detail](./features/work-log-detail.md) — stage list, fixture inspection, confirm into draft project payroll, return to draft, payroll removal, daily-record unlock.
 
 ## Evidence
@@ -134,7 +134,7 @@ Proof standards:
 
 - Exercise the real user path: real UI login, sidebar navigation, clicks, typing, selects, popconfirms, and keyboard actions. Never mutate through internal setters or test-only endpoints.
 - Capture both the action and the resulting state, not just a final screen. Mutations are paired with toast/tag/status assertions, a screenshot, an API readback, and a PostgreSQL check.
-- Verify side effects where the behavior crosses surfaces: `erp_project_cost` rows on meal confirm/unconfirm, `erp_payroll` and work-log item `payroll_id` on work-log confirm/return, and project-cost/payroll page APIs.
+- Verify side effects where the behavior crosses surfaces: `erp_meal_settlement` and `MEAL_SETTLEMENT` `erp_project_cost` rows on meal confirm/return, `erp_payroll` and work-log item `payroll_id` on work-log confirm/return, and project-cost/payroll page APIs.
 - Mock only where a production boundary already isolates the external system. This stack uses real local Postgres, Redis, backend, and frontend; the only disabled boundary is dev captcha (`VITE_APP_CAPTCHA_ENABLE=false`) and backend mock auth is explicitly forced off and checked.
 - `prove` registers `launch`, `doctor`, `drive`, and `cleanup`; it always attempts cleanup in `finally`, then requires all expected evidence files to be non-empty, at least one screenshot, and the manifest to be `stopped` before writing `proof.json` with `ok: true`. A failure still preserves evidence and exits nonzero.
 - Use a full proof without `--skip-build` when validating the skill or a backend change; `--skip-build` reuses a prebuilt jar and records that fact.

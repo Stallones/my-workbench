@@ -1354,6 +1354,28 @@ class ErpMeasurementServiceImplTest {
                 eq(MeasurementStatusEnum.DRAFT.getStatus()), isNull(), isNull(), isNull());
     }
 
+    @Test
+    void returnDeclaredMeasurement_approved_throwsMustUseReceivable() {
+        ErpFinMeasurementDO approved = measurement(MeasurementStatusEnum.APPROVED.getStatus());
+        when(measurementMapper.selectByIdForUpdate(MEASUREMENT_ID)).thenReturn(approved);
+
+        assertThatThrownBy(() -> measurementService.returnDeclaredMeasurement(MEASUREMENT_ID))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", RECEIVABLE_RETURN_MUST_USE_RECEIVABLE.getCode());
+    }
+
+    @Test
+    void returnMeasurement_declaredWithReason_recordsComment() {
+        ErpFinMeasurementDO declared = measurement(MeasurementStatusEnum.DECLARED.getStatus());
+        when(measurementMapper.selectByIdForUpdate(MEASUREMENT_ID)).thenReturn(declared);
+
+        measurementService.returnMeasurement(MEASUREMENT_ID, "需补充变更附件");
+
+        verify(documentEventService).record(eq(DocumentBizTypeConstants.MEASUREMENT), eq(MEASUREMENT_ID),
+                eq("RETURN"), eq(MeasurementStatusEnum.DECLARED.getStatus()),
+                eq(MeasurementStatusEnum.DRAFT.getStatus()), isNull(), eq("需补充变更附件"), isNull());
+    }
+
     // ==================== 分页分段筛选 ====================
 
     @Test

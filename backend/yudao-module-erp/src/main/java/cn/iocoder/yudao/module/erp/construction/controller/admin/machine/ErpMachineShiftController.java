@@ -109,12 +109,12 @@ public class ErpMachineShiftController {
     }
 
     @PostMapping("/unconfirm")
-    @Operation(summary = "反确认机械台班")
+    @Operation(summary = "退回机械台班（已收口至应付台账）")
     @Parameter(name = "id", description = "编号", required = true, example = "1024")
     @PreAuthorize("@ss.hasPermission('erp:machine-shift:confirm')")
     public CommonResult<Boolean> unconfirmShift(@RequestParam("id") Long id) {
-        machineShiftService.unconfirmShift(id);
-        return success(true);
+        throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception(
+                cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYABLE_RETURN_MUST_USE_PAYABLE);
     }
 
     @PostMapping("/void")

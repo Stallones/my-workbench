@@ -273,6 +273,7 @@ SET no              = EXCLUDED.no,
     total_amount    = EXCLUDED.total_amount,
     payee_name      = EXCLUDED.payee_name,
     status          = EXCLUDED.status,
+    settlement_id   = NULL,
     paid_amount     = EXCLUDED.paid_amount,
     recorder_user_id = EXCLUDED.recorder_user_id,
     confirm_user_id = EXCLUDED.confirm_user_id,
@@ -283,53 +284,52 @@ SET no              = EXCLUDED.no,
     deleted         = 0;
 
 INSERT INTO erp_meal_record_item (
-  id, record_id, worker_id, worker_name, work_type_id, meal_portions,
+  id, record_id, worker_id, work_type_id, meal_portions,
   unit_price, amount, remark,
   creator, create_time, updater, update_time, deleted
 )
 VALUES
   (
-    9004001, 9003001, 900101, '验收甲', 900001, 1,
+    9004001, 9003001, 900101, 900001, 1,
     20.000000, 20.000000, '中餐已确认',
     'verify-web-antd', CURRENT_TIMESTAMP, 'verify-web-antd', CURRENT_TIMESTAMP, 0
   ),
   (
-    9004002, 9003002, 900101, '验收甲', 900001, 2,
+    9004002, 9003002, 900101, 900001, 2,
     25.000000, 50.000000, '晚餐草稿',
     'verify-web-antd', CURRENT_TIMESTAMP, 'verify-web-antd', CURRENT_TIMESTAMP, 0
   ),
   (
-    9004003, 9003003, 900101, '验收甲', 900001, 1,
+    9004003, 9003003, 900101, 900001, 1,
     22.000000, 22.000000, '中餐草稿甲',
     'verify-web-antd', CURRENT_TIMESTAMP, 'verify-web-antd', CURRENT_TIMESTAMP, 0
   ),
   (
-    9004004, 9003003, 900102, '验收乙', 900001, 2,
+    9004004, 9003003, 900102, 900001, 2,
     22.000000, 44.000000, '中餐草稿乙',
     'verify-web-antd', CURRENT_TIMESTAMP, 'verify-web-antd', CURRENT_TIMESTAMP, 0
   ),
   (
-    9004005, 9003004, 900101, '验收甲', 900001, 1,
+    9004005, 9003004, 900101, 900001, 1,
     25.000000, 25.000000, '晚餐已确认甲',
     'verify-web-antd', CURRENT_TIMESTAMP, 'verify-web-antd', CURRENT_TIMESTAMP, 0
   ),
   (
-    9004006, 9003004, 900102, '验收乙', 900001, 1,
+    9004006, 9003004, 900102, 900001, 1,
     25.000000, 25.000000, '晚餐已确认乙',
     'verify-web-antd', CURRENT_TIMESTAMP, 'verify-web-antd', CURRENT_TIMESTAMP, 0
   )
 ON CONFLICT (id) DO UPDATE
-SET record_id    = EXCLUDED.record_id,
-    worker_id    = EXCLUDED.worker_id,
-    worker_name  = EXCLUDED.worker_name,
-    work_type_id = EXCLUDED.work_type_id,
+SET record_id     = EXCLUDED.record_id,
+    worker_id     = EXCLUDED.worker_id,
+    work_type_id  = EXCLUDED.work_type_id,
     meal_portions = EXCLUDED.meal_portions,
-    unit_price   = EXCLUDED.unit_price,
-    amount       = EXCLUDED.amount,
-    remark       = EXCLUDED.remark,
-    updater      = EXCLUDED.updater,
-    update_time  = CURRENT_TIMESTAMP,
-    deleted      = 0;
+    unit_price    = EXCLUDED.unit_price,
+    amount        = EXCLUDED.amount,
+    remark        = EXCLUDED.remark,
+    updater       = EXCLUDED.updater,
+    update_time   = CURRENT_TIMESTAMP,
+    deleted       = 0;
 
 SELECT setval('erp_project_seq', GREATEST(900003, COALESCE((SELECT MAX(id) FROM erp_project), 0)), true);
 SELECT setval('erp_work_type_seq', GREATEST(900001, COALESCE((SELECT MAX(id) FROM erp_work_type), 0)), true);
@@ -338,5 +338,6 @@ SELECT setval('erp_work_log_seq', GREATEST(9001004, COALESCE((SELECT MAX(id) FRO
 SELECT setval('erp_work_log_item_seq', GREATEST(9002005, COALESCE((SELECT MAX(id) FROM erp_work_log_item), 0)), true);
 SELECT setval('erp_meal_record_seq', GREATEST(9003004, COALESCE((SELECT MAX(id) FROM erp_meal_record), 0)), true);
 SELECT setval('erp_meal_record_item_seq', GREATEST(9004006, COALESCE((SELECT MAX(id) FROM erp_meal_record_item), 0)), true);
+SELECT setval('erp_meal_settlement_seq', GREATEST(1, COALESCE((SELECT MAX(id) FROM erp_meal_settlement), 1)), (SELECT COUNT(*) > 0 FROM erp_meal_settlement));
 
 COMMIT;

@@ -122,6 +122,14 @@ public interface ErpPayrollService {
     void returnPayroll(Long id);
 
     /**
+     * 退回工资单回草稿（附带退回原因）
+     *
+     * @param id           工资单编号
+     * @param returnReason 退回原因
+     */
+    void returnPayroll(Long id, String returnReason);
+
+    /**
      * 作废工资单：已确认 -> 已作废；反冲成本、回滚借支冲销、释放记工明细
      *
      * @param id 工资单编号

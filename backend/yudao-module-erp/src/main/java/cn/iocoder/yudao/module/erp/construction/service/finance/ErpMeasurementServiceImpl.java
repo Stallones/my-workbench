@@ -544,12 +544,19 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void returnMeasurement(Long id) {
+        returnMeasurement(id, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void returnMeasurement(Long id, String returnReason) {
         // 1. 加锁校验存在；已申报或已审定可退回草稿
         ErpFinMeasurementDO measurement = measurementMapper.selectByIdForUpdate(id);
         if (measurement == null) {
             throw exception(MEASUREMENT_NOT_EXISTS);
         }
         Integer fromStatus = measurement.getStatus();
+        String trimmedReason = StrUtil.trimToNull(returnReason);
         if (Objects.equals(fromStatus, MeasurementStatusEnum.DECLARED.getStatus())) {
             measurementMapper.update(null, new LambdaUpdateWrapper<ErpFinMeasurementDO>()
                     .eq(ErpFinMeasurementDO::getId, id)
@@ -557,7 +564,7 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
                     .set(ErpFinMeasurementDO::getStatus, MeasurementStatusEnum.DRAFT.getStatus())
                     .set(ErpFinMeasurementDO::getSubmitTime, null));
             documentEventService.record(DocumentBizTypeConstants.MEASUREMENT, id, "RETURN",
-                    fromStatus, MeasurementStatusEnum.DRAFT.getStatus(), null, null, null);
+                    fromStatus, MeasurementStatusEnum.DRAFT.getStatus(), null, trimmedReason, null);
             return;
         }
         if (!Objects.equals(fromStatus, MeasurementStatusEnum.APPROVED.getStatus())) {
@@ -566,7 +573,20 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
         if (hasCorrectedConsumptions(measurement)) {
             throw exception(MEASUREMENT_CONSUMPTION_CORRECTION_VOID_BLOCKED, id);
         }
-        reverseApprovedMeasurementEffects(measurement, true);
+        reverseApprovedMeasurementEffects(measurement, true, trimmedReason);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void returnDeclaredMeasurement(Long id) {
+        ErpFinMeasurementDO measurement = measurementMapper.selectByIdForUpdate(id);
+        if (measurement == null) {
+            throw exception(MEASUREMENT_NOT_EXISTS);
+        }
+        if (Objects.equals(measurement.getStatus(), MeasurementStatusEnum.APPROVED.getStatus())) {
+            throw exception(RECEIVABLE_RETURN_MUST_USE_RECEIVABLE);
+        }
+        returnMeasurement(id, null);
     }
 
     @Override
@@ -601,10 +621,11 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
         if (!Objects.equals(measurement.getStatus(), MeasurementStatusEnum.APPROVED.getStatus())) {
             throw exception(MEASUREMENT_VOID_FAIL_STATUS, id);
         }
-        reverseApprovedMeasurementEffects(measurement, false);
+        reverseApprovedMeasurementEffects(measurement, false, null);
     }
 
-    private void reverseApprovedMeasurementEffects(ErpFinMeasurementDO measurement, boolean returnToDraft) {
+    private void reverseApprovedMeasurementEffects(ErpFinMeasurementDO measurement, boolean returnToDraft,
+                                                   String returnReason) {
         Long id = measurement.getId();
         // 3. 已审定：先锁应收，校验未收款且无有效分配
         ErpFinReceivableDO receivable = receivableService.getReceivableBySource(
@@ -680,7 +701,7 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
                     .set(ErpFinMeasurementDO::getSubmitTime, null));
             documentEventService.record(DocumentBizTypeConstants.MEASUREMENT, id, "RETURN",
                     MeasurementStatusEnum.APPROVED.getStatus(), MeasurementStatusEnum.DRAFT.getStatus(),
-                    null, null, null);
+                    null, StrUtil.trimToNull(returnReason), null);
         } else {
             // 7b. 明细失效释放来源单防重，计量置作废并记录事件
             measurementItemMapper.deactivateByMeasurementId(id);

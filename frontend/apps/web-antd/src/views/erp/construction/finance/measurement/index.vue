@@ -133,7 +133,7 @@ async function handleSubmit(row: ErpConstructionOwnerFinanceApi.Measurement) {
   }
 }
 
-/** 退回计量单（已申报/已审定 -> 退回草稿继续修改） */
+/** 退回计量单（仅已申报 -> 退回草稿继续修改；已审定须在应收台账退回） */
 async function handleReturn(row: ErpConstructionOwnerFinanceApi.Measurement) {
   const hideLoading = message.loading({
     content: '退回草稿中...',
@@ -163,12 +163,9 @@ async function handleDelete(row: ErpConstructionOwnerFinanceApi.Measurement) {
   }
 }
 
-/** 是否可退回草稿 */
+/** 是否可退回草稿：仅已申报阶段尚未进入应收台账 */
 function canReturn(row: ErpConstructionOwnerFinanceApi.Measurement) {
-  return (
-    row.status === MEASUREMENT_STATUS.DECLARED ||
-    row.status === MEASUREMENT_STATUS.APPROVED
-  );
+  return row.status === MEASUREMENT_STATUS.DECLARED;
 }
 
 const [Grid, gridApi] = useVbenVxeGrid({
@@ -330,6 +327,12 @@ const [Grid, gridApi] = useVbenVxeGrid({
               onClick: handleConsumptions.bind(null, row),
             },
             {
+              label: '去应收台账',
+              type: 'link',
+              ifShow: () => row.status === MEASUREMENT_STATUS.APPROVED,
+              onClick: goReceivableHub,
+            },
+            {
               label: '退回',
               type: 'link',
               danger: true,
@@ -337,10 +340,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
               auth: ['erp:measurement:approve', 'erp:measurement:void'],
               ifShow: () => canReturn(row),
               popConfirm: {
-                title:
-                  row.status === MEASUREMENT_STATUS.APPROVED
-                    ? `确认将计量单 ${row.no} 退回草稿继续修改吗？将反冲已生成的应收、质保金与 BOQ 累计计量。`
-                    : `确认将计量单 ${row.no} 退回草稿继续修改吗？`,
+                title: `确认将计量单 ${row.no} 退回草稿继续修改吗？`,
                 confirm: handleReturn.bind(null, row),
               },
             },

@@ -283,16 +283,10 @@ const [Grid, gridApi] = useVbenVxeGrid({
               },
             },
             {
-              label: '退回',
+              label: '去应付台账',
               type: 'link',
-              danger: true,
-              icon: ACTION_ICON.REFRESH,
-              auth: ['erp:purchase-return:update-status'],
               ifShow: () => row.status === 20,
-              popConfirm: {
-                title: `确认将${row.no}退回草稿继续修改吗？`,
-                confirm: handleUpdateStatus.bind(null, row, 10),
-              },
+              onClick: goPayableHub,
             },
           ]"
           :drop-down-actions="[

@@ -200,6 +200,12 @@ export namespace ErpConstructionOwnerFinanceApi {
     remark?: string; // 备注
   }
 
+  /** 应收台账退回源单请求 */
+  export interface ReceivableReturnReq {
+    id: number;
+    returnReason: string;
+  }
+
   /** 月度计量单 */
   export interface Measurement {
     id?: number; // 计量单编号
@@ -955,6 +961,13 @@ export function deleteReceivable(id: number) {
 /** 作废应收（仅手工来源、未收款） */
 export function voidReceivable(id: number) {
   return requestClient.post<boolean>(`/erp/receivable/void?id=${id}`);
+}
+
+/** 从应收台账退回计量单 */
+export function returnReceivable(
+  data: ErpConstructionOwnerFinanceApi.ReceivableReturnReq,
+) {
+  return requestClient.post<boolean>('/erp/receivable/return', data);
 }
 
 // ==================== 质保金台账 / 当月比率 ====================

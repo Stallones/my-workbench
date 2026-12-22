@@ -547,6 +547,13 @@ export namespace ErpConstructionFinanceApi {
     stage?: string;
   }
 
+  /** 应付台账退回源单请求 */
+  export interface PayableReturnReq {
+    sourceType: string;
+    sourceId: number;
+    returnReason: string;
+  }
+
   /** 应付台账汇总 */
   export interface PayableSummary {
     projectId?: number; // 项目编号
@@ -998,6 +1005,11 @@ export function getPayableSummary(
     '/erp/payable/summary',
     { params },
   );
+}
+
+/** 从应付台账退回源单 */
+export function returnPayable(data: ErpConstructionFinanceApi.PayableReturnReq) {
+  return requestClient.post<boolean>('/erp/payable/return', data);
 }
 
 // ==================== 收付款管理（出纳池） ====================

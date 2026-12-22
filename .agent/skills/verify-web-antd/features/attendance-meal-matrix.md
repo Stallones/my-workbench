@@ -64,3 +64,4 @@ Preconditions:
 - Do not restore the removed trend panel, amount cards or per-cell status labels; current verification explicitly rejects them.
 - The matrix is derived from current records. Running `daily-record` or `meal-record` before the matrix on the same run changes November totals and cells; use a fresh run ID or keep the `--feature all` order.
 - The full-month project intentionally has four active workers but one recorded cell on `2026-12-31`; if fixture rows change, update `seed.sql`, `FIXTURE`, seed counts in `verify.mjs`, and this file together.
+- Projects without `end_date` display `开工日期 ~ 至今` in the period header; all three verification fixtures set explicit `end_date` values.

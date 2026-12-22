@@ -91,9 +91,19 @@ public interface ErpMealRecordService {
     void unconfirmMealRecord(Long id);
 
     /**
+     * 退回历史直进餐费记录回草稿（附带退回原因）
+     */
+    void unconfirmMealRecord(Long id, String returnReason);
+
+    /**
      * 退回餐费汇总应付单（解绑全部子记录回草稿、反冲项目成本、软删汇总单）
      */
     void returnMealSettlement(Long settlementId);
+
+    /**
+     * 退回餐费汇总应付单（附带退回原因）
+     */
+    void returnMealSettlement(Long settlementId, String returnReason);
 
     /**
      * 获得餐费汇总应付单详情（含子记录及用餐工人明细）

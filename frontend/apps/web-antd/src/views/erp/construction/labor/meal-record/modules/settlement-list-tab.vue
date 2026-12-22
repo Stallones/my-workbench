@@ -7,13 +7,12 @@ import { useRouter } from 'vue-router';
 
 import { useVbenDrawer } from '@vben/common-ui';
 
-import { Button, Descriptions, message, Tag } from 'ant-design-vue';
+import { Button, Descriptions, Tag } from 'ant-design-vue';
 
-import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
+import { TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
   getMealSettlementPage,
   getMealSettlementSummary,
-  returnMealSettlement,
 } from '#/api/erp/construction/labor/meal-record';
 
 import { formatMoney } from '../../constants';
@@ -27,6 +26,7 @@ import SettlementDetailDrawer from './settlement-detail-drawer.vue';
 const emit = defineEmits<{
   settlementChanged: [];
 }>();
+void emit;
 
 const router = useRouter();
 const summary = ref<ErpConstructionMealApi.MealSettlementSummary>();
@@ -51,32 +51,12 @@ function hasPendingPayment(row: ErpConstructionMealApi.MealSettlement) {
   return Number(row.pendingPaymentAmount ?? 0) > 0;
 }
 
-function canReturn(row: ErpConstructionMealApi.MealSettlement) {
-  return Number(row.paidAmount ?? 0) === 0 && !hasPendingPayment(row);
-}
-
-function getReturnDisabledTip(row: ErpConstructionMealApi.MealSettlement) {
-  if (hasPendingPayment(row)) {
-    return '存在待出纳确认付款，请先到收付款管理退回';
-  }
-  if (Number(row.paidAmount ?? 0) > 0) {
-    return '已发生付款，不能退回';
-  }
-  return undefined;
-}
-
 function goCashSettlement() {
   void router.push('/erp/finance/cash-settlement');
 }
 
-async function handleReturn(row: ErpConstructionMealApi.MealSettlement) {
-  if (!row.id) {
-    return;
-  }
-  await returnMealSettlement(row.id);
-  message.success(`已退回汇总单 ${row.no}，所含 ${row.recordCount} 条记录已回到草稿`);
-  emit('settlementChanged');
-  refresh();
+function goPayableHub() {
+  void router.push('/erp/finance/payable-hub?tab=payable');
 }
 
 const [Grid, gridApi] = useVbenVxeGrid({
@@ -150,7 +130,7 @@ defineExpose({ refresh });
     </div>
 
     <div class="min-h-0 flex-1">
-      <Grid table-title="餐费汇总应付单（退回后所含餐费记录将恢复为草稿）">
+      <Grid table-title="餐费汇总应付单（如需退回，请由财务在应付台账操作）">
         <template #no="{ row }">
           <Button
             v-if="row.no"
@@ -181,19 +161,10 @@ defineExpose({ refresh });
                 onClick: goCashSettlement,
               },
               {
-                label: '退回',
+                label: '去应付台账',
                 type: 'link',
-                danger: true,
-                icon: ACTION_ICON.REFRESH,
-                auth: ['erp:meal-record:unconfirm'],
-                disabled: !canReturn(row),
-                tooltip: canReturn(row)
-                  ? undefined
-                  : getReturnDisabledTip(row),
-                popConfirm: {
-                  title: `确认退回汇总单 ${row.no}（共 ${row.recordCount} 条）吗？将移出应付台账、反冲成本并释放所含餐费回草稿。`,
-                  confirm: handleReturn.bind(null, row),
-                },
+                ifShow: () => !hasPendingPayment(row) && row.paymentStatus !== 2,
+                onClick: goPayableHub,
               },
             ]"
           />

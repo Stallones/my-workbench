@@ -32,6 +32,8 @@ public interface ErpMachineShiftService {
 
     void unconfirmShift(Long id);
 
+    void unconfirmShift(Long id, String returnReason);
+
     void voidShift(Long id);
 
     /**

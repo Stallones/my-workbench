@@ -31,6 +31,8 @@ public interface ErpMachineSettlementService {
 
     void voidSettlement(Long id);
 
+    void voidSettlement(Long id, String returnReason);
+
     ErpMachineSettlementDO validateSettlementExists(Long id);
 
     ErpMachineSettlementDO getSettlementForUpdate(Long id);

@@ -767,6 +767,12 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void returnPayroll(Long id) {
+        returnPayroll(id, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void returnPayroll(Long id, String returnReason) {
         // 1. 行锁校验，避免与付款并发
         ErpPayrollDO payroll = getPayrollForUpdate(id);
         if (!Objects.equals(payroll.getStatus(), PayrollStatusEnum.CONFIRMED.getStatus())) {
@@ -792,7 +798,7 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
         // 4. 记录单据事件
         documentEventService.record(DocumentBizTypeConstants.PAYROLL, id, "RETURN",
                 PayrollStatusEnum.CONFIRMED.getStatus(), PayrollStatusEnum.DRAFT.getStatus(),
-                null, null, null);
+                null, StrUtil.trimToNull(returnReason), null);
     }
 
     private boolean hasPendingPayment(Long payrollId) {

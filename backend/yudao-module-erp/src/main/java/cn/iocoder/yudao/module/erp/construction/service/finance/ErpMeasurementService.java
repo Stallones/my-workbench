@@ -64,6 +64,21 @@ public interface ErpMeasurementService {
     void returnMeasurement(Long id);
 
     /**
+     * 退回月度计量单回草稿（附带退回原因）
+     *
+     * @param id           编号
+     * @param returnReason 退回原因
+     */
+    void returnMeasurement(Long id, String returnReason);
+
+    /**
+     * 从计量上游页面退回：仅允许已申报（DECLARED）回草稿；已审定须由财务在应收台账退回
+     *
+     * @param id 编号
+     */
+    void returnDeclaredMeasurement(Long id);
+
+    /**
      * 作废月度计量单：0/10 直接作废；20 反冲应收、BOQ、质保金与付款计划
      *
      * @param id 编号

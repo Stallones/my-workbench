@@ -4,9 +4,11 @@ import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receivable.ReceivablePageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receivable.ReceivableRespVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receivable.ReceivableReturnReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receivable.ReceivableSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receivable.ReceivableSimpleRespVO;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinReceivableService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpReceivableActionService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -28,6 +30,8 @@ public class ErpFinReceivableController {
 
     @Resource
     private ErpFinReceivableService receivableService;
+    @Resource
+    private ErpReceivableActionService receivableActionService;
 
     @GetMapping("/page")
     @Operation(summary = "获得应收分页")
@@ -85,6 +89,14 @@ public class ErpFinReceivableController {
     @PreAuthorize("@ss.hasPermission('erp:receivable:void')")
     public CommonResult<Boolean> voidReceivable(@RequestParam("id") Long id) {
         receivableService.voidReceivable(id);
+        return success(true);
+    }
+
+    @PostMapping("/return")
+    @Operation(summary = "从应收台账退回计量单")
+    @PreAuthorize("@ss.hasPermission('erp:receivable:return')")
+    public CommonResult<Boolean> returnReceivable(@Valid @RequestBody ReceivableReturnReqVO reqVO) {
+        receivableActionService.returnReceivable(reqVO);
         return success(true);
     }
 

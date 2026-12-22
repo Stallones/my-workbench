@@ -717,6 +717,49 @@ class ErpPurchaseInServiceImplTest {
         verify(purchaseOrderService).updatePurchaseOrderStatus(ORDER_ID, ErpAuditStatus.PROCESS.getStatus());
     }
 
+    @Test
+    void returnPendingPurchaseInToOrder_approve_throwsMustUsePayable() {
+        ErpPurchaseInDO purchaseIn = buildPurchaseIn(ErpAuditStatus.APPROVE.getStatus(), 1, new BigDecimal("1000"));
+        when(purchaseInMapper.selectByIdForUpdate(IN_ID)).thenReturn(purchaseIn);
+
+        assertThatThrownBy(() -> purchaseInService.returnPendingPurchaseInToOrder(IN_ID))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYABLE_RETURN_MUST_USE_PAYABLE.getCode());
+    }
+
+    @Test
+    void returnPurchaseInFromPayable_reversesToProcess() {
+        ErpPurchaseInDO purchaseIn = buildPurchaseIn(ErpAuditStatus.APPROVE.getStatus(), 2, new BigDecimal("1000"));
+        when(purchaseInMapper.selectByIdForUpdate(IN_ID)).thenReturn(purchaseIn);
+        when(purchaseInItemMapper.selectListByInId(IN_ID)).thenReturn(List.of(buildItem()));
+        when(purchaseInMapper.updateByIdAndStatus(eq(IN_ID),
+                eq(ErpAuditStatus.APPROVE.getStatus()), any())).thenReturn(1);
+        stubOrderCountRecalculation();
+
+        purchaseInService.returnPurchaseInFromPayable(IN_ID, "单价待复核");
+
+        verify(stockLedgerService).reverse(any());
+        verify(projectCostService).reverseCost(DocumentBizTypeConstants.PURCHASE_IN, IN_ID, 2);
+        verify(finInvoiceService).voidPurchaseInInvoice(IN_ID);
+        verify(purchaseInMapper, never()).deleteById(IN_ID);
+    }
+
+    @Test
+    void updatePurchaseInStatus_processWithPendingPayment_throws() {
+        cn.iocoder.yudao.module.erp.construction.service.finance.payable.PaymentReservationQuery query =
+                org.mockito.Mockito.mock(cn.iocoder.yudao.module.erp.construction.service.finance.payable.PaymentReservationQuery.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(purchaseInService, "paymentReservationQuery", query);
+        ErpPurchaseInDO purchaseIn = buildPurchaseIn(ErpAuditStatus.APPROVE.getStatus(), 1, new BigDecimal("1000"));
+        when(purchaseInMapper.selectByIdForUpdate(IN_ID)).thenReturn(purchaseIn);
+        when(query.hasPendingPayment(DocumentBizTypeConstants.PURCHASE_IN, IN_ID)).thenReturn(true);
+
+        assertThatThrownBy(() -> purchaseInService.updatePurchaseInStatus(IN_ID, ErpAuditStatus.PROCESS.getStatus()))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.PURCHASE_IN_PROCESS_FAIL_PENDING_PAYMENT.getCode());
+    }
+
     // ==================== helper ====================
 
     private void stubApprove(ErpPurchaseInDO purchaseIn) {

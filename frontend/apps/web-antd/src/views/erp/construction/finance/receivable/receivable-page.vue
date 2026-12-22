@@ -27,6 +27,7 @@ import {
 import { useGridColumns, useGridFormSchema } from './data';
 import Detail from './modules/detail.vue';
 import Form from './modules/form.vue';
+import ReturnModal from './modules/return-modal.vue';
 
 /** 应收台账 */
 defineOptions({ name: 'ErpConstructionFinanceReceivableContent' });
@@ -61,6 +62,11 @@ const [FormModal, formModalApi] = useVbenModal({
 
 const [DetailModal, detailModalApi] = useVbenModal({
   connectedComponent: Detail,
+  destroyOnClose: true,
+});
+
+const [ReturnModalComp, returnModalApi] = useVbenModal({
+  connectedComponent: ReturnModal,
   destroyOnClose: true,
 });
 
@@ -154,6 +160,30 @@ function isAutoSource(row: ErpConstructionOwnerFinanceApi.Receivable) {
   return !isManualReceivableSource(row.sourceType);
 }
 
+function isMeasurementSource(row: ErpConstructionOwnerFinanceApi.Receivable) {
+  return row.sourceType === 'MEASUREMENT' && Boolean(row.sourceId);
+}
+
+function canReturnSource(row: ErpConstructionOwnerFinanceApi.Receivable) {
+  return (
+    isMeasurementSource(row) &&
+    row.status !== RECEIVABLE_STATUS.VOIDED &&
+    Number(row.receivedAmount ?? 0) === 0 &&
+    !hasPendingReceipt(row)
+  );
+}
+
+function getReturnDisabledTip(row: ErpConstructionOwnerFinanceApi.Receivable) {
+  if (hasPendingReceipt(row)) {
+    return '存在待出纳确认收款单，请先在收付款管理退回';
+  }
+  return '已有收款记录，不能退回';
+}
+
+function handleReturn(row: ErpConstructionOwnerFinanceApi.Receivable) {
+  returnModalApi.setData(row).open();
+}
+
 function getAvailableAmount(row?: ErpConstructionOwnerFinanceApi.Receivable) {
   return Number(row?.availableAmount ?? row?.unreceivedAmount ?? 0);
 }
@@ -173,7 +203,7 @@ function canDelete(row: ErpConstructionOwnerFinanceApi.Receivable) {
 
 function deleteDisabledTip(row: ErpConstructionOwnerFinanceApi.Receivable) {
   if (isAutoSource(row)) {
-    return '自动来源应收，请在源单退回';
+    return '自动来源应收不支持直接删除，需调整请点击退回';
   }
   if (Number(row.receivedAmount ?? 0) > 0) {
     return '已有收款，不能删除';
@@ -399,6 +429,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
 <template>
   <FormModal @success="handleRefresh" />
   <DetailModal />
+  <ReturnModalComp @success="handleRefresh" />
   <ReceiptModal
     :title="receiptRow?.no ? `发起收款 - ${receiptRow.no}` : '发起收款'"
     class="w-[440px]"
@@ -572,9 +603,25 @@ const [Grid, gridApi] = useVbenVxeGrid({
                 ifShow: () => row.status !== RECEIVABLE_STATUS.VOIDED,
                 disabled: isAutoSource(row),
                 tooltip: isAutoSource(row)
-                  ? '自动来源应收，请在源单退回'
+                  ? '自动来源应收不支持直接修改，需调整请点击退回'
                   : undefined,
                 onClick: handleEdit.bind(null, row),
+              },
+              {
+                label: '退回',
+                type: 'link',
+                danger: true,
+                icon: ACTION_ICON.REFRESH,
+                auth: ['erp:receivable:return'],
+                ifShow: () =>
+                  isMeasurementSource(row) &&
+                  row.status !== RECEIVABLE_STATUS.VOIDED &&
+                  row.status !== RECEIVABLE_STATUS.RECEIVED,
+                disabled: !canReturnSource(row),
+                tooltip: canReturnSource(row)
+                  ? undefined
+                  : getReturnDisabledTip(row),
+                onClick: handleReturn.bind(null, row),
               },
             ]"
             :drop-down-actions="[

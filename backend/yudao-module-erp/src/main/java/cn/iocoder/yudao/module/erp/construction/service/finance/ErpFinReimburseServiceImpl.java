@@ -482,6 +482,12 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void returnReimburse(Long id) {
+        returnReimburse(id, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void returnReimburse(Long id, String returnReason) {
         // 1. 行锁校验，仅已审批且未进入工资单、未付款/无待确认付款可退回草稿
         ErpFinReimburseDO reimburse = getReimburseForUpdate(id);
         if (!Objects.equals(reimburse.getStatus(), ReimburseStatusEnum.APPROVED.getStatus())) {
@@ -509,7 +515,17 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         }
         documentEventService.record(DocumentBizTypeConstants.REIMBURSE, id, "RETURN",
                 ReimburseStatusEnum.APPROVED.getStatus(), ReimburseStatusEnum.DRAFT.getStatus(),
-                null, null, null);
+                null, StrUtil.trimToNull(returnReason), null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void returnReimburseFromUpstream(Long id) {
+        ErpFinReimburseDO reimburse = getReimburseForUpdate(id);
+        if (!Boolean.TRUE.equals(reimburse.getPayWithSalary())) {
+            throw exception(PAYABLE_RETURN_MUST_USE_PAYABLE);
+        }
+        returnReimburse(id, null);
     }
 
     private boolean hasPendingPayment(Long reimburseId) {

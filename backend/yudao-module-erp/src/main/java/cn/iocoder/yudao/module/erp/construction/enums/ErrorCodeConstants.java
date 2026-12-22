@@ -376,6 +376,10 @@ public interface ErrorCodeConstants {
     ErrorCode RECEIVABLE_STATUS_NOT_ALLOW_ALLOCATE = new ErrorCode(1_031_092_011, "应收({})当前状态不允许核销");
     ErrorCode RECEIVABLE_RECEIVED_AMOUNT_INVALID = new ErrorCode(1_031_092_012, "应收已收金额不合法");
     ErrorCode RECEIVABLE_UPDATE_FAIL_IMMUTABLE = new ErrorCode(1_031_092_013, "应收({})的项目/合同/来源/应收日期创建后不可修改");
+    ErrorCode RECEIVABLE_RETURN_FAIL_SOURCE = new ErrorCode(1_031_092_014, "仅计量单自动生成的应收支持退回源单；手工应收请直接修改或删除");
+    ErrorCode RECEIVABLE_RETURN_FAIL_RECEIVED = new ErrorCode(1_031_092_015, "应收({})已收款或存在待出纳确认收款单，请先在收付款管理退回");
+    ErrorCode RECEIVABLE_RETURN_MUST_USE_RECEIVABLE = new ErrorCode(1_031_092_016, "计量单已审定并进入应收台账，请由财务在应收台账退回");
+    ErrorCode RECEIVABLE_RETURN_REASON_REQUIRED = new ErrorCode(1_031_092_017, "退回原因不能为空");
 
     // ========== 甲方收款/核销（1-031-093-000） ==========
     ErrorCode OWNER_RECEIPT_NOT_EXISTS = new ErrorCode(1_031_093_000, "甲方收款单不存在");
@@ -466,6 +470,10 @@ public interface ErrorCodeConstants {
     ErrorCode PAYABLE_QUERY_DATE_INVALID = new ErrorCode(1_031_098_001, "应付查询日期区间不合法");
     ErrorCode PROJECT_PROFIT_PROJECT_REQUIRED = new ErrorCode(1_031_098_002, "项目毛利报表必须指定项目或导出范围");
     ErrorCode PROJECT_PROFIT_REPORT_NOT_EXISTS = new ErrorCode(1_031_098_003, "项目毛利报表项目({})不存在");
+    ErrorCode PAYABLE_RETURN_SOURCE_NOT_SUPPORTED = new ErrorCode(1_031_098_004, "应付来源类型({})不支持从应付台账退回");
+    ErrorCode PAYABLE_RETURN_FAIL_PENDING_PAYMENT = new ErrorCode(1_031_098_005, "单据存在待出纳确认付款单，请先在收付款管理退回");
+    ErrorCode PAYABLE_RETURN_MUST_USE_PAYABLE = new ErrorCode(1_031_098_006, "该单据已进入应付台账，请由财务在应付台账退回");
+    ErrorCode PAYABLE_RETURN_REASON_REQUIRED = new ErrorCode(1_031_098_007, "退回原因不能为空");
 
     // ========== 收付款出纳池（1-031-103-000） ==========
     ErrorCode CASH_SETTLEMENT_DIRECTION_INVALID = new ErrorCode(1_031_103_000, "收付款方向({})不合法");

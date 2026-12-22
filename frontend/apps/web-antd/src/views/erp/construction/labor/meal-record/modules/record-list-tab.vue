@@ -15,8 +15,6 @@ import {
   deleteMealRecord,
   getMealRecordPage,
   getMealRecordSummary,
-  returnMealSettlement,
-  unconfirmMealRecord,
 } from '#/api/erp/construction/labor/meal-record';
 
 import { formatMoney, toDateString } from '../../constants';
@@ -104,38 +102,8 @@ async function handleBatchConfirm() {
   refresh();
 }
 
-function canReturnRow(row: ErpConstructionMealApi.MealRecord) {
-  if (row.status !== MEAL_RECORD_STATUS_CONFIRMED) {
-    return false;
-  }
-  if (row.settlementId) {
-    return row.paymentStatus === 0;
-  }
-  return Number(row.paidAmount ?? 0) === 0;
-}
-
-function getReturnConfirmTitle(row: ErpConstructionMealApi.MealRecord) {
-  if (row.settlementId) {
-    const count = row.settlementRecordCount ?? 1;
-    const noText = row.settlementNo || `#${row.settlementId}`;
-    return `将退回整张汇总单 ${noText}（共 ${count} 条），反冲成本并释放所含餐费回草稿，确认继续？`;
-  }
-  return '退回后将移出应付台账并反冲成本，确认继续？';
-}
-
-async function handleReturn(row: ErpConstructionMealApi.MealRecord) {
-  if (!row.id) {
-    return;
-  }
-  if (row.settlementId) {
-    await returnMealSettlement(row.settlementId);
-    message.success(`已退回汇总单 ${row.settlementNo ?? ''}，所含记录已回到草稿`);
-  } else {
-    await unconfirmMealRecord(row.id);
-    message.success('已退回草稿');
-  }
-  emit('settlementChanged');
-  refresh();
+function goPayableHub() {
+  void router.push('/erp/finance/payable-hub?tab=payable');
 }
 
 async function handleDelete(row: ErpConstructionMealApi.MealRecord) {
@@ -337,20 +305,12 @@ defineExpose({ refresh });
                 },
               },
               {
-                label: '退回',
+                label: '去应付台账',
                 type: 'link',
-                danger: true,
-                icon: ACTION_ICON.REFRESH,
-                auth: ['erp:meal-record:unconfirm'],
-                ifShow: row.status === MEAL_RECORD_STATUS_CONFIRMED,
-                disabled: !canReturnRow(row),
-                tooltip: canReturnRow(row)
-                  ? undefined
-                  : '已发生付款，不能退回',
-                popConfirm: {
-                  title: getReturnConfirmTitle(row),
-                  confirm: handleReturn.bind(null, row),
-                },
+                ifShow: () =>
+                  row.status === MEAL_RECORD_STATUS_CONFIRMED &&
+                  row.paymentStatus !== 2,
+                onClick: goPayableHub,
               },
             ]"
             :drop-down-actions="[

@@ -42,6 +42,14 @@ public interface ErpPurchaseReturnService {
     void updatePurchaseReturnStatus(Long id, Integer status);
 
     /**
+     * 从应付台账退回已审批采购退货单：退回草稿（status=10），反冲库存与成本并记录退回原因
+     *
+     * @param id           采购退货编号
+     * @param returnReason 退回原因
+     */
+    void returnPurchaseReturnFromPayable(Long id, String returnReason);
+
+    /**
      * 更新采购退货的退款金额
      *
      * @param id 编号

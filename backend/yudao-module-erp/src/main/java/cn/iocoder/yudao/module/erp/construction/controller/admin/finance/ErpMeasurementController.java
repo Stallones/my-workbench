@@ -124,11 +124,11 @@ public class ErpMeasurementController {
     }
 
     @PostMapping("/return")
-    @Operation(summary = "退回月度计量")
+    @Operation(summary = "退回月度计量（仅已申报；已审定须在应收台账退回）")
     @Parameter(name = "id", description = "编号", required = true, example = "1024")
     @PreAuthorize("@ss.hasPermission('erp:measurement:approve') or @ss.hasPermission('erp:measurement:void')")
     public CommonResult<Boolean> returnMeasurement(@RequestParam("id") Long id) {
-        measurementService.returnMeasurement(id);
+        measurementService.returnDeclaredMeasurement(id);
         return success(true);
     }
 

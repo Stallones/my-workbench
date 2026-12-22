@@ -119,6 +119,21 @@ public interface ErpFinReimburseService {
     void returnReimburse(Long id);
 
     /**
+     * 退回已审批报销单回草稿（附带退回原因，记入单据事件）
+     *
+     * @param id           报销单编号
+     * @param returnReason 退回原因
+     */
+    void returnReimburse(Long id, String returnReason);
+
+    /**
+     * 从报销上游页面退回已审批报销单：仅允许未进工资单的「随工资发放」报销；普通报销须在应付台账退回
+     *
+     * @param id 报销单编号
+     */
+    void returnReimburseFromUpstream(Long id);
+
+    /**
      * 作废报销单：反冲成本/借支/采购应付回写并置为已作废
      *
      * @param id 报销单编号

@@ -83,12 +83,12 @@ public class ErpPayrollController {
     }
 
     @PostMapping("/return")
-    @Operation(summary = "退回工资单")
+    @Operation(summary = "退回工资单（已收口至应付台账）")
     @Parameter(name = "id", description = "编号", required = true, example = "1024")
     @PreAuthorize("@ss.hasPermission('erp:payroll:confirm')")
     public CommonResult<Boolean> returnPayroll(@RequestParam("id") Long id) {
-        payrollService.returnPayroll(id);
-        return success(true);
+        throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception(
+                cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYABLE_RETURN_MUST_USE_PAYABLE);
     }
 
     @PostMapping("/void")

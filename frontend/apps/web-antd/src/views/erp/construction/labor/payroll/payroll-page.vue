@@ -17,7 +17,6 @@ import {
   deletePayroll,
   exportPayroll,
   getPayrollPage,
-  returnPayroll,
 } from '#/api/erp/construction/labor';
 import { DictTag } from '#/components/dict-tag';
 import { $t } from '#/locales';
@@ -58,22 +57,6 @@ function handleStageChange(value: number | string) {
 
 function hasPendingPayment(row: ErpConstructionLaborApi.Payroll) {
   return Number(row.pendingPaymentAmount ?? 0) > 0;
-}
-
-function canReturn(row: ErpConstructionLaborApi.Payroll) {
-  return (
-    row.status === 10 &&
-    Number(row.paidAmount ?? 0) === 0 &&
-    !hasPendingPayment(row)
-  );
-}
-
-function getReturnDisabledTip(row: ErpConstructionLaborApi.Payroll) {
-  if (hasPendingPayment(row)) {
-    const nos = row.pendingPaymentNos?.join('、') || '';
-    return `已被待确认付款单${nos ? ` ${nos}` : ''} 占用，请先在收付款管理退回`;
-  }
-  return '已有付款记录，不能退回';
 }
 
 function goPayable() {
@@ -133,21 +116,6 @@ async function handleConfirm(row: ErpConstructionLaborApi.Payroll) {
   try {
     await confirmPayroll(row.id as number);
     message.success('工资单确认成功，已流转至应付台账');
-    handleRefresh();
-  } finally {
-    hideLoading();
-  }
-}
-
-/** 退回工资单（已确认且未付款 -> 退回草稿） */
-async function handleReturn(row: ErpConstructionLaborApi.Payroll) {
-  const hideLoading = message.loading({
-    content: '退回草稿中...',
-    duration: 0,
-  });
-  try {
-    await returnPayroll(row.id as number);
-    message.success('已退回草稿，可继续修改或重新生成');
     handleRefresh();
   } finally {
     hideLoading();
@@ -293,20 +261,10 @@ const [Grid, gridApi] = useVbenVxeGrid({
                 onClick: goCashSettlement,
               },
               {
-                label: '退回',
+                label: '去应付台账',
                 type: 'link',
-                danger: true,
-                icon: ACTION_ICON.REFRESH,
-                auth: ['erp:payroll:confirm'],
-                ifShow: () => row.status === 10,
-                disabled: !canReturn(row),
-                tooltip: canReturn(row)
-                  ? undefined
-                  : getReturnDisabledTip(row),
-                popConfirm: {
-                  title: `确认将工资单 ${row.no} 退回草稿继续修改吗？将反冲成本与借支冲销。`,
-                  confirm: handleReturn.bind(null, row),
-                },
+                ifShow: () => row.status === 10 && !hasPendingPayment(row),
+                onClick: goPayable,
               },
             ]"
             :drop-down-actions="[

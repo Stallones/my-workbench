@@ -219,29 +219,21 @@ function hasPendingPayment(row: ErpConstructionFinanceApi.Reimburse) {
   return Number(row.pendingPaymentAmount ?? 0) > 0;
 }
 
-/** 是否允许退回草稿：已审批且未发生任何付款、在途占用或工资归集 */
+/** 是否允许在报销页退回草稿：仅未进工资单的「随工资发放」报销；普通报销须在应付台账退回 */
 function canReturn(row: ErpConstructionFinanceApi.Reimburse) {
-  if (row.status !== REIMBURSE_STATUS.APPROVED) {
-    return false;
-  }
   return (
-    Number(row.paidAmount ?? 0) === 0 &&
-    !hasPendingPayment(row) &&
-    !row.paymentId &&
+    row.status === REIMBURSE_STATUS.APPROVED &&
+    Boolean(row.payWithSalary) &&
     !row.payrollId
   );
 }
 
-/** 退回禁用提示 */
+/** 随工资报销退回禁用提示 */
 function getReturnDisabledTip(row: ErpConstructionFinanceApi.Reimburse) {
-  if (hasPendingPayment(row)) {
-    const nos = row.pendingPaymentNos?.join('、') || '';
-    return `已被待确认付款单${nos ? ` ${nos}` : ''} 占用，请先在收付款管理退回`;
-  }
   if (row.payrollId) {
-    return '已进入工资单，请先在工资单退回';
+    return '已进入工资单，请先在应付台账退回工资单';
   }
-  return '已有付款记录，不能退回';
+  return undefined;
 }
 
 function goCashSettlement() {
@@ -520,18 +512,29 @@ const [Grid, gridApi] = useVbenVxeGrid({
                     onClick: goCashSettlement,
                   },
                   {
+                    label: '去应付台账',
+                    type: 'link',
+                    ifShow: () =>
+                      row.status === REIMBURSE_STATUS.APPROVED &&
+                      !row.payWithSalary &&
+                      !hasPendingPayment(row),
+                    onClick: goPayableHub,
+                  },
+                  {
                     label: '退回',
                     type: 'link',
                     danger: true,
                     icon: ACTION_ICON.REFRESH,
                     auth: ['erp:reimburse:approve'],
-                    ifShow: () => row.status === REIMBURSE_STATUS.APPROVED,
+                    ifShow: () =>
+                      row.status === REIMBURSE_STATUS.APPROVED &&
+                      Boolean(row.payWithSalary),
                     disabled: !canReturn(row),
                     tooltip: canReturn(row)
                       ? undefined
                       : getReturnDisabledTip(row),
                     popConfirm: {
-                      title: `确认将报销单 ${row.no} 退回草稿继续修改吗？`,
+                      title: `确认将随工资报销单 ${row.no} 退回草稿继续修改吗？`,
                       confirm: handleReturn.bind(null, row),
                     },
                   },

@@ -224,6 +224,18 @@ class RepositoryInvariantsTest {
         assertThat(findLegacyFinanceAndCustomerImportViolations(sources)).isEmpty();
     }
 
+    @Test
+    void opsAndBoundaryConfigs_enforceCommonLoopbackProdBackupSafetyAndGitignore() throws IOException {
+        Path repoRoot = resolveRepoRoot();
+        String composeCommon = Files.readString(repoRoot.resolve("deploy/docker-compose.common.yaml"), StandardCharsets.UTF_8);
+        String composeProd = Files.readString(repoRoot.resolve("deploy/docker-compose.prod.yaml"), StandardCharsets.UTF_8);
+        String gitignore = Files.readString(repoRoot.resolve(".gitignore"), StandardCharsets.UTF_8);
+
+        assertThat(findCommonComposeLoopbackViolations(composeCommon)).isEmpty();
+        assertThat(findProdBackupSafetyViolations(composeProd)).isEmpty();
+        assertThat(findGitignoreSecretBoundaryViolations(gitignore)).isEmpty();
+    }
+
     // ========== 2. Negative Self-Tests (Proving Each Enforcer Catches Real Violations) ==========
 
     @Test
@@ -484,6 +496,42 @@ class RepositoryInvariantsTest {
                 .anyMatch(msg -> msg.contains("ErpFinancePaymentService"))
                 .anyMatch(msg -> msg.contains("service.customer.*"))
                 .anyMatch(msg -> msg.contains("BadMcpTool.java"));
+    }
+
+    @Test
+    void negativeSelfTest_opsAndBoundaryConfigs_catchExposedPortsUnsafeBackupAndMissingGitignore() {
+        String badCommon = """
+                services:
+                  postgresql:
+                    ports:
+                      - "5433:5432"
+                  minio:
+                    ports:
+                      - "0.0.0.0:9000:9000"
+                      - "127.0.0.1:9001:9001"
+                """;
+        assertThat(findCommonComposeLoopbackViolations(badCommon))
+                .hasSize(2)
+                .anyMatch(msg -> msg.contains("5433:5432"))
+                .anyMatch(msg -> msg.contains("0.0.0.0:9000:9000"));
+
+        String badProd = """
+                services:
+                  workbench-backend:
+                    environment:
+                      ERP_BACKUP_ENV: DEV
+                      ERP_BACKUP_ALLOW_DEV_REFRESH: "true"
+                """;
+        assertThat(findProdBackupSafetyViolations(badProd))
+                .hasSize(2)
+                .anyMatch(msg -> msg.contains("ERP_BACKUP_ENV"))
+                .anyMatch(msg -> msg.contains("ERP_BACKUP_ALLOW_DEV_REFRESH"));
+
+        String badGitignore = "# /.local/\n*.log\n";
+        assertThat(findGitignoreSecretBoundaryViolations(badGitignore))
+                .hasSize(2)
+                .anyMatch(msg -> msg.contains(".local"))
+                .anyMatch(msg -> msg.contains("_ref"));
     }
 
     // ========== 3. Pure Check Implementations ==========
@@ -978,6 +1026,77 @@ class RepositoryInvariantsTest {
             }
         });
         return violations;
+    }
+
+    static List<String> findCommonComposeLoopbackViolations(String composeCommonYaml) {
+        List<String> violations = new ArrayList<>();
+        int portsIndent = -1;
+        for (String rawLine : composeCommonYaml.split("\\R")) {
+            String withoutComment = rawLine.replaceFirst("\\s*#.*$", "");
+            String trimmed = withoutComment.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            int indent = leadingSpaces(withoutComment);
+            if (portsIndent >= 0) {
+                if (indent > portsIndent && trimmed.startsWith("-")) {
+                    String mapping = trimmed.substring(1).trim();
+                    mapping = mapping.replaceAll("^[\"']|[\"']$", "");
+                    if (!mapping.startsWith("127.0.0.1:")) {
+                        violations.add("deploy/docker-compose.common.yaml port '" + mapping
+                                + "' must bind to 127.0.0.1: only.");
+                    }
+                    continue;
+                }
+                if (indent <= portsIndent) {
+                    portsIndent = -1;
+                }
+            }
+            if (trimmed.equals("ports:")) {
+                portsIndent = indent;
+            }
+        }
+        return violations;
+    }
+
+    static List<String> findProdBackupSafetyViolations(String composeProdYaml) {
+        List<String> violations = new ArrayList<>();
+        if (!Pattern.compile("(?m)^\\s*ERP_BACKUP_ENV\\s*:\\s*[\"']?PROD[\"']?\\s*(?:#.*)?$")
+                .matcher(composeProdYaml).find()) {
+            violations.add("deploy/docker-compose.prod.yaml must set ERP_BACKUP_ENV: PROD.");
+        }
+        if (!Pattern.compile("(?m)^\\s*ERP_BACKUP_ALLOW_DEV_REFRESH\\s*:\\s*[\"']?false[\"']?\\s*(?:#.*)?$")
+                .matcher(composeProdYaml).find()) {
+            violations.add("deploy/docker-compose.prod.yaml must set ERP_BACKUP_ALLOW_DEV_REFRESH: \"false\".");
+        }
+        return violations;
+    }
+
+    static List<String> findGitignoreSecretBoundaryViolations(String gitignore) {
+        Set<String> activeEntries = new LinkedHashSet<>();
+        for (String rawLine : gitignore.split("\\R")) {
+            String trimmed = rawLine.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+                continue;
+            }
+            activeEntries.add(trimmed);
+        }
+        List<String> violations = new ArrayList<>();
+        if (!activeEntries.contains("/.local/") && !activeEntries.contains(".local/")) {
+            violations.add(".gitignore must ignore /.local/ to protect local secrets and runtime state.");
+        }
+        if (!activeEntries.contains("/_ref/") && !activeEntries.contains("_ref/")) {
+            violations.add(".gitignore must ignore /_ref/ to keep upstream reference directory out of git.");
+        }
+        return violations;
+    }
+
+    private static int leadingSpaces(String line) {
+        int count = 0;
+        while (count < line.length() && line.charAt(count) == ' ') {
+            count++;
+        }
+        return count;
     }
 
     private static List<MethodBlock> extractMethodBlocks(String source) {

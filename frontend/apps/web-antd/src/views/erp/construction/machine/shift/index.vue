@@ -14,7 +14,6 @@ import {
   confirmMachineShifts,
   deleteMachineShift,
   getMachineShiftPage,
-  unconfirmMachineShift,
 } from '#/api/erp/construction/machine';
 import { $t } from '#/locales';
 import { formatMoney } from '#/views/erp/construction/finance/constants';
@@ -157,26 +156,6 @@ async function handleBatchConfirm() {
     handleRefresh();
   } catch (error: unknown) {
     message.error(getErrorMessage(error, '批量确认台班失败'));
-  } finally {
-    hideLoading();
-  }
-}
-
-/** 退回草稿 */
-async function handleUnconfirm(row: ErpConstructionMachineApi.MachineShift) {
-  if (!row.id) {
-    return;
-  }
-  const hideLoading = message.loading({
-    content: '退回草稿中...',
-    duration: 0,
-  });
-  try {
-    await unconfirmMachineShift(row.id);
-    message.success('已退回草稿，可继续修改');
-    handleRefresh();
-  } catch (error: unknown) {
-    message.error(getErrorMessage(error, '退回失败'));
   } finally {
     hideLoading();
   }
@@ -363,17 +342,10 @@ const [Grid, gridApi] = useVbenVxeGrid({
               },
             },
             {
-              label: '退回',
+              label: '去应付台账',
               type: 'link',
-              danger: true,
-              icon: ACTION_ICON.REFRESH,
-              auth: ['erp:machine-shift:confirm'],
-              ifShow: () =>
-                row.status === 10 && !isSettled(row) && !isPaid(row),
-              popConfirm: {
-                title: `确认将台班 ${row.no} 退回草稿继续修改吗？`,
-                confirm: handleUnconfirm.bind(null, row),
-              },
+              ifShow: () => row.status === 10 && !isPaid(row),
+              onClick: goPayableHub,
             },
           ]"
           :drop-down-actions="[

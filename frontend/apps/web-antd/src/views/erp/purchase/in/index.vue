@@ -73,10 +73,6 @@ function goPayableHub() {
   void router.push('/erp/finance/payable-hub?tab=payable');
 }
 
-function goReimburse() {
-  void router.push('/erp/reimburse');
-}
-
 const {
   paneHeight: masterHeight,
   setSplitContainer,
@@ -304,7 +300,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
                   @change="handleStageChange"
                 />
                 <span class="text-xs font-normal text-muted-foreground">
-                  审批后对公流转至
+                  审批后流转至
                   <Button
                     class="!h-auto !px-1 text-xs"
                     size="small"
@@ -312,15 +308,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
                     @click="goPayableHub"
                   >
                     应付管理
-                  </Button>
-                  ，私户垫付可转
-                  <Button
-                    class="!h-auto !px-1 text-xs"
-                    size="small"
-                    type="link"
-                    @click="goReimburse"
-                  >
-                    报销管理
                   </Button>
                 </span>
               </div>
@@ -366,13 +353,17 @@ const [Grid, gridApi] = useVbenVxeGrid({
                     type: 'link',
                     danger: true,
                     auth: ['erp:purchase-in:update-status'],
+                    ifShow: () => row.status === 10,
                     popConfirm: {
-                      title:
-                        row.status === 20
-                          ? `确认反冲入库单 ${row.no} 并退回采购订单重新修改吗？`
-                          : `确认删除待入库单 ${row.no} 并退回采购订单修改吗？`,
+                      title: `确认删除待入库单 ${row.no} 并退回采购订单修改吗？`,
                       confirm: handleReturnToOrder.bind(null, row),
                     },
+                  },
+                  {
+                    label: '去应付台账',
+                    type: 'link',
+                    ifShow: () => row.status === 20,
+                    onClick: goPayableHub,
                   },
                 ]"
               />

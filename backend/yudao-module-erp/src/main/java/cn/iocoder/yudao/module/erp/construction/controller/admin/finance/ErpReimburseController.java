@@ -101,11 +101,11 @@ public class ErpReimburseController {
     }
 
     @PostMapping("/return")
-    @Operation(summary = "退回报销单")
+    @Operation(summary = "退回报销单（仅未进工资单的随工资报销）")
     @Parameter(name = "id", description = "编号", required = true, example = "1024")
     @PreAuthorize("@ss.hasPermission('erp:reimburse:approve')")
     public CommonResult<Boolean> returnReimburse(@RequestParam("id") Long id) {
-        reimburseService.returnReimburse(id);
+        reimburseService.returnReimburseFromUpstream(id);
         return success(true);
     }
 

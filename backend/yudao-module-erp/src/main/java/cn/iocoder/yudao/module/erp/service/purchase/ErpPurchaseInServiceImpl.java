@@ -10,7 +10,9 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinInvoiceService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.payable.PaymentReservationQuery;
 import cn.iocoder.yudao.module.erp.construction.service.finance.payable.ReimbursePurchaseAdvanceService;
+import cn.iocoder.yudao.module.erp.construction.service.project.ErpDocumentEventService;
 import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.enums.PurchaseSettlementModeEnum;
@@ -45,6 +47,7 @@ import cn.iocoder.yudao.module.erp.service.stock.bo.ErpStockPostItem;
 import cn.iocoder.yudao.module.erp.service.stock.bo.ErpStockReverseCmd;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import jakarta.annotation.Resource;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -116,6 +119,10 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
     private ErpFinInvoiceService finInvoiceService;
     @Resource
     private ErpProjectWarehouseMapper projectWarehouseMapper;
+    @Autowired(required = false)
+    private PaymentReservationQuery paymentReservationQuery;
+    @Autowired(required = false)
+    private ErpDocumentEventService documentEventService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -310,9 +317,13 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
         if (approve) {
             purchaseOrderService.validatePurchaseOrder(purchaseIn.getOrderId());
         }
-        // 1.3 校验已付款
+        // 1.3 校验已付款与待出纳确认付款单
         if (!approve && purchaseIn.getPaymentPrice().compareTo(BigDecimal.ZERO) > 0) {
             throw exception(PURCHASE_IN_PROCESS_FAIL_EXISTS_PAYMENT);
+        }
+        if (!approve && paymentReservationQuery != null
+                && paymentReservationQuery.hasPendingPayment(DocumentBizTypeConstants.PURCHASE_IN, id)) {
+            throw exception(PURCHASE_IN_PROCESS_FAIL_PENDING_PAYMENT, purchaseIn.getNo());
         }
         // 1.3.1 已关联报销的采购入库不允许反审核，否则后续报销结清无法回写供应商应付
         if (!approve) {
@@ -387,6 +398,30 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
                     purchaseOrderService.updatePurchaseOrderStatus(orderId, ErpAuditStatus.PROCESS.getStatus());
                 }
             }
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void returnPendingPurchaseInToOrder(Long id) {
+        ErpPurchaseInDO purchaseIn = purchaseInMapper.selectByIdForUpdate(id);
+        if (purchaseIn == null) {
+            throw exception(PURCHASE_IN_NOT_EXISTS);
+        }
+        if (ErpAuditStatus.APPROVE.getStatus().equals(purchaseIn.getStatus())) {
+            throw exception(cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYABLE_RETURN_MUST_USE_PAYABLE);
+        }
+        returnPurchaseInToOrder(id);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void returnPurchaseInFromPayable(Long id, String returnReason) {
+        updatePurchaseInStatus(id, ErpAuditStatus.PROCESS.getStatus(), null);
+        if (documentEventService != null) {
+            documentEventService.record(DocumentBizTypeConstants.PURCHASE_IN, id, "RETURN",
+                    ErpAuditStatus.APPROVE.getStatus(), ErpAuditStatus.PROCESS.getStatus(),
+                    null, StrUtil.trimToNull(returnReason), null);
         }
     }
 

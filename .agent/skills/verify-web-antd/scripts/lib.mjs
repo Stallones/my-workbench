@@ -185,6 +185,8 @@ export const REQUIRED_PERMISSIONS = [
   'erp:meal-record:query',
   'erp:meal-record:unconfirm',
   'erp:meal-record:update',
+  'erp:payable:query',
+  'erp:payable:return',
   'erp:payroll:query',
   'erp:project-cost:query',
   'erp:work-log:confirm',

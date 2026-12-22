@@ -63,6 +63,21 @@ public interface ErpPurchaseInService {
     void returnPurchaseInToOrder(Long id);
 
     /**
+     * 从采购入库上游页面退回采购订单：仅允许待入库（status=10）；已入库须在应付台账退回
+     *
+     * @param id 采购入库编号
+     */
+    void returnPendingPurchaseInToOrder(Long id);
+
+    /**
+     * 从应付台账退回已入库采购入库单：退回一格至待入库（status=10），反冲库存/成本/同步票并记录退回原因
+     *
+     * @param id           采购入库编号
+     * @param returnReason 退回原因
+     */
+    void returnPurchaseInFromPayable(Long id, String returnReason);
+
+    /**
      * 获得本次采购入库涉及的当前现场仓 B 料旧结存。
      *
      * @param id 采购入库编号

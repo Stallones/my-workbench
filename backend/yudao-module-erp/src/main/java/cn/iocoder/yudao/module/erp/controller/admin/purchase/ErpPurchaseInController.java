@@ -19,6 +19,7 @@ import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseCatalogDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInItemDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
+import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
 import cn.iocoder.yudao.module.erp.service.purchase.ErpPurchaseCatalogService;
 import cn.iocoder.yudao.module.erp.service.purchase.ErpPurchaseInService;
 import cn.iocoder.yudao.module.erp.service.purchase.ErpSupplierService;
@@ -78,24 +79,28 @@ public class ErpPurchaseInController {
     }
 
     @PutMapping("/update-status")
-    @Operation(summary = "更新采购入库的状态", description = "审核时可顺手核销当前现场仓前批 B 料结存")
+    @Operation(summary = "更新采购入库的状态", description = "审核时可顺手核销当前现场仓前批 B 料结存；已入库单退回已收口至应付台账")
     @PreAuthorize("@ss.hasPermission('erp:purchase-in:update-status')")
     public CommonResult<Boolean> updatePurchaseInStatus(
             @RequestParam("id") Long id,
             @RequestParam("status") Integer status,
             @RequestParam(value = "clearPreviousItemIds", required = false) List<Long> clearPreviousItemIds,
             @RequestParam(value = "clearPreviousBoqItemIds", required = false) List<Long> clearPreviousBoqItemIds) {
+        if (ErpAuditStatus.PROCESS.getStatus().equals(status)) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception(
+                    cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.PAYABLE_RETURN_MUST_USE_PAYABLE);
+        }
         List<Long> clearIds = CollUtil.isNotEmpty(clearPreviousItemIds) ? clearPreviousItemIds : clearPreviousBoqItemIds;
         purchaseInService.updatePurchaseInStatus(id, status, clearIds);
         return success(true);
     }
 
     @PostMapping("/return-to-order")
-    @Operation(summary = "退回采购订单", description = "待入库直接撤销并退回采购订单；已入库先反冲库存成本及同步票，再退回采购订单")
+    @Operation(summary = "退回采购订单", description = "仅待入库单可直接退回采购订单；已入库须由财务在应付台账退回")
     @Parameter(name = "id", description = "采购入库编号", required = true, example = "1024")
     @PreAuthorize("@ss.hasPermission('erp:purchase-in:update-status')")
     public CommonResult<Boolean> returnPurchaseInToOrder(@RequestParam("id") Long id) {
-        purchaseInService.returnPurchaseInToOrder(id);
+        purchaseInService.returnPendingPurchaseInToOrder(id);
         return success(true);
     }
 

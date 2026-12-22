@@ -11,6 +11,8 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost
 import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.payable.PaymentReservationQuery;
+import cn.iocoder.yudao.module.erp.construction.service.project.ErpDocumentEventService;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.returns.ErpPurchaseReturnPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.returns.ErpPurchaseReturnSaveReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseCatalogDO;
@@ -39,6 +41,7 @@ import cn.iocoder.yudao.module.erp.service.stock.bo.ErpStockPostCmd;
 import cn.iocoder.yudao.module.erp.service.stock.bo.ErpStockPostItem;
 import cn.iocoder.yudao.module.erp.service.stock.bo.ErpStockReverseCmd;
 import jakarta.annotation.Resource;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -98,6 +101,10 @@ public class ErpPurchaseReturnServiceImpl implements ErpPurchaseReturnService {
     private ErpAccountService accountService;
     @Resource
     private ErpStockLedgerService stockLedgerService;
+    @Autowired(required = false)
+    private PaymentReservationQuery paymentReservationQuery;
+    @Autowired(required = false)
+    private ErpDocumentEventService documentEventService;
     @Resource
     private ErpStockBatchMapper stockBatchMapper;
     @Resource
@@ -214,9 +221,13 @@ public class ErpPurchaseReturnServiceImpl implements ErpPurchaseReturnService {
         if (purchaseReturn.getStatus().equals(status)) {
             throw exception(approve ? PURCHASE_RETURN_APPROVE_FAIL : PURCHASE_RETURN_PROCESS_FAIL);
         }
-        // 1.3 校验已退款
+        // 1.3 校验已退款与待出纳确认付款单
         if (!approve && purchaseReturn.getRefundPrice().compareTo(BigDecimal.ZERO) > 0) {
             throw exception(PURCHASE_RETURN_PROCESS_FAIL_EXISTS_REFUND);
+        }
+        if (!approve && paymentReservationQuery != null
+                && paymentReservationQuery.hasPendingPayment(DocumentBizTypeConstants.PURCHASE_RETURN, id)) {
+            throw exception(PURCHASE_RETURN_PROCESS_FAIL_PENDING_PAYMENT, purchaseReturn.getNo());
         }
         List<ErpPurchaseReturnItemDO> purchaseReturnItems = purchaseReturnItemMapper.selectListByReturnId(id);
 
@@ -248,6 +259,17 @@ public class ErpPurchaseReturnServiceImpl implements ErpPurchaseReturnService {
 
         // 4. 更新采购订单的退货数量
         updatePurchaseOrderReturnCount(purchaseReturn.getOrderId());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void returnPurchaseReturnFromPayable(Long id, String returnReason) {
+        updatePurchaseReturnStatus(id, ErpAuditStatus.PROCESS.getStatus());
+        if (documentEventService != null) {
+            documentEventService.record(DocumentBizTypeConstants.PURCHASE_RETURN, id, "RETURN",
+                    ErpAuditStatus.APPROVE.getStatus(), ErpAuditStatus.PROCESS.getStatus(),
+                    null, StrUtil.trimToNull(returnReason), null);
+        }
     }
 
     /**

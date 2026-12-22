@@ -475,6 +475,12 @@ public class ErpMealRecordServiceImpl implements ErpMealRecordService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void unconfirmMealRecord(Long id) {
+        unconfirmMealRecord(id, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void unconfirmMealRecord(Long id, String returnReason) {
         ErpMealRecordDO record = validateMealRecordExistsForUpdate(id);
         if (!MealRecordStatusEnum.CONFIRMED.getStatus().equals(record.getStatus())) {
             throw exception(MEAL_RECORD_UNCONFIRM_FAIL_STATUS, id);
@@ -503,12 +509,18 @@ public class ErpMealRecordServiceImpl implements ErpMealRecordService {
         }
         documentEventService.record(DocumentBizTypeConstants.MEAL_RECORD, id, "RETURN",
                 MealRecordStatusEnum.CONFIRMED.getStatus(), MealRecordStatusEnum.DRAFT.getStatus(),
-                null, null, null);
+                null, StrUtil.trimToNull(returnReason), null);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void returnMealSettlement(Long settlementId) {
+        returnMealSettlement(settlementId, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void returnMealSettlement(Long settlementId, String returnReason) {
         ErpMealSettlementDO settlement = getMealSettlementForUpdate(settlementId);
         if (!MealRecordStatusEnum.CONFIRMED.getStatus().equals(settlement.getStatus())) {
             throw exception(MEAL_SETTLEMENT_RETURN_FAIL_STATUS, settlementId);
@@ -519,6 +531,10 @@ public class ErpMealRecordServiceImpl implements ErpMealRecordService {
         if (scale(settlement.getPaidAmount()).signum() > 0) {
             throw exception(MEAL_SETTLEMENT_PAID_CANNOT_RETURN, settlementId);
         }
+
+        String trimmedReason = StrUtil.trimToNull(returnReason);
+        String childComment = "汇总单 " + settlement.getNo() + " 退回"
+                + (trimmedReason != null ? "：" + trimmedReason : "");
 
         // 严格先按升序锁并解绑所有子记录，再逻辑删除汇总单（满足 fk_meal_rec_settle_live）
         List<ErpMealRecordDO> records = mealRecordMapper.selectListBySettlementId(settlementId);
@@ -541,14 +557,14 @@ public class ErpMealRecordServiceImpl implements ErpMealRecordService {
                 }
                 documentEventService.record(DocumentBizTypeConstants.MEAL_RECORD, recordId, "RETURN",
                         MealRecordStatusEnum.CONFIRMED.getStatus(), MealRecordStatusEnum.DRAFT.getStatus(),
-                        null, null, "汇总单 " + settlement.getNo() + " 退回");
+                        null, childComment, null);
             }
         }
 
         projectCostService.reverseCost(DocumentBizTypeConstants.MEAL_SETTLEMENT, settlementId);
         documentEventService.record(DocumentBizTypeConstants.MEAL_SETTLEMENT, settlementId, "RETURN",
                 MealRecordStatusEnum.CONFIRMED.getStatus(), MealRecordStatusEnum.DRAFT.getStatus(),
-                null, null, null);
+                null, trimmedReason, null);
         mealSettlementMapper.deleteById(settlementId);
     }
 

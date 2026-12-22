@@ -65,6 +65,7 @@ ErrorCode PURCHASE_ORDER_ITEM_RETURN_FAIL_IN_EXCEED = new ErrorCode(1_030_101_00
     ErrorCode PURCHASE_IN_SETTLEMENT_MODE_INVALID = new ErrorCode(1_030_102_019, "采购入库结算方式({})不合法");
     ErrorCode PURCHASE_IN_PROCESS_FAIL_EXISTS_REIMBURSE = new ErrorCode(1_030_102_020, "反审核失败，采购入库单({})已被报销单关联，请先作废或删除报销单");
     ErrorCode PURCHASE_IN_REFERENCED_BY_RETURN = new ErrorCode(1_030_102_021, "采购入库单({})存在关联的采购退货单({})，请先删除退货单");
+    ErrorCode PURCHASE_IN_PROCESS_FAIL_PENDING_PAYMENT = new ErrorCode(1_030_102_022, "采购入库单({})存在待出纳确认付款单，请先在收付款管理退回");
 
     // ========== ERP 采购退货（1-030-103-000） ==========
     ErrorCode PURCHASE_RETURN_NOT_EXISTS = new ErrorCode(1_030_103_000, "采购退货单不存在");
@@ -80,6 +81,7 @@ ErrorCode PURCHASE_ORDER_ITEM_RETURN_FAIL_IN_EXCEED = new ErrorCode(1_030_101_00
     ErrorCode PURCHASE_RETURN_ITEM_BOQ_DUPLICATE = new ErrorCode(1_030_103_010, "采购退货单中材料项({})重复");
     ErrorCode PURCHASE_RETURN_SOURCE_INVALID = new ErrorCode(1_030_103_011, "采购退货行({})引用的原采购入库行无效");
     ErrorCode PURCHASE_RETURN_HEADER_MISMATCH = new ErrorCode(1_030_103_012, "采购退货单的项目/合同/现场仓必须与原采购入库单一致");
+    ErrorCode PURCHASE_RETURN_PROCESS_FAIL_PENDING_PAYMENT = new ErrorCode(1_030_103_013, "采购退货单({})存在待出纳确认付款单，请先在收付款管理退回");
 
     // ========== ERP 采购清单（1-030-104-000） ==========
     ErrorCode PURCHASE_CATALOG_NOT_EXISTS = new ErrorCode(1_030_104_000, "采购清单项不存在");

@@ -24,6 +24,7 @@ import {
 } from '../payment-helpers';
 import { getPayableStatusTag, useGridColumns, useGridFormSchema } from './data';
 import PaymentPushModal from './modules/payment-push-modal.vue';
+import ReturnModal from './modules/return-modal.vue';
 import SourceDetailDrawer from './modules/source-detail-drawer.vue';
 
 interface PayableRow extends ErpConstructionFinanceApi.Payable {
@@ -90,6 +91,11 @@ const [PaymentPushModalComp, paymentPushModalApi] = useVbenModal({
   destroyOnClose: true,
 });
 
+const [ReturnModalComp, returnModalApi] = useVbenModal({
+  connectedComponent: ReturnModal,
+  destroyOnClose: true,
+});
+
 /** 刷新台账 */
 function handleRefresh() {
   gridApi.query();
@@ -111,6 +117,29 @@ function canPay(row: ErpConstructionFinanceApi.Payable) {
     return false;
   }
   return row.status !== 20 && getAvailableAmount(row) !== 0;
+}
+
+/** 是否允许从应付台账退回源单（未付款且无待出纳确认付款单） */
+function canReturn(row: ErpConstructionFinanceApi.Payable) {
+  return (
+    row.status !== 20 &&
+    Number(row.paidAmount ?? 0) === 0 &&
+    !hasPendingPayment(row)
+  );
+}
+
+/** 退回按钮禁用原因 */
+function getReturnDisabledTip(row: ErpConstructionFinanceApi.Payable) {
+  if (hasPendingPayment(row)) {
+    const nos = row.pendingPaymentNos?.join('、') || '';
+    return `已被待确认付款单${nos ? ` ${nos}` : ''} 占用，请先在收付款管理退回`;
+  }
+  return '已发生付款/核销，不能退回';
+}
+
+/** 打开退回源单弹窗 */
+function handleReturn(row: ErpConstructionFinanceApi.Payable) {
+  returnModalApi.setData(row).open();
 }
 
 /** 状态标签颜色 */
@@ -269,6 +298,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
 <template>
   <SourceDetailDrawerComp />
   <PaymentPushModalComp @success="handleRefresh" />
+  <ReturnModalComp @success="handleRefresh" />
   <div class="flex h-full min-h-0 flex-col gap-3">
     <div class="shrink-0 rounded-md border border-border bg-card p-3">
       <Descriptions bordered :column="3" size="small">
@@ -305,7 +335,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
       </Descriptions>
       <div class="mt-2 flex flex-wrap items-center justify-between gap-2">
         <div class="text-xs text-muted-foreground">
-          采购入库、机械台班、工资单、报销单、餐费统计确认/审批后统一进入应付台账；勾选同一收款方单据可合并发起付款，推送至收付款管理由出纳确认过账。
+          采购入库、机械台班、工资单、报销单、餐费统计确认/审批后统一进入应付台账；财务可发起付款推送至收付款管理由出纳确认过账，或未付款时直接退回源单。
         </div>
         <Segmented
           v-model:value="activeSourceGroup"
@@ -431,6 +461,19 @@ const [Grid, gridApi] = useVbenVxeGrid({
                 type: 'link',
                 ifShow: () => hasPendingPayment(row),
                 onClick: goCashSettlement,
+              },
+              {
+                label: '退回',
+                type: 'link',
+                danger: true,
+                icon: ACTION_ICON.REFRESH,
+                auth: ['erp:payable:return'],
+                ifShow: () => row.status !== 20,
+                disabled: !canReturn(row),
+                tooltip: canReturn(row)
+                  ? undefined
+                  : getReturnDisabledTip(row),
+                onClick: handleReturn.bind(null, row),
               },
             ]"
           />
