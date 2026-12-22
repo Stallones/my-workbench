@@ -576,6 +576,8 @@ const [Grid, gridApi] = useVbenVxeGrid({
                   : undefined,
                 onClick: handleEdit.bind(null, row),
               },
+            ]"
+            :drop-down-actions="[
               {
                 label: $t('common.delete'),
                 type: 'link',

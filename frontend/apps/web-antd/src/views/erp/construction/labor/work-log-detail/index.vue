@@ -357,6 +357,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
                   label: '退回',
                   type: 'link',
                   danger: true,
+                  icon: ACTION_ICON.REFRESH,
                   auth: ['erp:work-log:confirm', 'erp:work-log:void'],
                   ifShow: () =>
                     row.status === WORK_LOG_STATUS_SUBMITTED ||
@@ -369,6 +370,8 @@ const [Grid, gridApi] = useVbenVxeGrid({
                     confirm: handleReturn.bind(null, row),
                   },
                 },
+              ]"
+              :drop-down-actions="[
                 {
                   label: $t('common.delete'),
                   type: 'link',

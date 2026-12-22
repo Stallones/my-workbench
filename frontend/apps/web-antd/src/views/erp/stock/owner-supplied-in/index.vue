@@ -118,18 +118,18 @@ async function handleDelete(ids: number[]) {
   }
 }
 
-/** 审核/反审核 */
+/** 审核/退回 */
 async function handleUpdateStatus(
   row: ErpOwnerSuppliedInApi.OwnerSuppliedIn,
   status: number,
 ) {
   const hideLoading = message.loading({
-    content: `${status === 20 ? '审核' : '反审核'}中...`,
+    content: `${status === 20 ? '审核' : '退回'}中...`,
     duration: 0,
   });
   try {
     await updateOwnerSuppliedInStatus(row.id!, status);
-    message.success(`${status === 20 ? '审核' : '反审核'}成功`);
+    message.success(status === 20 ? '审核成功' : '已退回草稿');
     handleRefresh();
   } finally {
     hideLoading();
@@ -288,19 +288,30 @@ const [Grid, gridApi] = useVbenVxeGrid({
                   onClick: handleEdit.bind(null, row),
                 },
                 {
-                  label: row.status === 20 ? '反审核' : '审核',
+                  label: '审核',
                   type: 'link',
                   icon: ACTION_ICON.AUDIT,
                   auth: ['erp:owner-supplied:update-status'],
+                  ifShow: () => row.status !== 20,
                   popConfirm: {
-                    title: `确认${row.status === 20 ? '反审核' : '审核'}${row.no}吗？`,
-                    confirm: handleUpdateStatus.bind(
-                      null,
-                      row,
-                      row.status === 20 ? 10 : 20,
-                    ),
+                    title: `确认审核${row.no}吗？`,
+                    confirm: handleUpdateStatus.bind(null, row, 20),
                   },
                 },
+                {
+                  label: '退回',
+                  type: 'link',
+                  danger: true,
+                  icon: ACTION_ICON.REFRESH,
+                  auth: ['erp:owner-supplied:update-status'],
+                  ifShow: () => row.status === 20,
+                  popConfirm: {
+                    title: `确认将${row.no}退回草稿继续修改吗？`,
+                    confirm: handleUpdateStatus.bind(null, row, 10),
+                  },
+                },
+              ]"
+              :drop-down-actions="[
                 {
                   label: $t('common.delete'),
                   type: 'link',

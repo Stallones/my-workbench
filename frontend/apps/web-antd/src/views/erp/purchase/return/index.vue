@@ -116,19 +116,19 @@ async function handleDelete(ids: number[]) {
   }
 }
 
-/** 审批/反审批操作 */
+/** 审批/退回操作 */
 async function handleUpdateStatus(
   row: ErpPurchaseReturnApi.PurchaseReturn,
   status: number,
 ) {
   const hideLoading = message.loading({
-    content: `${status === 20 ? '审批' : '反审批'}中...`,
+    content: `${status === 20 ? '审批' : '退回'}中...`,
     duration: 0,
   });
   try {
     await updatePurchaseReturnStatus(row.id!, status);
     message.success(
-      status === 20 ? '审批成功，已进入应付管理抵扣待付余额' : '反审批成功',
+      status === 20 ? '审批成功，已进入应付管理抵扣待付余额' : '已退回草稿',
     );
     handleRefresh();
   } finally {
@@ -272,25 +272,37 @@ const [Grid, gridApi] = useVbenVxeGrid({
               onClick: handleEdit.bind(null, row),
             },
             {
-              label: row.status === 10 ? '审批' : '反审批',
+              label: '审批',
               type: 'link',
               icon: ACTION_ICON.AUDIT,
               auth: ['erp:purchase-return:update-status'],
+              ifShow: () => row.status === 10,
               popConfirm: {
-                title: `确认${row.status === 10 ? '审批' : '反审批'}${row.no}吗？`,
-                confirm: handleUpdateStatus.bind(
-                  null,
-                  row,
-                  row.status === 10 ? 20 : 10,
-                ),
+                title: `确认审批${row.no}吗？`,
+                confirm: handleUpdateStatus.bind(null, row, 20),
               },
             },
+            {
+              label: '退回',
+              type: 'link',
+              danger: true,
+              icon: ACTION_ICON.REFRESH,
+              auth: ['erp:purchase-return:update-status'],
+              ifShow: () => row.status === 20,
+              popConfirm: {
+                title: `确认将${row.no}退回草稿继续修改吗？`,
+                confirm: handleUpdateStatus.bind(null, row, 10),
+              },
+            },
+          ]"
+          :drop-down-actions="[
             {
               label: $t('common.delete'),
               type: 'link',
               danger: true,
               icon: ACTION_ICON.DELETE,
               auth: ['erp:purchase-return:delete'],
+              ifShow: () => row.status !== 20,
               popConfirm: {
                 title: $t('ui.actionMessage.deleteConfirm', [row.no]),
                 confirm: () => handleDelete([row.id!]),

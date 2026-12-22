@@ -273,6 +273,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
               label: '退回',
               type: 'link',
               danger: true,
+              icon: ACTION_ICON.REFRESH,
               auth: ['erp:daily-measure:confirm'],
               ifShow: () => isConfirmedUnmeasured(row),
               popConfirm: {
@@ -280,6 +281,8 @@ const [Grid, gridApi] = useVbenVxeGrid({
                 confirm: handleUnconfirm.bind(null, row),
               },
             },
+          ]"
+          :drop-down-actions="[
             {
               label: $t('common.delete'),
               type: 'link',

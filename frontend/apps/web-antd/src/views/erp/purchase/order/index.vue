@@ -119,19 +119,19 @@ async function handleDelete(ids: number[]) {
   }
 }
 
-/** 审批/反审批操作 */
+/** 审批/退回操作 */
 async function handleUpdateStatus(
   row: ErpPurchaseOrderApi.PurchaseOrder,
   status: number,
 ) {
   const hideLoading = message.loading({
-    content: `${status === 20 ? '审批' : '反审批'}中...`,
+    content: `${status === 20 ? '审批' : '退回'}中...`,
     duration: 0,
   });
   try {
     await updatePurchaseOrderStatus(row.id!, status);
     message.success(
-      status === 20 ? '审批成功，已自动生成对应采购入库单' : '反审批成功',
+      status === 20 ? '审批成功，已自动生成对应采购入库单' : '已退回草稿',
     );
     handleRefresh();
   } catch (error: unknown) {
@@ -298,6 +298,8 @@ const [Grid, gridApi] = useVbenVxeGrid({
                     confirm: handleUpdateStatus.bind(null, row, 20),
                   },
                 },
+              ]"
+              :drop-down-actions="[
                 {
                   label: $t('common.delete'),
                   type: 'link',
