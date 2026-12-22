@@ -1,13 +1,18 @@
 package cn.iocoder.yudao.module.erp.construction.service.labor;
 
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealRecordBatchConfirmRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealRecordCandidateRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealRecordMonthStatusRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealRecordPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealRecordRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealRecordSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealRecordSummaryRespVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealSettlementPageReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealSettlementRespVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealSettlementSummaryRespVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpMealRecordDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpMealSettlementDO;
 import jakarta.validation.Valid;
 
 import java.math.BigDecimal;
@@ -66,19 +71,44 @@ public interface ErpMealRecordService {
     Long saveAndConfirmMealRecord(@Valid MealRecordSaveReqVO reqVO);
 
     /**
-     * 确认入应付（同时写入项目成本 EXPENSE）
+     * 确认入应付（生成 1 张餐费汇总单并写入项目成本 EXPENSE）
      */
     void confirmMealRecord(Long id);
 
     /**
-     * 批量确认入应付
+     * 批量确认入应付（按项目 + 收款方分组生成汇总应付单）
      */
-    void confirmMealRecordBatch(Collection<Long> ids);
+    MealRecordBatchConfirmRespVO confirmMealRecordBatch(Collection<Long> ids);
 
     /**
-     * 反确认回草稿（校验无待确认付款且未发生付款，反冲项目成本）
+     * 批量确认入应付（按项目 + 收款方分组生成汇总应付单，支持汇总备注）
+     */
+    MealRecordBatchConfirmRespVO confirmMealRecordBatch(Collection<Long> ids, String remark);
+
+    /**
+     * 退回历史直进餐费记录回草稿（已入汇总单的记录请调用 {@link #returnMealSettlement(Long)}）
      */
     void unconfirmMealRecord(Long id);
+
+    /**
+     * 退回餐费汇总应付单（解绑全部子记录回草稿、反冲项目成本、软删汇总单）
+     */
+    void returnMealSettlement(Long settlementId);
+
+    /**
+     * 获得餐费汇总应付单详情（含子记录及用餐工人明细）
+     */
+    MealSettlementRespVO getMealSettlement(Long id);
+
+    /**
+     * 获得餐费汇总应付单分页
+     */
+    PageResult<MealSettlementRespVO> getMealSettlementPage(MealSettlementPageReqVO pageReqVO);
+
+    /**
+     * 获得餐费汇总应付单统计
+     */
+    MealSettlementSummaryRespVO getMealSettlementSummary(MealSettlementPageReqVO reqVO);
 
     /**
      * 删除草稿餐费记录
@@ -86,18 +116,33 @@ public interface ErpMealRecordService {
     void deleteMealRecord(Long id);
 
     /**
-     * 加行锁读取餐费记录（供付款过账/回滚调用）
+     * 加行锁读取餐费记录（供历史直进应付付款过账/回滚调用）
      */
     ErpMealRecordDO getMealRecordForUpdate(Long id);
 
     /**
-     * 付款过账：累加已付金额
+     * 加行锁读取餐费汇总单（供付款过账/回滚调用）
+     */
+    ErpMealSettlementDO getMealSettlementForUpdate(Long id);
+
+    /**
+     * 付款过账：累加历史直进餐费记录已付金额
      */
     void applyPayment(Long recordId, BigDecimal amount, Long paymentId);
 
     /**
-     * 付款退回/作废：扣减已付金额
+     * 付款退回/作废：扣减历史直进餐费记录已付金额
      */
     void reversePayment(Long recordId, BigDecimal amount, Long paymentId);
+
+    /**
+     * 付款过账：累加餐费汇总应付单已付金额
+     */
+    void applySettlementPayment(Long settlementId, BigDecimal amount, Long paymentId);
+
+    /**
+     * 付款退回/作废：扣减餐费汇总应付单已付金额
+     */
+    void reverseSettlementPayment(Long settlementId, BigDecimal amount, Long paymentId);
 
 }

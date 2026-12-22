@@ -45,8 +45,17 @@ public class MealRecordRespVO {
     @Schema(description = "收款方名称")
     private String payeeName;
 
-    @Schema(description = "状态：0 草稿 / 10 已确认")
+    @Schema(description = "状态：0 草稿 / 10 已入应付")
     private Integer status;
+
+    @Schema(description = "所属餐费汇总应付单编号")
+    private Long settlementId;
+
+    @Schema(description = "所属餐费汇总应付单号")
+    private String settlementNo;
+
+    @Schema(description = "所属餐费汇总应付单包含的餐次记录数")
+    private Integer settlementRecordCount;
 
     @Schema(description = "已付金额（元）")
     private BigDecimal paidAmount;

@@ -36,7 +36,10 @@ import {
 import dayjs from 'dayjs';
 
 import { getWorkLogPage } from '#/api/erp/construction/labor';
-import { getMealRecordMonthStatus } from '#/api/erp/construction/labor/meal-record';
+import {
+  deleteMealRecord,
+  getMealRecordMonthStatus,
+} from '#/api/erp/construction/labor/meal-record';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 import { resolveDefaultProjectId } from '#/views/erp/construction/shared/use-default-project';
 
@@ -47,6 +50,7 @@ import {
   WORK_LOG_STATUS_DRAFT,
   WORK_LOG_STATUS_SUBMITTED,
 } from '../constants';
+import { MEAL_RECORD_STATUS_DRAFT } from '../meal-record/data';
 import AttendanceTable from './modules/attendance-table.vue';
 import DailyCalendar from './modules/daily-calendar.vue';
 import MealTable from './modules/meal-table.vue';
@@ -80,7 +84,7 @@ interface MonthMarkerBucket {
 }
 
 type DirtyTaskKey = 'attendance' | 'DINNER' | 'LUNCH';
-type MealSaveMode = '' | 'confirm' | 'draft' | 'unconfirm';
+type MealSaveMode = '' | 'delete' | 'draft';
 
 defineOptions({ name: 'ErpConstructionLaborDailyRecord' });
 
@@ -112,6 +116,9 @@ const canEditMeal = computed(
   () =>
     hasAccessByCodes(['erp:meal-record:create']) ||
     hasAccessByCodes(['erp:meal-record:update']),
+);
+const canDeleteMeal = computed(() =>
+  hasAccessByCodes(['erp:meal-record:delete']),
 );
 const canConfirmMeal = computed(() =>
   hasAccessByCodes(['erp:meal-record:confirm']),
@@ -630,7 +637,7 @@ const mealSaveDisabledReason = computed(() => {
     return '餐费数据加载失败，请重试';
   }
   if (currentMealLocked.value) {
-    return '餐费记录已确认入应付，不能直接保存';
+    return '餐费记录已入应付，请在餐费台账退回后再修改';
   }
   if (currentMealState.value.rows.length === 0) {
     return '当前日期没有可登记的候选工人';
@@ -640,44 +647,10 @@ const mealSaveDisabledReason = computed(() => {
 
 const mealSaveDisabled = computed(() => Boolean(mealSaveDisabledReason.value));
 
-const mealConfirmDisabledReason = computed(() => {
-  if (mealSaveDisabledReason.value) {
-    return mealSaveDisabledReason.value;
-  }
-  if (!canConfirmMeal.value) {
-    return '缺少餐费确认权限';
-  }
-  return '';
-});
-
-const mealConfirmDisabled = computed(() =>
-  Boolean(mealConfirmDisabledReason.value),
-);
-
-const mealUnconfirmDisabledReason = computed(() => {
-  if (!canQueryMeal.value) {
-    return '缺少餐费查询权限';
-  }
-  if (!projectId.value) {
-    return '请先选择项目';
-  }
-  if (!currentMealLocked.value) {
-    return '只有已确认的餐费记录可以反确认';
-  }
-  if (!canUnconfirmMeal.value) {
-    return '缺少餐费反确认权限';
-  }
-  if (Number(currentMealState.value.record?.paidAmount ?? 0) > 0) {
-    return '该餐费记录已有付款金额，不能反确认';
-  }
-  if (currentMealState.value.saving || currentMealState.value.loading) {
-    return '正在处理，请稍候';
-  }
-  return '';
-});
-
-const mealUnconfirmDisabled = computed(() =>
-  Boolean(mealUnconfirmDisabledReason.value),
+const mealDraftExists = computed(
+  () =>
+    Boolean(currentMealState.value.record?.id) &&
+    currentMealState.value.record?.status === MEAL_RECORD_STATUS_DRAFT,
 );
 
 const attendanceHintText = computed(() => {
@@ -728,31 +701,22 @@ const mealActionHint = computed(() => {
     return '只读：缺少餐费新增或修改权限（erp:meal-record:create / update）';
   }
   if (currentMealLocked.value) {
-    const paidAmount = Number(currentMealState.value.record?.paidAmount ?? 0);
-    if (paidAmount > 0) {
-      return `已确认入应付（已有付款 ¥${formatMoney(paidAmount)}，不能反确认）`;
+    const settlementNo = currentMealState.value.record?.settlementNo;
+    if (settlementNo) {
+      return `已归入餐费汇总单 ${settlementNo}（只读），如需修改请前往餐费台账退回`;
     }
-    if (!canUnconfirmMeal.value) {
-      return '已确认入应付（只读）：缺少餐费反确认权限（erp:meal-record:unconfirm）';
-    }
-    return '已确认入应付（只读），未付款时可反确认回草稿后修改';
-  }
-  if (!canConfirmMeal.value) {
-    return currentMealState.value.dirty
-      ? '有未保存修改；缺少确认权限，仅可保存草稿'
-      : '缺少餐费确认权限，仅可保存草稿';
+    return '已入应付（只读），如需修改请前往餐费台账退回';
   }
   if (currentMealState.value.dirty) {
-    return '有未保存修改；保存草稿不进入应付，保存并确认后计入应付';
+    return '有未保存修改；保存草稿后可前往餐费台账批量汇总入应付';
   }
-  return '保存草稿不进入应付；保存并确认后计入项目成本与应付台账';
+  return '保存草稿后不直接进入应付，请前往「餐费统计」台账批量勾选汇总入应付';
 });
 
 const mealActionHintTone = computed(() =>
   !canQueryMeal.value ||
   !canEditMeal.value ||
   currentMealLocked.value ||
-  !canConfirmMeal.value ||
   currentMealState.value.dirty
     ? 'warning'
     : 'muted',
@@ -1406,34 +1370,29 @@ async function handleSaveAttendance() {
   await loadMonthMarkers();
 }
 
-async function saveMealAction(mode: 'confirm' | 'draft') {
+async function saveMealAction() {
   const currentProjectId = projectId.value;
   if (!currentProjectId) {
     return;
   }
-  const reason =
-    mode === 'confirm'
-      ? mealConfirmDisabledReason.value
-      : mealSaveDisabledReason.value;
+  const reason = mealSaveDisabledReason.value;
   if (reason) {
     message.warning(reason);
     return;
   }
-  mealSavingMode.value = mode;
+  mealSavingMode.value = 'draft';
   try {
     const result = await meal.save(
       selectedMealType.value,
       currentProjectId,
       selectedDate.value,
-      mode,
+      'draft',
     );
     if (!result.ok) {
       reportSaveFailure(result);
       return;
     }
-    message.success(
-      mode === 'confirm' ? '餐费已保存并确认入应付' : '餐费草稿已保存',
-    );
+    message.success('餐费草稿已保存');
     await loadMonthMarkers();
   } finally {
     mealSavingMode.value = '';
@@ -1441,20 +1400,13 @@ async function saveMealAction(mode: 'confirm' | 'draft') {
 }
 
 function handleSaveMealDraft() {
-  void saveMealAction('draft');
+  void saveMealAction();
 }
 
-function handleSaveMealConfirm() {
-  void saveMealAction('confirm');
-}
-
-function handleUnconfirmMeal() {
-  if (mealUnconfirmDisabledReason.value) {
-    message.warning(mealUnconfirmDisabledReason.value);
-    return;
-  }
+function handleDeleteMealDraft() {
+  const recordId = currentMealState.value.record?.id;
   const currentProjectId = projectId.value;
-  if (!currentProjectId) {
+  if (!recordId || !currentProjectId || !mealDraftExists.value) {
     return;
   }
   const mealType = selectedMealType.value;
@@ -1462,25 +1414,26 @@ function handleUnconfirmMeal() {
   const label = mealType === 'LUNCH' ? '中餐' : '晚餐';
   Modal.confirm({
     cancelText: '取消',
-    content:
-      '反确认后将冲减对应项目费用成本并移出应付台账，餐费记录回到草稿状态，是否继续？',
-    okText: '确认反确认',
+    content: `确认删除 ${date} 的${label}草稿记录吗？删除后无法恢复。`,
+    okButtonProps: { danger: true },
+    okText: '删除草稿',
     onOk: async () => {
-      mealSavingMode.value = 'unconfirm';
+      mealSavingMode.value = 'delete';
       try {
-        const result = await meal.unconfirm(mealType, currentProjectId, date);
-        if (!result.ok) {
-          reportSaveFailure(result);
-          return;
-        }
-        message.success('已反确认回草稿');
+        await deleteMealRecord(recordId);
+        message.success('已删除餐费草稿');
+        await meal.load(mealType, currentProjectId, date, true);
         await loadMonthMarkers();
       } finally {
         mealSavingMode.value = '';
       }
     },
-    title: `反确认${label}回草稿？`,
+    title: `删除${label}草稿？`,
   });
+}
+
+function goMealRecordList() {
+  void router.push('/erp/labor/meal-record');
 }
 
 function goWorkLogDetail() {
@@ -1730,34 +1683,27 @@ onMounted(() => {
                     "
                     :title="mealSaveDisabledReason || undefined"
                     size="small"
+                    type="primary"
                     @click="handleSaveMealDraft"
                   >
                     保存草稿
                   </Button>
                   <Button
-                    :disabled="mealConfirmDisabled"
-                    :loading="
-                      currentMealState.saving && mealSavingMode === 'confirm'
-                    "
-                    :title="mealConfirmDisabledReason || undefined"
-                    size="small"
-                    type="primary"
-                    @click="handleSaveMealConfirm"
-                  >
-                    保存并确认入应付
-                  </Button>
-                  <Button
-                    v-if="currentMealLocked"
-                    :disabled="mealUnconfirmDisabled"
-                    :loading="
-                      currentMealState.saving && mealSavingMode === 'unconfirm'
-                    "
-                    :title="mealUnconfirmDisabledReason || undefined"
+                    v-if="mealDraftExists && canDeleteMeal"
+                    :loading="mealSavingMode === 'delete'"
                     danger
                     size="small"
-                    @click="handleUnconfirmMeal"
+                    @click="handleDeleteMealDraft"
                   >
-                    反确认回草稿
+                    删除草稿
+                  </Button>
+                  <Button
+                    class="!px-1"
+                    size="small"
+                    type="link"
+                    @click="goMealRecordList"
+                  >
+                    前往餐费台账
                   </Button>
                 </div>
               </div>
@@ -1838,14 +1784,23 @@ onMounted(() => {
 
               <div
                 v-if="activeTask === 'meal' && mealActionHint"
-                class="text-xs"
+                class="flex flex-wrap items-center gap-2 text-xs"
                 :class="
                   mealActionHintTone === 'warning'
                     ? 'text-orange-600'
                     : 'text-muted-foreground'
                 "
               >
-                {{ mealActionHint }}
+                <span>{{ mealActionHint }}</span>
+                <Button
+                  v-if="currentMealLocked"
+                  class="!h-auto !px-1"
+                  size="small"
+                  type="link"
+                  @click="goMealRecordList"
+                >
+                  前往餐费台账汇总/退回
+                </Button>
               </div>
             </div>
           </Card>

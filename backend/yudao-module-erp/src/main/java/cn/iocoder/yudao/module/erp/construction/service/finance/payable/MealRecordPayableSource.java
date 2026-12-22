@@ -74,7 +74,8 @@ public class MealRecordPayableSource implements PayableSource {
     @Override
     public PayableSourceSnapshot resolveSnapshot(Long bizId, BigDecimal amount) {
         ErpMealRecordDO mealRecord = mealRecordService.getMealRecordForUpdate(bizId);
-        if (!MealRecordStatusEnum.CONFIRMED.getStatus().equals(mealRecord.getStatus())) {
+        if (!MealRecordStatusEnum.CONFIRMED.getStatus().equals(mealRecord.getStatus())
+                || mealRecord.getSettlementId() != null) {
             throw exception(PAYMENT_SOURCE_NOT_PAYABLE, bizType(), bizId);
         }
         BigDecimal payableAmount = scale(mealRecord.getTotalAmount());

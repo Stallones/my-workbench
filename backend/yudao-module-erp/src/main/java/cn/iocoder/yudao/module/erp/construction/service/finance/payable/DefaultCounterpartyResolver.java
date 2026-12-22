@@ -5,10 +5,12 @@ import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpMealRecordDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpMealSettlementDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpArchiveLookupMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealRecordMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealSettlementMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.PayeeTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentItemBizTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentTypeEnum;
@@ -46,18 +48,31 @@ public class DefaultCounterpartyResolver implements CounterpartyResolver {
     private final ErpFinPaymentItemMapper paymentItemMapper;
     private final ErpFinReimburseMapper reimburseMapper;
     private final ErpMealRecordMapper mealRecordMapper;
+    private final ErpMealSettlementMapper mealSettlementMapper;
 
+    @Autowired
     public DefaultCounterpartyResolver(
             ErpArchiveLookupMapper archiveLookupMapper,
             ErpMasterDataAdapter erpAdapter,
             ErpFinPaymentItemMapper paymentItemMapper,
             @Autowired(required = false) ErpFinReimburseMapper reimburseMapper,
-            @Autowired(required = false) ErpMealRecordMapper mealRecordMapper) {
+            @Autowired(required = false) ErpMealRecordMapper mealRecordMapper,
+            @Autowired(required = false) ErpMealSettlementMapper mealSettlementMapper) {
         this.archiveLookupMapper = archiveLookupMapper;
         this.erpAdapter = erpAdapter;
         this.paymentItemMapper = paymentItemMapper;
         this.reimburseMapper = reimburseMapper;
         this.mealRecordMapper = mealRecordMapper;
+        this.mealSettlementMapper = mealSettlementMapper;
+    }
+
+    public DefaultCounterpartyResolver(
+            ErpArchiveLookupMapper archiveLookupMapper,
+            ErpMasterDataAdapter erpAdapter,
+            ErpFinPaymentItemMapper paymentItemMapper,
+            ErpFinReimburseMapper reimburseMapper,
+            ErpMealRecordMapper mealRecordMapper) {
+        this(archiveLookupMapper, erpAdapter, paymentItemMapper, reimburseMapper, mealRecordMapper, null);
     }
 
     @Override
@@ -208,6 +223,26 @@ public class DefaultCounterpartyResolver implements CounterpartyResolver {
             return;
         }
         Map<Long, LinkedHashSet<String>> namesByPayment = new LinkedHashMap<>();
+        if (mealSettlementMapper != null) {
+            List<ErpFinPaymentItemDO> items = paymentItemMapper.selectList(
+                    new LambdaQueryWrapper<ErpFinPaymentItemDO>()
+                            .in(ErpFinPaymentItemDO::getPaymentId, paymentIds)
+                            .eq(ErpFinPaymentItemDO::getBizType, PaymentItemBizTypeEnum.MEAL_SETTLEMENT.getBizType())
+                            .orderByAsc(ErpFinPaymentItemDO::getId));
+            Set<Long> settlementIds = convertSet(items, ErpFinPaymentItemDO::getBizId);
+            settlementIds.removeIf(Objects::isNull);
+            if (!settlementIds.isEmpty()) {
+                Map<Long, ErpMealSettlementDO> settlementMap = convertMap(
+                        mealSettlementMapper.selectBatchIds(settlementIds), ErpMealSettlementDO::getId);
+                for (ErpFinPaymentItemDO item : items) {
+                    ErpMealSettlementDO settlement = settlementMap.get(item.getBizId());
+                    if (settlement != null && StrUtil.isNotBlank(settlement.getPayeeName())) {
+                        namesByPayment.computeIfAbsent(item.getPaymentId(), key -> new LinkedHashSet<>())
+                                .add(settlement.getPayeeName().trim());
+                    }
+                }
+            }
+        }
         if (mealRecordMapper != null) {
             List<ErpFinPaymentItemDO> items = paymentItemMapper.selectList(
                     new LambdaQueryWrapper<ErpFinPaymentItemDO>()

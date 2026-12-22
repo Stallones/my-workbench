@@ -30,4 +30,10 @@ public class MealRecordSummaryRespVO {
     @Schema(description = "未付总额")
     private BigDecimal unpaidAmount;
 
+    @Schema(description = "待入应付（草稿）总额")
+    private BigDecimal draftAmount;
+
+    @Schema(description = "已入应付总额")
+    private BigDecimal confirmedAmount;
+
 }

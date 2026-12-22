@@ -3,10 +3,12 @@ package cn.iocoder.yudao.module.erp.construction.service.finance.payable;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpMealRecordDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpMealSettlementDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpArchiveLookupMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealRecordMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealSettlementMapper;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
 import cn.iocoder.yudao.module.erp.dal.dataobject.customer.ErpCustomerDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpAccountDO;
@@ -55,6 +57,8 @@ class DefaultCounterpartyResolverTest {
     private ErpFinReimburseMapper reimburseMapper;
     @Mock
     private ErpMealRecordMapper mealRecordMapper;
+    @Mock
+    private ErpMealSettlementMapper mealSettlementMapper;
 
     private DefaultCounterpartyResolver resolver;
 
@@ -62,7 +66,7 @@ class DefaultCounterpartyResolverTest {
     void setUp() {
         resolver = new DefaultCounterpartyResolver(
                 archiveLookupMapper, erpAdapter,
-                paymentItemMapper, reimburseMapper, mealRecordMapper);
+                paymentItemMapper, reimburseMapper, mealRecordMapper, mealSettlementMapper);
     }
 
     @Test
@@ -120,10 +124,14 @@ class DefaultCounterpartyResolverTest {
         when(paymentItemMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(
                 List.of(ErpFinPaymentItemDO.builder().id(1L).paymentId(100L)
                         .bizType("REIMBURSE").bizId(501L).build()),
+                List.of(ErpFinPaymentItemDO.builder().id(3L).paymentId(103L)
+                        .bizType("MEAL_SETTLEMENT").bizId(701L).build()),
                 List.of(ErpFinPaymentItemDO.builder().id(2L).paymentId(101L)
                         .bizType("MEAL_RECORD").bizId(601L).build()));
         when(reimburseMapper.selectBatchIds(anyCollection())).thenReturn(List.of(
                 ErpFinReimburseDO.builder().id(501L).claimantName(" 陈七 ").build()));
+        when(mealSettlementMapper.selectBatchIds(anyCollection())).thenReturn(List.of(
+                ErpMealSettlementDO.builder().id(701L).payeeName(" 汇总食堂 ").build()));
         when(mealRecordMapper.selectBatchIds(anyCollection())).thenReturn(List.of(
                 ErpMealRecordDO.builder().id(601L).payeeName(" 食堂老王 ").build()));
 
@@ -131,13 +139,15 @@ class DefaultCounterpartyResolverTest {
         typesByPaymentId.put(100L, "REIMBURSE");
         typesByPaymentId.put(101L, "MEAL");
         typesByPaymentId.put(102L, "MEAL");
+        typesByPaymentId.put(103L, "MEAL");
 
         Map<Long, String> result = resolver.resolveFallbackPaymentPayeeNames(typesByPaymentId);
 
         assertThat(result).containsExactlyInAnyOrderEntriesOf(Map.of(
                 100L, "陈七",
                 101L, "食堂老王",
-                102L, "餐费"));
+                102L, "餐费",
+                103L, "汇总食堂"));
     }
 
     @Test

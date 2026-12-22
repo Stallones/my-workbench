@@ -10,7 +10,6 @@ import cn.iocoder.yudao.module.erp.construction.enums.MealRecordStatusEnum;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.apache.ibatis.annotations.Mapper;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Collection;
 import java.util.Collections;
@@ -36,14 +35,22 @@ public interface ErpMealRecordMapper extends BaseMapperX<ErpMealRecordDO> {
                 .betweenIfPresent(ErpMealRecordDO::getMealDate, reqVO.getMealDateRange())
                 .eqIfPresent(ErpMealRecordDO::getMealType, reqVO.getMealType())
                 .eqIfPresent(ErpMealRecordDO::getStatus, reqVO.getStatus())
+                .eqIfPresent(ErpMealRecordDO::getSettlementId, reqVO.getSettlementId())
                 .likeIfPresent(ErpMealRecordDO::getPayeeName, reqVO.getPayeeName());
         if (Integer.valueOf(0).equals(reqVO.getPaymentStatus())) {
-            wrapper.eq(ErpMealRecordDO::getPaidAmount, BigDecimal.ZERO);
+            wrapper.apply("((settlement_id IS NULL AND paid_amount = 0) "
+                    + "OR (settlement_id IS NOT NULL AND EXISTS (SELECT 1 FROM erp_meal_settlement s "
+                    + "WHERE s.id = erp_meal_record.settlement_id AND s.deleted = 0 AND s.paid_amount = 0)))");
         } else if (Integer.valueOf(10).equals(reqVO.getPaymentStatus())) {
-            wrapper.gt(ErpMealRecordDO::getPaidAmount, BigDecimal.ZERO)
-                    .apply("paid_amount < total_amount");
+            wrapper.apply("((settlement_id IS NULL AND paid_amount > 0 AND paid_amount < total_amount) "
+                    + "OR (settlement_id IS NOT NULL AND EXISTS (SELECT 1 FROM erp_meal_settlement s "
+                    + "WHERE s.id = erp_meal_record.settlement_id AND s.deleted = 0 "
+                    + "AND s.paid_amount > 0 AND s.paid_amount < s.total_amount)))");
         } else if (Integer.valueOf(20).equals(reqVO.getPaymentStatus())) {
-            wrapper.apply("total_amount > 0 AND paid_amount >= total_amount");
+            wrapper.apply("((settlement_id IS NULL AND total_amount > 0 AND paid_amount >= total_amount) "
+                    + "OR (settlement_id IS NOT NULL AND EXISTS (SELECT 1 FROM erp_meal_settlement s "
+                    + "WHERE s.id = erp_meal_record.settlement_id AND s.deleted = 0 "
+                    + "AND s.total_amount > 0 AND s.paid_amount >= s.total_amount)))");
         }
         return wrapper.orderByDesc(ErpMealRecordDO::getMealDate)
                 .orderByDesc(ErpMealRecordDO::getId);
@@ -94,10 +101,31 @@ public interface ErpMealRecordMapper extends BaseMapperX<ErpMealRecordDO> {
                 .last("LIMIT 1"));
     }
 
+    default List<ErpMealRecordDO> selectListBySettlementId(Long settlementId) {
+        if (settlementId == null) {
+            return Collections.emptyList();
+        }
+        return selectList(new LambdaQueryWrapperX<ErpMealRecordDO>()
+                .eq(ErpMealRecordDO::getSettlementId, settlementId)
+                .orderByAsc(ErpMealRecordDO::getMealDate)
+                .orderByAsc(ErpMealRecordDO::getId));
+    }
+
+    default List<ErpMealRecordDO> selectListBySettlementIds(Collection<Long> settlementIds) {
+        if (CollUtil.isEmpty(settlementIds)) {
+            return Collections.emptyList();
+        }
+        return selectList(new LambdaQueryWrapper<ErpMealRecordDO>()
+                .in(ErpMealRecordDO::getSettlementId, settlementIds)
+                .orderByAsc(ErpMealRecordDO::getMealDate)
+                .orderByAsc(ErpMealRecordDO::getId));
+    }
+
     default List<ErpMealRecordDO> selectPayableList(Long projectId) {
         return selectList(new LambdaQueryWrapperX<ErpMealRecordDO>()
                 .eq(ErpMealRecordDO::getStatus, MealRecordStatusEnum.CONFIRMED.getStatus())
                 .eqIfPresent(ErpMealRecordDO::getProjectId, projectId)
+                .isNull(ErpMealRecordDO::getSettlementId)
                 .orderByDesc(ErpMealRecordDO::getMealDate)
                 .orderByDesc(ErpMealRecordDO::getId));
     }
@@ -108,6 +136,7 @@ public interface ErpMealRecordMapper extends BaseMapperX<ErpMealRecordDO> {
         }
         return selectList(new LambdaQueryWrapper<ErpMealRecordDO>()
                 .eq(ErpMealRecordDO::getStatus, MealRecordStatusEnum.CONFIRMED.getStatus())
+                .isNull(ErpMealRecordDO::getSettlementId)
                 .in(ErpMealRecordDO::getProjectId, projectIds));
     }
 

@@ -71,6 +71,10 @@ public class ErpMealRecordDO extends BaseDO {
      */
     private Integer status;
     /**
+     * 所属餐费汇总应付单编号（历史直进应付记录为空）
+     */
+    private Long settlementId;
+    /**
      * 已付金额（元）
      */
     private BigDecimal paidAmount;

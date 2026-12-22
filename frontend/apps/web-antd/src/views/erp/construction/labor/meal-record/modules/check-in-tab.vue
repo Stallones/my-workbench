@@ -676,13 +676,13 @@ async function handleUnconfirm() {
     return;
   }
   Modal.confirm({
-    title: '反确认回草稿？',
-    content: '反确认后将冲减对应项目费用成本并移出应付台账，是否继续？',
-    okText: '确认反确认',
+    title: '退回草稿？',
+    content: '退回后将冲减对应项目费用成本并移出应付台账，是否继续？',
+    okText: '确认退回',
     cancelText: '取消',
     onOk: async () => {
       await unconfirmMealRecord(currentRecord.value!.id!);
-      message.success('已反确认回草稿');
+      message.success('已退回草稿');
       await Promise.all([loadDayState(), loadMonthMarkers()]);
       emit('saved');
     },
@@ -987,14 +987,14 @@ onMounted(async () => {
             <span class="text-xs text-muted-foreground">
               已确认并进入应付台账
             </span>
-            <Button
-              v-if="canUnconfirm && Number(currentRecord?.paidAmount ?? 0) === 0"
-              danger
-              size="small"
-              @click="handleUnconfirm"
-            >
-              反确认修改
-            </Button>
+              <Button
+                v-if="canUnconfirm && Number(currentRecord?.paidAmount ?? 0) === 0"
+                danger
+                size="small"
+                @click="handleUnconfirm"
+              >
+                退回
+              </Button>
           </template>
         </div>
       </template>

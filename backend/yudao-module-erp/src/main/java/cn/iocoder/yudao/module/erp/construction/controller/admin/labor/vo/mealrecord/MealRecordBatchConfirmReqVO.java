@@ -14,4 +14,7 @@ public class MealRecordBatchConfirmReqVO {
     @NotEmpty(message = "请选择要确认的餐费记录")
     private List<Long> ids;
 
+    @Schema(description = "汇总备注（选填）")
+    private String remark;
+
 }

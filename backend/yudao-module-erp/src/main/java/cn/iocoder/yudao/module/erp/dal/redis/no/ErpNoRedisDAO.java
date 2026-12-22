@@ -176,6 +176,10 @@ public class ErpNoRedisDAO {
      * 餐费统计单编号前缀
      */
     public static final String MEAL_RECORD_NO_PREFIX = "CF";
+    /**
+     * 餐费汇总应付单编号前缀
+     */
+    public static final String MEAL_SETTLEMENT_NO_PREFIX = "CFHZ";
 
     private static final Map<String, String[]> PREFIX_TABLE_COLUMN_MAP = Map.ofEntries(
             Map.entry(PAYMENT_NO_PREFIX, new String[]{"erp_fin_payment", "no"}),
@@ -201,7 +205,9 @@ public class ErpNoRedisDAO {
             Map.entry(FIN_INVOICE_NO_PREFIX, new String[]{"erp_fin_invoice", "no"}),
             Map.entry(DAILY_MEASURE_NO_PREFIX, new String[]{"erp_eng_daily_measure", "no"}),
             Map.entry(CHANGE_ORDER_NO_PREFIX, new String[]{"erp_eng_change_order", "no"}),
-            Map.entry(REWORK_NO_PREFIX, new String[]{"erp_eng_rework", "no"})
+            Map.entry(REWORK_NO_PREFIX, new String[]{"erp_eng_rework", "no"}),
+            Map.entry(MEAL_RECORD_NO_PREFIX, new String[]{"erp_meal_record", "no"}),
+            Map.entry(MEAL_SETTLEMENT_NO_PREFIX, new String[]{"erp_meal_settlement", "no"})
     );
 
     @Resource

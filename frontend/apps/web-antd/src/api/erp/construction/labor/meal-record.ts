@@ -56,6 +56,9 @@ export namespace ErpConstructionMealApi {
     totalAmount?: number;
     payeeName?: string;
     status?: number;
+    settlementId?: number;
+    settlementNo?: string;
+    settlementRecordCount?: number;
     paidAmount?: number;
     unpaidAmount?: number;
     paymentStatus?: number;
@@ -90,10 +93,69 @@ export namespace ErpConstructionMealApi {
     paymentStatus?: number;
     projectId?: number;
     status?: number;
+    settlementId?: number;
   }
 
   /** 餐费统计汇总 */
   export interface MealRecordSummary {
+    recordCount: number;
+    totalMealCount: number;
+    lunchCount: number;
+    dinnerCount: number;
+    totalAmount: number;
+    paidAmount: number;
+    unpaidAmount: number;
+    draftAmount?: number;
+    confirmedAmount?: number;
+  }
+
+  /** 批量确认汇总入应付响应 */
+  export interface MealRecordBatchConfirmResp {
+    confirmedRecordCount: number;
+    settlementCount: number;
+    settlementIds: number[];
+    settlementNos: string[];
+  }
+
+  /** 餐费汇总应付单 */
+  export interface MealSettlement {
+    id: number;
+    no: string;
+    projectId: number;
+    projectName?: string;
+    payeeName?: string;
+    startDate: string;
+    endDate: string;
+    recordCount: number;
+    mealCount: number;
+    lunchCount: number;
+    dinnerCount: number;
+    totalAmount: number;
+    paidAmount: number;
+    unpaidAmount: number;
+    pendingPaymentAmount?: number;
+    pendingPaymentNos?: string[];
+    status: number;
+    paymentStatus: number;
+    confirmUserId?: number;
+    confirmTime?: string;
+    remark?: string;
+    createTime?: string;
+    records?: MealRecord[];
+  }
+
+  /** 餐费汇总应付单分页/统计入参 */
+  export interface MealSettlementPageReq extends PageParam {
+    dateRange?: [string, string];
+    no?: string;
+    payeeName?: string;
+    paymentStatus?: number;
+    projectId?: number;
+  }
+
+  /** 餐费汇总应付单统计 */
+  export interface MealSettlementSummary {
+    settlementCount: number;
     recordCount: number;
     totalMealCount: number;
     lunchCount: number;
@@ -204,18 +266,58 @@ export function confirmMealRecord(id: number) {
   );
 }
 
-/** 批量确认餐费记录入应付 */
-export function confirmMealRecordBatch(ids: number[]) {
-  return requestClient.post<boolean>(
+/** 批量确认餐费记录并按项目与收款方汇总入应付 */
+export function confirmMealRecordBatch(ids: number[], remark?: string) {
+  return requestClient.post<ErpConstructionMealApi.MealRecordBatchConfirmResp>(
     '/erp/construction/meal-record/confirm-batch',
-    { ids },
+    { ids, remark },
   );
 }
 
-/** 反确认餐费记录回草稿 */
+/** 退回历史直进餐费记录回草稿 */
 export function unconfirmMealRecord(id: number) {
   return requestClient.post<boolean>(
     '/erp/construction/meal-record/unconfirm',
+    null,
+    { params: { id } },
+  );
+}
+
+/** 查询餐费汇总应付单分页 */
+export function getMealSettlementPage(
+  params: ErpConstructionMealApi.MealSettlementPageReq,
+) {
+  return requestClient.get<PageResult<ErpConstructionMealApi.MealSettlement>>(
+    '/erp/construction/meal-record/settlement/page',
+    { params },
+  );
+}
+
+/** 查询餐费汇总应付单统计 */
+export function getMealSettlementSummary(
+  params: Omit<
+    ErpConstructionMealApi.MealSettlementPageReq,
+    'pageNo' | 'pageSize'
+  >,
+) {
+  return requestClient.get<ErpConstructionMealApi.MealSettlementSummary>(
+    '/erp/construction/meal-record/settlement/summary',
+    { params },
+  );
+}
+
+/** 查询餐费汇总应付单详情 */
+export function getMealSettlement(id: number) {
+  return requestClient.get<ErpConstructionMealApi.MealSettlement>(
+    '/erp/construction/meal-record/settlement/get',
+    { params: { id } },
+  );
+}
+
+/** 退回餐费汇总应付单（解绑全部子记录回草稿） */
+export function returnMealSettlement(id: number) {
+  return requestClient.post<boolean>(
+    '/erp/construction/meal-record/settlement/return',
     null,
     { params: { id } },
   );

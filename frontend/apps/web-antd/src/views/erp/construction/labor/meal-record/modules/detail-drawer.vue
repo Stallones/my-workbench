@@ -130,12 +130,15 @@ const [Drawer, drawerApi] = useVbenDrawer({
               {{ getMealRecordStatusTag(detail.status).label }}
             </Tag>
           </Descriptions.Item>
+          <Descriptions.Item label="所属汇总单">
+            {{ detail.settlementNo || '-' }}
+          </Descriptions.Item>
           <Descriptions.Item label="付款状态">
             <Tag :color="getMealPaymentStatusTag(detail.paymentStatus).color">
               {{ getMealPaymentStatusTag(detail.paymentStatus).label }}
             </Tag>
           </Descriptions.Item>
-          <Descriptions.Item label="备注" :span="3">
+          <Descriptions.Item label="备注" :span="2">
             {{ detail.remark || '-' }}
           </Descriptions.Item>
         </Descriptions>

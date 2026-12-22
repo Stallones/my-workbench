@@ -46,5 +46,6 @@ public interface DocumentBizTypeConstants {
 
     // ========== 劳务管理：餐费统计 ==========
     String MEAL_RECORD = "MEAL_RECORD";
+    String MEAL_SETTLEMENT = "MEAL_SETTLEMENT";
 
 }

@@ -123,6 +123,7 @@ export const PAYMENT_METHOD_OPTIONS = [
 /** 付款明细业务类型（后端 PaymentItemBizTypeEnum） */
 export const PAYMENT_ITEM_BIZ_TYPE_OPTIONS = [
   { label: '机械台班', value: 'MACHINE_SHIFT' },
+  { label: '餐费汇总', value: 'MEAL_SETTLEMENT' },
   { label: '餐费统计', value: 'MEAL_RECORD' },
   { label: '工资', value: 'PAYROLL' },
   { label: '报销', value: 'REIMBURSE' },
@@ -170,7 +171,7 @@ export const PAY_WITH_SALARY_OPTIONS = [
 export const PAYMENT_TYPE_TO_BIZ_TYPE: Record<string, string> = {
   SALARY: 'PAYROLL',
   REIMBURSE: 'REIMBURSE',
-  MEAL: 'MEAL_RECORD',
+  MEAL: 'MEAL_SETTLEMENT',
   SUBCONTRACT: 'SUBCONTRACT_SETTLEMENT',
   PREPAY: 'PREPAY',
   TAX: 'TAX',

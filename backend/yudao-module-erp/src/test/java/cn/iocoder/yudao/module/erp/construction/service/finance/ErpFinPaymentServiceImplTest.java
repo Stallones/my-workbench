@@ -153,6 +153,7 @@ class ErpFinPaymentServiceImplTest {
         list.add(register(new FakeSource("MACHINE_SETTLEMENT", "MACHINE", true, false)));
         list.add(register(new FakeSource("MACHINE_SHIFT", "MACHINE", true, false)));
         list.add(register(new FakeSource("MEAL_RECORD", "MEAL", true, false)));
+        list.add(register(new FakeSource("MEAL_SETTLEMENT", "MEAL", true, false)));
         list.add(register(new FakeSource("LOAN", null, false, false)));
         list.add(register(new FakeSource("TAX", null, false, false)));
         list.add(register(new FakeSource("OTHER", null, false, false)));

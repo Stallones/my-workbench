@@ -6,6 +6,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinOwn
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpMealRecordDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpMealSettlementDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineShiftDO;
@@ -15,6 +16,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinOwnerRec
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealRecordMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealSettlementMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineShiftMapper;
@@ -63,6 +65,8 @@ class DefaultDocumentNoResolverTest {
     private ErpFinInvoiceMapper finInvoiceMapper;
     @Mock
     private ErpMealRecordMapper mealRecordMapper;
+    @Mock
+    private ErpMealSettlementMapper mealSettlementMapper;
 
     private DefaultDocumentNoResolver resolver;
 
@@ -71,7 +75,7 @@ class DefaultDocumentNoResolverTest {
         resolver = new DefaultDocumentNoResolver(
                 purchaseInMapper, purchaseReturnMapper, payrollMapper, reimburseMapper,
                 machineSettlementMapper, machineShiftMapper, otherEntryMapper, paymentMapper,
-                ownerReceiptMapper, finInvoiceMapper, mealRecordMapper);
+                ownerReceiptMapper, finInvoiceMapper, mealRecordMapper, mealSettlementMapper);
     }
 
     @Test
@@ -100,6 +104,8 @@ class DefaultDocumentNoResolverTest {
                 .thenReturn(List.of(ErpFinInvoiceDO.builder().id(11L).no("FP-11").build()));
         when(mealRecordMapper.selectBatchIds(List.of(12L)))
                 .thenReturn(List.of(ErpMealRecordDO.builder().id(12L).no("CF-12").build()));
+        when(mealSettlementMapper.selectNosByIdsIncludingDeleted(List.of(13L)))
+                .thenReturn(List.of(ErpMealSettlementDO.builder().id(13L).no("CFHZ-13").build()));
 
         Map<String, Map<Long, String>> result = resolver.resolveDocumentNos(Map.ofEntries(
                 Map.entry(DocumentBizTypeConstants.PURCHASE_IN, List.of(1L)),
@@ -114,6 +120,7 @@ class DefaultDocumentNoResolverTest {
                 Map.entry(DocumentBizTypeConstants.OWNER_RECEIPT, List.of(10L)),
                 Map.entry(DocumentBizTypeConstants.FIN_INVOICE, List.of(11L)),
                 Map.entry(DocumentBizTypeConstants.MEAL_RECORD, List.of(12L)),
+                Map.entry(DocumentBizTypeConstants.MEAL_SETTLEMENT, List.of(13L)),
                 Map.entry("UNKNOWN", List.of(99L))));
 
         assertThat(result.get(DocumentBizTypeConstants.PURCHASE_IN)).containsEntry(1L, "CGRK-1");
@@ -128,6 +135,7 @@ class DefaultDocumentNoResolverTest {
         assertThat(result.get(DocumentBizTypeConstants.OWNER_RECEIPT)).containsEntry(10L, "SK-10");
         assertThat(result.get(DocumentBizTypeConstants.FIN_INVOICE)).containsEntry(11L, "FP-11");
         assertThat(result.get(DocumentBizTypeConstants.MEAL_RECORD)).containsEntry(12L, "CF-12");
+        assertThat(result.get(DocumentBizTypeConstants.MEAL_SETTLEMENT)).containsEntry(13L, "CFHZ-13");
         assertThat(result.get("UNKNOWN")).isEmpty();
     }
 

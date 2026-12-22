@@ -71,6 +71,7 @@ class PayableSourceRegistryTest {
                 ledgerStub(PaymentItemBizTypeEnum.MACHINE_SETTLEMENT.getBizType(), "MACHINE"),
                 ledgerStub(PaymentItemBizTypeEnum.MACHINE_SHIFT.getBizType(), "MACHINE"),
                 ledgerStub(PaymentItemBizTypeEnum.MEAL_RECORD.getBizType(), "MEAL"),
+                ledgerStub(PaymentItemBizTypeEnum.MEAL_SETTLEMENT.getBizType(), "MEAL"),
                 new PassthroughPayableSource(PaymentItemBizTypeEnum.LOAN.getBizType()),
                 new DirectCostPayableSource(PaymentItemBizTypeEnum.TAX.getBizType(),
                         CostTypeEnum.TAX.getCostType(), null, null),

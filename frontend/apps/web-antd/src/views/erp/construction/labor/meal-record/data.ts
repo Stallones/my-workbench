@@ -16,7 +16,7 @@ export const MEAL_TYPE_OPTIONS = [
 
 export const MEAL_RECORD_STATUS_OPTIONS = [
   { label: '草稿', value: MEAL_RECORD_STATUS_DRAFT },
-  { label: '已确认', value: MEAL_RECORD_STATUS_CONFIRMED },
+  { label: '已入应付', value: MEAL_RECORD_STATUS_CONFIRMED },
 ];
 
 export const MEAL_PAYMENT_STATUS_OPTIONS = [
@@ -24,6 +24,21 @@ export const MEAL_PAYMENT_STATUS_OPTIONS = [
   { label: '部分付款', value: 10 },
   { label: '已付清', value: 20 },
 ];
+
+export function formatMealDateRange(startDate?: string, endDate?: string) {
+  const start = toDateString(startDate) ?? '';
+  const end = toDateString(endDate) ?? '';
+  if (!start && !end) {
+    return '-';
+  }
+  if (start === end || !end) {
+    return start;
+  }
+  if (!start) {
+    return end;
+  }
+  return `${start} ~ ${end}`;
+}
 
 export function getMealTypeTag(mealType?: string) {
   if (mealType === 'LUNCH') {
@@ -37,7 +52,7 @@ export function getMealTypeTag(mealType?: string) {
 
 export function getMealRecordStatusTag(status?: number) {
   if (status === MEAL_RECORD_STATUS_CONFIRMED) {
-    return { color: 'green', label: '已确认' };
+    return { color: 'green', label: '已入应付' };
   }
   if (status === MEAL_RECORD_STATUS_DRAFT) {
     return { color: 'orange', label: '草稿' };
@@ -173,6 +188,122 @@ export function useMealRecordColumns(): VxeTableGridOptions<ErpConstructionMealA
       slots: { default: 'status' },
     },
     {
+      field: 'settlementNo',
+      title: '所属汇总单',
+      minWidth: 175,
+      slots: { default: 'settlementNo' },
+    },
+    {
+      field: 'paymentStatus',
+      title: '付款状态',
+      width: 100,
+      slots: { default: 'paymentStatus' },
+    },
+    { field: 'remark', title: '备注', minWidth: 140 },
+    {
+      title: '操作',
+      width: 190,
+      fixed: 'right',
+      slots: { default: 'actions' },
+    },
+  ];
+}
+
+export function useMealSettlementFormSchema(): VbenFormSchema[] {
+  return [
+    {
+      fieldName: 'projectId',
+      label: '项目',
+      component: 'ApiSelect',
+      componentProps: {
+        api: getProjectSimpleList,
+        labelField: 'name',
+        valueField: 'id',
+        allowClear: true,
+        showSearch: true,
+        placeholder: '全部项目',
+      },
+    },
+    {
+      fieldName: 'no',
+      label: '汇总单号',
+      component: 'Input',
+      componentProps: {
+        allowClear: true,
+        placeholder: 'CFHZ 单号',
+      },
+    },
+    {
+      fieldName: 'dateRange',
+      label: '结算截止日期',
+      component: 'RangePicker',
+      componentProps: {
+        format: 'YYYY-MM-DD',
+        valueFormat: 'YYYY-MM-DD',
+        allowClear: true,
+        placeholder: ['开始日期', '结束日期'],
+      },
+    },
+    {
+      fieldName: 'payeeName',
+      label: '收款方',
+      component: 'Input',
+      componentProps: {
+        allowClear: true,
+        placeholder: '收款方名称',
+      },
+    },
+    {
+      fieldName: 'paymentStatus',
+      label: '付款状态',
+      component: 'Select',
+      componentProps: {
+        options: MEAL_PAYMENT_STATUS_OPTIONS,
+        allowClear: true,
+        placeholder: '全部付款状态',
+      },
+    },
+  ];
+}
+
+export function useMealSettlementColumns(): VxeTableGridOptions<ErpConstructionMealApi.MealSettlement>['columns'] {
+  return [
+    { field: 'no', title: '汇总单号', minWidth: 175, slots: { default: 'no' } },
+    { field: 'projectName', title: '项目', minWidth: 160 },
+    {
+      field: 'startDate',
+      title: '用餐区间',
+      minWidth: 195,
+      formatter: ({ row }) => formatMealDateRange(row.startDate, row.endDate),
+    },
+    {
+      field: 'recordCount',
+      title: '餐次条数',
+      width: 90,
+      align: 'right',
+    },
+    {
+      field: 'mealCount',
+      title: '总餐次（中 / 晚）',
+      minWidth: 150,
+      align: 'right',
+      formatter: ({ row }) =>
+        `${row.mealCount ?? 0}（${row.lunchCount ?? 0} / ${row.dinnerCount ?? 0}）`,
+    },
+    {
+      field: 'totalAmount',
+      title: '应付总额',
+      minWidth: 120,
+      align: 'right',
+      formatter: ({ cellValue }) => formatMoney(cellValue),
+    },
+    {
+      field: 'payeeName',
+      title: '收款方',
+      minWidth: 120,
+      formatter: ({ cellValue }) => cellValue || '餐费',
+    },
+    {
       field: 'paidAmount',
       title: '已付金额',
       minWidth: 110,
@@ -189,13 +320,19 @@ export function useMealRecordColumns(): VxeTableGridOptions<ErpConstructionMealA
     {
       field: 'paymentStatus',
       title: '付款状态',
-      width: 100,
+      width: 125,
       slots: { default: 'paymentStatus' },
+    },
+    {
+      field: 'confirmTime',
+      title: '确认时间',
+      minWidth: 130,
+      formatter: ({ cellValue }) => toDateString(cellValue) ?? '-',
     },
     { field: 'remark', title: '备注', minWidth: 140 },
     {
       title: '操作',
-      width: 240,
+      width: 165,
       fixed: 'right',
       slots: { default: 'actions' },
     },

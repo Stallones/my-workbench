@@ -495,27 +495,27 @@ export function useMealDaily(options: MealDailyOptions) {
       return {
         ok: false,
         notify: true,
-        message: '当前没有可反确认的餐费记录',
+        message: '当前没有可退回的餐费记录',
       };
     }
     if (!options.canQuery.value) {
       return { ok: false, notify: true, message: '缺少餐费查询权限' };
     }
     if (!options.canUnconfirm.value) {
-      return { ok: false, notify: true, message: '缺少餐费反确认权限' };
+      return { ok: false, notify: true, message: '缺少餐费退回权限' };
     }
     if (!isLocked(state)) {
       return {
         ok: false,
         notify: true,
-        message: '只有已确认的餐费记录可以反确认',
+        message: '只有已入应付的餐费记录可以退回',
       };
     }
     if ((state.record.paidAmount ?? 0) > 0) {
       return {
         ok: false,
         notify: true,
-        message: '该餐费记录已有付款金额，不能反确认',
+        message: '该餐费记录已有付款金额，不能退回',
       };
     }
     if (state.saving) {
@@ -528,7 +528,7 @@ export function useMealDaily(options: MealDailyOptions) {
       await load(mealType, projectId, date, true);
       return { ok: true };
     } catch {
-      return { ok: false, notify: false, message: '反确认失败，请稍后重试' };
+      return { ok: false, notify: false, message: '退回失败，请稍后重试' };
     } finally {
       state.saving = false;
     }

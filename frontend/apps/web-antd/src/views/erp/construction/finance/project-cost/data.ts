@@ -40,6 +40,7 @@ export const COST_SOURCE_TYPE_OPTIONS = [
   { label: '机械月结', value: 'MACHINE_SETTLEMENT' },
   { label: '工资单', value: 'PAYROLL' },
   { label: '报销单', value: 'REIMBURSE' },
+  { label: '餐费汇总', value: 'MEAL_SETTLEMENT' },
   { label: '餐费统计', value: 'MEAL_RECORD' },
   { label: '其他收支', value: 'OTHER_ENTRY' },
   { label: '付款', value: 'PAYMENT' },

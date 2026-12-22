@@ -13,6 +13,7 @@ describe('payable source-detail registry', () => {
     'REIMBURSE',
     'MACHINE_SHIFT',
     'MACHINE_SETTLEMENT',
+    'MEAL_SETTLEMENT',
     'MEAL_RECORD',
   ];
 

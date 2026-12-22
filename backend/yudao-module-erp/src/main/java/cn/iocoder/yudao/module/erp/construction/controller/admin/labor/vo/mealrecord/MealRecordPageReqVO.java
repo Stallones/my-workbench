@@ -25,8 +25,11 @@ public class MealRecordPageReqVO extends PageParam {
     @Schema(description = "餐次：LUNCH 中餐 / DINNER 晚餐")
     private String mealType;
 
-    @Schema(description = "状态：0 草稿 / 10 已确认")
+    @Schema(description = "状态：0 草稿 / 10 已入应付")
     private Integer status;
+
+    @Schema(description = "所属餐费汇总应付单编号")
+    private Long settlementId;
 
     @Schema(description = "付款状态：0 未付 / 10 部分付款 / 20 已付清")
     private Integer paymentStatus;

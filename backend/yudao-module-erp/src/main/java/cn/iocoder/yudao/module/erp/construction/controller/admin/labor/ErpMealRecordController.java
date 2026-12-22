@@ -3,12 +3,16 @@ package cn.iocoder.yudao.module.erp.construction.controller.admin.labor;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealRecordBatchConfirmReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealRecordBatchConfirmRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealRecordCandidateRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealRecordMonthStatusRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealRecordPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealRecordRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealRecordSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealRecordSummaryRespVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealSettlementPageReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealSettlementRespVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealSettlementSummaryRespVO;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpMealRecordService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -119,19 +123,52 @@ public class ErpMealRecordController {
     }
 
     @PostMapping("/confirm-batch")
-    @Operation(summary = "批量确认餐费记录入应付")
+    @Operation(summary = "批量确认餐费记录并按项目与收款方汇总入应付")
     @PreAuthorize("@ss.hasPermission('erp:meal-record:confirm')")
-    public CommonResult<Boolean> confirmMealRecordBatch(@Valid @RequestBody MealRecordBatchConfirmReqVO reqVO) {
-        mealRecordService.confirmMealRecordBatch(reqVO.getIds());
-        return success(true);
+    public CommonResult<MealRecordBatchConfirmRespVO> confirmMealRecordBatch(
+            @Valid @RequestBody MealRecordBatchConfirmReqVO reqVO) {
+        return success(mealRecordService.confirmMealRecordBatch(reqVO.getIds(), reqVO.getRemark()));
     }
 
     @PostMapping("/unconfirm")
-    @Operation(summary = "反确认餐费记录回草稿")
+    @Operation(summary = "退回历史直进餐费记录回草稿")
     @Parameter(name = "id", description = "编号", required = true)
     @PreAuthorize("@ss.hasPermission('erp:meal-record:unconfirm')")
     public CommonResult<Boolean> unconfirmMealRecord(@RequestParam("id") Long id) {
         mealRecordService.unconfirmMealRecord(id);
+        return success(true);
+    }
+
+    @GetMapping("/settlement/page")
+    @Operation(summary = "获得餐费汇总应付单分页")
+    @PreAuthorize("@ss.hasPermission('erp:meal-record:query')")
+    public CommonResult<PageResult<MealSettlementRespVO>> getMealSettlementPage(
+            @Valid MealSettlementPageReqVO pageReqVO) {
+        return success(mealRecordService.getMealSettlementPage(pageReqVO));
+    }
+
+    @GetMapping("/settlement/summary")
+    @Operation(summary = "获得餐费汇总应付单统计")
+    @PreAuthorize("@ss.hasPermission('erp:meal-record:query')")
+    public CommonResult<MealSettlementSummaryRespVO> getMealSettlementSummary(
+            @Valid MealSettlementPageReqVO reqVO) {
+        return success(mealRecordService.getMealSettlementSummary(reqVO));
+    }
+
+    @GetMapping("/settlement/get")
+    @Operation(summary = "获得餐费汇总应付单详情")
+    @Parameter(name = "id", description = "编号", required = true)
+    @PreAuthorize("@ss.hasPermission('erp:meal-record:query')")
+    public CommonResult<MealSettlementRespVO> getMealSettlement(@RequestParam("id") Long id) {
+        return success(mealRecordService.getMealSettlement(id));
+    }
+
+    @PostMapping("/settlement/return")
+    @Operation(summary = "退回餐费汇总应付单（解绑全部子记录回草稿）")
+    @Parameter(name = "id", description = "汇总单编号", required = true)
+    @PreAuthorize("@ss.hasPermission('erp:meal-record:unconfirm')")
+    public CommonResult<Boolean> returnMealSettlement(@RequestParam("id") Long id) {
+        mealRecordService.returnMealSettlement(id);
         return success(true);
     }
 

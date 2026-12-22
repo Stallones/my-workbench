@@ -8,6 +8,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPay
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpMealRecordDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpMealSettlementDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementDO;
@@ -17,6 +18,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentI
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealRecordMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealSettlementMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementItemMapper;
@@ -24,6 +26,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSett
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineShiftMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineSettlementStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MachineShiftStatusEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.MealRecordStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.MealTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayeeTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayrollStatusEnum;
@@ -104,6 +107,8 @@ class LaborAndMachinePayableSourcesTest {
     private ErpMealRecordService mealRecordService;
     @Mock
     private ErpMealRecordMapper mealRecordMapper;
+    @Mock
+    private ErpMealSettlementMapper mealSettlementMapper;
 
     private PaymentAllocationWriter allocationWriter;
 
@@ -267,6 +272,53 @@ class LaborAndMachinePayableSourcesTest {
         mealByProject.put(1L, BigDecimal.ZERO);
         mealSource.accumulateUnpaidByProject(List.of(1L), mealByProject, new LinkedHashSet<>());
         assertThat(mealByProject.get(1L)).isEqualByComparingTo("360.000000");
+
+        // 已归入汇总单的餐费记录禁止走单条直进应付
+        when(mealRecordService.getMealRecordForUpdate(302L)).thenReturn(ErpMealRecordDO.builder()
+                .id(302L).settlementId(700L).status(MealRecordStatusEnum.CONFIRMED.getStatus())
+                .totalAmount(new BigDecimal("100")).paidAmount(BigDecimal.ZERO).build());
+        assertThatThrownBy(() -> mealSource.resolveSnapshot(302L, new BigDecimal("100")))
+                .isInstanceOf(ServiceException.class);
+    }
+
+    @Test
+    void mealSettlementSource_coversSnapshotPostReverseLedgerAndAccumulate() {
+        MealSettlementPayableSource source = new MealSettlementPayableSource(
+                mealRecordService, mealSettlementMapper, allocationWriter);
+        ErpMealSettlementDO settlement = ErpMealSettlementDO.builder()
+                .id(700L).no("CFHZ-700").projectId(1L)
+                .startDate(LocalDate.of(2026, 12, 1)).endDate(LocalDate.of(2026, 12, 15))
+                .recordCount(10).mealCount(120)
+                .totalAmount(new BigDecimal("2400")).paidAmount(BigDecimal.ZERO)
+                .payeeName("").status(MealRecordStatusEnum.CONFIRMED.getStatus()).build();
+        when(mealRecordService.getMealSettlementForUpdate(700L)).thenReturn(settlement);
+
+        PayableSourceSnapshot snapshot = source.resolveSnapshot(700L, new BigDecimal("2400"));
+        assertThat(snapshot.payableAmount()).isEqualByComparingTo("2400.000000");
+        assertThat(snapshot.bizNo()).isEqualTo("CFHZ-700");
+
+        ErpFinPaymentDO pay = ErpFinPaymentDO.builder().id(PAYMENT_ID).build();
+        ErpFinPaymentItemDO item = ErpFinPaymentItemDO.builder()
+                .id(9L).bizType("MEAL_SETTLEMENT").bizId(700L).amount(new BigDecimal("2400")).build();
+        source.post(pay, item);
+        verify(mealRecordService).applySettlementPayment(700L, new BigDecimal("2400"), PAYMENT_ID);
+        verify(paymentItemProjectMapper).insert(org.mockito.ArgumentMatchers.any(ErpFinPaymentItemProjectDO.class));
+
+        source.reverse(pay, item);
+        verify(mealRecordService).reverseSettlementPayment(700L, new BigDecimal("2400"), PAYMENT_ID);
+
+        when(mealSettlementMapper.selectPayableList(null)).thenReturn(List.of(settlement));
+        List<PayableRespVO> rows = source.loadPayableRows(null);
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0).getSourceType()).isEqualTo("MEAL_SETTLEMENT");
+        assertThat(rows.get(0).getSourceTypeName()).isEqualTo("餐费汇总（2026-12-01~2026-12-15，120餐）");
+        assertThat(rows.get(0).getPayeeName()).isEqualTo("餐费");
+
+        when(mealSettlementMapper.selectListConfirmedByProjectIds(List.of(1L))).thenReturn(List.of(settlement));
+        Map<Long, BigDecimal> byProject = new LinkedHashMap<>();
+        byProject.put(1L, BigDecimal.ZERO);
+        source.accumulateUnpaidByProject(List.of(1L), byProject, new LinkedHashSet<>());
+        assertThat(byProject.get(1L)).isEqualByComparingTo("2400.000000");
     }
 
 }

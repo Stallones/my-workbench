@@ -60,6 +60,7 @@ class ErpPayableQueryServiceImplTest {
     private FakeLedgerSource machineSettlementSource;
     private FakeLedgerSource machineShiftSource;
     private FakeLedgerSource mealRecordSource;
+    private FakeLedgerSource mealSettlementSource;
 
     @BeforeEach
     void setUp() {
@@ -70,10 +71,11 @@ class ErpPayableQueryServiceImplTest {
         machineSettlementSource = new FakeLedgerSource("MACHINE_SETTLEMENT", "MACHINE");
         machineShiftSource = new FakeLedgerSource("MACHINE_SHIFT", "MACHINE");
         mealRecordSource = new FakeLedgerSource("MEAL_RECORD", "MEAL");
+        mealSettlementSource = new FakeLedgerSource("MEAL_SETTLEMENT", "MEAL");
 
         PayableSourceRegistry registry = new PayableSourceRegistry(List.of(
                 purchaseInSource, purchaseReturnSource, reimburseSource,
-                machineSettlementSource, machineShiftSource, mealRecordSource));
+                machineSettlementSource, machineShiftSource, mealRecordSource, mealSettlementSource));
         CounterpartyResolver fakeCounterpartyResolver = new CounterpartyResolver() {
             @Override
             public Map<CounterpartyKey, String> resolveNames(Collection<CounterpartyKey> keys) {

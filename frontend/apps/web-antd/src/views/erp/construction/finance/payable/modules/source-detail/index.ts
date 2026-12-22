@@ -3,6 +3,7 @@ import type { Component } from 'vue';
 import MachineSettlementDetailPanel from './machine-settlement-detail-panel.vue';
 import MachineShiftDetailPanel from './machine-shift-detail-panel.vue';
 import MealRecordDetailPanel from './meal-record-detail-panel.vue';
+import MealSettlementDetailPanel from './meal-settlement-detail-panel.vue';
 import PayrollDetailPanel from './payroll-detail-panel.vue';
 import PurchaseInDetailPanel from './purchase-in-detail-panel.vue';
 import PurchaseReturnDetailPanel from './purchase-return-detail-panel.vue';
@@ -19,6 +20,7 @@ export const PAYABLE_SOURCE_DETAIL_REGISTRY: Record<string, Component> = {
   REIMBURSE: ReimburseDetailPanel,
   MACHINE_SHIFT: MachineShiftDetailPanel,
   MACHINE_SETTLEMENT: MachineSettlementDetailPanel,
+  MEAL_SETTLEMENT: MealSettlementDetailPanel,
   MEAL_RECORD: MealRecordDetailPanel,
 };
 

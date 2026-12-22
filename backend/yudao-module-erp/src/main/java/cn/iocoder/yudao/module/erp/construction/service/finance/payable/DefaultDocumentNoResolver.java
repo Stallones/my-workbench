@@ -7,6 +7,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinOwn
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpMealRecordDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpMealSettlementDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineShiftDO;
@@ -16,6 +17,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinOwnerRec
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealRecordMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealSettlementMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineShiftMapper;
@@ -51,6 +53,35 @@ public class DefaultDocumentNoResolver implements DocumentNoResolver {
     private final ErpFinOwnerReceiptMapper ownerReceiptMapper;
     private final ErpFinInvoiceMapper finInvoiceMapper;
     private final ErpMealRecordMapper mealRecordMapper;
+    private final ErpMealSettlementMapper mealSettlementMapper;
+
+    @Autowired
+    public DefaultDocumentNoResolver(
+            ErpPurchaseInMapper purchaseInMapper,
+            ErpPurchaseReturnMapper purchaseReturnMapper,
+            ErpPayrollMapper payrollMapper,
+            ErpFinReimburseMapper reimburseMapper,
+            ErpMachineSettlementMapper machineSettlementMapper,
+            ErpMachineShiftMapper machineShiftMapper,
+            ErpFinOtherEntryMapper otherEntryMapper,
+            ErpFinPaymentMapper paymentMapper,
+            ErpFinOwnerReceiptMapper ownerReceiptMapper,
+            ErpFinInvoiceMapper finInvoiceMapper,
+            @Autowired(required = false) ErpMealRecordMapper mealRecordMapper,
+            @Autowired(required = false) ErpMealSettlementMapper mealSettlementMapper) {
+        this.purchaseInMapper = purchaseInMapper;
+        this.purchaseReturnMapper = purchaseReturnMapper;
+        this.payrollMapper = payrollMapper;
+        this.reimburseMapper = reimburseMapper;
+        this.machineSettlementMapper = machineSettlementMapper;
+        this.machineShiftMapper = machineShiftMapper;
+        this.otherEntryMapper = otherEntryMapper;
+        this.paymentMapper = paymentMapper;
+        this.ownerReceiptMapper = ownerReceiptMapper;
+        this.finInvoiceMapper = finInvoiceMapper;
+        this.mealRecordMapper = mealRecordMapper;
+        this.mealSettlementMapper = mealSettlementMapper;
+    }
 
     public DefaultDocumentNoResolver(
             ErpPurchaseInMapper purchaseInMapper,
@@ -63,18 +94,10 @@ public class DefaultDocumentNoResolver implements DocumentNoResolver {
             ErpFinPaymentMapper paymentMapper,
             ErpFinOwnerReceiptMapper ownerReceiptMapper,
             ErpFinInvoiceMapper finInvoiceMapper,
-            @Autowired(required = false) ErpMealRecordMapper mealRecordMapper) {
-        this.purchaseInMapper = purchaseInMapper;
-        this.purchaseReturnMapper = purchaseReturnMapper;
-        this.payrollMapper = payrollMapper;
-        this.reimburseMapper = reimburseMapper;
-        this.machineSettlementMapper = machineSettlementMapper;
-        this.machineShiftMapper = machineShiftMapper;
-        this.otherEntryMapper = otherEntryMapper;
-        this.paymentMapper = paymentMapper;
-        this.ownerReceiptMapper = ownerReceiptMapper;
-        this.finInvoiceMapper = finInvoiceMapper;
-        this.mealRecordMapper = mealRecordMapper;
+            ErpMealRecordMapper mealRecordMapper) {
+        this(purchaseInMapper, purchaseReturnMapper, payrollMapper, reimburseMapper,
+                machineSettlementMapper, machineShiftMapper, otherEntryMapper, paymentMapper,
+                ownerReceiptMapper, finInvoiceMapper, mealRecordMapper, null);
     }
 
     @Override
@@ -123,8 +146,20 @@ public class DefaultDocumentNoResolver implements DocumentNoResolver {
             case DocumentBizTypeConstants.MEAL_RECORD -> mealRecordMapper == null ? Collections.emptyMap()
                     : convertMap(mealRecordMapper.selectBatchIds(ids),
                             ErpMealRecordDO::getId, ErpMealRecordDO::getNo);
+            case DocumentBizTypeConstants.MEAL_SETTLEMENT -> resolveMealSettlementNos(ids);
             default -> Collections.emptyMap();
         };
+    }
+
+    private Map<Long, String> resolveMealSettlementNos(Collection<Long> ids) {
+        if (mealSettlementMapper == null) {
+            return Collections.emptyMap();
+        }
+        java.util.List<ErpMealSettlementDO> rows = mealSettlementMapper.selectNosByIdsIncludingDeleted(ids);
+        if (CollUtil.isEmpty(rows)) {
+            rows = mealSettlementMapper.selectBatchIds(ids);
+        }
+        return convertMap(rows, ErpMealSettlementDO::getId, ErpMealSettlementDO::getNo);
     }
 
 }
