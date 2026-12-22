@@ -194,10 +194,15 @@ class ErpGatewayToolTest {
         FinanceQueryTool financeQueryTool = new FinanceQueryTool(
                 projectProfitReportService, projectCostService, payableQueryService, receivableService);
 
-        gatewayTool = new ErpGatewayTool(
-                catalog, ss, idempotencyService, new ObjectMapper(),
+        ObjectMapper objectMapper = new ObjectMapper();
+        McpResourceHandlerRegistry handlerRegistry = McpResourceHandlerRegistry.defaultRegistry(
+                objectMapper,
                 memoryAndMasterTool, laborCheckInTool, reimburseTool, purchaseAndStockTool,
                 ownerSuppliedTool, machineAndEngineeringTool, financeQueryTool);
+        McpWritePipeline writePipeline = new McpWritePipeline(
+                catalog, ss, idempotencyService, objectMapper, handlerRegistry);
+        gatewayTool = new ErpGatewayTool(
+                catalog, ss, objectMapper, handlerRegistry, writePipeline);
 
         lenient().when(ss.hasPermission(anyString())).thenReturn(true);
         lenient().when(idempotencyService.getCachedResult(anyString(), any())).thenReturn(Optional.empty());

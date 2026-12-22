@@ -46,6 +46,15 @@ import cn.iocoder.yudao.module.mcp.service.log.ErpAiMcpLogService;
 import cn.iocoder.yudao.module.mcp.service.memory.ErpAiMemoryService;
 import cn.iocoder.yudao.module.mcp.tool.gateway.ErpGatewayTool;
 import cn.iocoder.yudao.module.mcp.tool.gateway.ErpResourceCatalog;
+import cn.iocoder.yudao.module.mcp.tool.gateway.McpResourceHandlerRegistry;
+import cn.iocoder.yudao.module.mcp.tool.gateway.McpWritePipeline;
+import cn.iocoder.yudao.module.mcp.tool.gateway.handler.FinanceQueryResourceHandler;
+import cn.iocoder.yudao.module.mcp.tool.gateway.handler.LaborResourceHandler;
+import cn.iocoder.yudao.module.mcp.tool.gateway.handler.MachineAndEngineeringResourceHandler;
+import cn.iocoder.yudao.module.mcp.tool.gateway.handler.MemoryAndMasterResourceHandler;
+import cn.iocoder.yudao.module.mcp.tool.gateway.handler.OwnerSuppliedResourceHandler;
+import cn.iocoder.yudao.module.mcp.tool.gateway.handler.PurchaseAndStockResourceHandler;
+import cn.iocoder.yudao.module.mcp.tool.gateway.handler.ReimburseResourceHandler;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -88,6 +97,15 @@ class McpToolSecurityAndAuditTest {
     @Import({
             McpAuditAspect.class,
             ErpResourceCatalog.class,
+            MemoryAndMasterResourceHandler.class,
+            LaborResourceHandler.class,
+            ReimburseResourceHandler.class,
+            PurchaseAndStockResourceHandler.class,
+            OwnerSuppliedResourceHandler.class,
+            MachineAndEngineeringResourceHandler.class,
+            FinanceQueryResourceHandler.class,
+            McpResourceHandlerRegistry.class,
+            McpWritePipeline.class,
             ErpGatewayTool.class,
             MemoryAndMasterTool.class,
             LaborCheckInTool.class,

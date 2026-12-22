@@ -3,24 +3,37 @@ package cn.iocoder.yudao.module.mcp.tool.gateway;
 import cn.iocoder.yudao.module.erp.construction.enums.AttendanceTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.EngChangeTypeEnum;
 import cn.iocoder.yudao.module.erp.enums.purchase.ErpSupplierTypeEnum;
+import cn.iocoder.yudao.module.mcp.tool.FinanceQueryTool;
+import cn.iocoder.yudao.module.mcp.tool.LaborCheckInTool;
+import cn.iocoder.yudao.module.mcp.tool.MachineAndEngineeringTool;
+import cn.iocoder.yudao.module.mcp.tool.MemoryAndMasterTool;
+import cn.iocoder.yudao.module.mcp.tool.OwnerSuppliedTool;
+import cn.iocoder.yudao.module.mcp.tool.PurchaseAndStockTool;
+import cn.iocoder.yudao.module.mcp.tool.ReimburseTool;
+import cn.iocoder.yudao.module.mcp.tool.gateway.handler.FinanceQueryResourceHandler;
+import cn.iocoder.yudao.module.mcp.tool.gateway.handler.LaborResourceHandler;
+import cn.iocoder.yudao.module.mcp.tool.gateway.handler.MachineAndEngineeringResourceHandler;
+import cn.iocoder.yudao.module.mcp.tool.gateway.handler.MemoryAndMasterResourceHandler;
+import cn.iocoder.yudao.module.mcp.tool.gateway.handler.OwnerSuppliedResourceHandler;
+import cn.iocoder.yudao.module.mcp.tool.gateway.handler.PurchaseAndStockResourceHandler;
+import cn.iocoder.yudao.module.mcp.tool.gateway.handler.ReimburseResourceHandler;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 /**
  * 契约一致性测试：确保 erp-resources.yml 操作手册与当前 ERP 业务表、枚举及表单白名单严格同步
@@ -235,16 +248,26 @@ class ErpResourceCatalogSyncTest {
     }
 
     @Test
-    void catalogAndGatewayDispatch_areBidirectionallySynced() throws IOException {
-        Path gatewayPath = resolveGatewayToolPath();
-        String gatewaySource = Files.readString(gatewayPath, StandardCharsets.UTF_8);
+    void catalogAndHandlerRegistry_areBidirectionallySynced() throws IOException {
+        List<McpResourceHandler> handlers = List.of(
+                new MemoryAndMasterResourceHandler(mock(MemoryAndMasterTool.class), objectMapper),
+                new LaborResourceHandler(mock(LaborCheckInTool.class), objectMapper),
+                new ReimburseResourceHandler(mock(ReimburseTool.class)),
+                new PurchaseAndStockResourceHandler(mock(PurchaseAndStockTool.class), objectMapper),
+                new OwnerSuppliedResourceHandler(mock(OwnerSuppliedTool.class), objectMapper),
+                new MachineAndEngineeringResourceHandler(mock(MachineAndEngineeringTool.class), objectMapper),
+                new FinanceQueryResourceHandler(mock(FinanceQueryTool.class))
+        );
+        McpResourceHandlerRegistry registry = new McpResourceHandlerRegistry(handlers);
 
-        List<Set<String>> switchCases = extractSwitchResourceSets(gatewaySource);
-        assertThat(switchCases).hasSizeGreaterThanOrEqualTo(3);
-
-        Set<String> readDispatchCodes = switchCases.get(0);
-        Set<String> writeDispatchCodes = switchCases.get(1);
-        Set<String> dryRunCodes = switchCases.get(2);
+        // 确保生产代码 handler 目录下没有新增但未纳入本测试核对的 McpResourceHandler
+        Set<String> productionHandlerSimpleNames = listHandlerClassSimpleNames(resolveHandlerDir());
+        Set<String> testedHandlerSimpleNames = handlers.stream()
+                .map(h -> h.getClass().getSimpleName())
+                .collect(java.util.stream.Collectors.toSet());
+        assertThat(testedHandlerSimpleNames)
+                .as("Every production handler under tool/gateway/handler/ must be registered in ErpResourceCatalogSyncTest")
+                .containsExactlyInAnyOrderElementsOf(productionHandlerSimpleNames);
 
         List<String> catalogReadableCodes = catalog.listAll().stream()
                 .filter(ErpResourceSpec::isReadable)
@@ -255,106 +278,82 @@ class ErpResourceCatalogSyncTest {
                 .map(ErpResourceSpec::getCode)
                 .toList();
 
-        assertThat(readDispatchCodes)
-                .as("erp-resources.yml readable=true must stay bidirectionally synced with ErpGatewayTool read switch")
+        assertThat(registry.getReadableResourceCodes())
+                .as("erp-resources.yml readable=true must stay 1:1 synced with McpResourceHandlerRegistry")
                 .containsExactlyInAnyOrderElementsOf(catalogReadableCodes);
-        assertThat(writeDispatchCodes)
-                .as("erp-resources.yml writable=true must stay bidirectionally synced with ErpGatewayTool write switch")
+        assertThat(registry.getWritableResourceCodes())
+                .as("erp-resources.yml writable=true must stay 1:1 synced with McpResourceHandlerRegistry")
                 .containsExactlyInAnyOrderElementsOf(catalogWritableCodes);
-        assertThat(catalogWritableCodes)
-                .as("Every ErpGatewayTool dry-run rule branch must map to a writable catalog resource")
-                .containsAll(dryRunCodes);
     }
 
     @Test
-    void negativeSelfTest_gatewaySwitchExtractor_detectsMissingOrExtraDispatchBranch() {
-        String syntheticGateway = """
-                class FakeGateway {
-                    void read(String res) {
-                        return switch (res) {
-                            case "PROJECT", "WORKER" -> ok();
-                            default -> fail();
-                        };
-                    }
-                    void write(String res) {
-                        return switch (res) {
-                            case "WORKER" -> ok();
-                            case "GHOST_RESOURCE" -> ok();
-                            default -> fail();
-                        };
-                    }
-                    void dryRun(String res) {
-                        switch (res) {
-                            case "WORKER" -> {}
-                            default -> {}
-                        }
-                    }
-                }
-                """;
-        List<Set<String>> parsed = extractSwitchResourceSets(syntheticGateway);
-        assertThat(parsed).hasSize(3);
-        assertThat(parsed.get(0)).containsExactly("PROJECT", "WORKER");
-        assertThat(parsed.get(1)).containsExactly("WORKER", "GHOST_RESOURCE");
-        assertThat(parsed.get(2)).containsExactly("WORKER");
-    }
-
-    private static List<Set<String>> extractSwitchResourceSets(String gatewaySource) {
-        List<Set<String>> result = new java.util.ArrayList<>();
-        Pattern switchPattern = Pattern.compile("\\bswitch\\s*\\(\\s*res\\s*\\)\\s*\\{");
-        Matcher switchMatcher = switchPattern.matcher(gatewaySource);
-        Pattern casePattern = Pattern.compile("^\\s*case\\s+(.+?)\\s*->", Pattern.MULTILINE);
-        Pattern literalPattern = Pattern.compile("\"([A-Z0-9_]+)\"");
-
-        while (switchMatcher.find()) {
-            int openBrace = gatewaySource.indexOf('{', switchMatcher.start());
-            int closeBrace = findMatchingBrace(gatewaySource, openBrace);
-            assertThat(closeBrace).isGreaterThan(openBrace);
-            String block = gatewaySource.substring(openBrace + 1, closeBrace);
-            Set<String> codes = new LinkedHashSet<>();
-            Matcher caseMatcher = casePattern.matcher(block);
-            while (caseMatcher.find()) {
-                Matcher literalMatcher = literalPattern.matcher(caseMatcher.group(1));
-                while (literalMatcher.find()) {
-                    codes.add(literalMatcher.group(1));
-                }
+    void negativeSelfTest_handlerRegistry_rejectsDuplicateResourcesAndDetectsDrift() {
+        McpResourceHandler first = new McpResourceHandler() {
+            @Override
+            public Set<String> readableResources() {
+                return Set.of("WORKER");
             }
-            result.add(codes);
-        }
-        return result;
-    }
 
-    private static int findMatchingBrace(String text, int openBraceIndex) {
-        int depth = 0;
-        for (int i = openBraceIndex; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (c == '{') {
-                depth++;
-            } else if (c == '}') {
-                depth--;
-                if (depth == 0) {
-                    return i;
-                }
+            @Override
+            public Set<String> writableResources() {
+                return Set.of("WORKER");
             }
-        }
-        return -1;
+        };
+        McpResourceHandler duplicateRead = new McpResourceHandler() {
+            @Override
+            public Set<String> readableResources() {
+                return Set.of("WORKER");
+            }
+        };
+        McpResourceHandler duplicateWrite = new McpResourceHandler() {
+            @Override
+            public Set<String> writableResources() {
+                return Set.of("WORKER");
+            }
+        };
+
+        assertThatThrownBy(() -> new McpResourceHandlerRegistry(List.of(first, duplicateRead)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("WORKER");
+        assertThatThrownBy(() -> new McpResourceHandlerRegistry(List.of(first, duplicateWrite)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("WORKER");
+
+        McpResourceHandlerRegistry incompleteRegistry = new McpResourceHandlerRegistry(List.of(first));
+        assertThat(incompleteRegistry.getReadableResourceCodes()).containsExactly("WORKER");
+        assertThat(incompleteRegistry.getWritableResourceCodes()).containsExactly("WORKER");
+        assertThat(catalog.listAll().stream().filter(ErpResourceSpec::isReadable).map(ErpResourceSpec::getCode).toList())
+                .hasSizeGreaterThan(1)
+                .isNotEqualTo(List.of("WORKER"));
     }
 
-    private static Path resolveGatewayToolPath() {
+    private static Set<String> listHandlerClassSimpleNames(Path handlerDir) throws IOException {
+        try (Stream<Path> files = Files.list(handlerDir)) {
+            return files
+                    .filter(Files::isRegularFile)
+                    .map(path -> path.getFileName().toString())
+                    .filter(name -> name.endsWith(".java"))
+                    .map(name -> name.substring(0, name.length() - ".java".length()))
+                    .collect(java.util.stream.Collectors.toSet());
+        }
+    }
+
+    private static Path resolveHandlerDir() {
         Path current = Path.of(System.getProperty("user.dir")).toAbsolutePath();
         while (current != null) {
             Path candidate = current.resolve(
-                    "backend/yudao-module-mcp/src/main/java/cn/iocoder/yudao/module/mcp/tool/gateway/ErpGatewayTool.java");
-            if (Files.exists(candidate)) {
+                    "backend/yudao-module-mcp/src/main/java/cn/iocoder/yudao/module/mcp/tool/gateway/handler");
+            if (Files.isDirectory(candidate)) {
                 return candidate;
             }
             Path moduleRelative = current.resolve(
-                    "src/main/java/cn/iocoder/yudao/module/mcp/tool/gateway/ErpGatewayTool.java");
-            if (Files.exists(moduleRelative)) {
+                    "src/main/java/cn/iocoder/yudao/module/mcp/tool/gateway/handler");
+            if (Files.isDirectory(moduleRelative)) {
                 return moduleRelative;
             }
             current = current.getParent();
         }
-        throw new IllegalStateException("Could not resolve ErpGatewayTool.java from " + System.getProperty("user.dir"));
+        throw new IllegalStateException("Could not resolve handler dir from " + System.getProperty("user.dir"));
     }
 
     private static List<String> writeFieldNames(ErpResourceSpec spec) {
