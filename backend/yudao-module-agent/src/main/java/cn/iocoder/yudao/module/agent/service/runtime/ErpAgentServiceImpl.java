@@ -12,6 +12,7 @@ import cn.iocoder.yudao.module.agent.dal.mysql.session.ErpAgentSessionMapper;
 import cn.iocoder.yudao.module.agent.dal.mysql.session.ErpAgentTurnLogMapper;
 import cn.iocoder.yudao.module.agent.framework.config.ErpAgentProperties;
 import cn.iocoder.yudao.module.agent.service.model.AgentModelFactory;
+import cn.iocoder.yudao.module.agent.service.runtime.AgentRunRegistry.ActiveRun;
 import cn.iocoder.yudao.module.agent.service.state.DbAgentStateStore;
 import cn.iocoder.yudao.module.agent.service.tool.ErpAgentToolBridge;
 import cn.iocoder.yudao.module.mcp.dal.dataobject.model.ErpAiModelConfigDO;
@@ -29,18 +30,13 @@ import io.agentscope.core.state.AgentState;
 import io.agentscope.core.tool.Toolkit;
 import io.agentscope.harness.agent.HarnessAgent;
 import io.agentscope.harness.agent.memory.compaction.CompactionConfig;
-import io.agentscope.harness.agent.memory.compaction.ConversationCompactor;
-import io.agentscope.harness.agent.memory.compaction.TokenCounterUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
-import reactor.core.Disposable;
 import reactor.core.scheduler.Schedulers;
 
 import java.io.IOException;
@@ -49,10 +45,6 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
@@ -63,28 +55,15 @@ import static cn.iocoder.yudao.module.agent.enums.AgentErrorCodeConstants.*;
 /**
  * ERP 对话 Agent 运行时服务实现
  *
- * <p>基于最小化隔离的 {@link HarnessAgent} 驱动 SSE 流式对话，
- * 结合 {@link DbAgentStateStore} 维护可压缩上下文，并同步落库 {@link ErpAgentTurnLogDO} 保留完整历史气泡。
+ * <p>作为编排门面，基于最小化隔离的 {@link HarnessAgent} 驱动 SSE 流式对话，
+ * 运行态与并发锁托管于 {@link AgentRunRegistry}，压缩与 Token 统计委托给 {@link AgentCompactionService}。
  */
 @Service
 @Slf4j
 @RequiredArgsConstructor
 public class ErpAgentServiceImpl implements ErpAgentService {
 
-    private static final int AUTO_COMPACT_THRESHOLD_PCT = 72;
     private static final List<String> CONVERGED_TOOLS = List.of("erp_schema", "erp_query", "erp_write");
-    private static final String ERP_COMPACTION_SUMMARY_PROMPT = """
-            请将以下工程施工 ERP 对话历史压缩为一段高保真中文工作摘要（控制在 800 字以内），用于后续多轮继续执行。
-            注意：所有资源可读写字段白名单与业务列表均可随时通过 `erp_schema` / `erp_query` 重新查询，无需罗列整张大表或完整 JSON；重点保留：
-            1. 当前默认或已确认的目标项目（projectId 与项目名称）及关键口径约束；
-            2. 已经查询、创建或更新的单据类型、单据编号（bizNo）、业务 ID 与状态（如草稿/待审核入库 status=10）；
-            3. 尚未确认的问题（如 NEED_CONFIRM 金额差异提示）或待执行的下一步操作；
-            4. 用户已上传凭证/现场图片的关键识别结论与本地文件路径。
-
-            <messages>
-            {messages}
-            </messages>
-            """;
 
     private final ErpAgentProperties agentProperties;
     private final ErpAgentSessionMapper sessionMapper;
@@ -97,9 +76,8 @@ public class ErpAgentServiceImpl implements ErpAgentService {
     private final McpGatewayIdentityExecutor gatewayIdentityExecutor;
     private final AiUploadImageStager uploadImageStager;
     private final ObjectMapper objectMapper;
-
-    private final ConcurrentHashMap<String, ActiveRun> activeRuns = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, ReentrantLock> sessionLifecycleLocks = new ConcurrentHashMap<>();
+    private final AgentRunRegistry runRegistry;
+    private final AgentCompactionService compactionService;
 
     @Override
     public AgentStatusRespVO getStatus() {
@@ -132,7 +110,8 @@ public class ErpAgentServiceImpl implements ErpAgentService {
     public List<AgentSessionRespVO> listSessions(Long userId) {
         List<ErpAgentSessionDO> list = sessionMapper.selectListByUserId(userId, 50);
         return list.stream()
-                .map(entity -> toSessionVO(entity, isSessionRunning(userId, entity.getSessionKey())))
+                .map(entity -> AgentCompactionService.toSessionVO(
+                        entity, runRegistry.isSessionRunning(userId, entity.getSessionKey())))
                 .toList();
     }
 
@@ -158,7 +137,7 @@ public class ErpAgentServiceImpl implements ErpAgentService {
                 .lastActiveTime(LocalDateTime.now())
                 .build();
         sessionMapper.insert(session);
-        return toSessionVO(session, false);
+        return AgentCompactionService.toSessionVO(session, false);
     }
 
     @Override
@@ -173,25 +152,25 @@ public class ErpAgentServiceImpl implements ErpAgentService {
     @Transactional(rollbackFor = Exception.class)
     public void deleteSession(Long userId, String sessionKey) {
         String cleanKey = sessionKey.trim();
-        String runKey = buildRunKey(userId, cleanKey);
-        ReentrantLock lifecycleLock = sessionLifecycleLock(runKey);
+        String runKey = runRegistry.buildRunKey(userId, cleanKey);
+        ReentrantLock lifecycleLock = runRegistry.lifecycleLock(runKey);
         lifecycleLock.lock();
         try {
             ErpAgentSessionDO session = requireOwnedSession(userId, cleanKey);
-            ActiveRun existing = activeRuns.get(runKey);
+            ActiveRun existing = runRegistry.get(runKey);
             if (existing != null) {
                 if (existing.compacting) {
                     throw exception(AGENT_SESSION_BUSY);
                 }
-                requestRunStop(existing);
-                if (!awaitRunFinished(existing)) {
+                runRegistry.requestRunStop(existing);
+                if (!runRegistry.awaitRunFinished(existing)) {
                     throw exception(AGENT_SESSION_BUSY);
                 }
             }
             turnLogMapper.deleteBySessionKey(session.getSessionKey());
             sessionMapper.deleteById(session.getId());
         } finally {
-            unlockAfterTransaction(lifecycleLock);
+            runRegistry.unlockAfterTransaction(lifecycleLock);
         }
     }
 
@@ -218,135 +197,12 @@ public class ErpAgentServiceImpl implements ErpAgentService {
     public AgentSessionStatsRespVO getSessionStats(Long userId, String sessionKey) {
         ErpAgentSessionDO session = requireOwnedSession(userId, sessionKey);
         List<ErpAgentTurnLogDO> turnLogs = turnLogMapper.selectListBySessionKey(session.getSessionKey());
-        return computeSessionStats(userId, session, turnLogs, null);
+        return compactionService.computeSessionStats(userId, session, turnLogs, null);
     }
 
     @Override
     public AgentSessionCompactRespVO compactSession(Long userId, AgentSessionCompactReqVO reqVO) {
-        String sessionKey = reqVO.getSessionKey().trim();
-        String runKey = buildRunKey(userId, sessionKey);
-        ReentrantLock lifecycleLock = sessionLifecycleLock(runKey);
-        ActiveRun compactRun = null;
-        lifecycleLock.lock();
-        try {
-            requireOwnedSession(userId, sessionKey);
-            compactRun = ActiveRun.forCompaction(userId, sessionKey);
-            if (activeRuns.putIfAbsent(runKey, compactRun) != null) {
-                throw exception(AGENT_SESSION_BUSY);
-            }
-        } finally {
-            lifecycleLock.unlock();
-        }
-
-        try {
-            ErpAgentSessionDO session = requireOwnedSession(userId, sessionKey);
-            ErpAiModelConfigDO modelConfig = resolveActiveModelConfigOrThrow();
-            List<ErpAgentTurnLogDO> turnLogs = turnLogMapper.selectListBySessionKey(sessionKey);
-            AgentSessionStatsRespVO beforeStats = computeSessionStats(userId, session, turnLogs, modelConfig);
-
-            Optional<AgentState> stateOpt = dbAgentStateStore.loadAgentState(userId, sessionKey);
-            if (stateOpt.isEmpty() || CollUtil.isEmpty(stateOpt.get().getContext())) {
-                return AgentSessionCompactRespVO.builder()
-                        .compacted(false)
-                        .reason("当前会话尚无可压缩的上下文消息。")
-                        .compactedMessages(0)
-                        .beforeTokens(beforeStats.getUsedTokens())
-                        .afterTokens(beforeStats.getUsedTokens())
-                        .session(toSessionVO(session, false))
-                        .stats(beforeStats)
-                        .build();
-            }
-
-            AgentState state = stateOpt.get();
-            List<Msg> originalContext = state.getContext();
-            int nonSummaryBefore = countNonSummaryMessages(originalContext);
-            int keepTurns = reqVO.getKeepRecentTurns() != null
-                    ? Math.max(1, Math.min(10, reqVO.getKeepRecentTurns()))
-                    : 2;
-            if (countUserMessages(originalContext) <= keepTurns) {
-                return AgentSessionCompactRespVO.builder()
-                        .compacted(false)
-                        .reason("当前活跃对话轮次较短，暂无可压缩的历史消息。")
-                        .compactedMessages(0)
-                        .beforeTokens(beforeStats.getUsedTokens())
-                        .afterTokens(beforeStats.getUsedTokens())
-                        .session(toSessionVO(session, false))
-                        .stats(beforeStats)
-                        .build();
-            }
-
-            Model model = agentModelFactory.buildModel(modelConfig, false, null, false);
-            int contextWindow = agentModelFactory.resolveContextWindow(modelConfig);
-            RuntimeContext runtimeContext = RuntimeContext.builder()
-                    .userId(String.valueOf(userId))
-                    .sessionId(sessionKey)
-                    .build();
-
-            int keepMessages = resolveKeepMessages(originalContext, keepTurns);
-            Optional<List<Msg>> compactedOpt = runNativeCompaction(
-                    model, runtimeContext, originalContext, keepMessages, sessionKey, contextWindow);
-
-            if (!hasEffectiveCompaction(originalContext, compactedOpt)) {
-                return AgentSessionCompactRespVO.builder()
-                        .compacted(false)
-                        .reason("当前活跃对话轮次较短，暂无可压缩的历史消息。")
-                        .compactedMessages(0)
-                        .beforeTokens(beforeStats.getUsedTokens())
-                        .afterTokens(beforeStats.getUsedTokens())
-                        .session(toSessionVO(session, false))
-                        .stats(beforeStats)
-                        .build();
-            }
-
-            List<Msg> compactedMsgs = compactedOpt.get();
-            int nonSummaryAfter = countNonSummaryMessages(compactedMsgs);
-            int compactedMsgCount = Math.max(1, nonSummaryBefore - nonSummaryAfter);
-            String newSummary = extractSummaryFromMessages(compactedMsgs);
-
-            AgentState updatedState = AgentState.builder()
-                    .sessionId(StrUtil.blankToDefault(state.getSessionId(), sessionKey))
-                    .userId(StrUtil.blankToDefault(state.getUserId(), String.valueOf(userId)))
-                    .summary(newSummary)
-                    .context(compactedMsgs)
-                    .replyId(state.getReplyId())
-                    .curIter(state.getCurIter())
-                    .shutdownInterrupted(state.isShutdownInterrupted())
-                    .permissionContext(state.getPermissionContext())
-                    .toolContext(state.getToolContext())
-                    .tasksContext(state.getTasksContext())
-                    .planModeContext(state.getPlanModeContext())
-                    .build();
-
-            int prevCount = session.getCompactedCount() != null ? session.getCompactedCount() : 0;
-            dbAgentStateStore.saveAgentState(userId, sessionKey, updatedState);
-
-            ErpAgentSessionDO latest = sessionMapper.selectBySessionKey(sessionKey);
-            if (latest == null) {
-                latest = session;
-            }
-            int savedCount = latest.getCompactedCount() != null ? latest.getCompactedCount() : 0;
-            if (savedCount <= prevCount) {
-                latest.setCompactedCount(prevCount + 1);
-                latest.setLastCompactedTime(LocalDateTime.now());
-            }
-            latest.setCompactedBeforeTurnId(resolveCompactedBeforeTurnId(turnLogs, compactedMsgs));
-            latest.setLastPromptTokens(0);
-            latest.setLastUsageTurnId(0L);
-            sessionMapper.updateById(latest);
-
-            AgentSessionStatsRespVO afterStats = computeSessionStats(userId, latest, turnLogs, modelConfig, false);
-            return AgentSessionCompactRespVO.builder()
-                    .compacted(true)
-                    .compactedMessages(compactedMsgCount)
-                    .beforeTokens(beforeStats.getUsedTokens())
-                    .afterTokens(afterStats.getUsedTokens())
-                    .session(toSessionVO(latest, false))
-                    .stats(afterStats)
-                    .build();
-        } finally {
-            compactRun.finalized.set(true);
-            activeRuns.remove(runKey, compactRun);
-        }
+        return compactionService.compactSession(userId, reqVO, this::runNativeCompaction);
     }
 
     @Override
@@ -358,8 +214,8 @@ public class ErpAgentServiceImpl implements ErpAgentService {
 
         ErpAiModelConfigDO modelConfig = resolveActiveModelConfigOrThrow();
         String requestedKey = StrUtil.isNotBlank(rawSessionKey) ? rawSessionKey.trim() : null;
-        String requestedRunKey = requestedKey != null ? buildRunKey(userId, requestedKey) : null;
-        ReentrantLock lifecycleLock = requestedRunKey != null ? sessionLifecycleLock(requestedRunKey) : null;
+        String requestedRunKey = requestedKey != null ? runRegistry.buildRunKey(userId, requestedKey) : null;
+        ReentrantLock lifecycleLock = requestedRunKey != null ? runRegistry.lifecycleLock(requestedRunKey) : null;
         if (lifecycleLock != null) {
             lifecycleLock.lock();
         }
@@ -371,9 +227,9 @@ public class ErpAgentServiceImpl implements ErpAgentService {
         try {
             session = resolveOrCreateSession(userId, requestedKey, projectId);
             sessionKey = session.getSessionKey();
-            runKey = buildRunKey(userId, sessionKey);
+            runKey = runRegistry.buildRunKey(userId, sessionKey);
             newRun = new ActiveRun(userId, sessionKey);
-            if (activeRuns.putIfAbsent(runKey, newRun) != null) {
+            if (!runRegistry.tryRegister(runKey, newRun)) {
                 throw exception(AGENT_SESSION_BUSY);
             }
         } finally {
@@ -446,10 +302,8 @@ public class ErpAgentServiceImpl implements ErpAgentService {
             return emitter;
         } catch (Throwable ex) {
             newRun.finalized.set(true);
-            if (newRun.agent != null) {
-                safeCloseAgent(newRun.agent);
-            }
-            activeRuns.remove(runKey, newRun);
+            runRegistry.safeCloseAgent(newRun.agent);
+            runRegistry.remove(runKey, newRun);
             newRun.finished.countDown();
             throw ex;
         }
@@ -460,7 +314,7 @@ public class ErpAgentServiceImpl implements ErpAgentService {
         String cleanKey = sessionKey.trim();
         requireOwnedSession(userId, cleanKey);
         SseEmitter emitter = createSseEmitter();
-        ActiveRun run = activeRuns.get(buildRunKey(userId, cleanKey));
+        ActiveRun run = runRegistry.get(runRegistry.buildRunKey(userId, cleanKey));
         if (run == null || run.compacting || !attachEmitter(run, emitter, true)) {
             AgentSessionStatsRespVO stats = getSessionStats(userId, cleanKey);
             sendDirectSseEvent(emitter, "idle", Map.of(
@@ -475,7 +329,7 @@ public class ErpAgentServiceImpl implements ErpAgentService {
     @Override
     public void stopChat(Long userId, String sessionKey) {
         requireOwnedSession(userId, sessionKey);
-        stopChatIfActive(userId, sessionKey);
+        runRegistry.stopChatIfActive(userId, sessionKey);
     }
 
     protected HarnessAgent buildMinimalHarnessAgent(Model model, ErpAgentToolBridge toolBridge, Long projectId) {
@@ -498,20 +352,7 @@ public class ErpAgentServiceImpl implements ErpAgentService {
         toolBridge.registerInto(toolkit);
 
         int contextWindow = Math.max(4096, configuredContextWindow);
-        int reserved = Math.min(agentProperties.getCompactionReserved(), Math.max(512, contextWindow / 4));
-        int triggerTokens = Math.min(agentProperties.getCompactionTriggerTokens(), Math.max(1024, (int) (contextWindow * 0.72)));
-        int keepTokens = Math.min(agentProperties.getCompactionKeepTokens(), Math.max(0, (int) (contextWindow * 0.20)));
-        CompactionConfig compactionConfig = CompactionConfig.builder()
-                .triggerTokens(triggerTokens)
-                .triggerMessages(agentProperties.getCompactionTriggerMessages())
-                .keepTokens(keepTokens)
-                .keepMessages(agentProperties.getCompactionKeepMessages())
-                .reserved(reserved)
-                .summaryPrompt(ERP_COMPACTION_SUMMARY_PROMPT)
-                .flushBeforeCompact(false)
-                .offloadBeforeCompact(false)
-                .model(compactionModel)
-                .build();
+        CompactionConfig compactionConfig = compactionService.buildAutoCompactionConfig(compactionModel, contextWindow);
 
         Path wsPath = Path.of(agentProperties.getWorkspaceDir()).toAbsolutePath().normalize();
         try {
@@ -551,6 +392,21 @@ public class ErpAgentServiceImpl implements ErpAgentService {
         return agent;
     }
 
+    protected Optional<List<Msg>> runNativeCompaction(
+            Model model,
+            RuntimeContext runtimeContext,
+            List<Msg> context,
+            int keepMessages,
+            String sessionKey,
+            int contextWindow) {
+        return compactionService.runNativeCompaction(
+                model, runtimeContext, context, keepMessages, sessionKey, contextWindow);
+    }
+
+    protected SseEmitter createSseEmitter() {
+        return new SseEmitter(agentProperties.getSseTimeoutMs());
+    }
+
     private void startAgentRunAsync(
             ActiveRun run,
             String runKey,
@@ -567,12 +423,12 @@ public class ErpAgentServiceImpl implements ErpAgentService {
         Duration runTimeout = Duration.ofMillis(Math.max(30_000L, agentProperties.getRunTimeoutMs()));
 
         Runnable cleanup = () -> {
-            safeCloseAgent(run.agent);
-            activeRuns.remove(runKey, run);
+            runRegistry.safeCloseAgent(run.agent);
+            runRegistry.remove(runKey, run);
             run.finished.countDown();
         };
         Runnable abort = () -> {
-            interruptActiveRun(run);
+            runRegistry.interruptActiveRun(run);
             finishTurn(run, finishing, cleanup, toolBridge.getTraces(),
                     assistantTurnIndex, modelDisplayName, providerCode, "INTERRUPTED", null);
         };
@@ -782,7 +638,8 @@ public class ErpAgentServiceImpl implements ErpAgentService {
                         && !Objects.equals(latest.getSummaryText(), run.summaryBeforeRun)) {
                     Optional<AgentState> stateOpt = dbAgentStateStore.loadAgentState(run.userId, run.sessionKey);
                     if (stateOpt.isPresent()) {
-                        latest.setCompactedBeforeTurnId(resolveCompactedBeforeTurnId(allTurnLogs, stateOpt.get().getContext()));
+                        latest.setCompactedBeforeTurnId(
+                                compactionService.resolveCompactedBeforeTurnId(allTurnLogs, stateOpt.get().getContext()));
                         dirty = true;
                     }
                     autoCompacted = true;
@@ -790,7 +647,7 @@ public class ErpAgentServiceImpl implements ErpAgentService {
                 if (dirty) {
                     sessionMapper.updateById(latest);
                 }
-                endStats = computeSessionStats(run.userId, latest, allTurnLogs, null, false);
+                endStats = compactionService.computeSessionStats(run.userId, latest, allTurnLogs, null, false);
             }
 
             synchronized (run.stateLock) {
@@ -798,7 +655,7 @@ public class ErpAgentServiceImpl implements ErpAgentService {
                 if (autoCompacted && latest != null && endStats != null) {
                     broadcastSseEvent(run, "compacted", Map.of(
                             "auto", true,
-                            "session", toSessionVO(latest, false),
+                            "session", AgentCompactionService.toSessionVO(latest, false),
                             "stats", endStats
                     ));
                 }
@@ -931,10 +788,6 @@ public class ErpAgentServiceImpl implements ErpAgentService {
         }
     }
 
-    protected SseEmitter createSseEmitter() {
-        return new SseEmitter(agentProperties.getSseTimeoutMs());
-    }
-
     private void safeCompleteEmitter(SseEmitter emitter) {
         if (emitter == null) {
             return;
@@ -945,323 +798,12 @@ public class ErpAgentServiceImpl implements ErpAgentService {
         }
     }
 
-    private void stopChatIfActive(Long userId, String sessionKey) {
-        ActiveRun run = activeRuns.get(buildRunKey(userId, sessionKey));
-        if (run != null && !run.compacting) {
-            requestRunStop(run);
-            awaitRunFinished(run);
-        }
-    }
-
-    private void requestRunStop(ActiveRun run) {
-        Runnable abort;
-        synchronized (run.startLock) {
-            run.interrupted.set(true);
-            abort = run.abort;
-        }
-        if (abort != null) {
-            abort.run();
-            return;
-        }
-        interruptActiveRun(run);
-    }
-
-    private void unlockAfterTransaction(ReentrantLock lock) {
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCompletion(int status) {
-                    lock.unlock();
-                }
-            });
-            return;
-        }
-        lock.unlock();
-    }
-
-    private ReentrantLock sessionLifecycleLock(String runKey) {
-        return sessionLifecycleLocks.computeIfAbsent(runKey, key -> new ReentrantLock());
-    }
-
-    private boolean awaitRunFinished(ActiveRun run) {
-        try {
-            return run.finished.await(5, TimeUnit.SECONDS);
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            return false;
-        }
-    }
-
-    private void interruptActiveRun(ActiveRun run) {
-        try {
-            if (run.agent != null) {
-                run.agent.interrupt(String.valueOf(run.userId), run.sessionKey);
-            }
-        } catch (Exception ignored) {
-        }
-        try {
-            if (run.subscription != null && !run.subscription.isDisposed()) {
-                run.subscription.dispose();
-            }
-        } catch (Exception ignored) {
-        }
-    }
-
     private ErpAiModelConfigDO resolveActiveModelConfigOrThrow() {
         try {
             return modelConfigService.getActiveDefaultModelConfig();
         } catch (ServiceException ex) {
             throw exception(AGENT_MODEL_NOT_READY);
         }
-    }
-
-    private ErpAiModelConfigDO resolveActiveModelConfigQuietly() {
-        try {
-            return modelConfigService.getActiveDefaultModelConfig();
-        } catch (ServiceException ignored) {
-            return null;
-        }
-    }
-
-    private boolean isSessionRunning(Long userId, String sessionKey) {
-        if (userId == null || StrUtil.isBlank(sessionKey)) {
-            return false;
-        }
-        ActiveRun run = activeRuns.get(buildRunKey(userId, sessionKey));
-        return run != null && !run.compacting && !run.finalized.get();
-    }
-
-    protected Optional<List<Msg>> runNativeCompaction(
-            Model model,
-            RuntimeContext runtimeContext,
-            List<Msg> context,
-            int keepMessages,
-            String sessionKey,
-            int contextWindow) {
-        int safeWindow = Math.max(4096, contextWindow);
-        int reserved = Math.min(agentProperties.getCompactionReserved(), Math.max(512, safeWindow / 4));
-        CompactionConfig manualConfig = CompactionConfig.builder()
-                .triggerTokens(1)
-                .triggerMessages(1)
-                .keepTokens(0)
-                .keepMessages(Math.max(0, keepMessages))
-                .reserved(reserved)
-                .summaryPrompt(ERP_COMPACTION_SUMMARY_PROMPT)
-                .flushBeforeCompact(false)
-                .offloadBeforeCompact(false)
-                .model(model)
-                .build();
-        ConversationCompactor compactor = new ConversationCompactor(model, null);
-        return compactor.compactIfNeeded(runtimeContext, context, manualConfig, sessionKey, "erp-assistant")
-                .block(Duration.ofSeconds(120));
-    }
-
-    private boolean hasEffectiveCompaction(List<Msg> original, Optional<List<Msg>> compactedOpt) {
-        if (compactedOpt == null || compactedOpt.isEmpty()) {
-            return false;
-        }
-        List<Msg> compacted = compactedOpt.get();
-        if (CollUtil.isEmpty(compacted)) {
-            return false;
-        }
-        boolean hasSummary = compacted.stream()
-                .anyMatch(m -> m != null && ConversationCompactor.SUMMARY_MSG_NAME.equals(m.getName()));
-        return hasSummary && countNonSummaryMessages(compacted) < countNonSummaryMessages(original);
-    }
-
-    private int countNonSummaryMessages(List<Msg> msgs) {
-        if (CollUtil.isEmpty(msgs)) {
-            return 0;
-        }
-        int cnt = 0;
-        for (Msg msg : msgs) {
-            if (msg != null && !ConversationCompactor.SUMMARY_MSG_NAME.equals(msg.getName())) {
-                cnt++;
-            }
-        }
-        return cnt;
-    }
-
-    private int countUserMessages(List<Msg> msgs) {
-        if (CollUtil.isEmpty(msgs)) {
-            return 0;
-        }
-        int cnt = 0;
-        for (Msg msg : msgs) {
-            if (isUserTurn(msg)) {
-                cnt++;
-            }
-        }
-        return cnt;
-    }
-
-    private int resolveKeepMessages(List<Msg> msgs, int keepTurns) {
-        int remainingTurns = keepTurns;
-        for (int index = msgs.size() - 1; index >= 0; index--) {
-            Msg msg = msgs.get(index);
-            if (isUserTurn(msg) && --remainingTurns == 0) {
-                return msgs.size() - index;
-            }
-        }
-        return msgs.size();
-    }
-
-    private boolean isUserTurn(Msg msg) {
-        return msg != null
-                && msg.getRole() == MsgRole.USER
-                && !ConversationCompactor.SUMMARY_MSG_NAME.equals(msg.getName());
-    }
-
-    private String extractSummaryFromMessages(List<Msg> msgs) {
-        if (CollUtil.isEmpty(msgs)) {
-            return "";
-        }
-        for (int i = msgs.size() - 1; i >= 0; i--) {
-            Msg msg = msgs.get(i);
-            if (msg != null && ConversationCompactor.SUMMARY_MSG_NAME.equals(msg.getName())) {
-                String text = DbAgentStateStore.unwrapSummaryTags(msg.getTextContent());
-                if (StrUtil.isNotBlank(text)) {
-                    return text;
-                }
-            }
-        }
-        return "";
-    }
-
-    private long resolveCompactedBeforeTurnId(List<ErpAgentTurnLogDO> turnLogs, List<Msg> context) {
-        if (CollUtil.isEmpty(turnLogs)) {
-            return 0L;
-        }
-        int keptUserTurns = 0;
-        if (CollUtil.isNotEmpty(context)) {
-            for (Msg msg : context) {
-                if (msg != null
-                        && !ConversationCompactor.SUMMARY_MSG_NAME.equals(msg.getName())
-                        && msg.getRole() == MsgRole.USER) {
-                    keptUserTurns++;
-                }
-            }
-        }
-        List<ErpAgentTurnLogDO> userTurns = turnLogs.stream()
-                .filter(t -> t != null && "user".equals(t.getRole()) && t.getId() != null)
-                .toList();
-        if (userTurns.isEmpty()) {
-            return 0L;
-        }
-        if (keptUserTurns <= 0) {
-            ErpAgentTurnLogDO last = turnLogs.get(turnLogs.size() - 1);
-            return last.getId() != null ? last.getId() : 0L;
-        }
-        if (keptUserTurns >= userTurns.size()) {
-            return 0L;
-        }
-        ErpAgentTurnLogDO firstKeptUser = userTurns.get(userTurns.size() - keptUserTurns);
-        long anchorId = firstKeptUser.getId();
-        long beforeId = 0L;
-        for (ErpAgentTurnLogDO row : turnLogs) {
-            if (row.getId() != null && row.getId() < anchorId) {
-                beforeId = row.getId();
-            }
-        }
-        return beforeId;
-    }
-
-    private AgentSessionStatsRespVO computeSessionStats(
-            Long userId,
-            ErpAgentSessionDO session,
-            List<ErpAgentTurnLogDO> turnLogs,
-            ErpAiModelConfigDO modelConfig) {
-        return computeSessionStats(userId, session, turnLogs, modelConfig,
-                isSessionRunning(userId, session.getSessionKey()));
-    }
-
-    private AgentSessionStatsRespVO computeSessionStats(
-            Long userId,
-            ErpAgentSessionDO session,
-            List<ErpAgentTurnLogDO> turnLogs,
-            ErpAiModelConfigDO providedModelConfig,
-            boolean running) {
-        ErpAiModelConfigDO modelConfig = providedModelConfig != null
-                ? providedModelConfig
-                : resolveActiveModelConfigQuietly();
-        int contextWindow = agentModelFactory.resolveContextWindow(modelConfig);
-
-        int sysChars = promptBuilder.buildSystemPrompt(session.getProjectId()).length();
-        int sysTokens = estimateTokensFromChars(sysChars);
-
-        Optional<AgentState> stateOpt = dbAgentStateStore.loadAgentState(userId, session.getSessionKey());
-        long compactedBeforeTurnId = session.getCompactedBeforeTurnId() != null
-                ? session.getCompactedBeforeTurnId()
-                : 0L;
-        String summaryText = StrUtil.nullToEmpty(session.getSummaryText());
-
-        int contextTokens;
-        if (stateOpt.isPresent() && CollUtil.isNotEmpty(stateOpt.get().getContext())) {
-            contextTokens = TokenCounterUtil.calculateToken(stateOpt.get().getContext());
-        } else {
-            int turnChars = summaryText.length();
-            for (ErpAgentTurnLogDO row : turnLogs) {
-                long rowId = row.getId() != null ? row.getId() : Long.MAX_VALUE;
-                if (compactedBeforeTurnId <= 0L || rowId > compactedBeforeTurnId) {
-                    turnChars += StrUtil.nullToEmpty(row.getContentText()).length();
-                    turnChars += StrUtil.nullToEmpty(row.getThinkingText()).length();
-                }
-            }
-            contextTokens = estimateTokensFromChars(turnChars);
-        }
-
-        int estTokens = sysTokens + contextTokens;
-        int usedTokens = estTokens;
-        int lastPromptTokens = session.getLastPromptTokens() != null ? session.getLastPromptTokens() : 0;
-        long lastUsageTurnId = session.getLastUsageTurnId() != null ? session.getLastUsageTurnId() : 0L;
-        if (lastPromptTokens > 0 && lastUsageTurnId > compactedBeforeTurnId) {
-            int trailingChars = 0;
-            for (ErpAgentTurnLogDO row : turnLogs) {
-                long rowId = row.getId() != null ? row.getId() : 0L;
-                if (rowId > lastUsageTurnId) {
-                    trailingChars += StrUtil.nullToEmpty(row.getContentText()).length();
-                    trailingChars += StrUtil.nullToEmpty(row.getThinkingText()).length();
-                }
-            }
-            usedTokens = Math.max(estTokens, lastPromptTokens + estimateTokensFromChars(trailingChars));
-        }
-
-        double usagePct = Math.round(
-                Math.min(100.0d, (usedTokens * 100.0d) / Math.max(1, contextWindow)) * 10.0d) / 10.0d;
-
-        int activeMessages = 0;
-        for (ErpAgentTurnLogDO row : turnLogs) {
-            long rowId = row.getId() != null ? row.getId() : Long.MAX_VALUE;
-            if (compactedBeforeTurnId <= 0L || rowId > compactedBeforeTurnId) {
-                activeMessages++;
-            }
-        }
-        if (turnLogs.isEmpty() && stateOpt.isPresent() && stateOpt.get().getContext() != null) {
-            activeMessages = stateOpt.get().getContext().size();
-        }
-
-        return AgentSessionStatsRespVO.builder()
-                .sessionKey(session.getSessionKey())
-                .usedTokens(usedTokens)
-                .estTokens(estTokens)
-                .contextWindow(contextWindow)
-                .usagePct(usagePct)
-                .activeMessages(activeMessages)
-                .totalMessages(turnLogs.size())
-                .compactedCount(session.getCompactedCount() != null ? session.getCompactedCount() : 0)
-                .compactedBeforeTurnId(compactedBeforeTurnId)
-                .summaryChars(summaryText.length())
-                .lastCompactedTime(session.getLastCompactedTime())
-                .autoThresholdPct(AUTO_COMPACT_THRESHOLD_PCT)
-                .running(running)
-                .build();
-    }
-
-    private int estimateTokensFromChars(int charCount) {
-        if (charCount <= 0) {
-            return 0;
-        }
-        return Math.max(1, (int) Math.ceil(charCount / 2.2d));
     }
 
     private ErpAgentSessionDO resolveOrCreateSession(Long userId, String rawSessionKey, Long projectId) {
@@ -1349,72 +891,6 @@ public class ErpAgentServiceImpl implements ErpAgentService {
             return Collections.emptyList();
         }
         return files.stream().filter(f -> f != null && !f.isEmpty()).toList();
-    }
-
-    private AgentSessionRespVO toSessionVO(ErpAgentSessionDO entity, boolean running) {
-        return AgentSessionRespVO.builder()
-                .sessionKey(entity.getSessionKey())
-                .title(entity.getTitle())
-                .projectId(entity.getProjectId())
-                .summaryText(entity.getSummaryText())
-                .messageCount(entity.getMessageCount())
-                .compactedCount(entity.getCompactedCount() != null ? entity.getCompactedCount() : 0)
-                .compactedBeforeTurnId(entity.getCompactedBeforeTurnId() != null ? entity.getCompactedBeforeTurnId() : 0L)
-                .lastCompactedTime(entity.getLastCompactedTime())
-                .running(running)
-                .lastActiveTime(entity.getLastActiveTime())
-                .createTime(entity.getCreateTime())
-                .build();
-    }
-
-    private String buildRunKey(Long userId, String sessionKey) {
-        return userId + ":" + sessionKey;
-    }
-
-    private void safeCloseAgent(HarnessAgent agent) {
-        if (agent == null) {
-            return;
-        }
-        try {
-            agent.close();
-        } catch (Exception ignored) {
-        }
-    }
-
-    private static class ActiveRun {
-        final Long userId;
-        final String sessionKey;
-        final boolean compacting;
-        final Object startLock = new Object();
-        final Object stateLock = new Object();
-        final AtomicBoolean interrupted = new AtomicBoolean(false);
-        final AtomicBoolean finalized = new AtomicBoolean(false);
-        final CountDownLatch finished = new CountDownLatch(1);
-        final StringBuilder thinkingBuffer = new StringBuilder();
-        final StringBuilder replyBuffer = new StringBuilder();
-        final List<AgentToolTraceVO> liveTraces = new ArrayList<>();
-        final List<SseEmitter> emitters = new CopyOnWriteArrayList<>();
-        final AtomicInteger lastInputTokens = new AtomicInteger(0);
-        volatile String modelDisplayName;
-        volatile String providerCode;
-        volatile String summaryBeforeRun;
-        volatile HarnessAgent agent;
-        volatile Disposable subscription;
-        volatile Runnable abort;
-
-        ActiveRun(Long userId, String sessionKey) {
-            this(userId, sessionKey, false);
-        }
-
-        ActiveRun(Long userId, String sessionKey, boolean compacting) {
-            this.userId = userId;
-            this.sessionKey = sessionKey;
-            this.compacting = compacting;
-        }
-
-        static ActiveRun forCompaction(Long userId, String sessionKey) {
-            return new ActiveRun(userId, sessionKey, true);
-        }
     }
 
 }

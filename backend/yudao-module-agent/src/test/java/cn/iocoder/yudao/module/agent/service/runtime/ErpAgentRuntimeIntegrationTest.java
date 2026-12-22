@@ -132,18 +132,25 @@ class ErpAgentRuntimeIntegrationTest {
 
         stateStore = new DbAgentStateStore(sessionMapper, objectMapper);
         modelFactory = new AgentModelFactory(new ModelCryptoService(mcpProps), props);
+        AgentRunRegistry runRegistry = new AgentRunRegistry();
+        ErpAgentPromptBuilder promptBuilder = new ErpAgentPromptBuilder(resourceCatalog);
+        AgentCompactionService compactionService = new AgentCompactionService(
+                props, sessionMapper, turnLogMapper, stateStore, modelFactory,
+                promptBuilder, modelConfigService, runRegistry);
         agentService = new ErpAgentServiceImpl(
                 props,
                 sessionMapper,
                 turnLogMapper,
                 stateStore,
                 modelFactory,
-                new ErpAgentPromptBuilder(resourceCatalog),
+                promptBuilder,
                 modelConfigService,
                 erpGatewayTool,
                 new McpGatewayIdentityExecutor(mcpProps, adminUserService, permissionService, roleService),
                 new AiUploadImageStager(mcpProps, fileService),
-                objectMapper
+                objectMapper,
+                runRegistry,
+                compactionService
         );
     }
 

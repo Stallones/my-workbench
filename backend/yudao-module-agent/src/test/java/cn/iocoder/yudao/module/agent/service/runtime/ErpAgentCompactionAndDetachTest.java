@@ -187,13 +187,25 @@ class ErpAgentCompactionAndDetachTest {
         McpServerProperties mcpProps = new McpServerProperties();
         stateStore = new DbAgentStateStore(sessionMapper, objectMapper);
         AgentModelFactory modelFactory = new AgentModelFactory(new ModelCryptoService(mcpProps), props);
-        service = new ErpAgentServiceImpl(
+        service = newAgentService(props, modelFactory, mcpProps);
+    }
+
+    private ErpAgentServiceImpl newAgentService(
+            ErpAgentProperties props, AgentModelFactory modelFactory, McpServerProperties mcpProps) {
+        AgentRunRegistry runRegistry = new AgentRunRegistry();
+        ErpAgentPromptBuilder promptBuilder = new ErpAgentPromptBuilder(resourceCatalog);
+        AgentCompactionService compactionService = new AgentCompactionService(
                 props, sessionMapper, turnLogMapper, stateStore, modelFactory,
-                new ErpAgentPromptBuilder(resourceCatalog), modelConfigService,
+                promptBuilder, modelConfigService, runRegistry);
+        return new ErpAgentServiceImpl(
+                props, sessionMapper, turnLogMapper, stateStore, modelFactory,
+                promptBuilder, modelConfigService,
                 erpGatewayTool,
                 new McpGatewayIdentityExecutor(mcpProps, adminUserService, permissionService, roleService),
                 new AiUploadImageStager(mcpProps, fileService),
-                objectMapper
+                objectMapper,
+                runRegistry,
+                compactionService
         );
     }
 
@@ -262,14 +274,23 @@ class ErpAgentCompactionAndDetachTest {
                 .context(msgs)
                 .build());
 
+        ErpAgentProperties compactProps = new ErpAgentProperties();
+        McpServerProperties compactMcpProps = new McpServerProperties();
+        AgentModelFactory compactFactory = new AgentModelFactory(new ModelCryptoService(compactMcpProps), compactProps);
+        AgentRunRegistry compactRegistry = new AgentRunRegistry();
+        ErpAgentPromptBuilder compactPromptBuilder = new ErpAgentPromptBuilder(resourceCatalog);
+        AgentCompactionService compactCompaction = new AgentCompactionService(
+                compactProps, sessionMapper, turnLogMapper, stateStore, compactFactory,
+                compactPromptBuilder, modelConfigService, compactRegistry);
         ErpAgentServiceImpl compactableService = new ErpAgentServiceImpl(
-                new ErpAgentProperties(), sessionMapper, turnLogMapper, stateStore,
-                new AgentModelFactory(new ModelCryptoService(new McpServerProperties()), new ErpAgentProperties()),
-                new ErpAgentPromptBuilder(resourceCatalog), modelConfigService,
+                compactProps, sessionMapper, turnLogMapper, stateStore, compactFactory,
+                compactPromptBuilder, modelConfigService,
                 erpGatewayTool,
-                new McpGatewayIdentityExecutor(new McpServerProperties(), adminUserService, permissionService, roleService),
-                new AiUploadImageStager(new McpServerProperties(), fileService),
-                objectMapper
+                new McpGatewayIdentityExecutor(compactMcpProps, adminUserService, permissionService, roleService),
+                new AiUploadImageStager(compactMcpProps, fileService),
+                objectMapper,
+                compactRegistry,
+                compactCompaction
         ) {
             @Override
             protected Optional<List<Msg>> runNativeCompaction(
@@ -353,14 +374,23 @@ class ErpAgentCompactionAndDetachTest {
                 .build());
 
         AtomicInteger compactionCalls = new AtomicInteger();
+        ErpAgentProperties customProps1 = new ErpAgentProperties();
+        McpServerProperties customMcpProps1 = new McpServerProperties();
+        AgentModelFactory customFactory1 = new AgentModelFactory(new ModelCryptoService(customMcpProps1), customProps1);
+        AgentRunRegistry customRegistry1 = new AgentRunRegistry();
+        ErpAgentPromptBuilder customPrompt1 = new ErpAgentPromptBuilder(resourceCatalog);
+        AgentCompactionService customCompaction1 = new AgentCompactionService(
+                customProps1, sessionMapper, turnLogMapper, stateStore, customFactory1,
+                customPrompt1, modelConfigService, customRegistry1);
         ErpAgentServiceImpl customService = new ErpAgentServiceImpl(
-                new ErpAgentProperties(), sessionMapper, turnLogMapper, stateStore,
-                new AgentModelFactory(new ModelCryptoService(new McpServerProperties()), new ErpAgentProperties()),
-                new ErpAgentPromptBuilder(resourceCatalog), modelConfigService,
+                customProps1, sessionMapper, turnLogMapper, stateStore, customFactory1,
+                customPrompt1, modelConfigService,
                 erpGatewayTool,
-                new McpGatewayIdentityExecutor(new McpServerProperties(), adminUserService, permissionService, roleService),
-                new AiUploadImageStager(new McpServerProperties(), fileService),
-                objectMapper
+                new McpGatewayIdentityExecutor(customMcpProps1, adminUserService, permissionService, roleService),
+                new AiUploadImageStager(customMcpProps1, fileService),
+                objectMapper,
+                customRegistry1,
+                customCompaction1
         ) {
             @Override
             protected Optional<List<Msg>> runNativeCompaction(
@@ -407,14 +437,23 @@ class ErpAgentCompactionAndDetachTest {
                 .build());
 
         AtomicInteger compactionCalls = new AtomicInteger();
+        ErpAgentProperties customProps2 = new ErpAgentProperties();
+        McpServerProperties customMcpProps2 = new McpServerProperties();
+        AgentModelFactory customFactory2 = new AgentModelFactory(new ModelCryptoService(customMcpProps2), customProps2);
+        AgentRunRegistry customRegistry2 = new AgentRunRegistry();
+        ErpAgentPromptBuilder customPrompt2 = new ErpAgentPromptBuilder(resourceCatalog);
+        AgentCompactionService customCompaction2 = new AgentCompactionService(
+                customProps2, sessionMapper, turnLogMapper, stateStore, customFactory2,
+                customPrompt2, modelConfigService, customRegistry2);
         ErpAgentServiceImpl customService = new ErpAgentServiceImpl(
-                new ErpAgentProperties(), sessionMapper, turnLogMapper, stateStore,
-                new AgentModelFactory(new ModelCryptoService(new McpServerProperties()), new ErpAgentProperties()),
-                new ErpAgentPromptBuilder(resourceCatalog), modelConfigService,
+                customProps2, sessionMapper, turnLogMapper, stateStore, customFactory2,
+                customPrompt2, modelConfigService,
                 erpGatewayTool,
-                new McpGatewayIdentityExecutor(new McpServerProperties(), adminUserService, permissionService, roleService),
-                new AiUploadImageStager(new McpServerProperties(), fileService),
-                objectMapper
+                new McpGatewayIdentityExecutor(customMcpProps2, adminUserService, permissionService, roleService),
+                new AiUploadImageStager(customMcpProps2, fileService),
+                objectMapper,
+                customRegistry2,
+                customCompaction2
         ) {
             @Override
             protected Optional<List<Msg>> runNativeCompaction(
@@ -466,14 +505,23 @@ class ErpAgentCompactionAndDetachTest {
                 .build());
 
         AtomicInteger capturedKeepMessages = new AtomicInteger(-1);
+        ErpAgentProperties customProps3 = new ErpAgentProperties();
+        McpServerProperties customMcpProps3 = new McpServerProperties();
+        AgentModelFactory customFactory3 = new AgentModelFactory(new ModelCryptoService(customMcpProps3), customProps3);
+        AgentRunRegistry customRegistry3 = new AgentRunRegistry();
+        ErpAgentPromptBuilder customPrompt3 = new ErpAgentPromptBuilder(resourceCatalog);
+        AgentCompactionService customCompaction3 = new AgentCompactionService(
+                customProps3, sessionMapper, turnLogMapper, stateStore, customFactory3,
+                customPrompt3, modelConfigService, customRegistry3);
         ErpAgentServiceImpl customService = new ErpAgentServiceImpl(
-                new ErpAgentProperties(), sessionMapper, turnLogMapper, stateStore,
-                new AgentModelFactory(new ModelCryptoService(new McpServerProperties()), new ErpAgentProperties()),
-                new ErpAgentPromptBuilder(resourceCatalog), modelConfigService,
+                customProps3, sessionMapper, turnLogMapper, stateStore, customFactory3,
+                customPrompt3, modelConfigService,
                 erpGatewayTool,
-                new McpGatewayIdentityExecutor(new McpServerProperties(), adminUserService, permissionService, roleService),
-                new AiUploadImageStager(new McpServerProperties(), fileService),
-                objectMapper
+                new McpGatewayIdentityExecutor(customMcpProps3, adminUserService, permissionService, roleService),
+                new AiUploadImageStager(customMcpProps3, fileService),
+                objectMapper,
+                customRegistry3,
+                customCompaction3
         ) {
             @Override
             protected Optional<List<Msg>> runNativeCompaction(
@@ -561,13 +609,20 @@ class ErpAgentCompactionAndDetachTest {
         emitterQueue.add(reattachedEmitter);
         emitterQueue.add(idleEmitter);
 
+        AgentRunRegistry detachedRegistry = new AgentRunRegistry();
+        ErpAgentPromptBuilder detachedPrompt = new ErpAgentPromptBuilder(resourceCatalog);
+        AgentCompactionService detachedCompaction = new AgentCompactionService(
+                props, sessionMapper, turnLogMapper, stateStore, fakeFactory,
+                detachedPrompt, modelConfigService, detachedRegistry);
         ErpAgentServiceImpl detachedService = new ErpAgentServiceImpl(
                 props, sessionMapper, turnLogMapper, stateStore, fakeFactory,
-                new ErpAgentPromptBuilder(resourceCatalog), modelConfigService,
+                detachedPrompt, modelConfigService,
                 erpGatewayTool,
                 new McpGatewayIdentityExecutor(mcpProps, adminUserService, permissionService, roleService),
                 new AiUploadImageStager(mcpProps, fileService),
-                objectMapper
+                objectMapper,
+                detachedRegistry,
+                detachedCompaction
         ) {
             @Override
             protected SseEmitter createSseEmitter() {
@@ -658,13 +713,20 @@ class ErpAgentCompactionAndDetachTest {
         emitterQueue.add(firstEmitter);
         emitterQueue.add(secondEmitter);
 
+        AgentRunRegistry stopRegistry = new AgentRunRegistry();
+        ErpAgentPromptBuilder stopPrompt = new ErpAgentPromptBuilder(resourceCatalog);
+        AgentCompactionService stopCompaction = new AgentCompactionService(
+                props, sessionMapper, turnLogMapper, stateStore, fakeFactory,
+                stopPrompt, modelConfigService, stopRegistry);
         ErpAgentServiceImpl stopService = new ErpAgentServiceImpl(
                 props, sessionMapper, turnLogMapper, stateStore, fakeFactory,
-                new ErpAgentPromptBuilder(resourceCatalog), modelConfigService,
+                stopPrompt, modelConfigService,
                 erpGatewayTool,
                 new McpGatewayIdentityExecutor(mcpProps, adminUserService, permissionService, roleService),
                 new AiUploadImageStager(mcpProps, fileService),
-                objectMapper
+                objectMapper,
+                stopRegistry,
+                stopCompaction
         ) {
             @Override
             protected SseEmitter createSseEmitter() {
@@ -769,14 +831,21 @@ class ErpAgentCompactionAndDetachTest {
         ErpAgentProperties props = new ErpAgentProperties();
         McpServerProperties mcpProps = new McpServerProperties();
 
+        AgentModelFactory blockingFactory = new AgentModelFactory(new ModelCryptoService(mcpProps), props);
+        AgentRunRegistry blockingRegistry = new AgentRunRegistry();
+        ErpAgentPromptBuilder blockingPrompt = new ErpAgentPromptBuilder(resourceCatalog);
+        AgentCompactionService blockingCompaction = new AgentCompactionService(
+                props, sessionMapper, turnLogMapper, stateStore, blockingFactory,
+                blockingPrompt, modelConfigService, blockingRegistry);
         ErpAgentServiceImpl blockingCompactService = new ErpAgentServiceImpl(
-                props, sessionMapper, turnLogMapper, stateStore,
-                new AgentModelFactory(new ModelCryptoService(mcpProps), props),
-                new ErpAgentPromptBuilder(resourceCatalog), modelConfigService,
+                props, sessionMapper, turnLogMapper, stateStore, blockingFactory,
+                blockingPrompt, modelConfigService,
                 erpGatewayTool,
                 new McpGatewayIdentityExecutor(mcpProps, adminUserService, permissionService, roleService),
                 new AiUploadImageStager(mcpProps, fileService),
-                objectMapper
+                objectMapper,
+                blockingRegistry,
+                blockingCompaction
         ) {
             @Override
             protected SseEmitter createSseEmitter() {

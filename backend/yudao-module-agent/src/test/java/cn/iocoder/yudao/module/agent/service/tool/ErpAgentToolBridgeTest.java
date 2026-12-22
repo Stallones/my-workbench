@@ -252,4 +252,29 @@ class ErpAgentToolBridgeTest {
         assertTrue(bridge.getTraces().get(0).getSummary().contains("超级管理员"));
     }
 
+    @Test
+    void shouldDegradeUnexpectedRuntimeExceptionAndRestoreSecurityContext() throws Exception {
+        stubValidGatewayUser();
+
+        LoginUser humanUser = new LoginUser().setId(7L).setUserType(2);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(humanUser, null, Collections.emptyList()));
+        when(erpGatewayTool.erpQuery(eq("WORKER"), eq(9L), any(), isNull(), isNull()))
+                .thenThrow(new IllegalStateException("downstream timeout"));
+
+        ErpAgentToolBridge bridge = buildBridge(9L);
+        String json = bridge.erpQuery("WORKER", null, null, null, null);
+        JsonNode root = objectMapper.readTree(json);
+
+        assertEquals("ERROR", root.path("status").asText());
+        assertFalse(root.path("traceId").asText().isBlank());
+        assertFalse(root.path("serverDate").asText().isBlank());
+        assertEquals("WORKER", root.path("bizRef").path("bizType").asText());
+        assertEquals(1, bridge.getTraces().size());
+        assertEquals("ERROR", bridge.getTraces().get(0).getStatus());
+        LoginUser restored = (LoginUser) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
+        assertEquals(7L, restored.getId());
+        assertNull(McpAuditContext.getTraceId());
+    }
+
 }
