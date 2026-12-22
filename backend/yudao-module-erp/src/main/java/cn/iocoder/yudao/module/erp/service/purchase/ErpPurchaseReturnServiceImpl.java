@@ -508,10 +508,10 @@ public class ErpPurchaseReturnServiceImpl implements ErpPurchaseReturnService {
 
         // 2. 遍历删除，并记录操作日志
         purchaseReturns.forEach(purchaseReturn -> {
-            // 2.1 删除订单
-            purchaseReturnMapper.deleteById(purchaseReturn.getId());
-            // 2.2 删除订单项
+            // 2.1 先删除订单项，避免活跃子项阻止表头软删
             purchaseReturnItemMapper.deleteByReturnId(purchaseReturn.getId());
+            // 2.2 删除订单
+            purchaseReturnMapper.deleteById(purchaseReturn.getId());
 
             // 2.3 更新采购订单的出库数量
             updatePurchaseOrderReturnCount(purchaseReturn.getOrderId());

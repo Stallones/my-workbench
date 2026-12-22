@@ -17,6 +17,7 @@ import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseOrderItemD
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseOrderItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseOrderMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseReturnMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
 import cn.iocoder.yudao.module.erp.enums.purchase.ErpInvoiceTypeEnum;
@@ -64,6 +65,8 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
     private ErpPurchaseOrderItemMapper purchaseOrderItemMapper;
     @Resource
     private ErpPurchaseInMapper purchaseInMapper;
+    @Resource
+    private ErpPurchaseReturnMapper purchaseReturnMapper;
 
     @Resource
     private ErpNoRedisDAO noRedisDAO;
@@ -512,14 +515,20 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
             if (ErpAuditStatus.APPROVE.getStatus().equals(purchaseOrder.getStatus())) {
                 throw exception(PURCHASE_ORDER_DELETE_FAIL_APPROVE, purchaseOrder.getNo());
             }
+            if (CollUtil.isNotEmpty(purchaseInMapper.selectListByOrderId(purchaseOrder.getId()))) {
+                throw exception(PURCHASE_ORDER_DELETE_FAIL_EXISTS_IN);
+            }
+            if (CollUtil.isNotEmpty(purchaseReturnMapper.selectListByOrderId(purchaseOrder.getId()))) {
+                throw exception(PURCHASE_ORDER_DELETE_FAIL_EXISTS_RETURN);
+            }
         });
 
         // 2. 遍历删除，并记录操作日志
         purchaseOrders.forEach(purchaseOrder -> {
-            // 2.1 删除订单
-            purchaseOrderMapper.deleteById(purchaseOrder.getId());
-            // 2.2 删除订单项
+            // 2.1 先删除订单项，避免活跃子项阻止表头软删
             purchaseOrderItemMapper.deleteByOrderId(purchaseOrder.getId());
+            // 2.2 删除订单
+            purchaseOrderMapper.deleteById(purchaseOrder.getId());
         });
     }
 

@@ -25,8 +25,10 @@ import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInItemDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseOrderDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseOrderItemDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseReturnDO;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseReturnMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
 import cn.iocoder.yudao.module.erp.enums.purchase.ErpInvoiceStatusEnum;
@@ -55,6 +57,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -88,6 +91,8 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
     private ErpPurchaseInMapper purchaseInMapper;
     @Resource
     private ErpPurchaseInItemMapper purchaseInItemMapper;
+    @Resource
+    private ErpPurchaseReturnMapper purchaseReturnMapper;
 
     @Resource
     private ErpNoRedisDAO noRedisDAO;
@@ -313,6 +318,10 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
         if (!approve) {
             validateNoActiveReimburseLink(id);
         }
+        // 1.3.2 存在关联采购退货单时不允许反审核，避免退货批次脱离原入库批次
+        if (!approve) {
+            validateNoActivePurchaseReturn(purchaseIn);
+        }
         List<ErpPurchaseInItemDO> purchaseInItems = purchaseInItemMapper.selectListByInId(id);
 
         // 2. 更新状态；审核时递增过账版本
@@ -355,6 +364,7 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
         if (purchaseIn == null) {
             throw exception(PURCHASE_IN_NOT_EXISTS);
         }
+        validateNoActivePurchaseReturn(purchaseIn);
         // 1. 已入库单先反审核（校验未付款、未关联报销，反冲库存、成本与同步票，并重算订单 inCount）
         if (ErpAuditStatus.APPROVE.getStatus().equals(purchaseIn.getStatus())) {
             updatePurchaseInStatus(id, ErpAuditStatus.PROCESS.getStatus(), null);
@@ -386,6 +396,19 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
     private void validateNoActiveReimburseLink(Long purchaseInId) {
         if (purchaseAdvanceService != null) {
             purchaseAdvanceService.validateNoActiveReimburseLink(purchaseInId);
+        }
+    }
+
+    private void validateNoActivePurchaseReturn(ErpPurchaseInDO purchaseIn) {
+        if (purchaseIn.getOrderId() == null) {
+            return;
+        }
+        ErpPurchaseReturnDO firstReturn = purchaseReturnMapper.selectListByOrderId(purchaseIn.getOrderId())
+                .stream()
+                .min(Comparator.comparing(ErpPurchaseReturnDO::getId))
+                .orElse(null);
+        if (firstReturn != null) {
+            throw exception(PURCHASE_IN_REFERENCED_BY_RETURN, purchaseIn.getNo(), firstReturn.getNo());
         }
     }
 
@@ -705,14 +728,15 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
             if (ErpAuditStatus.APPROVE.getStatus().equals(purchaseIn.getStatus())) {
                 throw exception(PURCHASE_IN_DELETE_FAIL_APPROVE, purchaseIn.getNo());
             }
+            validateNoActivePurchaseReturn(purchaseIn);
         });
 
         // 2. 遍历删除，并记录操作日志
         purchaseIns.forEach(purchaseIn -> {
-            // 2.1 删除订单
-            purchaseInMapper.deleteById(purchaseIn.getId());
-            // 2.2 删除订单项
+            // 2.1 先删除订单项，避免活跃子项阻止表头软删
             purchaseInItemMapper.deleteByInId(purchaseIn.getId());
+            // 2.2 删除订单
+            purchaseInMapper.deleteById(purchaseIn.getId());
 
             // 2.3 更新采购订单的入库数量
             updatePurchaseOrderInCount(purchaseIn.getOrderId());

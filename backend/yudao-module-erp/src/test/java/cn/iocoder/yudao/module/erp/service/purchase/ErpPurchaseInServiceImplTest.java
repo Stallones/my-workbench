@@ -19,8 +19,10 @@ import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInItemDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseOrderDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseOrderItemDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseReturnDO;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseReturnMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
 import cn.iocoder.yudao.module.erp.enums.purchase.ErpInvoiceStatusEnum;
@@ -35,6 +37,7 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.mockito.InOrder;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -52,6 +55,7 @@ import java.util.Map;
 import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.PURCHASE_IN_INVOICE_STATUS_INVALID;
 import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.PURCHASE_IN_ITEM_IN_KEY_DUPLICATE;
 import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.PURCHASE_IN_ORDER_ALREADY_EXISTS;
+import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.PURCHASE_IN_REFERENCED_BY_RETURN;
 import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.PURCHASE_ORDER_NOT_APPROVE;
 import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.PURCHASE_ORDER_PROCESS_FAIL_EXISTS_IN;
 import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.PURCHASE_ORDER_PROCESS_FAIL_IN_APPROVED;
@@ -61,6 +65,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -87,6 +92,8 @@ class ErpPurchaseInServiceImplTest {
     private ErpPurchaseInMapper purchaseInMapper;
     @Mock
     private ErpPurchaseInItemMapper purchaseInItemMapper;
+    @Mock
+    private ErpPurchaseReturnMapper purchaseReturnMapper;
     @Mock
     private ErpPurchaseOrderService purchaseOrderService;
     @Mock
@@ -215,6 +222,22 @@ class ErpPurchaseInServiceImplTest {
         verify(projectCostService).reverseCost(DocumentBizTypeConstants.PURCHASE_IN, IN_ID, 3);
         verify(projectCostService, never()).addCost(any());
         verify(finInvoiceService).voidPurchaseInInvoice(IN_ID);
+    }
+
+    @Test
+    void reverse_blockedWhenPurchaseReturnExists() {
+        ErpPurchaseInDO purchaseIn = buildPurchaseIn(ErpAuditStatus.APPROVE.getStatus(), 3,
+                new BigDecimal("1000.00"));
+        when(purchaseInMapper.selectByIdForUpdate(IN_ID)).thenReturn(purchaseIn);
+        when(purchaseReturnMapper.selectListByOrderId(ORDER_ID))
+                .thenReturn(List.of(buildPurchaseReturn()));
+
+        assertThatThrownBy(() -> purchaseInService.updatePurchaseInStatus(
+                IN_ID, ErpAuditStatus.PROCESS.getStatus()))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PURCHASE_IN_REFERENCED_BY_RETURN.getCode());
+        verify(purchaseInMapper, never()).updateByIdAndStatus(any(), any(), any());
+        verify(stockLedgerService, never()).reverse(any());
     }
 
     @Test
@@ -629,6 +652,51 @@ class ErpPurchaseInServiceImplTest {
     }
 
     @Test
+    void returnPurchaseInToOrder_blockedWhenPurchaseReturnExists() {
+        ErpPurchaseInDO purchaseIn = buildPurchaseIn(ErpAuditStatus.APPROVE.getStatus(), 2,
+                new BigDecimal("1000"));
+        when(purchaseInMapper.selectByIdForUpdate(IN_ID)).thenReturn(purchaseIn);
+        when(purchaseReturnMapper.selectListByOrderId(ORDER_ID))
+                .thenReturn(List.of(buildPurchaseReturn()));
+
+        assertThatThrownBy(() -> purchaseInService.returnPurchaseInToOrder(IN_ID))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PURCHASE_IN_REFERENCED_BY_RETURN.getCode());
+        verify(stockLedgerService, never()).reverse(any());
+        verify(purchaseInItemMapper, never()).deleteByInId(any());
+        verify(purchaseInMapper, never()).deleteById(IN_ID);
+    }
+
+    @Test
+    void deletePurchaseIn_softDeletesItemsBeforeHeader() {
+        ErpPurchaseInDO purchaseIn = buildPurchaseIn(ErpAuditStatus.PROCESS.getStatus(), 0,
+                new BigDecimal("1000"));
+        when(purchaseInMapper.selectByIds(List.of(IN_ID))).thenReturn(List.of(purchaseIn));
+        stubOrderCountRecalculation();
+
+        purchaseInService.deletePurchaseIn(List.of(IN_ID));
+
+        InOrder inOrder = inOrder(purchaseInItemMapper, purchaseInMapper);
+        inOrder.verify(purchaseInItemMapper).deleteByInId(IN_ID);
+        inOrder.verify(purchaseInMapper).deleteById(IN_ID);
+    }
+
+    @Test
+    void deletePurchaseIn_blockedWhenPurchaseReturnExists() {
+        ErpPurchaseInDO purchaseIn = buildPurchaseIn(ErpAuditStatus.PROCESS.getStatus(), 0,
+                new BigDecimal("1000"));
+        when(purchaseInMapper.selectByIds(List.of(IN_ID))).thenReturn(List.of(purchaseIn));
+        when(purchaseReturnMapper.selectListByOrderId(ORDER_ID))
+                .thenReturn(List.of(buildPurchaseReturn()));
+
+        assertThatThrownBy(() -> purchaseInService.deletePurchaseIn(List.of(IN_ID)))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PURCHASE_IN_REFERENCED_BY_RETURN.getCode());
+        verify(purchaseInItemMapper, never()).deleteByInId(any());
+        verify(purchaseInMapper, never()).deleteById(IN_ID);
+    }
+
+    @Test
     void returnPurchaseInToOrder_approve_reversesAndReopensOrder() {
         ErpPurchaseInDO purchaseIn = buildPurchaseIn(ErpAuditStatus.APPROVE.getStatus(), 2, new BigDecimal("1000"));
         when(purchaseInMapper.selectByIdForUpdate(IN_ID)).thenReturn(purchaseIn);
@@ -697,6 +765,14 @@ class ErpPurchaseInServiceImplTest {
                 .purchasePrice(new BigDecimal("100"))
                 .totalPrice(new BigDecimal("1000"))
                 .taxPrice(BigDecimal.ZERO)
+                .build();
+    }
+
+    private static ErpPurchaseReturnDO buildPurchaseReturn() {
+        return ErpPurchaseReturnDO.builder()
+                .id(200L)
+                .no("CGTH001")
+                .orderId(ORDER_ID)
                 .build();
     }
 

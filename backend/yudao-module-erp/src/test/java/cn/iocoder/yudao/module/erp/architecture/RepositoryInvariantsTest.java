@@ -67,6 +67,13 @@ class RepositoryInvariantsTest {
     private static final Pattern CONFIRM_USER_RECEIVER_PATTERN = Pattern.compile(
             "\\b(\\w+)\\.setConfirmedBy\\s*\\(");
 
+    private static final Pattern LEGACY_FINANCE_OR_CUSTOMER_IMPORT_PATTERN = Pattern.compile(
+            "(?m)^\\s*import\\s+(?:static\\s+)?(cn\\.iocoder\\.yudao\\.module\\.erp\\.service\\.(?:finance|customer)\\.[\\w.*]+)\\s*;");
+
+    private static final Set<String> ALLOWED_MASTER_DATA_ADAPTER_LEGACY_IMPORTS = Set.of(
+            "cn.iocoder.yudao.module.erp.service.finance.ErpAccountService",
+            "cn.iocoder.yudao.module.erp.service.customer.ErpCustomerService");
+
     // ========== 1. Live Repository Invariant Checks ==========
 
     @Test
@@ -203,6 +210,18 @@ class RepositoryInvariantsTest {
                 repoRoot.resolve("backend/yudao-module-erp/src/main/java"));
 
         assertThat(findReimburseAndRetiredSingleSourceViolations(sources)).isEmpty();
+    }
+
+    @Test
+    void legacyDependencies_constructionAndMcp_doNotImportRetiredFinanceOrCustomerServices() throws IOException {
+        Path repoRoot = resolveRepoRoot();
+        Map<String, String> sources = new LinkedHashMap<>();
+        sources.putAll(readJavaSources(repoRoot.resolve(
+                "backend/yudao-module-erp/src/main/java/cn/iocoder/yudao/module/erp/construction")));
+        sources.putAll(readJavaSources(repoRoot.resolve(
+                "backend/yudao-module-mcp/src/main/java")));
+
+        assertThat(findLegacyFinanceAndCustomerImportViolations(sources)).isEmpty();
     }
 
     // ========== 2. Negative Self-Tests (Proving Each Enforcer Catches Real Violations) ==========
@@ -433,6 +452,38 @@ class RepositoryInvariantsTest {
         assertThat(findReimburseIdentityNameSearchViolations(badMapper))
                 .singleElement()
                 .satisfies(msg -> msg.contains("claimant_id IS NULL"));
+    }
+
+    @Test
+    void negativeSelfTest_legacyDependencies_catchesUnauthorizedFinanceOrCustomerImports() {
+        Map<String, String> sources = new LinkedHashMap<>();
+        sources.put("construction/framework/masterdata/ErpMasterDataAdapterImpl.java", """
+                package cn.iocoder.yudao.module.erp.construction.framework.masterdata;
+                import cn.iocoder.yudao.module.erp.service.finance.ErpAccountService;
+                import cn.iocoder.yudao.module.erp.service.customer.ErpCustomerService;
+                public class ErpMasterDataAdapterImpl {}
+                """);
+        assertThat(findLegacyFinanceAndCustomerImportViolations(sources)).isEmpty();
+
+        Map<String, String> badSources = new LinkedHashMap<>();
+        badSources.put("construction/framework/masterdata/ErpMasterDataAdapterImpl.java", """
+                import cn.iocoder.yudao.module.erp.service.finance.ErpFinancePaymentService;
+                public class ErpMasterDataAdapterImpl {}
+                """);
+        badSources.put("construction/service/finance/BadFinanceServiceImpl.java", """
+                import cn.iocoder.yudao.module.erp.service.customer.*;
+                public class BadFinanceServiceImpl {}
+                """);
+        badSources.put("yudao-module-mcp/src/main/java/BadMcpTool.java", """
+                import cn.iocoder.yudao.module.erp.service.finance.ErpAccountService;
+                public class BadMcpTool {}
+                """);
+
+        assertThat(findLegacyFinanceAndCustomerImportViolations(badSources))
+                .hasSize(3)
+                .anyMatch(msg -> msg.contains("ErpFinancePaymentService"))
+                .anyMatch(msg -> msg.contains("service.customer.*"))
+                .anyMatch(msg -> msg.contains("BadMcpTool.java"));
     }
 
     // ========== 3. Pure Check Implementations ==========
@@ -906,6 +957,24 @@ class RepositoryInvariantsTest {
             }
             if (retiredSqlWrite.matcher(source).find()) {
                 violations.add(path + ": forbidden SQL write to retired table");
+            }
+        });
+        return violations;
+    }
+
+    static List<String> findLegacyFinanceAndCustomerImportViolations(Map<String, String> sources) {
+        List<String> violations = new ArrayList<>();
+        sources.forEach((path, source) -> {
+            String cleaned = stripCommentsAndStrings(source);
+            boolean isMasterDataAdapter = path.endsWith("ErpMasterDataAdapterImpl.java");
+            Matcher matcher = LEGACY_FINANCE_OR_CUSTOMER_IMPORT_PATTERN.matcher(cleaned);
+            while (matcher.find()) {
+                String imported = matcher.group(1);
+                if (isMasterDataAdapter && ALLOWED_MASTER_DATA_ADAPTER_LEGACY_IMPORTS.contains(imported)) {
+                    continue;
+                }
+                violations.add(path + ": forbidden legacy import " + imported
+                        + "; only ErpMasterDataAdapterImpl may import ErpAccountService/ErpCustomerService.");
             }
         });
         return violations;

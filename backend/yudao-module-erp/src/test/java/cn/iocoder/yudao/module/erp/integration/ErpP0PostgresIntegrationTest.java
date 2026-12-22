@@ -703,6 +703,12 @@ class ErpP0PostgresIntegrationTest {
                     VALUES (74111, 74110, 1, 0);
                     INSERT INTO erp_purchase_in (id, no, supplier_id, in_time, order_id, order_no, project_id, warehouse_id, deleted)
                     VALUES (74103, 'V74-IN-1', 74004, CURRENT_TIMESTAMP, 74110, 'V74-PO-1', 74001, 74003, 0);
+                    INSERT INTO erp_purchase_in_items (id, in_id, order_item_id, warehouse_id, count, deleted)
+                    VALUES (74112, 74103, 74111, 74003, 1, 0);
+                    INSERT INTO erp_purchase_return (id, no, supplier_id, account_id, return_time, order_id, order_no, deleted)
+                    VALUES (74120, 'V74-RET-1', 74004, 74005, CURRENT_TIMESTAMP, 74110, 'V74-PO-1', 0);
+                    INSERT INTO erp_purchase_return_items (id, return_id, order_item_id, warehouse_id, source_purchase_in_item_id, count, deleted)
+                    VALUES (74121, 74120, 74111, 74003, 74112, 0.5, 0);
                     INSERT INTO erp_stock_batch (id, batch_no, project_id, warehouse_id, owner_type, source_type, arrival_date, deleted)
                     VALUES (74104, 'V74-B-1', 74001, 74003, 'B', 'PURCHASE_IN', '2026-12-01', 0);
                     INSERT INTO erp_agent_session (id, session_key, user_id, project_id, deleted)
@@ -759,6 +765,25 @@ class ErpP0PostgresIntegrationTest {
                     """))
                     .isInstanceOf(SQLException.class)
                     .hasMessageContaining("fk_pini_hdr_live");
+
+            // 采购订单表头仍被活跃明细引用时不可软删
+            assertThatThrownBy(() -> execute(v74,
+                    "UPDATE erp_purchase_order SET deleted = 1 WHERE id = 74110"))
+                    .isInstanceOf(SQLException.class)
+                    .hasMessageContaining("fk_poi_hdr_live");
+
+            // 采购退货与入库明细：必须先软删子项，再软删父单
+            assertThatThrownBy(() -> execute(v74,
+                    "UPDATE erp_purchase_return SET deleted = 1 WHERE id = 74120"))
+                    .isInstanceOf(SQLException.class)
+                    .hasMessageContaining("fk_preti_hdr_live");
+            assertThatThrownBy(() -> execute(v74,
+                    "UPDATE erp_purchase_in_items SET deleted = 1 WHERE id = 74112"))
+                    .isInstanceOf(SQLException.class)
+                    .hasMessageContaining("fk_preti_pini_live");
+            execute(v74, "UPDATE erp_purchase_return_items SET deleted = 1 WHERE id = 74121");
+            execute(v74, "UPDATE erp_purchase_return SET deleted = 1 WHERE id = 74120");
+            execute(v74, "UPDATE erp_purchase_in_items SET deleted = 1 WHERE id = 74112");
 
             assertThatThrownBy(() -> execute(v74, """
                     INSERT INTO erp_stock_batch_item (id, batch_id, in_count, remain_count, deleted)

@@ -10,9 +10,11 @@ import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseCatalogDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseOrderDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseOrderItemDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseReturnDO;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseOrderItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseOrderMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseReturnMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
 import cn.iocoder.yudao.module.erp.enums.purchase.ErpInvoiceTypeEnum;
@@ -24,6 +26,7 @@ import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -35,6 +38,8 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.PURCHASE_CATALOG_DISABLED;
+import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.PURCHASE_ORDER_DELETE_FAIL_EXISTS_IN;
+import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.PURCHASE_ORDER_DELETE_FAIL_EXISTS_RETURN;
 import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.PURCHASE_ORDER_PROCESS_FAIL_IN_APPROVED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -42,6 +47,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -69,6 +75,8 @@ class ErpPurchaseOrderServiceImplTest {
     private ErpPurchaseOrderItemMapper purchaseOrderItemMapper;
     @Mock
     private ErpPurchaseInMapper purchaseInMapper;
+    @Mock
+    private ErpPurchaseReturnMapper purchaseReturnMapper;
     @Mock
     private ErpNoRedisDAO noRedisDAO;
     @Mock
@@ -547,6 +555,46 @@ class ErpPurchaseOrderServiceImplTest {
         assertThat(itemsCaptor.getValue()).hasSize(1);
         assertThat(itemsCaptor.getValue().get(0).getCount()).isEqualByComparingTo("1.3278");
         assertThat(itemsCaptor.getValue().get(0).getTotalPrice()).isEqualByComparingTo("4448.13");
+    }
+
+    @Test
+    void deletePurchaseOrder_softDeletesItemsBeforeHeader() {
+        ErpPurchaseOrderDO order = buildOrder(ErpAuditStatus.PROCESS.getStatus(), "CGDD0010");
+        when(purchaseOrderMapper.selectByIds(List.of(ORDER_ID))).thenReturn(List.of(order));
+
+        purchaseOrderService.deletePurchaseOrder(List.of(ORDER_ID));
+
+        InOrder inOrder = inOrder(purchaseOrderItemMapper, purchaseOrderMapper);
+        inOrder.verify(purchaseOrderItemMapper).deleteByOrderId(ORDER_ID);
+        inOrder.verify(purchaseOrderMapper).deleteById(ORDER_ID);
+    }
+
+    @Test
+    void deletePurchaseOrder_blockedWhenPurchaseInExists() {
+        ErpPurchaseOrderDO order = buildOrder(ErpAuditStatus.PROCESS.getStatus(), "CGDD0011");
+        when(purchaseOrderMapper.selectByIds(List.of(ORDER_ID))).thenReturn(List.of(order));
+        when(purchaseInMapper.selectListByOrderId(ORDER_ID))
+                .thenReturn(List.of(ErpPurchaseInDO.builder().id(1L).build()));
+
+        assertThatThrownBy(() -> purchaseOrderService.deletePurchaseOrder(List.of(ORDER_ID)))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PURCHASE_ORDER_DELETE_FAIL_EXISTS_IN.getCode());
+        verify(purchaseOrderItemMapper, never()).deleteByOrderId(ORDER_ID);
+        verify(purchaseOrderMapper, never()).deleteById(ORDER_ID);
+    }
+
+    @Test
+    void deletePurchaseOrder_blockedWhenPurchaseReturnExists() {
+        ErpPurchaseOrderDO order = buildOrder(ErpAuditStatus.PROCESS.getStatus(), "CGDD0012");
+        when(purchaseOrderMapper.selectByIds(List.of(ORDER_ID))).thenReturn(List.of(order));
+        when(purchaseReturnMapper.selectListByOrderId(ORDER_ID))
+                .thenReturn(List.of(ErpPurchaseReturnDO.builder().id(2L).build()));
+
+        assertThatThrownBy(() -> purchaseOrderService.deletePurchaseOrder(List.of(ORDER_ID)))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PURCHASE_ORDER_DELETE_FAIL_EXISTS_RETURN.getCode());
+        verify(purchaseOrderItemMapper, never()).deleteByOrderId(ORDER_ID);
+        verify(purchaseOrderMapper, never()).deleteById(ORDER_ID);
     }
 
     // ==================== helper ====================

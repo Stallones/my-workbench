@@ -39,6 +39,8 @@ ErrorCode PURCHASE_ORDER_ITEM_RETURN_FAIL_IN_EXCEED = new ErrorCode(1_030_101_00
     ErrorCode PURCHASE_ORDER_TAX_PERCENT_INVALID = new ErrorCode(1_030_101_020, "税率({})必须在 0 到 100 之间");
     ErrorCode PURCHASE_ORDER_HEADER_LOCKED_BY_ITEMS = new ErrorCode(1_030_101_021, "采购订单已有明细，不能修改项目/合同/现场仓/供应商");
     ErrorCode PURCHASE_ORDER_PROCESS_FAIL_IN_APPROVED = new ErrorCode(1_030_101_022, "反审核失败，关联采购入库单({})已审核，请先反审核入库单");
+    ErrorCode PURCHASE_ORDER_DELETE_FAIL_EXISTS_IN = new ErrorCode(1_030_101_023, "删除失败，采购订单存在关联的采购入库单，请先删除入库单");
+    ErrorCode PURCHASE_ORDER_DELETE_FAIL_EXISTS_RETURN = new ErrorCode(1_030_101_024, "删除失败，采购订单存在关联的采购退货单，请先删除退货单");
 
     // ========== ERP 采购入库（1-030-102-000） ==========
     ErrorCode PURCHASE_IN_NOT_EXISTS = new ErrorCode(1_030_102_000, "采购入库单不存在");
@@ -62,6 +64,7 @@ ErrorCode PURCHASE_ORDER_ITEM_RETURN_FAIL_IN_EXCEED = new ErrorCode(1_030_101_00
     ErrorCode PURCHASE_IN_ITEM_IN_KEY_DUPLICATE = new ErrorCode(1_030_102_018, "采购入库明细唯一标识({})重复");
     ErrorCode PURCHASE_IN_SETTLEMENT_MODE_INVALID = new ErrorCode(1_030_102_019, "采购入库结算方式({})不合法");
     ErrorCode PURCHASE_IN_PROCESS_FAIL_EXISTS_REIMBURSE = new ErrorCode(1_030_102_020, "反审核失败，采购入库单({})已被报销单关联，请先作废或删除报销单");
+    ErrorCode PURCHASE_IN_REFERENCED_BY_RETURN = new ErrorCode(1_030_102_021, "采购入库单({})存在关联的采购退货单({})，请先删除退货单");
 
     // ========== ERP 采购退货（1-030-103-000） ==========
     ErrorCode PURCHASE_RETURN_NOT_EXISTS = new ErrorCode(1_030_103_000, "采购退货单不存在");

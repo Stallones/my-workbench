@@ -24,6 +24,7 @@ import cn.iocoder.yudao.module.erp.service.stock.ErpStockLedgerService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -37,7 +38,9 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -172,6 +175,21 @@ class ErpPurchaseReturnServiceImplTest {
 
         verify(projectCostService, never()).addOffsetCost(any());
         verify(projectCostService, never()).addCost(any());
+    }
+
+    @Test
+    void delete_softDeletesItemsBeforeHeader() {
+        ErpPurchaseReturnDO purchaseReturn = buildPurchaseReturn(
+                ErpAuditStatus.PROCESS.getStatus(), BigDecimal.ZERO, 1);
+        when(purchaseReturnMapper.selectByIds(List.of(RETURN_ID)))
+                .thenReturn(List.of(purchaseReturn));
+
+        purchaseReturnService.deletePurchaseReturn(List.of(RETURN_ID));
+
+        InOrder inOrder = inOrder(purchaseReturnItemMapper, purchaseReturnMapper);
+        inOrder.verify(purchaseReturnItemMapper).deleteByReturnId(RETURN_ID);
+        inOrder.verify(purchaseReturnMapper).deleteById(RETURN_ID);
+        verify(purchaseOrderService).updatePurchaseOrderReturnCount(eq(ORDER_ID), anyMap());
     }
 
     // ==================== helper ====================
