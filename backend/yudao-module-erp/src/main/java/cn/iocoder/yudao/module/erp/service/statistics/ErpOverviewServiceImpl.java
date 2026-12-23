@@ -1,8 +1,14 @@
 package cn.iocoder.yudao.module.erp.service.statistics;
 
+import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.module.erp.controller.admin.statistics.vo.overview.ErpOverviewRespVO;
 import cn.iocoder.yudao.module.erp.dal.mysql.statistics.ErpOverviewMapper;
+import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
+import cn.iocoder.yudao.module.system.service.user.AdminUserService;
 import jakarta.annotation.Resource;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -19,9 +25,14 @@ import java.util.Objects;
  * ERP 概览统计 Service 实现类
  */
 @Service
+@Slf4j
 public class ErpOverviewServiceImpl implements ErpOverviewService {
 
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ISO_LOCAL_DATE;
+
+    private static final String TODO_KEY_PAYROLL_DRAFT = "PAYROLL_DRAFT";
+    private static final String TODO_KEY_PAYROLL_DRAFT_EXTRA_GLOBAL = "PAYROLL_DRAFT_EXTRA_GLOBAL";
+    private static final String TODO_KEY_AI_GATEWAY_PENDING = "AI_GATEWAY_PENDING";
 
     private static final List<String> TODO_KEYS = List.of(
             "WORK_LOG_PENDING",
@@ -34,11 +45,22 @@ public class ErpOverviewServiceImpl implements ErpOverviewService {
             "CHANGE_ORDER_DRAFT",
             "MEASUREMENT_PENDING",
             "MACHINE_SHIFT_DRAFT",
-            "WORKER_DISABLED"
+            "WORKER_DISABLED",
+            "REIMBURSE_PENDING",
+            TODO_KEY_PAYROLL_DRAFT,
+            "MACHINE_SETTLEMENT_DRAFT",
+            "PAYMENT_PENDING",
+            TODO_KEY_AI_GATEWAY_PENDING
     );
 
     @Resource
     private ErpOverviewMapper overviewMapper;
+
+    @Autowired(required = false)
+    private AdminUserService adminUserService;
+
+    @Value("${yudao.mcp.gateway-username:ai-gateway}")
+    private String gatewayUsername = "ai-gateway";
 
     @Override
     public ErpOverviewRespVO getOverview(Long projectId) {
@@ -90,14 +112,44 @@ public class ErpOverviewServiceImpl implements ErpOverviewService {
 
     private List<ErpOverviewRespVO.TodoItem> buildTodos(Long projectId) {
         Map<String, Long> todoMap = toCountMap(overviewMapper.selectTodoCounts(projectId));
+        long aiGatewayPending = resolveAiGatewayPendingCount(projectId);
         List<ErpOverviewRespVO.TodoItem> items = new ArrayList<>(TODO_KEYS.size());
         for (String key : TODO_KEYS) {
             ErpOverviewRespVO.TodoItem item = new ErpOverviewRespVO.TodoItem();
             item.setKey(key);
-            item.setCount(todoMap.getOrDefault(key, 0L));
+            if (TODO_KEY_AI_GATEWAY_PENDING.equals(key)) {
+                item.setCount(aiGatewayPending);
+            } else {
+                item.setCount(todoMap.getOrDefault(key, 0L));
+            }
+            if (TODO_KEY_PAYROLL_DRAFT.equals(key) && projectId != null) {
+                item.setExtraGlobalCount(todoMap.getOrDefault(TODO_KEY_PAYROLL_DRAFT_EXTRA_GLOBAL, 0L));
+            }
             items.add(item);
         }
         return items;
+    }
+
+    private long resolveAiGatewayPendingCount(Long projectId) {
+        String gatewayUserId = resolveGatewayUserId();
+        if (gatewayUserId == null) {
+            return 0L;
+        }
+        return Objects.requireNonNullElse(overviewMapper.selectAiGatewayPendingCount(gatewayUserId, projectId), 0L);
+    }
+
+    private String resolveGatewayUserId() {
+        if (adminUserService == null || gatewayUsername == null || gatewayUsername.isBlank()) {
+            log.warn("[ErpOverviewServiceImpl] 无法解析 AI 网关账号（adminUserService 或 gatewayUsername 不可用），AI_GATEWAY_PENDING 返回 0");
+            return null;
+        }
+        String username = gatewayUsername.trim();
+        AdminUserDO user = adminUserService.getUserByUsername(username);
+        if (user == null || user.getId() == null || !CommonStatusEnum.isEnable(user.getStatus())) {
+            log.warn("[ErpOverviewServiceImpl] AI 网关账号({})不存在或未启用，AI_GATEWAY_PENDING 返回 0", username);
+            return null;
+        }
+        return String.valueOf(user.getId());
     }
 
     private List<ErpOverviewRespVO.AttendanceTrendItem> buildAttendanceTrend(

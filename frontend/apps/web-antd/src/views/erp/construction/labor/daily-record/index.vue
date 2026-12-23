@@ -41,7 +41,11 @@ import {
   getMealRecordMonthStatus,
 } from '#/api/erp/construction/labor/meal-record';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
-import { resolveDefaultProjectId } from '#/views/erp/construction/shared/use-default-project';
+import {
+  getWorkspaceFilterProjectId,
+  rememberWorkspaceProject,
+  resolveDefaultProjectId,
+} from '#/views/erp/construction/shared/use-default-project';
 
 import {
   formatMoney,
@@ -835,7 +839,9 @@ async function retryProjects() {
     return;
   }
   if (!projectId.value) {
-    const defaultProjectId = resolveDefaultProjectId(projects.value);
+    const defaultProjectId =
+      (await getWorkspaceFilterProjectId()) ??
+      resolveDefaultProjectId(projects.value);
     if (defaultProjectId !== undefined) {
       applyContextChange({
         date: selectedDate.value,
@@ -1244,6 +1250,7 @@ function handleProjectChange(value: unknown) {
     date: selectedDate.value,
     projectId: nextProjectId,
   });
+  rememberWorkspaceProject(nextProjectId);
 }
 
 function handleDatePickerChange(value: unknown) {
@@ -1470,7 +1477,10 @@ async function initializePage() {
   await loadProjects();
   const query = readRouteContext();
   const nextDate = query.date ?? dayjs().format('YYYY-MM-DD');
-  projectId.value = query.projectId ?? resolveDefaultProjectId(projects.value);
+  projectId.value =
+    query.projectId ??
+    (await getWorkspaceFilterProjectId()) ??
+    resolveDefaultProjectId(projects.value);
   selectedDate.value = nextDate;
   visibleMonth.value = nextDate.slice(0, 7);
   activeTask.value = query.task;

@@ -4,7 +4,7 @@ import type { ErpConstructionOwnerFinanceApi } from '#/api/erp/construction/owne
 
 import { computed, ref } from 'vue';
 
-import { useVbenModal } from '@vben/common-ui';
+import { useVbenDrawer } from '@vben/common-ui';
 
 import {
   Alert,
@@ -125,7 +125,8 @@ const declaredGrandTotal = computed(
   () => dailyMeasureTotal.value + changeOrderTotal.value,
 );
 
-const [Modal, modalApi] = useVbenModal({
+const [Drawer, drawerApi] = useVbenDrawer({
+  appendToMain: false,
   async onConfirm() {
     const { valid } = await formApi.validate();
     if (!valid) {
@@ -155,7 +156,7 @@ const [Modal, modalApi] = useVbenModal({
       items: [...legacyManualItems.value],
     };
 
-    modalApi.lock();
+    drawerApi.lock();
     try {
       if (formData.value?.id) {
         await updateMeasurement(payload);
@@ -164,10 +165,10 @@ const [Modal, modalApi] = useVbenModal({
         await createMeasurement(payload);
         message.success('月度计量草稿已创建');
       }
-      await modalApi.close();
+      await drawerApi.close();
       emit('success');
     } finally {
-      modalApi.unlock();
+      drawerApi.unlock();
     }
   },
   async onOpenChange(isOpen: boolean) {
@@ -176,7 +177,7 @@ const [Modal, modalApi] = useVbenModal({
       formData.value = undefined;
       return;
     }
-    const data = modalApi.getData() as
+    const data = drawerApi.getData() as
       | ErpConstructionOwnerFinanceApi.Measurement
       | undefined;
     await formApi.resetForm();
@@ -199,7 +200,7 @@ const [Modal, modalApi] = useVbenModal({
       return;
     }
 
-    modalApi.lock();
+    drawerApi.lock();
     hydratingDraft = true;
     try {
       const detail = await getMeasurement(data.id);
@@ -222,7 +223,7 @@ const [Modal, modalApi] = useVbenModal({
       }
     } finally {
       hydratingDraft = false;
-      modalApi.unlock();
+      drawerApi.unlock();
     }
   },
 });
@@ -591,7 +592,7 @@ const changeColumns = [
 </script>
 
 <template>
-  <Modal :title="getTitle" class="w-[90vw] max-w-[1380px]">
+  <Drawer :title="getTitle" class="w-[960px] max-w-[94vw]">
     <Form class="mx-3">
       <template #items>
         <div class="flex flex-col gap-3">
@@ -896,5 +897,5 @@ const changeColumns = [
         </div>
       </template>
     </Form>
-  </Modal>
+  </Drawer>
 </template>

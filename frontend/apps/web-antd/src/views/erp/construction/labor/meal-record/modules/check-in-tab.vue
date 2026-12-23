@@ -34,7 +34,11 @@ import {
   unconfirmMealRecord,
 } from '#/api/erp/construction/labor/meal-record';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
-import { resolveDefaultProjectId } from '#/views/erp/construction/shared/use-default-project';
+import {
+  getWorkspaceFilterProjectId,
+  rememberWorkspaceProject,
+  resolveDefaultProjectId,
+} from '#/views/erp/construction/shared/use-default-project';
 
 import { useResizablePane } from '../../../shared/use-resizable-pane';
 import { formatMoney, toDateString } from '../../constants';
@@ -449,6 +453,7 @@ function handleProjectChange(val: number | undefined) {
   }
   confirmDiscardIfDirty(() => {
     projectId.value = val;
+    rememberWorkspaceProject(val);
   });
 }
 
@@ -727,7 +732,9 @@ onMounted(async () => {
   const projects = await getProjectSimpleList();
   projectOptions.value = projects;
   if (!projectId.value) {
-    projectId.value = resolveDefaultProjectId(projects);
+    projectId.value =
+      (await getWorkspaceFilterProjectId()) ??
+      resolveDefaultProjectId(projects);
   }
 });
 </script>

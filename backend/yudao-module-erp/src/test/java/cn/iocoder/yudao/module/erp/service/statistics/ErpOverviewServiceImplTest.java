@@ -1,7 +1,10 @@
 package cn.iocoder.yudao.module.erp.service.statistics;
 
+import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.module.erp.controller.admin.statistics.vo.overview.ErpOverviewRespVO;
 import cn.iocoder.yudao.module.erp.dal.mysql.statistics.ErpOverviewMapper;
+import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
+import cn.iocoder.yudao.module.system.service.user.AdminUserService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -16,6 +19,8 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -29,6 +34,9 @@ class ErpOverviewServiceImplTest {
 
     @Mock
     private ErpOverviewMapper overviewMapper;
+
+    @Mock
+    private AdminUserService adminUserService;
 
     @Test
     void testGetOverview_padsTrendAndNormalizesNulls() {
@@ -60,7 +68,21 @@ class ErpOverviewServiceImplTest {
         ErpOverviewMapper.KeyCountDTO poTodo = new ErpOverviewMapper.KeyCountDTO();
         poTodo.setBizKey("PURCHASE_ORDER_UNAUDITED");
         poTodo.setCount(4L);
-        when(overviewMapper.selectTodoCounts(2L)).thenReturn(List.of(workLogTodo, poTodo));
+        ErpOverviewMapper.KeyCountDTO payrollTodo = new ErpOverviewMapper.KeyCountDTO();
+        payrollTodo.setBizKey("PAYROLL_DRAFT");
+        payrollTodo.setCount(1L);
+        ErpOverviewMapper.KeyCountDTO payrollExtra = new ErpOverviewMapper.KeyCountDTO();
+        payrollExtra.setBizKey("PAYROLL_DRAFT_EXTRA_GLOBAL");
+        payrollExtra.setCount(3L);
+        when(overviewMapper.selectTodoCounts(2L)).thenReturn(List.of(workLogTodo, poTodo, payrollTodo, payrollExtra));
+
+        AdminUserDO gatewayUser = AdminUserDO.builder()
+                .id(31700L)
+                .username("ai-gateway")
+                .status(CommonStatusEnum.ENABLE.getStatus())
+                .build();
+        when(adminUserService.getUserByUsername("ai-gateway")).thenReturn(gatewayUser);
+        when(overviewMapper.selectAiGatewayPendingCount("31700", 2L)).thenReturn(5L);
 
         ErpOverviewMapper.DateCountDTO d1 = new ErpOverviewMapper.DateCountDTO();
         d1.setBizDate(LocalDate.of(2026, 11, 27));
@@ -101,7 +123,7 @@ class ErpOverviewServiceImplTest {
         assertThat(result.getKpi().getMonthShiftDays()).isEqualByComparingTo(BigDecimal.ZERO);
         assertThat(result.getKpi().getMonthDailyMeasureAmount()).isEqualByComparingTo(BigDecimal.ZERO);
 
-        assertThat(result.getTodos()).hasSize(11);
+        assertThat(result.getTodos()).hasSize(16);
         assertThat(result.getTodos()).anySatisfy(t -> {
             assertThat(t.getKey()).isEqualTo("WORK_LOG_PENDING");
             assertThat(t.getCount()).isEqualTo(2L);
@@ -114,6 +136,16 @@ class ErpOverviewServiceImplTest {
             assertThat(t.getKey()).isEqualTo("WORKER_DISABLED");
             assertThat(t.getCount()).isEqualTo(0L);
         });
+        assertThat(result.getTodos()).anySatisfy(t -> {
+            assertThat(t.getKey()).isEqualTo("PAYROLL_DRAFT");
+            assertThat(t.getCount()).isEqualTo(1L);
+            assertThat(t.getExtraGlobalCount()).isEqualTo(3L);
+        });
+        assertThat(result.getTodos()).anySatisfy(t -> {
+            assertThat(t.getKey()).isEqualTo("AI_GATEWAY_PENDING");
+            assertThat(t.getCount()).isEqualTo(5L);
+        });
+        verify(overviewMapper).selectAiGatewayPendingCount("31700", 2L);
 
         assertThat(result.getAttendanceTrend()).hasSize(7);
         assertThat(result.getAttendanceTrend().get(0).getDate()).isEqualTo("2026-11-24");
@@ -129,6 +161,77 @@ class ErpOverviewServiceImplTest {
 
         assertThat(result.getStock().getOwnerAItemCount()).isEqualTo(6L);
         assertThat(result.getStock().getOwnerBItemCount()).isEqualTo(0L);
+    }
+
+    @Test
+    void testGetOverview_allProjects_leavesExtraGlobalCountNullAndUsesGatewayUserId() {
+        LocalDate today = LocalDate.of(2026, 11, 30);
+        ErpOverviewMapper.KeyCountDTO payrollTodo = new ErpOverviewMapper.KeyCountDTO();
+        payrollTodo.setBizKey("PAYROLL_DRAFT");
+        payrollTodo.setCount(4L);
+        ErpOverviewMapper.KeyCountDTO payrollExtra = new ErpOverviewMapper.KeyCountDTO();
+        payrollExtra.setBizKey("PAYROLL_DRAFT_EXTRA_GLOBAL");
+        payrollExtra.setCount(9L);
+        when(overviewMapper.selectTodoCounts(null)).thenReturn(List.of(payrollTodo, payrollExtra));
+
+        AdminUserDO gatewayUser = AdminUserDO.builder()
+                .id(42L)
+                .username("ai-gateway")
+                .status(CommonStatusEnum.ENABLE.getStatus())
+                .build();
+        when(adminUserService.getUserByUsername("ai-gateway")).thenReturn(gatewayUser);
+        when(overviewMapper.selectAiGatewayPendingCount("42", null)).thenReturn(7L);
+
+        ErpOverviewRespVO result = overviewService.getOverview(null, today);
+
+        assertThat(result.getTodos()).hasSize(16);
+        assertThat(result.getTodos()).anySatisfy(t -> {
+            assertThat(t.getKey()).isEqualTo("PAYROLL_DRAFT");
+            assertThat(t.getCount()).isEqualTo(4L);
+            assertThat(t.getExtraGlobalCount()).isNull();
+        });
+        assertThat(result.getTodos()).anySatisfy(t -> {
+            assertThat(t.getKey()).isEqualTo("AI_GATEWAY_PENDING");
+            assertThat(t.getCount()).isEqualTo(7L);
+        });
+        verify(overviewMapper).selectAiGatewayPendingCount("42", null);
+    }
+
+    @Test
+    void testGetOverview_gatewayUserMissing_returnsZeroWithoutQuerying() {
+        LocalDate today = LocalDate.of(2026, 11, 30);
+        when(overviewMapper.selectTodoCounts(null)).thenReturn(List.of());
+        when(adminUserService.getUserByUsername("ai-gateway")).thenReturn(null);
+
+        ErpOverviewRespVO result = overviewService.getOverview(null, today);
+
+        assertThat(result.getTodos()).hasSize(16);
+        assertThat(result.getTodos()).anySatisfy(t -> {
+            assertThat(t.getKey()).isEqualTo("AI_GATEWAY_PENDING");
+            assertThat(t.getCount()).isEqualTo(0L);
+        });
+        verify(overviewMapper, never()).selectAiGatewayPendingCount(any(), any());
+    }
+
+    @Test
+    void testGetOverview_gatewayUserDisabled_returnsZeroWithoutQuerying() {
+        LocalDate today = LocalDate.of(2026, 11, 30);
+        when(overviewMapper.selectTodoCounts(2L)).thenReturn(List.of());
+        AdminUserDO disabledUser = AdminUserDO.builder()
+                .id(99L)
+                .username("ai-gateway")
+                .status(CommonStatusEnum.DISABLE.getStatus())
+                .build();
+        when(adminUserService.getUserByUsername("ai-gateway")).thenReturn(disabledUser);
+
+        ErpOverviewRespVO result = overviewService.getOverview(2L, today);
+
+        assertThat(result.getTodos()).hasSize(16);
+        assertThat(result.getTodos()).anySatisfy(t -> {
+            assertThat(t.getKey()).isEqualTo("AI_GATEWAY_PENDING");
+            assertThat(t.getCount()).isEqualTo(0L);
+        });
+        verify(overviewMapper, never()).selectAiGatewayPendingCount(any(), any());
     }
 
 }

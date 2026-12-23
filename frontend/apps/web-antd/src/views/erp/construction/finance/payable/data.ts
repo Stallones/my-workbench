@@ -2,6 +2,7 @@ import type { VbenFormSchema } from '#/adapter/form';
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionFinanceApi } from '#/api/erp/construction/finance';
 
+import { createNumericColumnOptions } from '#/adapter/vxe-table';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 import { getSupplierSimpleList } from '#/api/erp/purchase/supplier';
 
@@ -71,37 +72,37 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionFinanceApi.
     { field: 'payeeName', title: '收款方', minWidth: 140 },
     {
       field: 'totalAmount',
-      title: '应付总额',
-      minWidth: 120,
-      align: 'right',
+      title: '应付总额（元）',
+      minWidth: 130,
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoneyOrDash(cellValue),
     },
     {
       field: 'paidAmount',
-      title: '已付/已退',
-      minWidth: 120,
-      align: 'right',
+      title: '已付/已退（元）',
+      minWidth: 130,
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoneyOrDash(cellValue),
     },
     {
       field: 'unpaidAmount',
-      title: '待付/待抵扣',
-      minWidth: 120,
-      align: 'right',
+      title: '待付/待抵扣（元）',
+      minWidth: 135,
+      ...createNumericColumnOptions(),
       slots: { default: 'unpaidAmount' },
     },
     {
       field: 'pendingPaymentAmount',
-      title: '待出纳确认',
+      title: '待出纳确认（元）',
       minWidth: 160,
-      align: 'right',
+      ...createNumericColumnOptions(),
       slots: { default: 'pendingPaymentAmount' },
     },
     {
       field: 'availableAmount',
-      title: '可发起金额',
-      minWidth: 130,
-      align: 'right',
+      title: '可发起金额（元）',
+      minWidth: 135,
+      ...createNumericColumnOptions(),
       slots: { default: 'availableAmount' },
     },
     {

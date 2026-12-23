@@ -19,7 +19,13 @@ import {
   Tag,
 } from 'ant-design-vue';
 
-import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
+import {
+  ACTION_ICON,
+  createNumericColumnOptions,
+  getNumericToneClass,
+  TableAction,
+  useVbenVxeGrid,
+} from '#/adapter/vxe-table';
 import {
   getFundLedgerPage,
   voidOtherEntry,
@@ -239,22 +245,28 @@ const columns: VxeTableGridOptions<ErpConstructionFinanceApi.FundLedgerLine>['co
     { field: 'projectName', title: '项目', minWidth: 150 },
     { field: 'counterpartyName', title: '对方', minWidth: 120 },
     {
-      title: '收入',
+      title: '收入（元）',
       minWidth: 110,
       align: 'right',
+      headerAlign: 'right',
+      className: ({ row }: any) =>
+        getNumericToneClass(row?.direction === 'IN' ? row?.amount : undefined),
       slots: { default: 'income' },
     },
     {
-      title: '支出',
+      title: '支出（元）',
       minWidth: 110,
       align: 'right',
+      headerAlign: 'right',
+      className: ({ row }: any) =>
+        getNumericToneClass(row?.direction === 'OUT' ? row?.amount : undefined),
       slots: { default: 'expense' },
     },
     {
       field: 'balance',
-      title: '余额',
+      title: '余额（元）',
       minWidth: 120,
-      align: 'right',
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     { field: 'remark', title: '备注', minWidth: 160 },

@@ -4,7 +4,16 @@ import type { Recordable } from '@vben/types';
 
 import type { ComponentPropsMap, ComponentType } from './component';
 
-import { h } from 'vue';
+import {
+  getCurrentInstance,
+  h,
+  nextTick,
+  onActivated,
+  onDeactivated,
+  toRaw,
+  watch,
+} from 'vue';
+import { useRoute } from 'vue-router';
 
 import { IconifyIcon } from '@vben/icons';
 import { $te } from '@vben/locales';
@@ -33,10 +42,12 @@ import {
   Switch,
   Tag,
 } from 'ant-design-vue';
+import { getActivePinia } from 'pinia';
 
 import { DictTag } from '#/components/dict-tag';
 import { $t } from '#/locales';
-import { applyDefaultProjectToForm } from '#/views/erp/construction/shared/use-default-project';
+import { useErpProjectStore } from '#/store/erp-project';
+import { getWorkspaceFilterProjectId } from '#/views/erp/construction/shared/use-default-project';
 
 import { useVbenForm } from './form';
 
@@ -400,6 +411,189 @@ export { createRequiredValidation };
 
 export const [VxeTable, VxeColumn] = [AsyncVxeTable, AsyncVxeColumn];
 
+export interface NumericToneOptions {
+  positiveColor?: boolean;
+}
+
+export interface NumericColumnOptions extends NumericToneOptions {
+  field?: string;
+}
+
+/**
+ * 解析表格数字单元格语义样式（统一 tabular-nums 等宽对齐）
+ */
+export function getNumericToneClass(
+  value: unknown,
+  options?: NumericToneOptions,
+): string {
+  if (
+    value === null ||
+    value === undefined ||
+    value === '' ||
+    typeof value === 'boolean'
+  ) {
+    return 'tabular-nums text-muted-foreground';
+  }
+  const num =
+    typeof value === 'string'
+      ? value.trim() === ''
+        ? Number.NaN
+        : Number(value.replaceAll(',', '').trim())
+      : Number(value);
+  if (!Number.isFinite(num)) {
+    return 'tabular-nums text-muted-foreground';
+  }
+  if (num < 0) {
+    return 'tabular-nums text-destructive font-medium';
+  }
+  if (num === 0) {
+    return 'tabular-nums text-muted-foreground';
+  }
+  return options?.positiveColor
+    ? 'tabular-nums text-emerald-600 dark:text-emerald-400 font-medium'
+    : 'tabular-nums text-foreground font-medium';
+}
+
+/**
+ * 表格数值列标准配置（右对齐 + 表头右对齐 + 语义色 + tabular-nums）
+ * 不使用自定义 cellRender，保留原生 .vxe-cell--label 与 Excel 复制行为
+ */
+export function createNumericColumnOptions(options?: NumericColumnOptions) {
+  return {
+    align: 'right' as const,
+    headerAlign: 'right' as const,
+    className: ({ row, column }: any) => {
+      const key = options?.field ?? column?.field;
+      return getNumericToneClass(key ? row?.[key] : undefined, options);
+    },
+  };
+}
+
+export const numericAmountColumnClass = getNumericToneClass;
+
+const ROUTE_QUERY_WHITELIST = [
+  'projectId',
+  'status',
+  'no',
+  'bizId',
+  'id',
+  'keyword',
+] as const;
+
+type RouteQueryWhitelistKey = (typeof ROUTE_QUERY_WHITELIST)[number];
+
+function getFirstQueryString(value: unknown): string | undefined {
+  const raw = Array.isArray(value) ? value[0] : value;
+  if (raw === null || raw === undefined) {
+    return undefined;
+  }
+  const str = String(raw).trim();
+  return str === '' ? undefined : str;
+}
+
+function coerceQueryValue(
+  key: RouteQueryWhitelistKey,
+  raw: string,
+  schemaItem: any,
+): number | string | undefined {
+  if (key === 'projectId' || key === 'id' || key === 'bizId') {
+    const num = Number(raw);
+    return Number.isFinite(num) ? num : undefined;
+  }
+  if (key === 'status') {
+    if (/^-?\d+$/.test(raw)) {
+      const options = schemaItem?.componentProps?.options;
+      if (Array.isArray(options) && options.length > 0) {
+        const hasStringOption = options.some(
+          (opt: any) => typeof opt?.value === 'string',
+        );
+        if (hasStringOption) {
+          return raw;
+        }
+      }
+      const num = Number(raw);
+      return Number.isFinite(num) ? num : raw;
+    }
+    return raw;
+  }
+  return raw;
+}
+
+function extractWhitelistedQuery(
+  query: Record<string, unknown> | undefined,
+  schemaMap: Map<string, any>,
+): Record<string, number | string> {
+  const result: Record<string, number | string> = {};
+  if (!query || schemaMap.size === 0) {
+    return result;
+  }
+  for (const key of ROUTE_QUERY_WHITELIST) {
+    const schemaItem = schemaMap.get(key);
+    if (!schemaItem) {
+      continue;
+    }
+    const raw = getFirstQueryString(query[key]);
+    if (raw === undefined) {
+      continue;
+    }
+    const coerced = coerceQueryValue(key, raw, schemaItem);
+    if (coerced !== undefined) {
+      result[key] = coerced;
+    }
+  }
+  return result;
+}
+
+function resolveSafeRoute() {
+  const instance = getCurrentInstance();
+  if (!instance) {
+    return undefined;
+  }
+  if (!('$route' in instance.appContext.config.globalProperties)) {
+    return undefined;
+  }
+  try {
+    return useRoute();
+  } catch {
+    return undefined;
+  }
+}
+
+function resolveSafeErpProjectStore() {
+  if (!getActivePinia()) {
+    return undefined;
+  }
+  try {
+    return useErpProjectStore();
+  } catch {
+    return undefined;
+  }
+}
+
+async function applyQueryBackfill(
+  formApi: any,
+  queryValues: Record<string, number | string>,
+): Promise<void> {
+  for (const [key, val] of Object.entries(queryValues)) {
+    await formApi?.setFieldValue?.(key, val);
+  }
+}
+
+async function setProjectFieldValue(
+  formApi: any,
+  projectId: number | undefined,
+): Promise<void> {
+  await formApi?.setFieldValue?.('projectId', projectId);
+}
+
+async function syncLatestSubmissionValues(formApi: any): Promise<void> {
+  if (!formApi?.getValues || !formApi?.setLatestSubmissionValues) {
+    return;
+  }
+  const values = (await formApi.getValues()) ?? {};
+  formApi.setLatestSubmissionValues(toRaw(values));
+}
+
 export * from '#/components/table-action';
 export const useVbenVxeGrid = <
   T extends Record<string, any>,
@@ -418,41 +612,224 @@ export const useVbenVxeGrid = <
 ) => {
   const [options, ...otherArgs] = rest;
   const formOptions = options?.formOptions;
-  const hasProjectFilter =
-    Array.isArray(formOptions?.schema) &&
-    formOptions.schema.some(
-      (item: any) =>
-        item?.fieldName === 'projectId' && item?.defaultValue === undefined,
-    );
-  if (hasProjectFilter && formOptions) {
-    const prevBeforeAutoLoad = formOptions.beforeAutoLoad;
-    const enhancedOptions = {
-      ...options,
-      formOptions: {
-        ...formOptions,
-        beforeAutoLoad: async (formApi: any) => {
-          await applyDefaultProjectToForm(formApi, 'projectId');
-          if (prevBeforeAutoLoad) {
-            await prevBeforeAutoLoad(formApi);
-          }
-        },
-      },
-    };
+  const schemaList = Array.isArray(formOptions?.schema)
+    ? formOptions.schema
+    : [];
+  const whitelistSchemaMap = new Map<string, any>();
+  for (const item of schemaList) {
+    if (
+      item?.fieldName &&
+      (ROUTE_QUERY_WHITELIST as readonly string[]).includes(item.fieldName)
+    ) {
+      whitelistSchemaMap.set(item.fieldName, item);
+    }
+  }
+  const hasWhitelistSchema = whitelistSchemaMap.size > 0;
+  const hasProjectFilter = schemaList.some(
+    (item: any) =>
+      item?.fieldName === 'projectId' && item?.defaultValue === undefined,
+  );
+
+  if (!formOptions || (!hasProjectFilter && !hasWhitelistSchema)) {
     return useGrid<
       T,
       ComponentType,
       ComponentPropsMap,
       TFormValues,
       TSubmitValues
-    >(enhancedOptions, ...otherArgs);
+    >(...rest);
   }
-  return useGrid<
+
+  const instance = getCurrentInstance();
+  const route = resolveSafeRoute();
+  const erpProjectStore = hasProjectFilter
+    ? resolveSafeErpProjectStore()
+    : undefined;
+
+  let initialLoadDone = false;
+  let isActive = true;
+  let isSyncingFromStore = false;
+  let projectDirty = false;
+  let lastSyncedProjectId: number | undefined;
+  let lastQuerySignature = '';
+
+  async function applyProjectFieldSafely(
+    formApi: any,
+    nextId: number | undefined,
+  ): Promise<void> {
+    isSyncingFromStore = true;
+    try {
+      await setProjectFieldValue(formApi, nextId);
+      await nextTick();
+    } finally {
+      isSyncingFromStore = false;
+    }
+  }
+
+  function normalizeProjectId(value: unknown): number | undefined {
+    if (value === undefined || value === null || value === '') {
+      return undefined;
+    }
+    const num = typeof value === 'number' ? value : Number(value);
+    return Number.isSafeInteger(num) && num > 0 ? num : undefined;
+  }
+
+  const prevBeforeAutoLoad = formOptions.beforeAutoLoad;
+  const prevHandleValuesChange = formOptions.handleValuesChange;
+  const enhancedOptions = {
+    ...options,
+    formOptions: {
+      ...formOptions,
+      beforeAutoLoad: async (formApi: any) => {
+        const queryValues = extractWhitelistedQuery(
+          route?.query as Record<string, unknown> | undefined,
+          whitelistSchemaMap,
+        );
+        isSyncingFromStore = true;
+        try {
+          await applyQueryBackfill(formApi, queryValues);
+
+          if (hasProjectFilter) {
+            if ('projectId' in queryValues) {
+              lastSyncedProjectId = normalizeProjectId(queryValues.projectId);
+            } else {
+              const workspaceProjectId = await getWorkspaceFilterProjectId();
+              await setProjectFieldValue(formApi, workspaceProjectId);
+              lastSyncedProjectId = workspaceProjectId;
+            }
+          }
+          await nextTick();
+        } finally {
+          isSyncingFromStore = false;
+        }
+
+        lastQuerySignature = JSON.stringify(queryValues);
+        if (prevBeforeAutoLoad) {
+          await prevBeforeAutoLoad(formApi);
+        }
+        initialLoadDone = true;
+      },
+      handleValuesChange: (
+        values: any,
+        fieldsChanged: string[],
+        getFormattedValues: any,
+      ) => {
+        prevHandleValuesChange?.(values, fieldsChanged, getFormattedValues);
+        if (
+          hasProjectFilter &&
+          initialLoadDone &&
+          !isSyncingFromStore &&
+          isActive &&
+          erpProjectStore &&
+          Array.isArray(fieldsChanged) &&
+          fieldsChanged.includes('projectId')
+        ) {
+          const nextId = normalizeProjectId(values?.projectId);
+          lastSyncedProjectId = nextId;
+          erpProjectStore.setCurrentProject(nextId);
+        }
+      },
+    },
+  };
+
+  const gridResult = useGrid<
     T,
     ComponentType,
     ComponentPropsMap,
     TFormValues,
     TSubmitValues
-  >(...rest);
+  >(enhancedOptions, ...otherArgs);
+  const gridApi = gridResult[1];
+
+  if (instance) {
+    onDeactivated(() => {
+      isActive = false;
+    });
+
+    onActivated(async () => {
+      isActive = true;
+      if (!initialLoadDone) {
+        return;
+      }
+      if (hasProjectFilter && erpProjectStore && !erpProjectStore.loaded) {
+        await erpProjectStore.init();
+      }
+      const nextQueryValues = extractWhitelistedQuery(
+        route?.query as Record<string, unknown> | undefined,
+        whitelistSchemaMap,
+      );
+      const nextQuerySignature = JSON.stringify(nextQueryValues);
+      if (hasWhitelistSchema && nextQuerySignature !== lastQuerySignature) {
+        lastQuerySignature = nextQuerySignature;
+        isSyncingFromStore = true;
+        try {
+          await applyQueryBackfill(gridApi.formApi, nextQueryValues);
+          if (hasProjectFilter) {
+            if ('projectId' in nextQueryValues) {
+              lastSyncedProjectId = normalizeProjectId(
+                nextQueryValues.projectId,
+              );
+              projectDirty = false;
+            } else if (
+              erpProjectStore &&
+              (projectDirty ||
+                lastSyncedProjectId !== erpProjectStore.currentProjectId)
+            ) {
+              const nextId = erpProjectStore.currentProjectId;
+              await setProjectFieldValue(gridApi.formApi, nextId);
+              lastSyncedProjectId = nextId;
+              projectDirty = false;
+            }
+          }
+          await nextTick();
+        } finally {
+          isSyncingFromStore = false;
+        }
+        await syncLatestSubmissionValues(gridApi.formApi);
+        await gridApi.reload();
+        return;
+      }
+
+      if (
+        hasProjectFilter &&
+        erpProjectStore &&
+        (projectDirty ||
+          lastSyncedProjectId !== erpProjectStore.currentProjectId)
+      ) {
+        const nextId = erpProjectStore.currentProjectId;
+        lastSyncedProjectId = nextId;
+        projectDirty = false;
+        await applyProjectFieldSafely(gridApi.formApi, nextId);
+        await syncLatestSubmissionValues(gridApi.formApi);
+        await gridApi.reload();
+      }
+    });
+
+    if (hasProjectFilter && erpProjectStore) {
+      watch(
+        () => erpProjectStore.currentProjectId,
+        async (nextId) => {
+          if (!initialLoadDone) {
+            return;
+          }
+          if (nextId === lastSyncedProjectId && !projectDirty) {
+            return;
+          }
+          if (!isActive) {
+            projectDirty = true;
+            return;
+          }
+          lastSyncedProjectId = nextId;
+          projectDirty = false;
+          await applyProjectFieldSafely(gridApi.formApi, nextId);
+          await syncLatestSubmissionValues(gridApi.formApi);
+          await gridApi.reload();
+        },
+      );
+    }
+  }
+
+  return gridResult;
 };
 
 export type * from '@vben/plugins/vxe-table';

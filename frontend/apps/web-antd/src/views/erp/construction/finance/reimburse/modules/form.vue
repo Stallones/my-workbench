@@ -5,7 +5,7 @@ import type { ErpConstructionFinanceApi } from '#/api/erp/construction/finance';
 
 import { computed, ref } from 'vue';
 
-import { useVbenModal } from '@vben/common-ui';
+import { useVbenDrawer } from '@vben/common-ui';
 
 import { Alert, Button, Image, message, Upload } from 'ant-design-vue';
 import dayjs from 'dayjs';
@@ -296,7 +296,8 @@ function syncClaimantOptions(type?: string) {
   ]);
 }
 
-const [Modal, modalApi] = useVbenModal({
+const [Drawer, drawerApi] = useVbenDrawer({
+  appendToMain: false,
   async onConfirm() {
     const { valid } = await formApi.validate();
     if (!valid) {
@@ -344,7 +345,7 @@ const [Modal, modalApi] = useVbenModal({
       message.error('覆盖机械含油/含修冲突时必须在备注中填写原因');
       return;
     }
-    modalApi.lock();
+    drawerApi.lock();
     try {
       const data: ErpConstructionFinanceApi.ReimburseSaveReq = {
         expenseDate: values.expenseDate,
@@ -377,11 +378,11 @@ const [Modal, modalApi] = useVbenModal({
       } else {
         await createReimburse(data);
       }
-      await modalApi.close();
+      await drawerApi.close();
       emit('success');
       message.success($t('ui.actionMessage.operationSuccess'));
     } finally {
-      modalApi.unlock();
+      drawerApi.unlock();
     }
   },
   async onOpenChange(isOpen: boolean) {
@@ -395,7 +396,7 @@ const [Modal, modalApi] = useVbenModal({
       return;
     }
     aiWarnings.value = [];
-    const data = modalApi.getData() as ReimburseFormData;
+    const data = drawerApi.getData() as ReimburseFormData;
     config.value = data ?? {};
     await loadClaimantCandidates();
     if (!data?.id) {
@@ -437,7 +438,7 @@ const [Modal, modalApi] = useVbenModal({
       proofImages.value = [];
       return;
     }
-    modalApi.lock();
+    drawerApi.lock();
     try {
       const detail = await getReimburse(data.id);
       formData.value = detail;
@@ -485,14 +486,14 @@ const [Modal, modalApi] = useVbenModal({
       ].filter((url): url is string => Boolean(url));
     } finally {
       initializing.value = false;
-      modalApi.unlock();
+      drawerApi.unlock();
     }
   },
 });
 </script>
 
 <template>
-  <Modal :title="getTitle" class="w-3/4">
+  <Drawer :title="getTitle" class="w-[780px] max-w-[92vw]">
     <Alert
       v-if="aiWarnings.length > 0"
       type="warning"
@@ -579,5 +580,5 @@ const [Modal, modalApi] = useVbenModal({
         </Upload>
       </div>
     </div>
-  </Modal>
+  </Drawer>
 </template>

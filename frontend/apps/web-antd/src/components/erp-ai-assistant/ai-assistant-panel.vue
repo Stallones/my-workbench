@@ -1,13 +1,14 @@
 <script lang="ts" setup>
 import type { ErpAgentApi } from '#/api/erp/ai/agent';
 
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 
 import { useClipboard } from '@vueuse/core';
 import {
   Alert,
   Button,
+  Checkbox,
   Empty,
   Image,
   Input,
@@ -32,9 +33,17 @@ import {
   stopAgentChat,
   streamAgentChat,
 } from '#/api/erp/ai/agent';
-import { getProjectSimpleList } from '#/api/erp/construction/project';
+import { useErpProjectStore } from '#/store/erp-project';
+import { resolveBizRoute } from '#/views/erp/ai/shared/biz-route-map';
+import { fetchProjectSimpleListCached } from '#/views/erp/construction/shared/use-default-project';
 
 import { renderAssistantMarkdown } from './markdown';
+import {
+  type AiQuickPrompt,
+  buildPageContextSnapshot,
+  getQuickPromptsForRoute,
+  useAiDocumentContext,
+} from './page-context';
 
 interface PendingUploadItem {
   id: string;
@@ -88,19 +97,12 @@ const emit = defineEmits<{
   close: [];
 }>();
 
+const route = useRoute();
 const router = useRouter();
+const erpProjectStore = useErpProjectStore();
+const { documentContext } = useAiDocumentContext();
 const { copy } = useClipboard();
 const isDev = import.meta.env.DEV;
-
-const BIZ_TYPE_ROUTE_NAMES: Record<
-  string,
-  { label: string; routeName: string }
-> = {
-  WORKER: { label: '工人档案', routeName: 'ErpConstructionLaborWorker' },
-  TEAM: { label: '班组管理', routeName: 'ErpConstructionLaborTeam' },
-  WORK_LOG: { label: '记工日', routeName: 'ErpConstructionLaborWorkLog' },
-  REIMBURSE: { label: '报销单', routeName: 'ErpConstructionFinanceReimburse' },
-};
 
 const WRITE_IMAGE_PRESETS: VoucherPreset[] = [
   {
@@ -229,9 +231,12 @@ const sessionStats = ref<ErpAgentApi.AgentSessionStats | null>(null);
 const projectOptions = ref<Array<{ label: string; value: number }>>([]);
 const selectedProjectId = ref<number | undefined>();
 const inputText = ref('');
+const includePageContext = ref(true);
+const imageUploadHint = ref('');
 const pendingImages = ref<PendingUploadItem[]>([]);
 const chatMessages = ref<ChatUiMessage[]>([]);
 const fileInputRef = ref<HTMLInputElement>();
+const textInputRef = ref<any>();
 const messageListRef = ref<HTMLElement>();
 const activeStream = ref<ActiveStreamState | null>(null);
 const sending = computed(() => activeStream.value !== null);
@@ -280,6 +285,49 @@ const inputPlaceholder = computed(() =>
     ? '试试输入：登记今日打卡、查询本月报销、录入送货单，或粘贴/上传凭证图片（Enter 发送，Shift+Enter 换行）'
     : '',
 );
+
+const currentRouteTitle = computed(() =>
+  typeof route.meta?.title === 'string' ? route.meta.title.trim() : '',
+);
+
+const currentPageContextSnapshot = computed(() =>
+  buildPageContextSnapshot(route, documentContext.value),
+);
+
+const currentProjectDisplayName = computed(() => {
+  if (selectedProjectId.value === undefined) {
+    return '全部项目';
+  }
+  const matchedProject = erpProjectStore.projects.find(
+    (item) => item.id === selectedProjectId.value,
+  );
+  if (matchedProject?.name) {
+    return matchedProject.name;
+  }
+  const matchedOption = projectOptions.value.find(
+    (item) => item.value === selectedProjectId.value,
+  );
+  return matchedOption?.label || `项目 #${selectedProjectId.value}`;
+});
+
+const contextSummaryText = computed(() => {
+  const parts = [
+    currentProjectDisplayName.value,
+    currentRouteTitle.value || route.path || '当前页',
+  ];
+  if (documentContext.value?.docNo) {
+    parts.push(documentContext.value.docNo);
+  }
+  return parts.join(' · ');
+});
+
+const quickPrompts = computed(() => getQuickPromptsForRoute(route.path));
+
+watch(inputText, (val) => {
+  if (!val.trim() && imageUploadHint.value) {
+    imageUploadHint.value = '';
+  }
+});
 
 const meterStats = computed(() => {
   const defaultWin = Number(statusInfo.value?.contextWindow || 32768);
@@ -391,24 +439,41 @@ function formatTraceJson(val: any): string {
   }
 }
 
-function resolveTraceRoute(bizType?: string) {
-  if (!bizType) {
-    return null;
-  }
-  const target = BIZ_TYPE_ROUTE_NAMES[bizType];
-  if (!target || !router.hasRoute(target.routeName)) {
-    return null;
-  }
-  return target;
+function getTraceDocTarget(trace: ErpAgentApi.AgentToolTrace) {
+  return resolveBizRoute(trace.bizType);
 }
 
-function handleNavigateTrace(bizType?: string) {
-  const target = resolveTraceRoute(bizType);
-  if (target) {
-    void router.push({ name: target.routeName });
-    if (props.showClose && props.closeOnNavigate) {
-      emit('close');
-    }
+function getTraceDocRef(trace: ErpAgentApi.AgentToolTrace): string {
+  if (trace.bizNo) {
+    return trace.bizNo;
+  }
+  if (trace.bizId !== undefined && trace.bizId !== null && trace.bizId > 0) {
+    return `#${trace.bizId}`;
+  }
+  return '';
+}
+
+function handleNavigateTrace(trace: ErpAgentApi.AgentToolTrace) {
+  const target = resolveBizRoute(trace.bizType);
+  if (!target) {
+    return;
+  }
+  const query: Record<string, string> = {};
+  if (trace.bizNo) {
+    query.no = trace.bizNo;
+  } else if (
+    trace.bizId !== undefined &&
+    trace.bizId !== null &&
+    trace.bizId > 0
+  ) {
+    query.id = String(trace.bizId);
+  }
+  void router.push({
+    path: target.path,
+    ...(Object.keys(query).length > 0 ? { query } : {}),
+  });
+  if (props.showClose && props.closeOnNavigate) {
+    emit('close');
   }
 }
 
@@ -535,23 +600,31 @@ async function refreshStatus() {
 
 async function loadProjects() {
   try {
-    const list = await getProjectSimpleList();
+    await erpProjectStore.init();
+    const list =
+      erpProjectStore.projects.length > 0
+        ? erpProjectStore.projects
+        : await fetchProjectSimpleListCached();
     projectOptions.value = list
       .filter((item) => item.id !== undefined)
       .map((item) => ({
         label: item.no ? `${item.name} (${item.no})` : item.name,
         value: item.id as number,
       }));
-    if (
-      selectedProjectId.value === undefined &&
-      projectOptions.value.length > 0
-    ) {
-      selectedProjectId.value = projectOptions.value[0]?.value;
+    if (selectedProjectId.value === undefined) {
+      selectedProjectId.value = erpProjectStore.currentProjectId;
     }
   } catch {
     // 忽略项目加载异常
   }
 }
+
+watch(
+  () => erpProjectStore.currentProjectId,
+  (nextId) => {
+    selectedProjectId.value = nextId;
+  },
+);
 
 function updateSessionInList(updated?: ErpAgentApi.AgentSession | null) {
   if (!updated?.sessionKey) {
@@ -1391,6 +1464,7 @@ function triggerFilePick() {
 
 function appendFiles(files: File[]) {
   const allowedExt = new Set(['jpeg', 'jpg', 'png', 'webp']);
+  let addedCount = 0;
   for (const file of files) {
     const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
     if (!allowedExt.has(ext) && !file.type.startsWith('image/')) {
@@ -1406,6 +1480,42 @@ function appendFiles(files: File[]) {
       file,
       previewUrl: URL.createObjectURL(file),
     });
+    addedCount += 1;
+  }
+  if (addedCount > 0) {
+    imageUploadHint.value = '';
+  }
+}
+
+function focusInputTextarea() {
+  void nextTick(() => {
+    const refVal = textInputRef.value;
+    if (!refVal) {
+      return;
+    }
+    if (typeof refVal.focus === 'function') {
+      refVal.focus();
+    } else if (
+      refVal.resizableTextArea?.textArea &&
+      typeof refVal.resizableTextArea.textArea.focus === 'function'
+    ) {
+      refVal.resizableTextArea.textArea.focus();
+    }
+  });
+}
+
+function handleQuickPromptClick(item: AiQuickPrompt) {
+  if (item.needsImage) {
+    inputText.value = item.prompt;
+    imageUploadHint.value =
+      item.imageHint || '请粘贴或点击回形针上传相关图片后再发送';
+    focusInputTextarea();
+    return;
+  }
+  imageUploadHint.value = '';
+  inputText.value = item.prompt;
+  if (!isActiveSessionBusy.value && statusInfo.value?.modelReady) {
+    void handleSend();
   }
 }
 
@@ -1520,6 +1630,8 @@ async function handleSend(overrideText?: string, overrideFiles?: File[]) {
     return;
   }
 
+  imageUploadHint.value = '';
+
   const localUserImages = useOverrideFiles
     ? filesToSend.map((file) => ({
         fileName: file.name,
@@ -1580,6 +1692,9 @@ async function handleSend(overrideText?: string, overrideFiles?: File[]) {
         message: text,
         files: filesToSend,
         projectId: selectedProjectId.value,
+        pageContext: includePageContext.value
+          ? currentPageContextSnapshot.value
+          : undefined,
       },
       {
         signal: controller.signal,
@@ -1998,6 +2113,23 @@ defineExpose({
       />
     </div>
 
+    <!-- 当前页上下文状态条（默认开启附带） -->
+    <div
+      class="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground"
+    >
+      <Tooltip :title="contextSummaryText">
+        <span class="min-w-0 flex-1 truncate">
+          当前上下文：{{ contextSummaryText }}
+        </span>
+      </Tooltip>
+      <Checkbox
+        v-model:checked="includePageContext"
+        class="shrink-0 !text-xs text-muted-foreground"
+      >
+        附带当前页上下文
+      </Checkbox>
+    </div>
+
     <!-- 消息记录区 -->
     <div
       ref="messageListRef"
@@ -2104,8 +2236,21 @@ defineExpose({
                   >
                     {{ trace.status }}
                   </Tag>
+                  <button
+                    v-if="getTraceDocTarget(trace)"
+                    type="button"
+                    class="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-primary/30 bg-primary/5 px-1.5 py-0.5 text-[10px] font-medium text-primary transition-colors hover:bg-primary/10"
+                    :title="`前往${getTraceDocTarget(trace)?.label}`"
+                    @click.stop="handleNavigateTrace(trace)"
+                  >
+                    <span>{{ getTraceDocTarget(trace)?.label }}</span>
+                    <span v-if="getTraceDocRef(trace)" class="font-mono">
+                      {{ getTraceDocRef(trace) }}
+                    </span>
+                    <span aria-hidden="true">→</span>
+                  </button>
                   <Tag
-                    v-if="trace.bizNo"
+                    v-else-if="trace.bizNo"
                     color="blue"
                     class="m-0 shrink-0 text-[10px]"
                   >
@@ -2136,14 +2281,18 @@ defineExpose({
                       ⚠ {{ w }}
                     </div>
                   </div>
-                  <div v-if="resolveTraceRoute(trace.bizType)">
+                  <div v-if="getTraceDocTarget(trace)">
                     <Button
                       size="small"
                       type="link"
                       class="!h-auto !p-0 text-[11px]"
-                      @click="handleNavigateTrace(trace.bizType)"
+                      @click="handleNavigateTrace(trace)"
                     >
-                      前往{{ resolveTraceRoute(trace.bizType)?.label }} →
+                      前往{{ getTraceDocTarget(trace)?.label }}
+                      <template v-if="getTraceDocRef(trace)">
+                        {{ getTraceDocRef(trace) }}
+                      </template>
+                      →
                     </Button>
                   </div>
                   <pre
@@ -2256,7 +2405,43 @@ result: {{ formatTraceJson(trace.rawResult) }}</pre>
         @change="handleFileChange"
       />
 
+      <div
+        v-if="quickPrompts.length > 0"
+        class="mb-1.5 flex flex-wrap items-center gap-1"
+      >
+        <button
+          v-for="item in quickPrompts"
+          :key="item.label"
+          type="button"
+          :disabled="
+            isActiveSessionBusy ||
+            loadingSessionView ||
+            (!item.needsImage && !statusInfo?.modelReady)
+          "
+          class="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[11px] text-foreground transition-colors hover:border-primary hover:bg-primary/5 hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
+          @click="handleQuickPromptClick(item)"
+        >
+          <span>{{ item.label }}</span>
+        </button>
+      </div>
+
+      <div
+        v-if="imageUploadHint"
+        class="mb-1.5 flex items-center justify-between gap-2 rounded border border-primary/20 bg-primary/5 px-2 py-1 text-[11px] text-primary"
+      >
+        <span>{{ imageUploadHint }}</span>
+        <button
+          type="button"
+          aria-label="关闭图片提示"
+          class="cursor-pointer text-primary/70 hover:text-primary"
+          @click="imageUploadHint = ''"
+        >
+          ×
+        </button>
+      </div>
+
       <Input.TextArea
+        ref="textInputRef"
         v-model:value="inputText"
         :auto-size="{ minRows: 2, maxRows: 4 }"
         :placeholder="inputPlaceholder"

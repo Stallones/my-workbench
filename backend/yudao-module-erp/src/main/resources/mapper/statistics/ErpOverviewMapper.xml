@@ -138,6 +138,85 @@
         SELECT 'WORKER_DISABLED' AS biz_key, COUNT(*) AS count
         FROM erp_worker
         WHERE deleted = 0 AND status = 20
+        UNION ALL
+        SELECT 'REIMBURSE_PENDING' AS biz_key, COUNT(*) AS count
+        FROM erp_fin_reimburse
+        WHERE deleted = 0 AND status = 0
+        <if test="projectId != null">AND project_id = #{projectId}</if>
+        UNION ALL
+        SELECT 'PAYROLL_DRAFT' AS biz_key, COUNT(*) AS count
+        FROM erp_payroll
+        WHERE deleted = 0 AND status = 0
+        <if test="projectId != null">AND scope_type = 'PROJECT' AND scope_id = #{projectId}</if>
+        <if test="projectId != null">
+        UNION ALL
+        SELECT 'PAYROLL_DRAFT_EXTRA_GLOBAL' AS biz_key, COUNT(*) AS count
+        FROM erp_payroll
+        WHERE deleted = 0 AND status = 0 AND scope_type IN ('ALL', 'TEAM')
+        </if>
+        UNION ALL
+        SELECT 'MACHINE_SETTLEMENT_DRAFT' AS biz_key, COUNT(*) AS count
+        FROM erp_machine_settlement s
+        WHERE s.deleted = 0 AND s.status = 0
+        <if test="projectId != null">
+          AND (s.project_id = #{projectId}
+            OR EXISTS (SELECT 1 FROM erp_machine_settlement_item i
+                       WHERE i.settlement_id = s.id AND i.deleted = 0 AND i.project_id = #{projectId}))
+        </if>
+        UNION ALL
+        SELECT 'PAYMENT_PENDING' AS biz_key, COUNT(*) AS count
+        FROM erp_fin_payment p
+        WHERE p.deleted = 0 AND p.status IN (0, 10)
+        <if test="projectId != null">
+          AND (p.project_id = #{projectId}
+            OR EXISTS (SELECT 1 FROM erp_fin_payment_item pi
+                       WHERE pi.payment_id = p.id AND pi.deleted = 0 AND pi.project_id = #{projectId})
+            OR EXISTS (SELECT 1 FROM erp_fin_payment_item_project pip
+                       WHERE pip.payment_id = p.id AND pip.deleted = 0 AND pip.project_id = #{projectId}))
+        </if>
+    </select>
+
+    <select id="selectAiGatewayPendingCount" resultType="java.lang.Long">
+        SELECT
+            (SELECT COUNT(*) FROM erp_purchase_in
+             WHERE deleted = 0 AND creator = #{gatewayUserId} AND status = 10
+             <if test="projectId != null">AND project_id = #{projectId}</if>)
+            + (SELECT COUNT(*) FROM erp_purchase_order
+               WHERE deleted = 0 AND creator = #{gatewayUserId} AND status = 10
+               <if test="projectId != null">AND project_id = #{projectId}</if>)
+            + (SELECT COUNT(*) FROM erp_work_log
+               WHERE deleted = 0 AND creator = #{gatewayUserId} AND status IN (0, 5)
+               <if test="projectId != null">AND project_id = #{projectId}</if>)
+            + (SELECT COUNT(*) FROM erp_fin_reimburse
+               WHERE deleted = 0 AND creator = #{gatewayUserId} AND status = 0
+               <if test="projectId != null">AND project_id = #{projectId}</if>)
+            + (SELECT COUNT(*) FROM erp_machine_shift
+               WHERE deleted = 0 AND creator = #{gatewayUserId} AND status = 0
+               <if test="projectId != null">AND project_id = #{projectId}</if>)
+            + (SELECT COUNT(*) FROM erp_eng_change_order
+               WHERE deleted = 0 AND creator = #{gatewayUserId} AND status = 0
+               <if test="projectId != null">AND project_id = #{projectId}</if>)
+            + (SELECT COUNT(*) FROM erp_eng_daily_measure
+               WHERE deleted = 0 AND creator = #{gatewayUserId} AND status = 0
+               <if test="projectId != null">AND project_id = #{projectId}</if>)
+            + (SELECT COUNT(*) FROM erp_stock_in
+               WHERE deleted = 0 AND creator = #{gatewayUserId} AND scene = 'OWNER_SUPPLIED' AND status = 10
+               <if test="projectId != null">AND project_id = #{projectId}</if>)
+            + (SELECT COUNT(*) FROM erp_stock_out
+               WHERE deleted = 0 AND creator = #{gatewayUserId} AND scene = 'OWNER_RETURN' AND status = 10
+               <if test="projectId != null">AND project_id = #{projectId}</if>)
+            <if test="projectId == null">
+            + (SELECT COUNT(*) FROM erp_worker
+               WHERE deleted = 0 AND creator = #{gatewayUserId} AND status = 20)
+            + (SELECT COUNT(*) FROM erp_supplier
+               WHERE deleted = 0 AND creator = #{gatewayUserId} AND status = 1)
+            + (SELECT COUNT(*) FROM erp_purchase_catalog
+               WHERE deleted = 0 AND creator = #{gatewayUserId} AND status = 1)
+            + (SELECT COUNT(*) FROM erp_machine
+               WHERE deleted = 0 AND creator = #{gatewayUserId} AND status = 1)
+            + (SELECT COUNT(*) FROM erp_team
+               WHERE deleted = 0 AND creator = #{gatewayUserId} AND status = 20)
+            </if>
     </select>
 
     <select id="selectActiveProjects"

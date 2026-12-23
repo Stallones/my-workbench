@@ -628,7 +628,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
             </template>
             <template #empty>
               <div
-                class="flex flex-col items-center justify-center gap-2 py-8 text-gray-400"
+                class="flex flex-col items-center justify-center gap-2 py-8 text-muted-foreground"
               >
                 <span>
                   {{

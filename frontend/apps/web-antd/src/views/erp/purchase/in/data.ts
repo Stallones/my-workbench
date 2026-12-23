@@ -6,6 +6,10 @@ import { getDictOptions } from '@vben/hooks';
 import { erpNumberFormatter, erpPriceInputFormatter } from '@vben/utils';
 
 import { z } from '#/adapter/form';
+import {
+  createNumericColumnOptions,
+  getNumericToneClass,
+} from '#/adapter/vxe-table';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 import { getAccountSimpleList } from '#/api/erp/finance/account';
 import { getSupplierSimpleList } from '#/api/erp/purchase/supplier';
@@ -367,6 +371,7 @@ export function useFormItemColumns(
       formatter: 'formatAmount4',
       minWidth: 120,
       fixed: 'right',
+      ...createNumericColumnOptions(),
       visible: formData && formData[0]?.orderItemId !== undefined,
     },
     {
@@ -375,6 +380,7 @@ export function useFormItemColumns(
       formatter: 'formatAmount4',
       minWidth: 120,
       fixed: 'right',
+      ...createNumericColumnOptions(),
       visible: formData && formData[0]?.inCount !== undefined,
     },
     {
@@ -382,20 +388,23 @@ export function useFormItemColumns(
       title: '数量',
       minWidth: 120,
       fixed: 'right',
+      ...createNumericColumnOptions(),
       slots: { default: 'count' },
     },
     {
       field: 'purchasePrice',
-      title: '采购单价',
+      title: '采购单价（元）',
       fixed: 'right',
       minWidth: 120,
+      ...createNumericColumnOptions(),
       slots: { default: 'purchasePrice' },
     },
     {
       field: 'totalProductPrice',
       fixed: 'right',
-      title: '材料金额',
+      title: '材料金额（元）',
       minWidth: 120,
+      ...createNumericColumnOptions(),
       formatter: 'formatAmount2',
     },
     {
@@ -403,20 +412,23 @@ export function useFormItemColumns(
       field: 'taxPercent',
       title: '税率(%)',
       minWidth: 105,
+      ...createNumericColumnOptions(),
       slots: { default: 'taxPercent' },
     },
     {
       fixed: 'right',
       field: 'taxPrice',
-      title: '税额',
+      title: '税额（元）',
       minWidth: 120,
+      ...createNumericColumnOptions(),
       formatter: 'formatAmount2',
     },
     {
       field: 'totalPrice',
       fixed: 'right',
-      title: '含税金额',
+      title: '含税金额（元）',
       minWidth: 120,
+      ...createNumericColumnOptions(),
       formatter: 'formatAmount2',
     },
     {
@@ -562,24 +574,36 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
       title: '总数量',
       formatter: 'formatAmount4',
       minWidth: 120,
+      ...createNumericColumnOptions(),
     },
     {
       field: 'totalPrice',
-      title: '应付金额',
+      title: '应付金额（元）',
       formatter: 'formatAmount2',
       minWidth: 120,
+      ...createNumericColumnOptions(),
     },
     {
       field: 'paymentPrice',
-      title: '已付金额',
+      title: '已付金额（元）',
       formatter: 'formatAmount2',
       minWidth: 120,
+      ...createNumericColumnOptions(),
     },
     {
       field: 'unPaymentPrice',
-      title: '未付金额',
+      title: '未付金额（元）',
+      align: 'right',
+      headerAlign: 'right',
+      className: ({ row }: any) =>
+        getNumericToneClass(
+          Number(row?.totalPrice ?? 0) - Number(row?.paymentPrice ?? 0),
+        ),
       formatter: ({ row }) => {
-        return `${erpNumberFormatter(row.totalPrice - row.paymentPrice, 2)}元`;
+        return erpNumberFormatter(
+          Number(row?.totalPrice ?? 0) - Number(row?.paymentPrice ?? 0),
+          2,
+        );
       },
       minWidth: 120,
     },
@@ -679,24 +703,28 @@ export function useOrderGridColumns(): VxeTableGridOptions['columns'] {
       title: '总数量',
       formatter: 'formatAmount4',
       minWidth: 120,
+      ...createNumericColumnOptions(),
     },
     {
       field: 'inCount',
       title: '入库数量',
       formatter: 'formatAmount4',
       minWidth: 120,
+      ...createNumericColumnOptions(),
     },
     {
       field: 'totalProductPrice',
-      title: '金额合计',
+      title: '金额合计（元）',
       formatter: 'formatAmount2',
       minWidth: 120,
+      ...createNumericColumnOptions(),
     },
     {
       field: 'totalPrice',
-      title: '含税金额',
+      title: '含税金额（元）',
       formatter: 'formatAmount2',
       minWidth: 120,
+      ...createNumericColumnOptions(),
     },
   ];
 }

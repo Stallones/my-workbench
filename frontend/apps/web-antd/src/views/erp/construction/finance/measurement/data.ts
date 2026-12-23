@@ -2,6 +2,7 @@ import type { VbenFormSchema } from '#/adapter/form';
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionOwnerFinanceApi } from '#/api/erp/construction/owner-finance';
 
+import { createNumericColumnOptions } from '#/adapter/vxe-table';
 import { getOwnerContractsByProjectId } from '#/api/erp/construction/owner-finance';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 
@@ -386,37 +387,37 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionOwnerFinanc
     },
     {
       field: 'declaredAmount',
-      title: '申报金额',
-      minWidth: 120,
-      align: 'right',
+      title: '申报金额（元）',
+      minWidth: 130,
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
       field: 'approvedAmount',
-      title: '审定金额',
-      minWidth: 120,
-      align: 'right',
+      title: '审定金额（元）',
+      minWidth: 130,
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
       field: 'deductionAmount',
-      title: '扣款合计',
-      minWidth: 120,
-      align: 'right',
+      title: '扣款合计（元）',
+      minWidth: 130,
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
       field: 'netAmount',
-      title: '净额',
+      title: '净额（元）',
       minWidth: 120,
-      align: 'right',
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
       field: 'monthlyRetentionRate',
       title: '当月质保金率',
       minWidth: 120,
-      align: 'right',
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatPercent(cellValue),
     },
     {

@@ -33,7 +33,11 @@ import {
   saveAndLockWorkLog,
 } from '#/api/erp/construction/labor';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
-import { resolveDefaultProjectId } from '#/views/erp/construction/shared/use-default-project';
+import {
+  getWorkspaceFilterProjectId,
+  rememberWorkspaceProject,
+  resolveDefaultProjectId,
+} from '#/views/erp/construction/shared/use-default-project';
 
 import { useResizablePane } from '../../shared/use-resizable-pane';
 import {
@@ -436,6 +440,7 @@ function handleProjectChange(projectId: number | undefined) {
   }
   confirmDiscardIfDirty(() => {
     checkInProjectId.value = projectId;
+    rememberWorkspaceProject(projectId);
   });
 }
 
@@ -664,7 +669,9 @@ onMounted(async () => {
   projectOptions.value = projects;
   workTypeOptions.value = workTypes;
   if (!checkInProjectId.value) {
-    checkInProjectId.value = resolveDefaultProjectId(projects);
+    checkInProjectId.value =
+      (await getWorkspaceFilterProjectId()) ??
+      resolveDefaultProjectId(projects);
   }
 });
 </script>

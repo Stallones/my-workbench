@@ -40,6 +40,9 @@ public interface ErpOverviewMapper {
 
     List<KeyCountDTO> selectTodoCounts(@Param("projectId") Long projectId);
 
+    Long selectAiGatewayPendingCount(@Param("gatewayUserId") String gatewayUserId,
+                                     @Param("projectId") Long projectId);
+
     List<ProjectRowDTO> selectActiveProjects(@Param("today") LocalDate today,
                                              @Param("monthStart") LocalDate monthStart,
                                              @Param("nextMonthStart") LocalDate nextMonthStart);

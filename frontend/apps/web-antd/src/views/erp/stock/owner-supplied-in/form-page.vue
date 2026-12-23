@@ -42,7 +42,10 @@ import {
 import { getWarehouseSimpleList } from '#/api/erp/stock/warehouse';
 import { FileUpload } from '#/components/upload';
 import { toDateString } from '#/views/erp/construction/shared/date';
-import { resolveDefaultProjectId } from '#/views/erp/construction/shared/use-default-project';
+import {
+  getCreateFormProjectId,
+  resolveDefaultProjectId,
+} from '#/views/erp/construction/shared/use-default-project';
 import OwnerMaterialPicker from '#/views/erp/stock/shared/owner-material-picker.vue';
 import {
   ensureWarehouseOption,
@@ -240,9 +243,11 @@ async function initFromRoute() {
   try {
     const defaultProjectId = await loadBaseOptions();
     if (!editId) {
-      if (defaultProjectId) {
-        header.projectId = defaultProjectId;
-        await loadProjectDependencies(defaultProjectId, false);
+      const initialProjectId =
+        (await getCreateFormProjectId()) ?? defaultProjectId;
+      if (initialProjectId) {
+        header.projectId = initialProjectId;
+        await loadProjectDependencies(initialProjectId, false);
       } else {
         await loadProjectDependencies(undefined, false);
       }

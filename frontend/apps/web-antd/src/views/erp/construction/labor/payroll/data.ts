@@ -2,6 +2,7 @@ import type { VbenFormSchema } from '#/adapter/form';
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionLaborApi } from '#/api/erp/construction/labor';
 
+import { createNumericColumnOptions } from '#/adapter/vxe-table';
 import { getTeamSimpleList } from '#/api/erp/construction/labor';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 
@@ -53,16 +54,16 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionLaborApi.Pa
     },
     {
       field: 'totalGrossAmount',
-      title: '应发合计',
-      minWidth: 130,
-      align: 'right',
+      title: '应发合计（元）',
+      minWidth: 135,
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
       field: 'totalNetAmount',
-      title: '实发合计',
-      minWidth: 130,
-      align: 'right',
+      title: '实发合计（元）',
+      minWidth: 135,
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
@@ -168,49 +169,49 @@ export function usePayrollItemColumns(): VxeTableGridOptions<ErpConstructionLabo
       field: 'normalHours',
       title: '正常工时',
       minWidth: 100,
-      align: 'right',
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatHours(cellValue),
     },
     {
       field: 'overtimeHours',
       title: '加班工时',
       minWidth: 100,
-      align: 'right',
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatHours(cellValue),
     },
     {
       field: 'workAmount',
-      title: '工时金额',
-      minWidth: 110,
-      align: 'right',
+      title: '工时金额（元）',
+      minWidth: 120,
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
       field: 'reimburseAmount',
-      title: '报销并入',
-      minWidth: 110,
-      align: 'right',
+      title: '报销并入（元）',
+      minWidth: 120,
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
       field: 'grossAmount',
-      title: '应发金额',
-      minWidth: 110,
-      align: 'right',
+      title: '应发金额（元）',
+      minWidth: 120,
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
       field: 'deductionAmount',
-      title: '扣款金额',
-      minWidth: 120,
-      align: 'right',
+      title: '扣款金额（元）',
+      minWidth: 130,
+      ...createNumericColumnOptions(),
       slots: { default: 'deductionAmount' },
     },
     {
       field: 'netAmount',
-      title: '实发金额',
-      minWidth: 110,
-      align: 'right',
+      title: '实发金额（元）',
+      minWidth: 120,
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {

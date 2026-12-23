@@ -16,6 +16,7 @@ export namespace ErpOverviewApi {
   export interface TodoItem {
     key: string;
     count: number;
+    extraGlobalCount?: null | number;
   }
 
   export interface AttendanceTrendItem {

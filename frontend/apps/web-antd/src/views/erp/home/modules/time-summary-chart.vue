@@ -86,29 +86,45 @@ const initData = async () => {
   purchaseTimeSummaryList.value = await getPurchaseTimeSummary();
 };
 
-/** 监听数据变化并更新图表 */
+/** 构建图表配置 */
+const buildChartOptions = (
+  val: ErpPurchaseStatisticsApi.PurchaseTimeSummaryRespVO[],
+): EChartsOption => {
+  const xAxisData = val.map((item) => item.time);
+  const seriesData = val.map((item) => item.price);
+  return {
+    ...lineChartOptions,
+    toolbox: {
+      ...lineChartOptions.toolbox,
+      feature: {
+        ...(lineChartOptions.toolbox as any)?.feature,
+        saveAsImage: {
+          show: true,
+          name: props.title,
+        },
+      },
+    },
+    xAxis: {
+      ...lineChartOptions.xAxis,
+      data: xAxisData,
+    },
+    series: [
+      {
+        ...(lineChartOptions.series as any)[0],
+        data: seriesData,
+      },
+    ],
+  };
+};
+
+/** 监听数据变化与标题变化并更新图表（标题变更不重拉接口） */
 watch(
-  () => purchaseTimeSummaryList.value,
-  (val) => {
+  [() => purchaseTimeSummaryList.value, () => props.title],
+  ([val]) => {
     if (!val || val.length === 0) {
       return;
     }
-    const xAxisData = val.map((item) => item.time);
-    const seriesData = val.map((item) => item.price);
-    const options = {
-      ...lineChartOptions,
-      xAxis: {
-        ...lineChartOptions.xAxis,
-        data: xAxisData,
-      },
-      series: [
-        {
-          ...(lineChartOptions.series as any)[0],
-          data: seriesData,
-        },
-      ],
-    };
-    renderEcharts(options);
+    renderEcharts(buildChartOptions(val));
   },
   { immediate: true },
 );

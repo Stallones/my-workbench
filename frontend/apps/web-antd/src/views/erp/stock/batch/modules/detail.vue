@@ -6,7 +6,7 @@ import { ref } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 
-import { useVbenVxeGrid } from '#/adapter/vxe-table';
+import { createNumericColumnOptions, useVbenVxeGrid } from '#/adapter/vxe-table';
 import { getStockBatch } from '#/api/erp/stock/ledger';
 
 const batch = ref<ErpStockLedgerApi.StockBatch>({});
@@ -23,30 +23,35 @@ const [Grid, gridApi] = useVbenVxeGrid({
         field: 'inCount',
         title: '入库数量',
         minWidth: 120,
+        ...createNumericColumnOptions(),
         formatter: 'formatAmount3',
       },
       {
         field: 'remainCount',
         title: '剩余数量',
         minWidth: 120,
+        ...createNumericColumnOptions(),
         formatter: 'formatAmount3',
       },
       {
         field: 'unitPrice',
-        title: '单价',
+        title: '单价（元）',
         minWidth: 110,
+        ...createNumericColumnOptions(),
         formatter: 'formatAmount2',
       },
       {
         field: 'unitCostTaxIncl',
-        title: '含税单位成本',
+        title: '含税单位成本（元）',
         minWidth: 140,
+        ...createNumericColumnOptions(),
         formatter: 'formatAmount2',
       },
       {
         field: 'amountTaxIncl',
-        title: '含税金额',
+        title: '含税金额（元）',
         minWidth: 130,
+        ...createNumericColumnOptions(),
         formatter: 'formatAmount2',
       },
     ] as VxeTableGridOptions['columns'],

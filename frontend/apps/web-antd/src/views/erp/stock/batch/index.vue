@@ -12,7 +12,7 @@ import { getDictOptions } from '@vben/hooks';
 
 import { Button } from 'ant-design-vue';
 
-import { useVbenVxeGrid } from '#/adapter/vxe-table';
+import { createNumericColumnOptions, useVbenVxeGrid } from '#/adapter/vxe-table';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 import { getStockBatchPage } from '#/api/erp/stock/ledger';
 import { getWarehouseSimpleList } from '#/api/erp/stock/warehouse';
@@ -173,8 +173,9 @@ function useGridColumns(): VxeTableGridOptions['columns'] {
     },
     {
       field: 'totalAmountTaxIncl',
-      title: '含税总额',
+      title: '含税总额（元）',
       minWidth: 120,
+      ...createNumericColumnOptions(),
       formatter: 'formatAmount2',
     },
     {

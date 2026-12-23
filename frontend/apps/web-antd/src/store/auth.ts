@@ -22,6 +22,7 @@ import {
   socialLogin,
 } from '#/api';
 import { $t } from '#/locales';
+import { invalidateDefaultProjectCache } from '#/views/erp/construction/shared/use-default-project';
 
 export const useAuthStore = defineStore('auth', () => {
   const accessStore = useAccessStore();
@@ -72,6 +73,7 @@ export const useAuthStore = defineStore('auth', () => {
         accessStore.setRefreshToken(refreshToken);
         // 新登录身份：废弃旧字典缓存与进行中的请求，重新加载（失败不影响登录）
         void refreshDicts();
+        invalidateDefaultProjectCache();
 
         // 获取用户信息并存储到 userStore、accessStore 中
         // TODO @芋艿：清理掉 accessCodes 相关的逻辑
@@ -121,6 +123,7 @@ export const useAuthStore = defineStore('auth', () => {
       // 不做任何处理
     }
     resetAllStores();
+    invalidateDefaultProjectCache();
     accessStore.setLoginExpired(false);
 
     // 已经在登录页时不能再带 redirect：此时 currentRoute.fullPath 就是登录页本身，

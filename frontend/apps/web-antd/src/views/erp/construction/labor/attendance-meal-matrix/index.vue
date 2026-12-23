@@ -27,7 +27,11 @@ import dayjs from 'dayjs';
 
 import { getAttendanceMealMatrixMonthly } from '#/api/erp/construction/labor/attendance-meal-matrix';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
-import { resolveDefaultProjectId } from '#/views/erp/construction/shared/use-default-project';
+import {
+  getWorkspaceFilterProjectId,
+  rememberWorkspaceProject,
+  resolveDefaultProjectId,
+} from '#/views/erp/construction/shared/use-default-project';
 
 import {
   createEmptySplit,
@@ -321,11 +325,13 @@ async function loadProjects() {
     }
     projectsLoading.value = false;
     projects.value = Array.isArray(list) ? list : [];
+    const workspaceProjectId = await getWorkspaceFilterProjectId();
     const defaultProjectId = resolveDefaultProjectId(projects.value);
     const firstProjectId = projects.value.find(
       (project) => typeof project.id === 'number',
     )?.id;
-    const nextProjectId = defaultProjectId ?? firstProjectId;
+    const nextProjectId =
+      workspaceProjectId ?? defaultProjectId ?? firstProjectId;
 
     matrix.value = null;
     projectMeta.value = null;
@@ -383,6 +389,7 @@ function handleProjectChange(value: unknown) {
     return;
   }
   projectId.value = nextProjectId;
+  rememberWorkspaceProject(nextProjectId);
   matrix.value = null;
   projectMeta.value = null;
   selectedMonth.value = undefined;

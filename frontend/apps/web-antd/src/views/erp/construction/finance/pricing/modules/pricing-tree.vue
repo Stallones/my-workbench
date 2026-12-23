@@ -10,7 +10,11 @@ import { Input, Spin, Tree } from 'ant-design-vue';
 import { getOwnerContractsByProjectId } from '#/api/erp/construction/owner-finance';
 import { getPricingCategoryCounts } from '#/api/erp/construction/pricing';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
-import { resolveDefaultProjectId } from '#/views/erp/construction/shared/use-default-project';
+import {
+  getWorkspaceFilterProjectId,
+  rememberWorkspaceProject,
+  resolveDefaultProjectId,
+} from '#/views/erp/construction/shared/use-default-project';
 
 import { PRICING_CATEGORY_OPTIONS } from '../data';
 
@@ -59,7 +63,11 @@ function createTitle(displayText: string, tooltip: string, count?: number) {
       [
         h('span', { class: 'truncate' }, displayText),
         count !== undefined && count > 0
-          ? h('span', { class: 'shrink-0 text-xs text-gray-400' }, `${count}`)
+          ? h(
+              'span',
+              { class: 'shrink-0 text-xs text-muted-foreground' },
+              `${count}`,
+            )
           : null,
       ],
     );
@@ -172,6 +180,9 @@ function handleSelect(_keys: unknown[], info: any) {
   }
   const node = (info.node.dataRef ?? info.node) as PricingTreeNode;
   selectedKeys.value = [node.key];
+  if (node.projectId !== undefined) {
+    rememberWorkspaceProject(node.projectId);
+  }
   emit('select', toSelection(node));
 }
 
@@ -252,12 +263,17 @@ async function loadTree(
           {
             key: `contract-${contract.id}`,
             level: 'contract',
+            isLeaf: categoryNodes.length === 0,
             projectId: project.id!,
             projectName: project.name,
             contractId: contract.id,
             contractName: contractDisplayName,
             searchText: fullTitle,
-            title: createTitle(contractDisplayName, fullTitle, contractTotal),
+            title: createTitle(
+              contractDisplayName,
+              `${fullTitle}（${contractTotal} 项）`,
+              contractTotal,
+            ),
             children: categoryNodes,
           },
         ];
@@ -266,10 +282,15 @@ async function loadTree(
       return {
         key: `project-${project.id}`,
         level: 'project',
+        isLeaf: contractNodes.length === 0,
         projectId: project.id!,
         projectName: project.name,
         searchText: project.name,
-        title: createTitle(project.name, project.name, projectTotal),
+        title: createTitle(
+          project.name,
+          `${project.name}（${projectTotal} 项）`,
+          projectTotal,
+        ),
         children: contractNodes,
       };
     });
@@ -291,8 +312,10 @@ async function loadTree(
       }
     }
 
-    // 首次默认选中默认项目（若无默认项目则第一个项目）下的第一个合同（如无合同则选中该项目）
-    const defaultProjectId = resolveDefaultProjectId(projects);
+    // 首次默认选中全局记忆/默认项目（若无则第一个项目）下的第一个合同（如无合同则选中该项目）
+    const workspaceProjectId = await getWorkspaceFilterProjectId();
+    const defaultProjectId =
+      workspaceProjectId ?? resolveDefaultProjectId(projects);
     const firstProject =
       (defaultProjectId
         ? nodes.find((node) => node.projectId === defaultProjectId)
@@ -320,28 +343,33 @@ onMounted(() => {
 </script>
 
 <template>
-  <div>
-    <Input
-      v-model:value="searchValue"
-      allow-clear
-      class="w-full"
-      placeholder="搜索项目 / 合同 / 分类"
-    >
-      <template #prefix>
-        <IconifyIcon class="size-4" icon="lucide:search" />
-      </template>
-    </Input>
-    <Spin :spinning="loading" wrapper-class-name="w-full">
+  <div class="flex h-full flex-col">
+    <div class="mb-2">
+      <Input
+        v-model:value="searchValue"
+        allow-clear
+        placeholder="搜索项目 / 合同 / 分类"
+        size="small"
+      >
+        <template #prefix>
+          <IconifyIcon icon="ant-design:search-outlined" />
+        </template>
+      </Input>
+    </div>
+    <Spin :spinning="loading" wrapper-class-name="flex-1 min-h-0 overflow-auto">
       <Tree
         v-if="treeData.length > 0"
         v-model:expanded-keys="expandedKeys"
         v-model:selected-keys="selectedKeys"
+        :show-line="{ showLeafIcon: false }"
         :tree-data="treeData as any"
         block-node
-        class="mt-3"
         @select="handleSelect"
       />
-      <div v-else-if="!loading" class="py-6 text-center text-xs text-gray-400">
+      <div
+        v-else-if="!loading"
+        class="py-6 text-center text-xs text-muted-foreground"
+      >
         暂无项目或合同
       </div>
     </Spin>

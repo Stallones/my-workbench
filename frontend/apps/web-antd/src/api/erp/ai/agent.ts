@@ -4,6 +4,14 @@ import { useAccessStore } from '@vben/stores';
 import { requestClient } from '#/api/request';
 
 export namespace ErpAgentApi {
+  export interface AgentPageContext {
+    routePath?: string;
+    routeTitle?: string;
+    docType?: string;
+    docId?: number;
+    docNo?: string;
+  }
+
   export interface AgentStatusInfo {
     modelReady: boolean;
     activeModelName?: string;
@@ -363,6 +371,7 @@ export async function streamAgentChat(
   params: {
     files?: File[];
     message?: string;
+    pageContext?: ErpAgentApi.AgentPageContext;
     projectId?: number;
     sessionKey?: string;
   },
@@ -377,6 +386,9 @@ export async function streamAgentChat(
   }
   if (params.projectId !== undefined && params.projectId !== null) {
     formData.append('projectId', String(params.projectId));
+  }
+  if (params.pageContext) {
+    formData.append('pageContext', JSON.stringify(params.pageContext));
   }
   if (params.files?.length) {
     for (const file of params.files) {

@@ -5,6 +5,7 @@ import { DICT_TYPE } from '@vben/constants';
 import { erpPriceInputFormatter } from '@vben/utils';
 
 import { z } from '#/adapter/form';
+import { createNumericColumnOptions } from '#/adapter/vxe-table';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 import { getAccountSimpleList } from '#/api/erp/finance/account';
 import { getSupplierSimpleList } from '#/api/erp/purchase/supplier';
@@ -297,6 +298,7 @@ export function useFormItemColumns(
       formatter: 'formatAmount3',
       minWidth: 120,
       fixed: 'right',
+      ...createNumericColumnOptions(),
       visible: formData && formData[0]?.inCount !== undefined,
     },
     {
@@ -305,6 +307,7 @@ export function useFormItemColumns(
       formatter: 'formatAmount3',
       minWidth: 120,
       fixed: 'right',
+      ...createNumericColumnOptions(),
       visible: formData && formData[0]?.returnCount !== undefined,
     },
     {
@@ -312,20 +315,23 @@ export function useFormItemColumns(
       title: '退货数量',
       minWidth: 120,
       fixed: 'right',
+      ...createNumericColumnOptions(),
       slots: { default: 'count' },
     },
     {
       field: 'purchasePrice',
-      title: '采购单价',
+      title: '采购单价（元）',
       fixed: 'right',
       minWidth: 120,
+      ...createNumericColumnOptions(),
       slots: { default: 'purchasePrice' },
     },
     {
       field: 'totalProductPrice',
       fixed: 'right',
-      title: '材料金额',
+      title: '材料金额（元）',
       minWidth: 120,
+      ...createNumericColumnOptions(),
       formatter: 'formatAmount2',
     },
     {
@@ -333,20 +339,23 @@ export function useFormItemColumns(
       field: 'taxPercent',
       title: '税率(%)',
       minWidth: 105,
+      ...createNumericColumnOptions(),
       slots: { default: 'taxPercent' },
     },
     {
       fixed: 'right',
       field: 'taxPrice',
-      title: '税额',
+      title: '税额（元）',
       minWidth: 120,
+      ...createNumericColumnOptions(),
       formatter: 'formatAmount2',
     },
     {
       field: 'totalPrice',
       fixed: 'right',
-      title: '含税金额',
+      title: '含税金额（元）',
       minWidth: 120,
+      ...createNumericColumnOptions(),
       formatter: 'formatAmount2',
     },
     {
@@ -451,18 +460,21 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
       title: '总数量',
       formatter: 'formatAmount3',
       minWidth: 120,
+      ...createNumericColumnOptions(),
     },
     {
       field: 'totalPrice',
-      title: '应退金额',
+      title: '应退金额（元）',
       formatter: 'formatAmount2',
       minWidth: 120,
+      ...createNumericColumnOptions(),
     },
     {
       field: 'refundPrice',
-      title: '已退金额',
+      title: '已退金额（元）',
       formatter: 'formatAmount2',
       minWidth: 120,
+      ...createNumericColumnOptions(),
     },
     {
       field: 'status',
@@ -560,12 +572,14 @@ export function useInGridColumns(): VxeTableGridOptions['columns'] {
       title: '总数量',
       formatter: 'formatAmount3',
       minWidth: 120,
+      ...createNumericColumnOptions(),
     },
     {
       field: 'totalPrice',
-      title: '含税金额',
+      title: '含税金额（元）',
       formatter: 'formatAmount2',
       minWidth: 120,
+      ...createNumericColumnOptions(),
     },
   ];
 }

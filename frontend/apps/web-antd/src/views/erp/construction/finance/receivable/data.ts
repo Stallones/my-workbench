@@ -7,6 +7,7 @@ import type { ErpConstructionOwnerFinanceApi } from '#/api/erp/construction/owne
 import { getDictOptions } from '@vben/hooks';
 
 import { z } from '#/adapter/form';
+import { createNumericColumnOptions } from '#/adapter/vxe-table';
 import { getOwnerContractsByProjectId } from '#/api/erp/construction/owner-finance';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 import { getCustomerSimpleList } from '#/api/erp/customer';
@@ -140,37 +141,37 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionOwnerFinanc
     },
     {
       field: 'amount',
-      title: '金额',
+      title: '金额（元）',
       minWidth: 120,
-      align: 'right',
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
       field: 'receivedAmount',
-      title: '已收',
+      title: '已收（元）',
       minWidth: 110,
-      align: 'right',
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
       field: 'unreceivedAmount',
-      title: '未收',
+      title: '未收（元）',
       minWidth: 110,
-      align: 'right',
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
       field: 'pendingReceiptAmount',
-      title: '待出纳确认',
+      title: '待出纳确认（元）',
       minWidth: 160,
-      align: 'right',
+      ...createNumericColumnOptions(),
       slots: { default: 'pendingReceiptAmount' },
     },
     {
       field: 'availableAmount',
-      title: '可发起收款',
-      minWidth: 120,
-      align: 'right',
+      title: '可发起收款（元）',
+      minWidth: 130,
+      ...createNumericColumnOptions(),
       slots: { default: 'availableAmount' },
     },
     {

@@ -4,7 +4,7 @@ import type { ErpConstructionLaborApi } from '#/api/erp/construction/labor';
 
 import { computed, ref } from 'vue';
 
-import { useVbenModal } from '@vben/common-ui';
+import { useVbenDrawer } from '@vben/common-ui';
 
 import {
   Alert,
@@ -105,7 +105,7 @@ const workerSubTableAmount = computed(() =>
   ),
 );
 
-const modalTitle = computed(() => {
+const drawerTitle = computed(() => {
   if (mode.value === 'detail') {
     return detailDoc.value?.no
       ? `每日签证详情 - ${detailDoc.value.no}`
@@ -119,13 +119,14 @@ const modalTitle = computed(() => {
   return '新增每日签证';
 });
 
-const [Modal, modalApi] = useVbenModal({
+const [Drawer, drawerApi] = useVbenDrawer({
+  appendToMain: false,
   onOpenChange: async (isOpen) => {
     if (!isOpen) {
       resetState();
       return;
     }
-    await initModal();
+    await initDrawer();
   },
   async onConfirm() {
     await handleSubmit(false);
@@ -153,8 +154,8 @@ function resetState() {
   activeWorkerCollapse.value = [];
 }
 
-async function initModal() {
-  const data = (modalApi.getData() || {}) as {
+async function initDrawer() {
+  const data = (drawerApi.getData() || {}) as {
     mode?: 'create' | 'detail' | 'edit';
     record?: ErpConstructionEngineeringApi.ChangeOrder;
   };
@@ -162,7 +163,7 @@ async function initModal() {
   await Promise.all([loadProjects(), loadWorkers()]);
 
   if (data.record?.id && (mode.value === 'edit' || mode.value === 'detail')) {
-    modalApi.lock();
+    drawerApi.lock();
     try {
       const detail = await getEngChangeOrder(data.record.id);
       detailDoc.value = detail;
@@ -206,7 +207,7 @@ async function initModal() {
         activeWorkerCollapse.value = ['workers'];
       }
     } finally {
-      modalApi.unlock();
+      drawerApi.unlock();
     }
     return;
   }
@@ -393,7 +394,7 @@ function validateAndBuildPayload(): ErpConstructionEngineeringApi.ChangeOrderSav
 
 async function handleSubmit(confirmImmediately: boolean) {
   if (readonly.value) {
-    await modalApi.close();
+    await drawerApi.close();
     return;
   }
   let payload: ErpConstructionEngineeringApi.ChangeOrderSaveReq;
@@ -405,7 +406,7 @@ async function handleSubmit(confirmImmediately: boolean) {
   }
 
   submitting.value = true;
-  modalApi.lock();
+  drawerApi.lock();
   try {
     if (confirmImmediately) {
       if (mode.value === 'edit' && detailDoc.value?.id) {
@@ -422,13 +423,13 @@ async function handleSubmit(confirmImmediately: boolean) {
       await createEngChangeOrder(payload);
       message.success('每日签证草稿已保存');
     }
-    await modalApi.close();
+    await drawerApi.close();
     emit('success');
   } catch (error: unknown) {
     message.error(getErrorMessage(error, '保存每日签证失败'));
   } finally {
     submitting.value = false;
-    modalApi.unlock();
+    drawerApi.unlock();
   }
 }
 
@@ -455,12 +456,12 @@ const legacyItemColumns = [
 </script>
 
 <template>
-  <Modal
+  <Drawer
     :footer="!readonly"
     :show-cancel-button="false"
     :show-confirm-button="false"
-    :title="modalTitle"
-    class="w-[82vw] max-w-[1100px]"
+    :title="drawerTitle"
+    class="w-[820px] max-w-[92vw]"
   >
     <div class="flex flex-col gap-3">
       <Descriptions
@@ -840,7 +841,7 @@ const legacyItemColumns = [
 
     <template v-if="!readonly" #footer>
       <div class="flex items-center justify-end gap-2">
-        <Button @click="modalApi.close()">取消</Button>
+        <Button @click="drawerApi.close()">取消</Button>
         <Button :loading="submitting" @click="handleSubmit(false)">
           保存草稿
         </Button>
@@ -853,5 +854,5 @@ const legacyItemColumns = [
         </Button>
       </div>
     </template>
-  </Modal>
+  </Drawer>
 </template>

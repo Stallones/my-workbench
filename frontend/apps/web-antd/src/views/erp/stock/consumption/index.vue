@@ -9,7 +9,12 @@ import { Page, useVbenModal } from '@vben/common-ui';
 import { DICT_TYPE } from '@vben/constants';
 import { getDictOptions } from '@vben/hooks';
 
-import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
+import {
+  ACTION_ICON,
+  createNumericColumnOptions,
+  TableAction,
+  useVbenVxeGrid,
+} from '#/adapter/vxe-table';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 import { getConsumptionPage } from '#/api/erp/stock/ledger';
 import { getWarehouseSimpleList } from '#/api/erp/stock/warehouse';
@@ -150,6 +155,7 @@ function useGridColumns(): VxeTableGridOptions['columns'] {
       field: 'quantity',
       title: '消耗数量',
       minWidth: 120,
+      ...createNumericColumnOptions(),
       formatter: 'formatAmount3',
     },
     {

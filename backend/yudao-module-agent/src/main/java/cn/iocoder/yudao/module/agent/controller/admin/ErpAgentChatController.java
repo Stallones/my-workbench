@@ -1,12 +1,15 @@
 package cn.iocoder.yudao.module.agent.controller.admin;
 
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.module.agent.controller.admin.vo.*;
 import cn.iocoder.yudao.module.agent.service.runtime.ErpAgentService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import org.springframework.http.MediaType;
@@ -16,6 +19,8 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
@@ -28,6 +33,8 @@ public class ErpAgentChatController {
 
     @Resource
     private ErpAgentService erpAgentService;
+    @Resource
+    private ObjectMapper objectMapper;
 
     @GetMapping("/status")
     @Operation(summary = "获取 Agent 模型就绪状态与注册工具")
@@ -99,9 +106,22 @@ public class ErpAgentChatController {
             @RequestParam(value = "sessionKey", required = false) String sessionKey,
             @RequestParam(value = "message", required = false) String message,
             @RequestParam(value = "files", required = false) List<MultipartFile> files,
-            @RequestParam(value = "projectId", required = false) Long projectId) {
+            @RequestParam(value = "projectId", required = false) Long projectId,
+            @RequestParam(value = "pageContext", required = false) String pageContext,
+            HttpServletResponse response) throws IOException {
+        final AgentPageContextVO parsedPageContext;
+        try {
+            parsedPageContext = AgentPageContextVO.parseAndValidate(pageContext, objectMapper);
+        } catch (ServiceException ex) {
+            // 绕开 Accept: text/event-stream 下的内容协商失败，确保前端收到标准 400 JSON 错误体
+            response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+            response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+            objectMapper.writeValue(response.getWriter(), CommonResult.error(ex));
+            return null;
+        }
         return erpAgentService.streamChat(
-                SecurityFrameworkUtils.getLoginUserId(), sessionKey, message, files, projectId);
+                SecurityFrameworkUtils.getLoginUserId(), sessionKey, message, files, projectId, parsedPageContext);
     }
 
     @GetMapping(value = "/chat/attach", produces = MediaType.TEXT_EVENT_STREAM_VALUE)

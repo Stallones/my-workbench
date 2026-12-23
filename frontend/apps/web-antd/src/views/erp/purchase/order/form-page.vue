@@ -46,7 +46,10 @@ import {
 import { getWarehouseSimpleList } from '#/api/erp/stock/warehouse';
 import { FileUpload } from '#/components/upload';
 import { toDateString } from '#/views/erp/construction/shared/date';
-import { resolveDefaultProjectId } from '#/views/erp/construction/shared/use-default-project';
+import {
+  getCreateFormProjectId,
+  resolveDefaultProjectId,
+} from '#/views/erp/construction/shared/use-default-project';
 import SupplierSelect from '#/views/erp/purchase/supplier/modules/supplier-select.vue';
 import {
   ensureWarehouseOption,
@@ -381,9 +384,11 @@ async function initFromRoute() {
       if (defaultAccount?.id) {
         header.accountId = defaultAccount.id;
       }
-      if (defaultProjectId) {
-        header.projectId = defaultProjectId;
-        await loadProjectDependencies(defaultProjectId, false);
+      const initialProjectId =
+        (await getCreateFormProjectId()) ?? defaultProjectId;
+      if (initialProjectId) {
+        header.projectId = initialProjectId;
+        await loadProjectDependencies(initialProjectId, false);
       } else {
         await loadProjectDependencies(undefined, false);
       }

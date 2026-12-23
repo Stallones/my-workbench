@@ -6,7 +6,7 @@ import { ref } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { useAccess } from '@vben/access';
-import { Page, useVbenModal } from '@vben/common-ui';
+import { Page, useVbenDrawer } from '@vben/common-ui';
 
 import { Button, Image, message, Segmented, Tag } from 'ant-design-vue';
 
@@ -71,7 +71,7 @@ function goMeasurement() {
   void router.push('/erp/engineering/measurement');
 }
 
-const [FormModal, formModalApi] = useVbenModal({
+const [FormDrawer, formDrawerApi] = useVbenDrawer({
   connectedComponent: Form,
   destroyOnClose: true,
 });
@@ -81,15 +81,15 @@ function handleRefresh() {
 }
 
 function handleCreate() {
-  formModalApi.setData({ mode: 'create' }).open();
+  formDrawerApi.setData({ mode: 'create' }).open();
 }
 
 function handleDetail(row: ErpConstructionEngineeringApi.ChangeOrder) {
-  formModalApi.setData({ mode: 'detail', record: row }).open();
+  formDrawerApi.setData({ mode: 'detail', record: row }).open();
 }
 
 function handleEdit(row: ErpConstructionEngineeringApi.ChangeOrder) {
-  formModalApi.setData({ mode: 'edit', record: row }).open();
+  formDrawerApi.setData({ mode: 'edit', record: row }).open();
 }
 
 async function handleConfirm(row: ErpConstructionEngineeringApi.ChangeOrder) {
@@ -187,7 +187,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
 
 <template>
   <Page auto-content-height>
-    <FormModal @success="handleRefresh" />
+    <FormDrawer @success="handleRefresh" />
     <Grid table-title="每日签证">
       <template #toolbar-actions>
         <div class="ml-3 flex flex-wrap items-center gap-3">

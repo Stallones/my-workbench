@@ -43,7 +43,10 @@ import {
   updateConstructionLog,
 } from '#/api/erp/construction/construction-log';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
-import { resolveDefaultProjectId } from '#/views/erp/construction/shared/use-default-project';
+import {
+  getCreateFormProjectId,
+  resolveDefaultProjectId,
+} from '#/views/erp/construction/shared/use-default-project';
 
 import {
   buildDailyArrivalSummary,
@@ -482,8 +485,14 @@ async function initFromRoute() {
         : [];
       setMaterialRows(detail.materials);
     } else {
+      const workspaceDefaultProjectId = await getCreateFormProjectId();
+      if (seq !== initSeq) {
+        return;
+      }
       const defaultProjectId =
-        resolveDefaultProjectId(projects) ?? projectOptions.value[0]?.value;
+        workspaceDefaultProjectId ??
+        resolveDefaultProjectId(projects) ??
+        projectOptions.value[0]?.value;
       formState.projectId = defaultProjectId;
       if (defaultProjectId) {
         await applyDefaults(defaultProjectId, formState.logDate);

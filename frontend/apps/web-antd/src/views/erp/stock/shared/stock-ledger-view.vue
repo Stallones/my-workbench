@@ -11,7 +11,7 @@ import { erpCountInputFormatter, erpPriceInputFormatter } from '@vben/utils';
 
 import { Tabs } from 'ant-design-vue';
 
-import { useVbenVxeGrid } from '#/adapter/vxe-table';
+import { createNumericColumnOptions, useVbenVxeGrid } from '#/adapter/vxe-table';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 import {
   getProjectStockPage,
@@ -199,7 +199,7 @@ function useGridColumns(): VxeTableGridOptions['columns'] {
         field: 'contractQuantity',
         title: '合同清单量',
         minWidth: 110,
-        align: 'right',
+        ...createNumericColumnOptions(),
         formatter: ({ row }) =>
           row.itemSource === 'PRICING' || row.materialSource === 'CONTRACT'
             ? erpCountInputFormatter(row.contractQuantity) || '-'
@@ -209,28 +209,28 @@ function useGridColumns(): VxeTableGridOptions['columns'] {
         field: 'totalInCount',
         title: '累计到场',
         minWidth: 110,
-        align: 'right',
+        ...createNumericColumnOptions(),
         formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
       },
       {
         field: 'totalReturnCount',
         title: '已退回',
         minWidth: 110,
-        align: 'right',
+        ...createNumericColumnOptions(),
         formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
       },
       {
         field: 'totalConsumeCount',
         title: '累计消耗',
         minWidth: 110,
-        align: 'right',
+        ...createNumericColumnOptions(),
         formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
       },
       {
         field: 'count',
         title: '当前结存',
         minWidth: 110,
-        align: 'right',
+        ...createNumericColumnOptions(),
         formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
       },
     ];
@@ -242,35 +242,35 @@ function useGridColumns(): VxeTableGridOptions['columns'] {
       field: 'totalInCount',
       title: '累计入库',
       minWidth: 110,
-      align: 'right',
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
     },
     {
       field: 'totalReturnCount',
       title: '累计退货',
       minWidth: 110,
-      align: 'right',
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
     },
     {
       field: 'totalConsumeCount',
       title: '累计消耗',
       minWidth: 110,
-      align: 'right',
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
     },
     {
       field: 'count',
       title: '当前结存',
       minWidth: 110,
-      align: 'right',
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
     },
     {
       field: 'valuationAmount',
-      title: '结存估值',
+      title: '结存估值（元）',
       minWidth: 120,
-      align: 'right',
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => erpPriceInputFormatter(cellValue) || '-',
     },
   ];
@@ -286,14 +286,14 @@ function buildBatchColumns(): VxeTableGridOptions['columns'] {
       field: 'inCount',
       title: '入库数量',
       minWidth: 110,
-      align: 'right',
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
     },
     {
       field: 'remainCount',
       title: '当前剩余',
       minWidth: 110,
-      align: 'right',
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
     },
   ];
@@ -301,17 +301,17 @@ function buildBatchColumns(): VxeTableGridOptions['columns'] {
     cols.push(
       {
         field: 'unitCostTaxIncl',
-        title: '含税单价',
+        title: '含税单价（元）',
         minWidth: 110,
-        align: 'right',
+        ...createNumericColumnOptions(),
         formatter: ({ cellValue }) =>
           cellValue === undefined ? '-' : erpPriceInputFormatter(cellValue),
       },
       {
         field: 'valuation',
-        title: '剩余估值',
+        title: '剩余估值（元）',
         minWidth: 120,
-        align: 'right',
+        ...createNumericColumnOptions(),
         formatter: ({ cellValue }) =>
           cellValue === undefined ? '-' : erpPriceInputFormatter(cellValue),
       },
@@ -343,16 +343,14 @@ function buildRecordColumns(): VxeTableGridOptions['columns'] {
       field: 'count',
       title: '变动数量',
       minWidth: 110,
-      align: 'right',
-      className: ({ row }: { row: ErpStockLedgerApi.StockRecord }) =>
-        Number(row.count) < 0 ? 'text-red-500' : 'text-green-600',
+      ...createNumericColumnOptions({ positiveColor: true }),
       formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
     },
     {
       field: 'totalCount',
       title: '变动后结存',
       minWidth: 110,
-      align: 'right',
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
     },
   ];
@@ -360,16 +358,16 @@ function buildRecordColumns(): VxeTableGridOptions['columns'] {
     cols.push(
       {
         field: 'unitCostTaxIncl',
-        title: '含税单价',
+        title: '含税单价（元）',
         minWidth: 110,
-        align: 'right',
+        ...createNumericColumnOptions(),
         formatter: ({ cellValue }) => erpPriceInputFormatter(cellValue) || '-',
       },
       {
         field: 'amountTaxIncl',
-        title: '成本额',
+        title: '成本额（元）',
         minWidth: 120,
-        align: 'right',
+        ...createNumericColumnOptions(),
         formatter: ({ cellValue }) => erpPriceInputFormatter(cellValue) || '-',
       },
     );

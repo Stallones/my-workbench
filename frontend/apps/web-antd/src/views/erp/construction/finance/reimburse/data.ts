@@ -2,6 +2,7 @@ import type { VbenFormSchema } from '#/adapter/form';
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionFinanceApi } from '#/api/erp/construction/finance';
 
+import { createNumericColumnOptions } from '#/adapter/vxe-table';
 import { getMachineSimpleList } from '#/api/erp/construction/machine';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 
@@ -158,9 +159,9 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionFinanceApi.
     },
     {
       field: 'amount',
-      title: '金额',
+      title: '金额（元）',
       width: 110,
-      align: 'right',
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {

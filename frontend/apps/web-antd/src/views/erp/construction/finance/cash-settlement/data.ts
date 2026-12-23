@@ -4,6 +4,7 @@ import type { ErpConstructionFinanceApi } from '#/api/erp/construction/finance';
 
 import { getDictOptions } from '@vben/hooks';
 
+import { getNumericToneClass } from '#/adapter/vxe-table';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 
 import { ERP_OWNER_DICT, toDateString } from '../owner-constants';
@@ -286,9 +287,11 @@ export function useGridColumns(): VxeTableGridOptions<CashSettlementRow>['column
     },
     {
       field: 'amount',
-      title: '应确认金额',
+      title: '应确认金额（元）',
       minWidth: 120,
       align: 'right',
+      headerAlign: 'right',
+      className: ({ row }: any) => getNumericToneClass(getCashAmount(row)),
       slots: { default: 'amount' },
     },
     { field: 'accountName', title: '账户', minWidth: 120 },

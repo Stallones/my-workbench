@@ -4,6 +4,7 @@ import type { ErpConstructionPricingApi } from '#/api/erp/construction/pricing';
 
 import { erpCountInputFormatter } from '@vben/utils';
 
+import { createNumericColumnOptions } from '#/adapter/vxe-table';
 import { getOwnerContractsByProjectId } from '#/api/erp/construction/owner-finance';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 
@@ -403,7 +404,7 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionPricingApi.
       field: 'quantity',
       title: '数量',
       minWidth: 95,
-      align: 'right',
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) =>
         cellValue === null || cellValue === undefined
           ? '-'
@@ -411,16 +412,16 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionPricingApi.
     },
     {
       field: 'unitPrice',
-      title: '价格',
-      minWidth: 105,
-      align: 'right',
+      title: '价格（元）',
+      minWidth: 110,
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
       field: 'amount',
-      title: '合价',
+      title: '合价（元）',
       minWidth: 115,
-      align: 'right',
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
@@ -440,7 +441,7 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionPricingApi.
       field: 'measuredQuantity',
       title: '已计量',
       minWidth: 95,
-      align: 'right',
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) =>
         cellValue === null || cellValue === undefined
           ? '-'

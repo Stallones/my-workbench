@@ -27,7 +27,12 @@ public interface ErpAgentService {
 
     AgentSessionCompactRespVO compactSession(Long userId, AgentSessionCompactReqVO reqVO);
 
-    SseEmitter streamChat(Long userId, String sessionKey, String message, List<MultipartFile> files, Long projectId);
+    default SseEmitter streamChat(Long userId, String sessionKey, String message, List<MultipartFile> files, Long projectId) {
+        return streamChat(userId, sessionKey, message, files, projectId, null);
+    }
+
+    SseEmitter streamChat(Long userId, String sessionKey, String message, List<MultipartFile> files, Long projectId,
+                          AgentPageContextVO pageContext);
 
     SseEmitter attachChat(Long userId, String sessionKey);
 

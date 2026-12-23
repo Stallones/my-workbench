@@ -206,7 +206,8 @@ public class ErpAgentServiceImpl implements ErpAgentService {
     }
 
     @Override
-    public SseEmitter streamChat(Long userId, String rawSessionKey, String message, List<MultipartFile> files, Long projectId) {
+    public SseEmitter streamChat(Long userId, String rawSessionKey, String message, List<MultipartFile> files,
+                                 Long projectId, AgentPageContextVO pageContext) {
         List<MultipartFile> validFiles = filterNonEmptyFiles(files);
         if (StrUtil.isBlank(message) && validFiles.isEmpty()) {
             throw exception(AGENT_CHAT_EMPTY_INPUT);
@@ -274,7 +275,7 @@ public class ErpAgentServiceImpl implements ErpAgentService {
                     agentModelFactory.resolveContextWindow(modelConfig));
             newRun.agent = agent;
 
-            String userPromptText = buildUserTurnText(message, stagedImages);
+            String userPromptText = buildUserTurnText(message, stagedImages, pageContext);
             Msg userMsg = buildUserMsg(userPromptText, stagedImages);
             RuntimeContext runtimeContext = RuntimeContext.builder()
                     .userId(String.valueOf(userId))
@@ -870,20 +871,29 @@ public class ErpAgentServiceImpl implements ErpAgentService {
                 .build();
     }
 
-    private String buildUserTurnText(String rawMessage, List<StagedUploadImage> stagedImages) {
-        StringBuilder sb = new StringBuilder();
+    static String buildUserTurnText(String rawMessage, List<StagedUploadImage> stagedImages, AgentPageContextVO pageContext) {
+        StringBuilder body = new StringBuilder();
         if (StrUtil.isNotBlank(rawMessage)) {
-            sb.append(rawMessage.trim());
-        } else if (!stagedImages.isEmpty()) {
-            sb.append("请按该图片对应默认流程处理。");
+            body.append(rawMessage.trim());
+        } else if (CollUtil.isNotEmpty(stagedImages)) {
+            body.append("请按该图片对应默认流程处理。");
         }
-        for (StagedUploadImage img : stagedImages) {
-            if (!sb.isEmpty()) {
-                sb.append('\n');
+        if (CollUtil.isNotEmpty(stagedImages)) {
+            for (StagedUploadImage img : stagedImages) {
+                if (!body.isEmpty()) {
+                    body.append('\n');
+                }
+                body.append("[本地图片路径: ").append(img.localPath()).append("]");
             }
-            sb.append("[本地图片路径: ").append(img.localPath()).append("]");
         }
-        return sb.toString();
+        String prefix = pageContext != null ? pageContext.formatReadOnlyPrefixBlock() : "";
+        if (StrUtil.isBlank(prefix)) {
+            return body.toString();
+        }
+        if (body.isEmpty()) {
+            return prefix;
+        }
+        return prefix + "\n\n" + body;
     }
 
     private List<MultipartFile> filterNonEmptyFiles(List<MultipartFile> files) {

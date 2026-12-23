@@ -8,10 +8,13 @@ import { useRouter } from 'vue-router';
 
 import { useAccess } from '@vben/access';
 import { Page } from '@vben/common-ui';
+import { IconifyIcon } from '@vben/icons';
 
-import { Card, Select, Spin, Table, Tag } from 'ant-design-vue';
+import { Card, Select, Spin, Table, Tag, Tooltip } from 'ant-design-vue';
 
 import { getErpOverview } from '#/api/erp/statistics/overview';
+import { useErpProjectStore } from '#/store/erp-project';
+import { useProjectSync } from '#/views/erp/construction/shared/use-project-sync';
 
 import AttendanceTrendChart from './modules/attendance-trend-chart.vue';
 import TimeSummaryChart from './modules/time-summary-chart.vue';
@@ -20,74 +23,130 @@ import TimeSummaryChart from './modules/time-summary-chart.vue';
 defineOptions({ name: 'ErpHome' });
 
 interface TodoMeta {
+  group: 'business' | 'finance';
+  highlighted?: boolean;
   key: string;
   path: string;
   permission: string;
   title: string;
 }
 
+interface TodoDisplayItem extends TodoMeta {
+  count: number;
+  extraGlobalCount?: number;
+}
+
 const TODO_META: TodoMeta[] = [
+  // 待人工确认（财务红线）
   {
+    group: 'finance',
+    key: 'PAYMENT_PENDING',
+    path: '/erp/finance/cash-settlement',
+    permission: 'erp:payment:query',
+    title: '付款待审批/过账',
+  },
+  {
+    group: 'finance',
+    key: 'REIMBURSE_PENDING',
+    path: '/erp/reimburse?status=0',
+    permission: 'erp:reimburse:query',
+    title: '报销单待审批',
+  },
+  {
+    group: 'finance',
+    key: 'PAYROLL_DRAFT',
+    path: '/erp/finance/payable-hub?tab=payroll',
+    permission: 'erp:payroll:query',
+    title: '工资单待确认',
+  },
+  {
+    group: 'finance',
+    key: 'MACHINE_SETTLEMENT_DRAFT',
+    path: '/erp/finance/payable-hub?tab=payable',
+    permission: 'erp:machine-settlement:query',
+    title: '机械月结待确认',
+  },
+  {
+    group: 'finance',
+    key: 'MEASUREMENT_PENDING',
+    path: '/erp/engineering/measurement',
+    permission: 'erp:measurement:query',
+    title: '月度计量待审定',
+  },
+  // 业务待办与 AI 待复核（AI 置顶）
+  {
+    group: 'business',
+    highlighted: true,
+    key: 'AI_GATEWAY_PENDING',
+    path: '/ai/mcp-log',
+    permission: 'erp:ai-mcp-log:query',
+    title: 'AI 录入待复核',
+  },
+  {
+    group: 'business',
     key: 'WORK_LOG_PENDING',
     path: '/erp/labor/work-log',
     permission: 'erp:work-log:query',
     title: '记工单待确认',
   },
   {
+    group: 'business',
     key: 'PURCHASE_ORDER_UNAUDITED',
     path: '/erp/purchase/order',
     permission: 'erp:purchase-order:query',
     title: '采购订单待审核',
   },
   {
+    group: 'business',
     key: 'PURCHASE_IN_UNAUDITED',
     path: '/erp/purchase/in',
     permission: 'erp:purchase-in:query',
     title: '采购入库待审核',
   },
   {
+    group: 'business',
     key: 'PURCHASE_RETURN_UNAUDITED',
     path: '/erp/purchase/return',
     permission: 'erp:purchase-return:query',
     title: '采购退货待审核',
   },
   {
+    group: 'business',
     key: 'OWNER_SUPPLIED_IN_UNAUDITED',
     path: '/erp/engineering/owner-supplied-in',
     permission: 'erp:owner-supplied:query',
     title: '甲供入库待审核',
   },
   {
+    group: 'business',
     key: 'OWNER_RETURN_UNAUDITED',
     path: '/erp/engineering/owner-return',
     permission: 'erp:owner-return:query',
     title: '甲供退回待审核',
   },
   {
+    group: 'business',
     key: 'DAILY_MEASURE_DRAFT',
     path: '/erp/engineering/daily-measure',
     permission: 'erp:daily-measure:query',
     title: '每日计量待确认',
   },
   {
+    group: 'business',
     key: 'CHANGE_ORDER_DRAFT',
     path: '/erp/engineering/change-order',
     permission: 'erp:change-order:query',
     title: '每日签证待确认',
   },
   {
-    key: 'MEASUREMENT_PENDING',
-    path: '/erp/engineering/measurement',
-    permission: 'erp:measurement:query',
-    title: '月度计量待审定',
-  },
-  {
+    group: 'business',
     key: 'MACHINE_SHIFT_DRAFT',
     path: '/erp/machine/shift',
     permission: 'erp:machine-shift:query',
     title: '机械台班待确认',
   },
   {
+    group: 'business',
     key: 'WORKER_DISABLED',
     path: '/erp/labor/worker',
     permission: 'erp:worker:query',
@@ -173,61 +232,135 @@ const PROJECT_COLUMNS: TableColumnsType<ErpOverviewApi.ProjectItem> = [
     align: 'right',
     dataIndex: 'monthDailyMeasureAmount',
     key: 'monthDailyMeasureAmount',
-    title: '本月计量产值',
-    width: 150,
+    title: '本月计量产值（元）',
+    width: 170,
   },
   {
     align: 'right',
     dataIndex: 'pendingCount',
     key: 'pendingCount',
     title: '待办数',
-    width: 100,
+    width: 110,
   },
 ];
 
 const router = useRouter();
 const { hasAccessByCodes } = useAccess();
+const erpProjectStore = useErpProjectStore();
 
 const loading = ref(false);
-const selectedProjectId = ref<number | undefined>();
+const showZeroTodos = ref(false);
+const selectedProjectId = ref<number | undefined>(undefined);
 const overview = ref<ErpOverviewApi.OverviewRespVO>();
 
+const canViewProjects = computed(() => hasAccessByCodes(['erp:project:query']));
+const canViewWorkLog = computed(() => hasAccessByCodes(['erp:work-log:query']));
 const canViewStock = computed(() => hasAccessByCodes(['erp:stock:query']));
 
-const projectOptions = computed(() =>
-  (overview.value?.projects ?? []).map((item) => ({
+const projectOptions = computed(() => {
+  const items = (overview.value?.projects ?? []).map((item) => ({
     label: item.name,
     value: item.id,
-  })),
-);
+  }));
+  const currentId = erpProjectStore.currentProjectId;
+  if (
+    currentId !== undefined &&
+    !items.some((item) => item.value === currentId)
+  ) {
+    items.unshift({
+      label: erpProjectStore.currentProjectName || `#${currentId}`,
+      value: currentId,
+    });
+  }
+  return items;
+});
 
-const visibleTodos = computed(() => {
-  const countMap = new Map<string, number>();
+const visibleTodos = computed<TodoDisplayItem[]>(() => {
+  const todoMap = new Map<string, ErpOverviewApi.TodoItem>();
   for (const item of overview.value?.todos ?? []) {
-    countMap.set(item.key, Number(item.count ?? 0));
+    todoMap.set(item.key, item);
   }
   return TODO_META.filter((meta) => hasAccessByCodes([meta.permission])).map(
-    (meta) => ({
-      ...meta,
-      count: countMap.get(meta.key) ?? 0,
-    }),
+    (meta) => {
+      const matched = todoMap.get(meta.key);
+      return {
+        ...meta,
+        count: Number(matched?.count ?? 0),
+        extraGlobalCount:
+          matched?.extraGlobalCount == null
+            ? undefined
+            : Number(matched.extraGlobalCount),
+      };
+    },
   );
 });
 
-const hasPendingTodo = computed(() =>
-  visibleTodos.value.some((item) => item.count > 0),
+function isActionableTodo(item: TodoDisplayItem) {
+  if (item.count > 0) {
+    return true;
+  }
+  return item.key === 'PAYROLL_DRAFT' && (item.extraGlobalCount ?? 0) > 0;
+}
+
+const hasHiddenZeroTodos = computed(() =>
+  visibleTodos.value.some((item) => !isActionableTodo(item)),
 );
+
+const financeTodos = computed(() => {
+  const list = visibleTodos.value.filter((item) => item.group === 'finance');
+  return showZeroTodos.value ? list : list.filter(isActionableTodo);
+});
+
+const businessTodos = computed(() => {
+  const list = visibleTodos.value.filter((item) => item.group === 'business');
+  return showZeroTodos.value ? list : list.filter(isActionableTodo);
+});
+
+const totalVisibleTodoCount = computed(() => visibleTodos.value.length);
 
 const visibleQuickEntries = computed(() =>
   QUICK_ENTRIES.filter((entry) => hasAccessByCodes([entry.permission])),
 );
 
-function formatMoney(value?: null | number) {
+function formatAmountNumber(value?: null | number) {
   const num = Number(value ?? 0);
-  return `¥${num.toLocaleString('zh-CN', {
+  return num.toLocaleString('zh-CN', {
     maximumFractionDigits: 2,
     minimumFractionDigits: 2,
-  })}`;
+  });
+}
+
+function formatMoney(value?: null | number) {
+  return `¥${formatAmountNumber(value)}`;
+}
+
+function getTodoCardClass(item: TodoDisplayItem) {
+  if (item.group === 'finance') {
+    if (item.count > 0) {
+      return 'cursor-pointer border-destructive/40 bg-destructive/5 hover:border-destructive/70 hover:bg-destructive/10';
+    }
+    if (isActionableTodo(item)) {
+      return 'cursor-pointer border-destructive/30 bg-card hover:border-destructive/60 hover:bg-destructive/5';
+    }
+    return 'cursor-pointer border-border bg-muted/20 opacity-70 hover:opacity-100 hover:border-destructive/40';
+  }
+  if (item.highlighted && item.count > 0) {
+    return 'cursor-pointer border-primary/50 bg-primary/5 hover:border-primary hover:bg-primary/10';
+  }
+  if (item.count > 0) {
+    return 'cursor-pointer border-primary/40 bg-primary/5 hover:border-primary hover:bg-primary/10';
+  }
+  return 'cursor-pointer border-border bg-muted/20 opacity-70 hover:opacity-100 hover:border-primary/40';
+}
+
+function getTodoTagColor(item: TodoDisplayItem) {
+  if (item.count <= 0) {
+    return 'default';
+  }
+  if (item.group === 'finance') {
+    return 'error';
+  }
+  return 'processing';
 }
 
 function formatDays(value?: null | number) {
@@ -249,18 +382,37 @@ async function loadOverview() {
 }
 
 function handleProjectChange(val: number | undefined) {
-  selectedProjectId.value = val;
+  const nextId =
+    typeof val === 'number' && Number.isSafeInteger(val) && val > 0
+      ? val
+      : undefined;
+  selectedProjectId.value = nextId;
+  erpProjectStore.setCurrentProject(nextId);
+  markSynced(erpProjectStore.currentProjectId);
   void loadOverview();
 }
 
 function handleSelectProjectRow(projectId: number) {
-  selectedProjectId.value =
-    selectedProjectId.value === projectId ? undefined : projectId;
-  void loadOverview();
+  handleProjectChange(
+    selectedProjectId.value === projectId ? undefined : projectId,
+  );
 }
 
-onMounted(() => {
+let projectReady = false;
+const { markSynced } = useProjectSync((nextId) => {
+  if (!projectReady) {
+    return;
+  }
+  selectedProjectId.value = nextId;
   void loadOverview();
+});
+
+onMounted(async () => {
+  await erpProjectStore.init();
+  selectedProjectId.value = erpProjectStore.currentProjectId;
+  markSynced(erpProjectStore.currentProjectId);
+  projectReady = true;
+  await loadOverview();
 });
 </script>
 
@@ -295,43 +447,63 @@ onMounted(() => {
           </header>
 
           <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <div class="rounded-xl border border-border bg-card p-4 shadow-sm">
+            <component
+              :is="canViewProjects ? 'button' : 'div'"
+              :type="canViewProjects ? 'button' : undefined"
+              class="rounded-xl border border-border bg-card p-4 text-left shadow-sm"
+              :class="
+                canViewProjects
+                  ? 'cursor-pointer transition-colors hover:border-primary/50 hover:bg-primary/5'
+                  : ''
+              "
+              @click="canViewProjects && router.push('/erp/project/list')"
+            >
               <div class="text-xs text-muted-foreground">在建项目</div>
-              <div class="mt-2 text-2xl font-semibold">
+              <div class="mt-2 text-2xl font-semibold tabular-nums">
                 {{ overview?.kpi?.projectActive ?? 0 }}
               </div>
-              <div class="mt-1 text-xs text-muted-foreground">
+              <div class="mt-1 text-xs text-muted-foreground tabular-nums">
                 共 {{ overview?.kpi?.projectTotal ?? 0 }} 个，未开工
                 {{ overview?.kpi?.projectNotStarted ?? 0 }} 个
               </div>
-            </div>
+            </component>
 
-            <div class="rounded-xl border border-border bg-card p-4 shadow-sm">
+            <component
+              :is="canViewWorkLog ? 'button' : 'div'"
+              :type="canViewWorkLog ? 'button' : undefined"
+              class="rounded-xl border border-border bg-card p-4 text-left shadow-sm"
+              :class="
+                canViewWorkLog
+                  ? 'cursor-pointer transition-colors hover:border-primary/50 hover:bg-primary/5'
+                  : ''
+              "
+              @click="canViewWorkLog && router.push('/erp/labor/work-log')"
+            >
               <div class="text-xs text-muted-foreground">今日出勤</div>
-              <div class="mt-2 text-2xl font-semibold">
+              <div class="mt-2 text-2xl font-semibold tabular-nums">
                 {{ overview?.kpi?.todayAttendance ?? 0 }} 人
               </div>
-              <div class="mt-1 text-xs text-muted-foreground">
+              <div class="mt-1 text-xs text-muted-foreground tabular-nums">
                 在职工人 {{ overview?.kpi?.workerActive ?? 0 }} 人
               </div>
-            </div>
+            </component>
 
             <div class="rounded-xl border border-border bg-card p-4 shadow-sm">
               <div class="text-xs text-muted-foreground">本月采购入库</div>
-              <div class="mt-2 text-2xl font-semibold">
+              <div class="mt-2 text-2xl font-semibold tabular-nums">
                 {{ formatMoney(overview?.kpi?.monthPurchaseInAmount) }}
               </div>
-              <div class="mt-1 text-xs text-muted-foreground">
+              <div class="mt-1 text-xs text-muted-foreground tabular-nums">
                 已审核入库 {{ overview?.kpi?.monthPurchaseInCount ?? 0 }} 单
               </div>
             </div>
 
             <div class="rounded-xl border border-border bg-card p-4 shadow-sm">
               <div class="text-xs text-muted-foreground">本月每日计量产值</div>
-              <div class="mt-2 text-2xl font-semibold">
+              <div class="mt-2 text-2xl font-semibold tabular-nums">
                 {{ formatMoney(overview?.kpi?.monthDailyMeasureAmount) }}
               </div>
-              <div class="mt-1 text-xs text-muted-foreground">
+              <div class="mt-1 text-xs text-muted-foreground tabular-nums">
                 本月确认机械台班
                 {{ formatDays(overview?.kpi?.monthShiftDays) }} 天
               </div>
@@ -341,38 +513,113 @@ onMounted(() => {
           <section
             class="rounded-xl border border-border bg-card p-4 shadow-sm"
           >
-            <div class="flex items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 class="text-base font-semibold">待办事项</h2>
+                <h2 class="text-base font-semibold">待办收件箱</h2>
                 <p class="mt-1 text-xs text-muted-foreground">
-                  按当前账号权限统计待审核与草稿单据，点击高亮项可前往处理。
+                  按当前账号权限统计待审核与草稿单据，点击卡片可前往处理。
+                </p>
+              </div>
+              <button
+                v-if="hasHiddenZeroTodos"
+                type="button"
+                class="cursor-pointer rounded-md border border-border bg-background px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+                @click="showZeroTodos = !showZeroTodos"
+              >
+                {{
+                  showZeroTodos
+                    ? '收起零项'
+                    : `展开全部（${totalVisibleTodoCount}）`
+                }}
+              </button>
+            </div>
+
+            <div class="mt-3 grid gap-4 lg:grid-cols-2">
+              <!-- 左栏：财务红线待人工确认 -->
+              <div class="flex flex-col gap-2 rounded-lg border border-border bg-muted/10 p-3">
+                <div class="flex items-center justify-between">
+                  <h3 class="text-sm font-semibold text-foreground">
+                    待人工确认（财务红线）
+                  </h3>
+                  <span class="text-xs text-muted-foreground tabular-nums">
+                    {{ financeTodos.length }} 项
+                  </span>
+                </div>
+                <div v-if="financeTodos.length > 0" class="flex flex-col gap-2">
+                  <button
+                    v-for="item in financeTodos"
+                    :key="item.key"
+                    type="button"
+                    class="flex items-start justify-between gap-3 rounded-lg border p-3 text-left transition-colors"
+                    :class="getTodoCardClass(item)"
+                    @click="router.push(item.path)"
+                  >
+                    <div class="min-w-0 flex-1">
+                      <div class="text-sm font-medium text-foreground">
+                        {{ item.title }}
+                      </div>
+                      <div
+                        v-if="
+                          item.key === 'PAYROLL_DRAFT' &&
+                          item.extraGlobalCount &&
+                          item.extraGlobalCount > 0
+                        "
+                        class="mt-1 text-xs text-muted-foreground tabular-nums"
+                      >
+                        另有 {{ item.extraGlobalCount }} 张全局/班组工资单待确认
+                      </div>
+                    </div>
+                    <Tag
+                      :color="getTodoTagColor(item)"
+                      class="shrink-0 tabular-nums"
+                    >
+                      {{ item.count }}
+                    </Tag>
+                  </button>
+                </div>
+                <p v-else class="py-3 text-xs text-muted-foreground">
+                  当前无待处理项
+                </p>
+              </div>
+
+              <!-- 右栏：业务待办与 AI 待复核 -->
+              <div class="flex flex-col gap-2 rounded-lg border border-border bg-muted/10 p-3">
+                <div class="flex items-center justify-between">
+                  <h3 class="text-sm font-semibold text-foreground">
+                    业务待办与 AI 待复核
+                  </h3>
+                  <span class="text-xs text-muted-foreground tabular-nums">
+                    {{ businessTodos.length }} 项
+                  </span>
+                </div>
+                <div
+                  v-if="businessTodos.length > 0"
+                  class="flex flex-col gap-2"
+                >
+                  <button
+                    v-for="item in businessTodos"
+                    :key="item.key"
+                    type="button"
+                    class="flex items-center justify-between gap-3 rounded-lg border p-3 text-left transition-colors"
+                    :class="getTodoCardClass(item)"
+                    @click="router.push(item.path)"
+                  >
+                    <span class="text-sm font-medium text-foreground">
+                      {{ item.title }}
+                    </span>
+                    <Tag
+                      :color="getTodoTagColor(item)"
+                      class="shrink-0 tabular-nums"
+                    >
+                      {{ item.count }}
+                    </Tag>
+                  </button>
+                </div>
+                <p v-else class="py-3 text-xs text-muted-foreground">
+                  当前无待处理项
                 </p>
               </div>
             </div>
-            <div
-              v-if="hasPendingTodo"
-              class="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
-            >
-              <button
-                v-for="item in visibleTodos"
-                :key="item.key"
-                type="button"
-                :disabled="item.count === 0"
-                class="flex items-center justify-between rounded-lg border p-3 text-left transition-colors"
-                :class="
-                  item.count > 0
-                    ? 'cursor-pointer border-primary/40 bg-primary/5 hover:border-primary hover:bg-primary/10'
-                    : 'cursor-default border-border bg-muted/20 opacity-60'
-                "
-                @click="item.count > 0 && router.push(item.path)"
-              >
-                <span class="text-sm font-medium">{{ item.title }}</span>
-                <Tag :color="item.count > 0 ? 'processing' : 'default'">
-                  {{ item.count }}
-                </Tag>
-              </button>
-            </div>
-            <p v-else class="mt-3 text-sm text-muted-foreground">暂无待办</p>
           </section>
 
           <div class="grid gap-4 lg:grid-cols-2">
@@ -380,7 +627,13 @@ onMounted(() => {
               :attendance-trend="overview?.attendanceTrend ?? []"
               title="近 7 天出勤人数趋势"
             />
-            <TimeSummaryChart title="近 6 个月采购入库" />
+            <TimeSummaryChart
+              :title="
+                selectedProjectId !== undefined
+                  ? '近 6 个月采购入库（全部项目）'
+                  : '近 6 个月采购入库'
+              "
+            />
           </div>
 
           <Card title="未开工与在建项目">
@@ -391,6 +644,21 @@ onMounted(() => {
               row-key="id"
               size="small"
             >
+              <template #headerCell="{ column }">
+                <template v-if="column.key === 'pendingCount'">
+                  <Tooltip
+                    title="仅含该项目现场/业务待办数（不含跨项目财务红线待办）"
+                  >
+                    <span class="inline-flex cursor-help items-center gap-1">
+                      待办数
+                      <IconifyIcon
+                        class="size-3.5 text-muted-foreground"
+                        icon="ant-design:question-circle-outlined"
+                      />
+                    </span>
+                  </Tooltip>
+                </template>
+              </template>
               <template #bodyCell="{ column, record }">
                 <template v-if="column.key === 'name'">
                   <button
@@ -413,16 +681,19 @@ onMounted(() => {
                   </Tag>
                 </template>
                 <template v-else-if="column.key === 'startDate'">
-                  {{ record.startDate || '-' }}
+                  <span class="tabular-nums">{{ record.startDate || '-' }}</span>
                 </template>
                 <template v-else-if="column.key === 'todayAttendance'">
-                  {{ record.todayAttendance ?? 0 }} 人
+                  <span class="tabular-nums">{{ record.todayAttendance ?? 0 }} 人</span>
                 </template>
                 <template v-else-if="column.key === 'monthDailyMeasureAmount'">
-                  {{ formatMoney(record.monthDailyMeasureAmount) }}
+                  <span class="tabular-nums">{{ formatAmountNumber(record.monthDailyMeasureAmount) }}</span>
                 </template>
                 <template v-else-if="column.key === 'pendingCount'">
-                  <Tag :color="record.pendingCount > 0 ? 'warning' : 'default'">
+                  <Tag
+                    :color="record.pendingCount > 0 ? 'warning' : 'default'"
+                    class="tabular-nums"
+                  >
                     {{ record.pendingCount ?? 0 }}
                   </Tag>
                 </template>

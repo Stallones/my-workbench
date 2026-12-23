@@ -4,6 +4,7 @@ import type { ErpConstructionFinanceApi } from '#/api/erp/construction/finance';
 
 import { getDictOptions } from '@vben/hooks';
 
+import { getNumericToneClass } from '#/adapter/vxe-table';
 import { getCostCodeSimpleList } from '#/api/erp/construction/finance';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 
@@ -210,9 +211,12 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionFinanceApi.
     },
     {
       field: 'amount',
-      title: '净成本金额',
+      title: '净成本金额（元）',
       minWidth: 130,
       align: 'right',
+      headerAlign: 'right',
+      className: ({ row }: any) =>
+        getNumericToneClass(getSignedCostAmount(row)),
       slots: { default: 'amount' },
     },
     { field: 'remark', title: '备注', minWidth: 180 },

@@ -48,6 +48,8 @@ public class ErpOverviewRespVO {
     public static class TodoItem {
         private String key;
         private Long count;
+        @Schema(description = "单项目视角下额外存在的全局/班组待办数（如工资单 ALL/TEAM）")
+        private Long extraGlobalCount;
     }
 
     @Data

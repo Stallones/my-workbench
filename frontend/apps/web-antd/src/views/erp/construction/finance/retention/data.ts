@@ -5,6 +5,7 @@ import type { ErpConstructionOwnerFinanceApi } from '#/api/erp/construction/owne
 import { getDictOptions } from '@vben/hooks';
 
 import { z } from '#/adapter/form';
+import { createNumericColumnOptions } from '#/adapter/vxe-table';
 import { getOwnerContractsByProjectId } from '#/api/erp/construction/owner-finance';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 
@@ -94,44 +95,44 @@ export function useRetentionGridColumns(): VxeTableGridOptions<ErpConstructionOw
     { field: 'contractName', title: '业主合同', minWidth: 190 },
     {
       field: 'finalSettlementAmount',
-      title: '总结算金额',
-      minWidth: 140,
-      align: 'right',
+      title: '总结算金额（元）',
+      minWidth: 145,
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
       field: 'contractRetentionRate',
       title: '质保金比例(%)',
       minWidth: 130,
-      align: 'right',
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatRetentionRate(cellValue),
     },
     {
       field: 'targetAmount',
-      title: '应扣质保金',
-      minWidth: 130,
-      align: 'right',
+      title: '应扣质保金（元）',
+      minWidth: 140,
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
       field: 'retainedAmount',
-      title: '累计已扣',
-      minWidth: 125,
-      align: 'right',
+      title: '累计已扣（元）',
+      minWidth: 135,
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
       field: 'releasedAmount',
-      title: '已释放',
+      title: '已释放（元）',
       minWidth: 125,
-      align: 'right',
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
       field: 'balanceAmount',
-      title: '未释余额',
-      minWidth: 125,
-      align: 'right',
+      title: '未释余额（元）',
+      minWidth: 135,
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {

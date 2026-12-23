@@ -4,6 +4,7 @@ import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import { DICT_TYPE } from '@vben/constants';
 import { getDictOptions } from '@vben/hooks';
 
+import { createNumericColumnOptions } from '#/adapter/vxe-table';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 import { getCustomerSimpleList } from '#/api/erp/customer';
 import { getWarehouseSimpleList } from '#/api/erp/stock/warehouse';
@@ -115,6 +116,7 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
       field: 'totalCount',
       title: '合计数量',
       minWidth: 120,
+      ...createNumericColumnOptions(),
       formatter: 'formatAmount3',
     },
     {

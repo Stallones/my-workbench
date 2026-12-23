@@ -77,7 +77,7 @@ function currentTreeFilter(): ErpConstructionFinanceApi.ReimburseTreeParam {
   };
 }
 
-const [FormModal, formModalApi] = useVbenModal({
+const [FormDrawer, formDrawerApi] = useVbenDrawer({
   connectedComponent: Form,
   destroyOnClose: true,
 });
@@ -151,7 +151,7 @@ async function handleBatchApprove() {
 
 /** 新增报销单 */
 function handleCreate() {
-  formModalApi
+  formDrawerApi
     .setData({
       fixedExpenseCategory: props.expenseCategory,
       defaultPayWithSalary: props.defaultPayWithSalary,
@@ -166,7 +166,7 @@ function handleCreate() {
 
 /** 编辑报销单 */
 function handleEdit(row: ErpConstructionFinanceApi.Reimburse) {
-  formModalApi
+  formDrawerApi
     .setData({
       id: row.id,
       fixedExpenseCategory: props.expenseCategory,
@@ -355,7 +355,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
 
 <template>
   <Page auto-content-height>
-    <FormModal @success="handleRefresh" />
+    <FormDrawer @success="handleRefresh" />
     <ApproveModal @success="handleRefresh" />
     <DetailDrawer />
     <div class="flex h-full gap-4">

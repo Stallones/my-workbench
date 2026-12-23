@@ -4,6 +4,7 @@ import type { ErpConstructionMachineApi } from '#/api/erp/construction/machine';
 
 import { getDictOptions } from '@vben/hooks';
 
+import { createNumericColumnOptions } from '#/adapter/vxe-table';
 import { getMachineSimpleList } from '#/api/erp/construction/machine';
 import {
   getContractListByProjectId,
@@ -254,21 +255,21 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionMachineApi.
       field: 'shiftDays',
       title: '天数',
       minWidth: 90,
-      align: 'right',
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatDays(cellValue),
     },
     {
       field: 'dailyRate',
-      title: '日租',
-      minWidth: 110,
-      align: 'right',
+      title: '日租（元）',
+      minWidth: 115,
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
       field: 'amount',
-      title: '金额',
+      title: '金额（元）',
       minWidth: 120,
-      align: 'right',
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     { field: 'workContent', title: '作业内容', minWidth: 160 },
@@ -280,8 +281,9 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionMachineApi.
     },
     {
       field: 'paidAmount',
-      title: '已付 / 未付',
-      minWidth: 200,
+      title: '已付 / 未付（元）',
+      minWidth: 205,
+      ...createNumericColumnOptions(),
       slots: { default: 'paid' },
     },
     {

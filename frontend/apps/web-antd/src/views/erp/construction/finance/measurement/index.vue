@@ -6,7 +6,7 @@ import { ref } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { useAccess } from '@vben/access';
-import { Page, useVbenModal } from '@vben/common-ui';
+import { Page, useVbenDrawer, useVbenModal } from '@vben/common-ui';
 
 import { Button, message, Modal, Segmented } from 'ant-design-vue';
 
@@ -56,7 +56,7 @@ function goReceivableHub() {
   void router.push('/erp/finance/receivable-hub?tab=receivable');
 }
 
-const [FormModal, formModalApi] = useVbenModal({
+const [FormDrawer, formDrawerApi] = useVbenDrawer({
   connectedComponent: Form,
   destroyOnClose: true,
 });
@@ -98,12 +98,12 @@ function handleApproved() {
 
 /** 新增计量单 */
 function handleCreate() {
-  formModalApi.setData({}).open();
+  formDrawerApi.setData({}).open();
 }
 
 /** 编辑计量单 */
 function handleEdit(row: ErpConstructionOwnerFinanceApi.Measurement) {
-  formModalApi.setData({ id: row.id }).open();
+  formDrawerApi.setData({ id: row.id }).open();
 }
 
 /** 查看详情 */
@@ -205,7 +205,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
 
 <template>
   <Page auto-content-height>
-    <FormModal @success="handleRefresh" />
+    <FormDrawer @success="handleRefresh" />
     <ApproveModal @success="handleApproved" />
     <DetailModal />
     <ConsumptionModal @success="handleRefresh" />
