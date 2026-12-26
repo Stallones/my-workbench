@@ -12,13 +12,14 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 财务只读查询资源处理器（FINANCE_OVERVIEW / PAYABLE / RECEIVABLE）
+ * 财务只读查询资源处理器（FINANCE_OVERVIEW / PAYABLE / RECEIVABLE / MEASUREMENT / OVERVIEW_TODO）
  */
 @Component
 @RequiredArgsConstructor
 public class FinanceQueryResourceHandler implements McpResourceHandler {
 
-    private static final Set<String> READABLE = Set.of("FINANCE_OVERVIEW", "PAYABLE", "RECEIVABLE");
+    private static final Set<String> READABLE = Set.of(
+            "FINANCE_OVERVIEW", "PAYABLE", "RECEIVABLE", "MEASUREMENT", "OVERVIEW_TODO");
 
     private final FinanceQueryTool financeQueryTool;
 
@@ -60,6 +61,17 @@ public class FinanceQueryResourceHandler implements McpResourceHandler {
                     McpToolSupport.toStr(filters.get("endDate")),
                     pageNo,
                     pageSize);
+            case "MEASUREMENT" -> financeQueryTool.erpQueryMeasurements(
+                    projectId,
+                    McpToolSupport.toLong(filters.get("contractId")),
+                    McpToolSupport.toStr(filters.get("periodYm")),
+                    McpToolSupport.toInteger(filters.get("status")),
+                    McpToolSupport.toStr(filters.get("stage")),
+                    McpToolSupport.toStr(filters.get("startDate")),
+                    McpToolSupport.toStr(filters.get("endDate")),
+                    pageNo,
+                    pageSize);
+            case "OVERVIEW_TODO" -> financeQueryTool.erpQueryOverviewTodos(projectId);
             default -> McpToolResult.validationError("未实现的查询资源：" + resource);
         };
     }

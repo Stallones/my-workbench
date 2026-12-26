@@ -22,6 +22,22 @@ export const BIZ_ROUTE_MAP: Record<string, BizRouteTarget> = {
     path: '/erp/engineering/owner-return',
     label: '甲供退回',
   },
+  CONSTRUCTION_LOG: {
+    path: '/erp/engineering/construction-log',
+    label: '施工日志',
+  },
+  MEAL_RECORD: {
+    path: '/erp/labor/meal-record',
+    label: '餐费台账',
+  },
+  MEAL_SETTLEMENT: {
+    path: '/erp/labor/meal-record',
+    label: '餐费汇总单',
+  },
+  MEASUREMENT: {
+    path: '/erp/engineering/measurement',
+    label: '月度计量',
+  },
   MACHINE_SHIFT: { path: '/erp/machine/shift', label: '台班记录' },
   WORKER: { path: '/erp/labor/worker', label: '工人档案' },
   TEAM: { path: '/erp/labor/team', label: '班组管理' },

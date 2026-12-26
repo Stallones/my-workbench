@@ -25,7 +25,8 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class MachineAndEngineeringResourceHandler implements McpResourceHandler {
 
-    private static final Set<String> READABLE = Set.of("CONSTRUCTION_LOG");
+    private static final Set<String> READABLE = Set.of(
+            "MACHINE_SHIFT", "DAILY_MEASURE", "CHANGE_ORDER", "CONSTRUCTION_LOG");
     private static final Set<String> WRITABLE = Set.of(
             "MACHINE_SHIFT", "DAILY_MEASURE", "CHANGE_ORDER", "CONSTRUCTION_LOG");
 
@@ -48,14 +49,54 @@ public class MachineAndEngineeringResourceHandler implements McpResourceHandler 
                                Map<String, Object> filters,
                                Integer pageNo,
                                Integer pageSize) {
-        return machineAndEngineeringTool.erpQueryConstructionLogs(
-                projectId,
-                McpToolSupport.toStr(filters.get("startDate")),
-                McpToolSupport.toStr(filters.get("endDate")),
-                McpToolSupport.toStr(filters.get("logNo")),
-                McpToolSupport.toStr(filters.get("keyword")),
-                pageNo,
-                pageSize);
+        return switch (resource) {
+            case "MACHINE_SHIFT" -> machineAndEngineeringTool.erpQueryMachineShifts(
+                    projectId,
+                    McpToolSupport.toLong(filters.get("machineId")),
+                    McpToolSupport.toLong(filters.get("supplierId")),
+                    McpToolSupport.toLong(filters.get("contractId")),
+                    McpToolSupport.toStr(filters.get("periodYm")),
+                    McpToolSupport.toInteger(filters.get("status")),
+                    McpToolSupport.toBoolean(filters.get("settled")),
+                    McpToolSupport.toStr(filters.get("startDate")),
+                    McpToolSupport.toStr(filters.get("endDate")),
+                    pageNo,
+                    pageSize);
+            case "DAILY_MEASURE" -> machineAndEngineeringTool.erpQueryDailyMeasures(
+                    projectId,
+                    McpToolSupport.toLong(filters.get("contractId")),
+                    McpToolSupport.toLong(filters.get("warehouseId")),
+                    McpToolSupport.toStr(filters.get("keyword")),
+                    McpToolSupport.toStr(filters.get("periodYm")),
+                    McpToolSupport.toInteger(filters.get("status")),
+                    McpToolSupport.toBoolean(filters.get("measured")),
+                    McpToolSupport.toStr(filters.get("startDate")),
+                    McpToolSupport.toStr(filters.get("endDate")),
+                    pageNo,
+                    pageSize);
+            case "CHANGE_ORDER" -> machineAndEngineeringTool.erpQueryChangeOrders(
+                    projectId,
+                    McpToolSupport.toLong(filters.get("contractId")),
+                    McpToolSupport.toStr(filters.get("keyword")),
+                    McpToolSupport.toStr(filters.get("title")),
+                    McpToolSupport.toStr(filters.get("changeType")),
+                    McpToolSupport.toStr(filters.get("periodYm")),
+                    McpToolSupport.toInteger(filters.get("status")),
+                    McpToolSupport.toBoolean(filters.get("measured")),
+                    McpToolSupport.toStr(filters.get("startDate")),
+                    McpToolSupport.toStr(filters.get("endDate")),
+                    pageNo,
+                    pageSize);
+            case "CONSTRUCTION_LOG" -> machineAndEngineeringTool.erpQueryConstructionLogs(
+                    projectId,
+                    McpToolSupport.toStr(filters.get("startDate")),
+                    McpToolSupport.toStr(filters.get("endDate")),
+                    McpToolSupport.toStr(filters.get("logNo")),
+                    McpToolSupport.toStr(filters.get("keyword")),
+                    pageNo,
+                    pageSize);
+            default -> McpToolResult.validationError("未实现的查询资源：" + resource);
+        };
     }
 
     @Override

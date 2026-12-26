@@ -4,15 +4,18 @@ import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.changeorder.EngChangeOrderAttachmentSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.changeorder.EngChangeOrderPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.changeorder.EngChangeOrderRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.changeorder.EngChangeOrderSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.constructionlog.ConstructionLogPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.constructionlog.ConstructionLogRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.constructionlog.ConstructionLogSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.dailymeasure.EngDailyMeasureItemSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.dailymeasure.EngDailyMeasurePageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.dailymeasure.EngDailyMeasureRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.dailymeasure.EngDailyMeasureSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.machine.MachineRespVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.shift.MachineShiftPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.shift.MachineShiftRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.shift.MachineShiftSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineShiftDO;
@@ -122,6 +125,165 @@ public class MachineAndEngineeringTool {
         static ContractResolveResult error(McpToolResult errorResult) {
             return new ContractResolveResult(null, errorResult, null);
         }
+    }
+
+    public McpToolResult erpQueryMachineShifts(
+            Long projectId,
+            Long machineId,
+            Long supplierId,
+            Long contractId,
+            String periodYm,
+            Integer status,
+            Boolean settled,
+            String startDate,
+            String endDate,
+            Integer pageNo,
+            Integer pageSize) {
+        if (projectId != null) {
+            McpAuditContext.setProjectId(projectId);
+        }
+        int page = pageNo != null && pageNo > 0 ? pageNo : 1;
+        int size = pageSize != null && pageSize > 0 ? Math.min(pageSize, 100) : 20;
+
+        MachineShiftPageReqVO req = new MachineShiftPageReqVO();
+        req.setProjectId(projectId);
+        req.setMachineId(machineId);
+        req.setSupplierId(supplierId);
+        req.setContractId(contractId);
+        req.setPeriodYm(StrUtil.trimToNull(periodYm));
+        req.setStatus(status);
+        req.setSettled(settled);
+        req.setWorkDate(parseDateRange(startDate, endDate));
+        req.setPageNo(page);
+        req.setPageSize(size);
+
+        PageResult<MachineShiftRespVO> resultPage = machineShiftService.getShiftPage(req);
+        long total = resultPage != null && resultPage.getTotal() != null ? resultPage.getTotal() : 0L;
+        List<MachineShiftRespVO> items = resultPage != null && resultPage.getList() != null
+                ? resultPage.getList() : Collections.emptyList();
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("items", items);
+        data.put("total", total);
+        data.put("pageNo", page);
+        data.put("pageSize", size);
+        return McpToolResult.ok("查询到机械台班共 " + total + " 条（本页返回 " + items.size() + " 条）", data);
+    }
+
+    public McpToolResult erpQueryDailyMeasures(
+            Long projectId,
+            Long contractId,
+            Long warehouseId,
+            String keyword,
+            String periodYm,
+            Integer status,
+            Boolean measured,
+            String startDate,
+            String endDate,
+            Integer pageNo,
+            Integer pageSize) {
+        if (projectId != null) {
+            McpAuditContext.setProjectId(projectId);
+        }
+        int page = pageNo != null && pageNo > 0 ? pageNo : 1;
+        int size = pageSize != null && pageSize > 0 ? Math.min(pageSize, 100) : 20;
+
+        EngDailyMeasurePageReqVO req = new EngDailyMeasurePageReqVO();
+        req.setProjectId(projectId);
+        req.setContractId(contractId);
+        req.setWarehouseId(warehouseId);
+        req.setNo(StrUtil.trimToNull(keyword));
+        req.setPeriodYm(StrUtil.trimToNull(periodYm));
+        req.setStatus(status);
+        req.setMeasured(measured);
+        req.setMeasureDate(parseDateRange(startDate, endDate));
+        req.setPageNo(page);
+        req.setPageSize(size);
+
+        PageResult<EngDailyMeasureRespVO> resultPage = dailyMeasureService.getDailyMeasurePage(req);
+        long total = resultPage != null && resultPage.getTotal() != null ? resultPage.getTotal() : 0L;
+        List<EngDailyMeasureRespVO> items = resultPage != null && resultPage.getList() != null
+                ? resultPage.getList() : Collections.emptyList();
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("items", items);
+        data.put("total", total);
+        data.put("pageNo", page);
+        data.put("pageSize", size);
+        return McpToolResult.ok("查询到每日计量单共 " + total + " 条（本页返回 " + items.size() + " 条）", data);
+    }
+
+    public McpToolResult erpQueryChangeOrders(
+            Long projectId,
+            Long contractId,
+            String keyword,
+            String changeType,
+            String periodYm,
+            Integer status,
+            Boolean measured,
+            String startDate,
+            String endDate,
+            Integer pageNo,
+            Integer pageSize) {
+        return erpQueryChangeOrders(projectId, contractId, keyword, null, changeType, periodYm,
+                status, measured, startDate, endDate, pageNo, pageSize);
+    }
+
+    public McpToolResult erpQueryChangeOrders(
+            Long projectId,
+            Long contractId,
+            String keyword,
+            String title,
+            String changeType,
+            String periodYm,
+            Integer status,
+            Boolean measured,
+            String startDate,
+            String endDate,
+            Integer pageNo,
+            Integer pageSize) {
+        if (projectId != null) {
+            McpAuditContext.setProjectId(projectId);
+        }
+        int page = pageNo != null && pageNo > 0 ? pageNo : 1;
+        int size = pageSize != null && pageSize > 0 ? Math.min(pageSize, 100) : 20;
+
+        EngChangeOrderPageReqVO req = new EngChangeOrderPageReqVO();
+        req.setProjectId(projectId);
+        req.setContractId(contractId);
+        req.setNo(StrUtil.trimToNull(keyword));
+        req.setTitle(StrUtil.trimToNull(title));
+        req.setChangeType(StrUtil.trimToNull(changeType));
+        req.setPeriodYm(StrUtil.trimToNull(periodYm));
+        req.setStatus(status);
+        req.setMeasured(measured);
+        req.setOccurDate(parseDateRange(startDate, endDate));
+        req.setPageNo(page);
+        req.setPageSize(size);
+
+        PageResult<EngChangeOrderRespVO> resultPage = changeOrderService.getChangeOrderPage(req);
+        long total = resultPage != null && resultPage.getTotal() != null ? resultPage.getTotal() : 0L;
+        List<EngChangeOrderRespVO> items = resultPage != null && resultPage.getList() != null
+                ? resultPage.getList() : Collections.emptyList();
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("items", items);
+        data.put("total", total);
+        data.put("pageNo", page);
+        data.put("pageSize", size);
+        return McpToolResult.ok("查询到变更签证单共 " + total + " 条（本页返回 " + items.size() + " 条）", data);
+    }
+
+    private static LocalDate[] parseDateRange(String startDate, String endDate) {
+        LocalDate start = McpToolSupport.parseDate(startDate, null);
+        LocalDate end = McpToolSupport.parseDate(endDate, null);
+        if (start == null && end == null) {
+            return null;
+        }
+        return new LocalDate[]{
+                start != null ? start : LocalDate.of(2000, 1, 1),
+                end != null ? end : LocalDate.of(2099, 12, 31)
+        };
     }
 
     @Transactional(rollbackFor = Exception.class)

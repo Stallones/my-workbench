@@ -150,7 +150,6 @@ class AiVisionExtractServiceImplTest {
                   "expenseCategory": "UNKNOWN_TYPE",
                   "summary": "工地材料快递费",
                   "merchantName": "顺丰速运",
-                  "paymentChannel": "微信支付",
                   "remark": "急用件"
                 }
                 ```
@@ -168,7 +167,6 @@ class AiVisionExtractServiceImplTest {
         assertThat(resp.getExpenseCategory()).isEqualTo("OTHER");
         assertThat(resp.getSummary()).isEqualTo("工地材料快递费");
         assertThat(resp.getMerchantName()).isEqualTo("顺丰速运");
-        assertThat(resp.getPaymentChannel()).isEqualTo("微信支付");
         assertThat(resp.getWarnings()).hasSize(3);
 
         // 完全不可解析 JSON 抛出 AI_VISION_EXTRACT_FAILED
@@ -271,6 +269,44 @@ class AiVisionExtractServiceImplTest {
         AiVisionPurchaseExtractRespVO emptyResp = service.extractPurchase(file, null);
         assertThat(emptyResp.getMatchedSupplierId()).isNull();
         assertThat(emptyResp.getWarnings()).anyMatch(w -> w.contains("未在系统中匹配到记录"));
+    }
+
+    @Test
+    void extractPurchase_preservesFourDecimalQuantityPrecision() {
+        ErpAiModelConfigDO config = ErpAiModelConfigDO.builder()
+                .id(13L).name("Vision").provider("OPENAI_COMPAT").modelId("gpt-4o").build();
+        when(modelConfigService.getActiveVisionModelConfig()).thenReturn(config);
+        byte[] imgBytes = new byte[]{7, 8};
+        when(fileService.createFile(any(), any(), any(), any())).thenReturn("https://oss.example.com/q4.png");
+
+        ErpSupplierDO supplier = new ErpSupplierDO();
+        supplier.setId(502L);
+        supplier.setName("华东建材有限公司");
+        when(supplierService.getSupplierPage(any())).thenReturn(new PageResult<>(List.of(supplier), 1L));
+
+        stubModelResponse = """
+                {
+                  "supplierName": "华东建材有限公司",
+                  "orderDate": "2026-11-26",
+                  "invoiceType": "NONE",
+                  "items": [
+                    {
+                      "itemName": "铜排",
+                      "unit": "吨",
+                      "count": 1.2345,
+                      "purchasePrice": 10000.00,
+                      "taxPercent": 0
+                    }
+                  ]
+                }
+                """;
+
+        MockMultipartFile file = new MockMultipartFile("file", "q4.png", "image/png", imgBytes);
+        AiVisionPurchaseExtractRespVO resp = service.extractPurchase(file, 100L);
+
+        assertThat(resp.getItems()).hasSize(1);
+        assertThat(resp.getItems().get(0).getCount()).isEqualByComparingTo(new BigDecimal("1.2345"));
+        assertThat(resp.getItems().get(0).getCount().toPlainString()).isEqualTo("1.2345");
     }
 
 }

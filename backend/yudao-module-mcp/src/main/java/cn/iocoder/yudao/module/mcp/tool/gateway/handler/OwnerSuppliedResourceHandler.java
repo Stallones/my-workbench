@@ -21,14 +21,51 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class OwnerSuppliedResourceHandler implements McpResourceHandler {
 
+    private static final Set<String> READABLE = Set.of("OWNER_SUPPLIED_IN", "OWNER_RETURN");
     private static final Set<String> WRITABLE = Set.of("OWNER_SUPPLIED_IN", "OWNER_RETURN");
 
     private final OwnerSuppliedTool ownerSuppliedTool;
     private final ObjectMapper objectMapper;
 
     @Override
+    public Set<String> readableResources() {
+        return READABLE;
+    }
+
+    @Override
     public Set<String> writableResources() {
         return WRITABLE;
+    }
+
+    @Override
+    public McpToolResult query(String resource,
+                               Long projectId,
+                               Map<String, Object> filters,
+                               Integer pageNo,
+                               Integer pageSize) {
+        return switch (resource) {
+            case "OWNER_SUPPLIED_IN" -> ownerSuppliedTool.erpQueryOwnerSuppliedIns(
+                    projectId,
+                    McpToolSupport.toStr(filters.get("keyword")),
+                    McpToolSupport.toLong(filters.get("warehouseId")),
+                    McpToolSupport.toLong(filters.get("customerId")),
+                    McpToolSupport.toInteger(filters.get("status")),
+                    McpToolSupport.toStr(filters.get("startDate")),
+                    McpToolSupport.toStr(filters.get("endDate")),
+                    pageNo,
+                    pageSize);
+            case "OWNER_RETURN" -> ownerSuppliedTool.erpQueryOwnerReturns(
+                    projectId,
+                    McpToolSupport.toStr(filters.get("keyword")),
+                    McpToolSupport.toLong(filters.get("warehouseId")),
+                    McpToolSupport.toLong(filters.get("customerId")),
+                    McpToolSupport.toInteger(filters.get("status")),
+                    McpToolSupport.toStr(filters.get("startDate")),
+                    McpToolSupport.toStr(filters.get("endDate")),
+                    pageNo,
+                    pageSize);
+            default -> McpToolResult.validationError("未实现的查询资源：" + resource);
+        };
     }
 
     @Override

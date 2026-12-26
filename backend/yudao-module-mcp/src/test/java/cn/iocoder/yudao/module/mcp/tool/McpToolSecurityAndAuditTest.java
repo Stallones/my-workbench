@@ -13,9 +13,12 @@ import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngDailyM
 import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpConstructionLogService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinReceivableService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinReimburseService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpMeasurementService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPayableQueryService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
+import cn.iocoder.yudao.module.erp.construction.service.labor.ErpAttendanceMealMatrixService;
+import cn.iocoder.yudao.module.erp.construction.service.labor.ErpMealRecordService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpTeamService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpWorkLogService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpWorkTypeService;
@@ -29,6 +32,7 @@ import cn.iocoder.yudao.module.erp.service.purchase.ErpPurchaseCatalogService;
 import cn.iocoder.yudao.module.erp.service.purchase.ErpPurchaseInService;
 import cn.iocoder.yudao.module.erp.service.purchase.ErpPurchaseOrderService;
 import cn.iocoder.yudao.module.erp.service.purchase.ErpSupplierService;
+import cn.iocoder.yudao.module.erp.service.statistics.ErpOverviewService;
 import cn.iocoder.yudao.module.erp.service.stock.ErpOwnerReturnService;
 import cn.iocoder.yudao.module.erp.service.stock.ErpOwnerSuppliedInService;
 import cn.iocoder.yudao.module.erp.service.stock.ErpStockLedgerService;
@@ -49,6 +53,7 @@ import cn.iocoder.yudao.module.mcp.tool.gateway.ErpResourceCatalog;
 import cn.iocoder.yudao.module.mcp.tool.gateway.McpResourceHandlerRegistry;
 import cn.iocoder.yudao.module.mcp.tool.gateway.McpWritePipeline;
 import cn.iocoder.yudao.module.mcp.tool.gateway.handler.FinanceQueryResourceHandler;
+import cn.iocoder.yudao.module.mcp.tool.gateway.handler.LaborMealResourceHandler;
 import cn.iocoder.yudao.module.mcp.tool.gateway.handler.LaborResourceHandler;
 import cn.iocoder.yudao.module.mcp.tool.gateway.handler.MachineAndEngineeringResourceHandler;
 import cn.iocoder.yudao.module.mcp.tool.gateway.handler.MemoryAndMasterResourceHandler;
@@ -99,6 +104,7 @@ class McpToolSecurityAndAuditTest {
             ErpResourceCatalog.class,
             MemoryAndMasterResourceHandler.class,
             LaborResourceHandler.class,
+            LaborMealResourceHandler.class,
             ReimburseResourceHandler.class,
             PurchaseAndStockResourceHandler.class,
             OwnerSuppliedResourceHandler.class,
@@ -109,6 +115,7 @@ class McpToolSecurityAndAuditTest {
             ErpGatewayTool.class,
             MemoryAndMasterTool.class,
             LaborCheckInTool.class,
+            LaborMealTool.class,
             ReimburseTool.class,
             PurchaseAndStockTool.class,
             OwnerSuppliedTool.class,
@@ -291,6 +298,26 @@ class McpToolSecurityAndAuditTest {
         @Bean
         ErpContractMapper erpContractMapper() {
             return mock(ErpContractMapper.class);
+        }
+
+        @Bean
+        ErpMealRecordService erpMealRecordService() {
+            return mock(ErpMealRecordService.class);
+        }
+
+        @Bean
+        ErpAttendanceMealMatrixService erpAttendanceMealMatrixService() {
+            return mock(ErpAttendanceMealMatrixService.class);
+        }
+
+        @Bean
+        ErpMeasurementService erpMeasurementService() {
+            return mock(ErpMeasurementService.class);
+        }
+
+        @Bean
+        ErpOverviewService erpOverviewService() {
+            return mock(ErpOverviewService.class);
         }
     }
 

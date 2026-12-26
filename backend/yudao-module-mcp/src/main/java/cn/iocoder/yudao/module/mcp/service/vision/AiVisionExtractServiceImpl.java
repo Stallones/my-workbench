@@ -67,7 +67,6 @@ public class AiVisionExtractServiceImpl implements AiVisionExtractService {
               "expenseCategory": "费用分类，必须严格从以下 7 个枚举值中选一：MEAL(吃饭/餐饮)、HOTEL(住宿/酒店)、PURCHASE_ADVANCE(零星采购垫付)、REPAIR(机械维修/机械用油)、FUEL(车辆或一般加油/油费)、TRAVEL(路费/车船高速通行)、OTHER(其他)",
               "summary": "简明扼要的报销摘要/事由，20字以内",
               "merchantName": "商户或收款方名称，无法识别填 null",
-              "paymentChannel": "支付渠道，如微信支付/支付宝/银行卡/现金，无法识别填 null",
               "remark": "补充说明（如车牌、人数、发票号等关键附注），没有填 null"
             }
             """;
@@ -134,7 +133,6 @@ public class AiVisionExtractServiceImpl implements AiVisionExtractService {
                 .expenseCategory(expenseCategory)
                 .summary(textOrNull(root, "summary"))
                 .merchantName(textOrNull(root, "merchantName"))
-                .paymentChannel(textOrNull(root, "paymentChannel"))
                 .remark(textOrNull(root, "remark"))
                 .warnings(warnings)
                 .build();
@@ -324,7 +322,7 @@ public class AiVisionExtractServiceImpl implements AiVisionExtractService {
             warnings.add(String.format("第 %d 行明细数量缺失或非正数，请人工核对", rowIndex));
             count = null;
         } else {
-            count = count.setScale(3, RoundingMode.HALF_UP).stripTrailingZeros();
+            count = count.setScale(4, RoundingMode.HALF_UP).stripTrailingZeros();
             if (count.scale() < 0) {
                 count = count.setScale(0, RoundingMode.UNNECESSARY);
             }

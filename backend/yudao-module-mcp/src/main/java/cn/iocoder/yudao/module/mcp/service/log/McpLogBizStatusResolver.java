@@ -23,7 +23,11 @@ public class McpLogBizStatusResolver {
     private record StatusMeta(String label, String color) {
     }
 
-    private record BizTableSpec(String tableName, Map<Integer, StatusMeta> statusMap) {
+    private record BizTableSpec(String tableName, Map<Integer, StatusMeta> statusMap,
+                                boolean hasStatusColumn, StatusMeta defaultPresentMeta) {
+        private BizTableSpec(String tableName, Map<Integer, StatusMeta> statusMap) {
+            this(tableName, statusMap, true, null);
+        }
     }
 
     private static final Map<String, BizTableSpec> BIZ_TABLE_SPECS = Map.ofEntries(
@@ -85,6 +89,12 @@ public class McpLogBizStatusResolver {
             Map.entry("OWNER_RETURN", new BizTableSpec("erp_stock_out", Map.of(
                     10, new StatusMeta("待审核", "processing"),
                     20, new StatusMeta("已审核出库", "success")
+            ))),
+            Map.entry("CONSTRUCTION_LOG", new BizTableSpec("erp_construction_log", Map.of(),
+                    false, new StatusMeta("已保存", "success"))),
+            Map.entry("MEAL_RECORD", new BizTableSpec("erp_meal_record", Map.of(
+                    0, new StatusMeta("草稿", "default"),
+                    10, new StatusMeta("已入应付", "success")
             )))
     );
 
@@ -129,7 +139,7 @@ public class McpLogBizStatusResolver {
             if (spec == null || CollUtil.isEmpty(ids)) {
                 continue;
             }
-            fetchedStatuses.put(bizType, queryStatusesByIds(spec.tableName(), ids));
+            fetchedStatuses.put(bizType, queryStatusesByIds(spec, ids));
         }
 
         for (McpLogRespVO logVO : logs) {
@@ -150,6 +160,14 @@ public class McpLogBizStatusResolver {
                 logVO.setCurrentBizStatusColor("default");
                 continue;
             }
+            if (!spec.hasStatusColumn()) {
+                logVO.setCurrentBizStatus(null);
+                if (spec.defaultPresentMeta() != null) {
+                    logVO.setCurrentBizStatusLabel(spec.defaultPresentMeta().label());
+                    logVO.setCurrentBizStatusColor(spec.defaultPresentMeta().color());
+                }
+                continue;
+            }
             Integer status = idStatusMap.get(logVO.getBizId());
             logVO.setCurrentBizStatus(status);
             StatusMeta meta = status != null ? spec.statusMap().get(status) : null;
@@ -163,16 +181,23 @@ public class McpLogBizStatusResolver {
         }
     }
 
-    private Map<Long, Integer> queryStatusesByIds(String tableName, Set<Long> ids) {
+    private Map<Long, Integer> queryStatusesByIds(BizTableSpec spec, Set<Long> ids) {
+        String tableName = spec.tableName();
         String placeholders = String.join(",", Collections.nCopies(ids.size(), "?"));
-        String sql = "SELECT id, status FROM " + tableName + " WHERE deleted = 0 AND id IN (" + placeholders + ")";
+        String sql = spec.hasStatusColumn()
+                ? "SELECT id, status FROM " + tableName + " WHERE deleted = 0 AND id IN (" + placeholders + ")"
+                : "SELECT id FROM " + tableName + " WHERE deleted = 0 AND id IN (" + placeholders + ")";
         try {
             Map<Long, Integer> result = new HashMap<>();
             jdbcTemplate.query(sql, rs -> {
                 long id = rs.getLong("id");
-                Object rawStatus = rs.getObject("status");
-                Integer status = rawStatus instanceof Number num ? num.intValue() : null;
-                result.put(id, status);
+                if (spec.hasStatusColumn()) {
+                    Object rawStatus = rs.getObject("status");
+                    Integer status = rawStatus instanceof Number num ? num.intValue() : null;
+                    result.put(id, status);
+                } else {
+                    result.put(id, null);
+                }
             }, ids.toArray());
             return result;
         } catch (Exception ex) {

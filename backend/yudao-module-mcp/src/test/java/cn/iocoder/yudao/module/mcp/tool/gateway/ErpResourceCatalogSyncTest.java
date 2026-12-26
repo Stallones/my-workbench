@@ -5,12 +5,14 @@ import cn.iocoder.yudao.module.erp.construction.enums.EngChangeTypeEnum;
 import cn.iocoder.yudao.module.erp.enums.purchase.ErpSupplierTypeEnum;
 import cn.iocoder.yudao.module.mcp.tool.FinanceQueryTool;
 import cn.iocoder.yudao.module.mcp.tool.LaborCheckInTool;
+import cn.iocoder.yudao.module.mcp.tool.LaborMealTool;
 import cn.iocoder.yudao.module.mcp.tool.MachineAndEngineeringTool;
 import cn.iocoder.yudao.module.mcp.tool.MemoryAndMasterTool;
 import cn.iocoder.yudao.module.mcp.tool.OwnerSuppliedTool;
 import cn.iocoder.yudao.module.mcp.tool.PurchaseAndStockTool;
 import cn.iocoder.yudao.module.mcp.tool.ReimburseTool;
 import cn.iocoder.yudao.module.mcp.tool.gateway.handler.FinanceQueryResourceHandler;
+import cn.iocoder.yudao.module.mcp.tool.gateway.handler.LaborMealResourceHandler;
 import cn.iocoder.yudao.module.mcp.tool.gateway.handler.LaborResourceHandler;
 import cn.iocoder.yudao.module.mcp.tool.gateway.handler.MachineAndEngineeringResourceHandler;
 import cn.iocoder.yudao.module.mcp.tool.gateway.handler.MemoryAndMasterResourceHandler;
@@ -168,6 +170,31 @@ class ErpResourceCatalogSyncTest {
                 .filter(f -> "weatherTypes".equals(f.getName()))
                 .findFirst().orElseThrow();
         assertThat(weatherField.getEnumValues()).containsExactlyInAnyOrder("SUNNY", "CLOUDY", "RAINY", "SNOWY");
+
+        // 6. PAYABLE 包含 V76 新增的 MEAL_SETTLEMENT
+        ErpResourceSpec.FieldSpec payableSourceType = catalog.get("PAYABLE").getReadFilters().stream()
+                .filter(f -> "sourceType".equals(f.getName()))
+                .findFirst().orElseThrow();
+        assertThat(payableSourceType.getEnumValues()).contains("MEAL_SETTLEMENT");
+
+        // 7. 新增及开放只读资源状态与红线校验
+        for (String readableDoc : List.of(
+                "OWNER_SUPPLIED_IN", "OWNER_RETURN", "MACHINE_SHIFT", "DAILY_MEASURE", "CHANGE_ORDER",
+                "MEAL_RECORD", "MEAL_SETTLEMENT", "ATTENDANCE_MEAL_MATRIX", "MEASUREMENT", "OVERVIEW_TODO")) {
+            ErpResourceSpec spec = catalog.get(readableDoc);
+            assertThat(spec).as("resource %s must exist", readableDoc).isNotNull();
+            assertThat(spec.isReadable()).as("resource %s must be readable", readableDoc).isTrue();
+        }
+        ErpResourceSpec mealRecord = catalog.get("MEAL_RECORD");
+        assertThat(mealRecord.isWritable()).isTrue();
+        assertThat(mealRecord.getCreatePermissions())
+                .containsExactly("erp:meal-record:create", "erp:meal-record:update")
+                .doesNotContain("erp:meal-record:confirm", "erp:meal-record:unconfirm", "erp:meal-record:delete");
+        for (String readOnly : List.of("MEAL_SETTLEMENT", "ATTENDANCE_MEAL_MATRIX", "MEASUREMENT", "OVERVIEW_TODO")) {
+            assertThat(catalog.get(readOnly).isWritable())
+                    .as("resource %s must stay read-only", readOnly)
+                    .isFalse();
+        }
     }
 
     @Test
@@ -252,6 +279,7 @@ class ErpResourceCatalogSyncTest {
         List<McpResourceHandler> handlers = List.of(
                 new MemoryAndMasterResourceHandler(mock(MemoryAndMasterTool.class), objectMapper),
                 new LaborResourceHandler(mock(LaborCheckInTool.class), objectMapper),
+                new LaborMealResourceHandler(mock(LaborMealTool.class), objectMapper),
                 new ReimburseResourceHandler(mock(ReimburseTool.class)),
                 new PurchaseAndStockResourceHandler(mock(PurchaseAndStockTool.class), objectMapper),
                 new OwnerSuppliedResourceHandler(mock(OwnerSuppliedTool.class), objectMapper),

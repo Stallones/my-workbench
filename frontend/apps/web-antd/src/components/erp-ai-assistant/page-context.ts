@@ -168,7 +168,7 @@ const ROUTE_PROMPT_RULES: RoutePromptRule[] = [
       },
       {
         label: '录入送货单(带图)',
-        prompt: '录入送货单并生成待入库单',
+        prompt: '录入送货单并生成待审核采购订单',
         needsImage: true,
         imageHint: '请粘贴或点击回形针上传送货单图片后再发送',
       },

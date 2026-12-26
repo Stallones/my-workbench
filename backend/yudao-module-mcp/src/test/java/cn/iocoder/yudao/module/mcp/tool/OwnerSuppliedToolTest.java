@@ -1,12 +1,15 @@
 package cn.iocoder.yudao.module.mcp.tool;
 
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.pricing.PricingItemSimpleRespVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinAttachmentDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectWarehouseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAttachmentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
+import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.owner.ErpOwnerReturnPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.owner.ErpOwnerReturnSaveReqVO;
+import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.owner.ErpOwnerSuppliedInPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.owner.ErpOwnerSuppliedInSaveReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockInDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockOutDO;
@@ -36,8 +39,10 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -340,6 +345,76 @@ class OwnerSuppliedToolTest {
         assertThat(result).isSameAs(cached);
         assertThat(McpAuditContext.get().getBizId()).isEqualTo(5001L);
         verifyNoInteractions(ownerSuppliedInService, pricingItemService, finAttachmentMapper);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void queryOwnerSuppliedIns_mapsFiltersAndCapsPageSize() {
+        ErpStockInDO row = new ErpStockInDO();
+        row.setId(5001L);
+        row.setNo("JGRK20261127001");
+        row.setStatus(ErpAuditStatus.APPROVE.getStatus());
+        when(ownerSuppliedInService.getOwnerSuppliedInPage(any()))
+                .thenReturn(new PageResult<>(List.of(row), 1L));
+
+        McpToolResult result = ownerSuppliedTool.erpQueryOwnerSuppliedIns(
+                1024L, " JGRK ", 200L, 88L, 20, "2026-11-01", "2026-11-30", 0, 500);
+
+        assertThat(result.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
+        Map<String, Object> data = (Map<String, Object>) result.getData();
+        assertThat(data.get("total")).isEqualTo(1L);
+        assertThat(data.get("pageNo")).isEqualTo(1);
+        assertThat(data.get("pageSize")).isEqualTo(100);
+        assertThat((List<ErpStockInDO>) data.get("items")).containsExactly(row);
+
+        ArgumentCaptor<ErpOwnerSuppliedInPageReqVO> captor = ArgumentCaptor.forClass(ErpOwnerSuppliedInPageReqVO.class);
+        verify(ownerSuppliedInService).getOwnerSuppliedInPage(captor.capture());
+        ErpOwnerSuppliedInPageReqVO req = captor.getValue();
+        assertThat(req.getProjectId()).isEqualTo(1024L);
+        assertThat(req.getNo()).isEqualTo("JGRK");
+        assertThat(req.getWarehouseId()).isEqualTo(200L);
+        assertThat(req.getCustomerId()).isEqualTo(88L);
+        assertThat(req.getStatus()).isEqualTo(20);
+        assertThat(req.getInTime()).containsExactly(
+                LocalDateTime.of(2026, 11, 1, 0, 0, 0),
+                LocalDateTime.of(2026, 11, 30, 23, 59, 59));
+        assertThat(req.getPageNo()).isEqualTo(1);
+        assertThat(req.getPageSize()).isEqualTo(100);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void queryOwnerReturns_mapsFiltersAndDefaultPagination() {
+        ErpStockOutDO row = new ErpStockOutDO();
+        row.setId(6001L);
+        row.setNo("JGTH20261127001");
+        row.setStatus(ErpAuditStatus.PROCESS.getStatus());
+        when(ownerReturnService.getOwnerReturnPage(any()))
+                .thenReturn(new PageResult<>(List.of(row), 1L));
+
+        McpToolResult result = ownerSuppliedTool.erpQueryOwnerReturns(
+                1024L, "JGTH", 205L, 88L, 10, "2026-11-10", null, null, null);
+
+        assertThat(result.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
+        Map<String, Object> data = (Map<String, Object>) result.getData();
+        assertThat(data.get("total")).isEqualTo(1L);
+        assertThat(data.get("pageNo")).isEqualTo(1);
+        assertThat(data.get("pageSize")).isEqualTo(20);
+        assertThat((List<ErpStockOutDO>) data.get("items")).containsExactly(row);
+
+        ArgumentCaptor<ErpOwnerReturnPageReqVO> captor = ArgumentCaptor.forClass(ErpOwnerReturnPageReqVO.class);
+        verify(ownerReturnService).getOwnerReturnPage(captor.capture());
+        ErpOwnerReturnPageReqVO req = captor.getValue();
+        assertThat(req.getProjectId()).isEqualTo(1024L);
+        assertThat(req.getNo()).isEqualTo("JGTH");
+        assertThat(req.getWarehouseId()).isEqualTo(205L);
+        assertThat(req.getCustomerId()).isEqualTo(88L);
+        assertThat(req.getStatus()).isEqualTo(10);
+        assertThat(req.getOutTime()).containsExactly(
+                LocalDateTime.of(2026, 11, 10, 0, 0, 0),
+                LocalDateTime.of(2099, 12, 31, 23, 59, 59));
+        assertThat(req.getPageNo()).isEqualTo(1);
+        assertThat(req.getPageSize()).isEqualTo(20);
     }
 
 }

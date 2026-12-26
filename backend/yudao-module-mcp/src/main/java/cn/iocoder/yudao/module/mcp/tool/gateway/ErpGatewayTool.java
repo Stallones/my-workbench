@@ -150,7 +150,7 @@ public class ErpGatewayTool {
             description = "统一只读查询 ERP 业务数据、主数据（空过滤默认 LIST 分页浏览；带关键字按别名消歧）、工种字典 WORK_TYPE、每日打卡候选人与财务只读台账。所有列表统一返回 data.items/total/pageNo/pageSize，日期统一 yyyy-MM-dd。")
     @McpAudit(toolName = "erp_query", module = "GENERAL", actionType = "READ", bizType = "QUERY")
     public McpToolResult erpQuery(
-            @ToolParam(description = "资源名称，如 MEMORY/PROJECT/WORKER/TEAM/WORK_TYPE/SUPPLIER/CATALOG/MACHINE/CHECKIN_CANDIDATE/WORK_LOG/REIMBURSE/STOCK/PURCHASE_ORDER/PURCHASE_IN/CONSTRUCTION_LOG/FINANCE_OVERVIEW/PAYABLE/RECEIVABLE")
+            @ToolParam(description = "资源名称，如 MEMORY/PROJECT/PRICING_ITEM/WAREHOUSE/WORKER/TEAM/WORK_TYPE/SUPPLIER/CATALOG/MACHINE/CHECKIN_CANDIDATE/WORK_LOG/MEAL_RECORD/MEAL_SETTLEMENT/ATTENDANCE_MEAL_MATRIX/REIMBURSE/STOCK/PURCHASE_ORDER/PURCHASE_IN/OWNER_SUPPLIED_IN/OWNER_RETURN/MACHINE_SHIFT/DAILY_MEASURE/CHANGE_ORDER/MEASUREMENT/CONSTRUCTION_LOG/FINANCE_OVERVIEW/PAYABLE/RECEIVABLE/OVERVIEW_TODO")
             String resource,
             @ToolParam(required = false, description = "项目编号（多项目按项目筛选）")
             Long projectId,
@@ -210,7 +210,7 @@ public class ErpGatewayTool {
             description = "统一写入 ERP 业务单据/草稿/停用态主数据与项目记忆（单条或 1~100 条数组，逐行独立直写无批次事务回滚；支持 action=VALIDATE 做 dry-run 预校验）。严禁任何财务写入、审批、作废与资金过账；调用前请先用 erp_schema 查询字段白名单。")
     @McpAudit(toolName = "erp_write", module = "GENERAL", actionType = "WRITE", bizType = "WRITE")
     public McpToolResult erpWrite(
-            @ToolParam(description = "资源名称，如 MEMORY/WORKER/TEAM/SUPPLIER/CATALOG/MACHINE/WORK_LOG/REIMBURSE/PURCHASE_IN/OWNER_SUPPLIED_IN/OWNER_RETURN/MACHINE_SHIFT/DAILY_MEASURE/CHANGE_ORDER/CONSTRUCTION_LOG")
+            @ToolParam(description = "资源名称，如 MEMORY/WORKER/TEAM/SUPPLIER/CATALOG/MACHINE/WORK_LOG/MEAL_RECORD/REIMBURSE/PURCHASE_IN/OWNER_SUPPLIED_IN/OWNER_RETURN/MACHINE_SHIFT/DAILY_MEASURE/CHANGE_ORDER/CONSTRUCTION_LOG")
             String resource,
             @ToolParam(required = false, description = "写动作：CREATE（默认）/ UPDATE / UPSERT / VALIDATE（dry-run 预校验不落库）")
             String action,

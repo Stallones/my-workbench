@@ -6,6 +6,8 @@ import cn.iocoder.yudao.framework.common.pojo.PageParam;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostRespVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.measurement.MeasurementPageReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.measurement.MeasurementRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payable.PayablePageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payable.PayableRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payable.PayableSummaryReqVO;
@@ -14,23 +16,26 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.rece
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.receivable.ReceivableRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.report.vo.ProjectProfitRespVO;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinReceivableService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpMeasurementService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPayableQueryService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
 import cn.iocoder.yudao.module.erp.construction.service.report.ErpProjectProfitReportService;
+import cn.iocoder.yudao.module.erp.controller.admin.statistics.vo.overview.ErpOverviewRespVO;
+import cn.iocoder.yudao.module.erp.service.statistics.ErpOverviewService;
 import cn.iocoder.yudao.module.mcp.framework.support.McpAudit;
 import cn.iocoder.yudao.module.mcp.framework.support.McpAuditContext;
 import cn.iocoder.yudao.module.mcp.framework.support.McpToolResult;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.*;
 
 /**
  * Group F：财务只读查询内部执行器（严禁任何财务写/审/过账动作）
  */
 @Component
-@RequiredArgsConstructor
 public class FinanceQueryTool {
 
     private static final List<String> SUMMARY_OVERVIEW_FIELDS = List.of(
@@ -53,6 +58,30 @@ public class FinanceQueryTool {
     private final ErpProjectCostService projectCostService;
     private final ErpPayableQueryService payableQueryService;
     private final ErpFinReceivableService receivableService;
+    private final ErpMeasurementService measurementService;
+    private final ErpOverviewService overviewService;
+
+    public FinanceQueryTool(ErpProjectProfitReportService projectProfitReportService,
+                            ErpProjectCostService projectCostService,
+                            ErpPayableQueryService payableQueryService,
+                            ErpFinReceivableService receivableService) {
+        this(projectProfitReportService, projectCostService, payableQueryService, receivableService, null, null);
+    }
+
+    @Autowired
+    public FinanceQueryTool(ErpProjectProfitReportService projectProfitReportService,
+                            ErpProjectCostService projectCostService,
+                            ErpPayableQueryService payableQueryService,
+                            ErpFinReceivableService receivableService,
+                            ErpMeasurementService measurementService,
+                            ErpOverviewService overviewService) {
+        this.projectProfitReportService = projectProfitReportService;
+        this.projectCostService = projectCostService;
+        this.payableQueryService = payableQueryService;
+        this.receivableService = receivableService;
+        this.measurementService = measurementService;
+        this.overviewService = overviewService;
+    }
 
     public McpToolResult erpQueryProjectFinanceOverview(Long projectId) {
         return erpQueryProjectFinanceOverview(projectId, null, null);
@@ -329,6 +358,117 @@ public class FinanceQueryTool {
                         queryType,
                         totalUnpaidPayableAll.toPlainString(), pageUnpaidPayable.toPlainString(),
                         totalUnreceivedReceivableAll.toPlainString(), pageUnreceivedReceivable.toPlainString()),
+                data);
+    }
+
+    public McpToolResult erpQueryMeasurements(
+            Long projectId,
+            Long contractId,
+            String periodYm,
+            Integer status,
+            String stage,
+            String startDate,
+            String endDate,
+            Integer pageNo,
+            Integer pageSize) {
+        if (measurementService == null) {
+            return McpToolResult.validationError("月度计量查询服务未初始化");
+        }
+        if (projectId != null) {
+            McpAuditContext.setProjectId(projectId);
+        }
+        int page = pageNo != null && pageNo > 0 ? pageNo : 1;
+        int size = pageSize != null && pageSize > 0 ? Math.min(pageSize, 100) : 20;
+
+        MeasurementPageReqVO req = new MeasurementPageReqVO();
+        req.setProjectId(projectId);
+        req.setContractId(contractId);
+        req.setPeriodYm(StrUtil.trimToNull(periodYm));
+        req.setStatus(status);
+        req.setStage(StrUtil.trimToNull(stage));
+        LocalDate start = McpToolSupport.parseDate(startDate, null);
+        LocalDate end = McpToolSupport.parseDate(endDate, null);
+        if (start != null || end != null) {
+            req.setMeasureDate(new LocalDate[]{
+                    start != null ? start : LocalDate.of(2000, 1, 1),
+                    end != null ? end : LocalDate.of(2099, 12, 31)
+            });
+        }
+        req.setPageNo(page);
+        req.setPageSize(size);
+
+        PageResult<MeasurementRespVO> resultPage = measurementService.getMeasurementPage(req);
+        long total = resultPage != null && resultPage.getTotal() != null ? resultPage.getTotal() : 0L;
+        List<MeasurementRespVO> items = resultPage != null && resultPage.getList() != null
+                ? resultPage.getList() : Collections.emptyList();
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("items", items);
+        data.put("total", total);
+        data.put("pageNo", page);
+        data.put("pageSize", size);
+        return McpToolResult.ok("查询到月度计量单共 " + total + " 条（本页返回 " + items.size() + " 条）", data);
+    }
+
+    public McpToolResult erpQueryOverviewTodos(Long projectId) {
+        if (overviewService == null) {
+            return McpToolResult.validationError("概览统计服务未初始化");
+        }
+        if (projectId != null) {
+            McpAuditContext.setProjectId(projectId);
+        }
+        ErpOverviewRespVO overview = overviewService.getOverview(projectId);
+        if (overview == null) {
+            return McpToolResult.validationError("未获取到经营概览与待办数据");
+        }
+
+        List<ErpOverviewRespVO.TodoItem> todos = overview.getTodos() != null
+                ? overview.getTodos() : Collections.emptyList();
+        long pendingTodoTotal = 0L;
+        for (ErpOverviewRespVO.TodoItem item : todos) {
+            if (item != null && item.getCount() != null) {
+                pendingTodoTotal += item.getCount();
+            }
+        }
+        List<ErpOverviewRespVO.ProjectItem> activeProjects = overview.getProjects() != null
+                ? overview.getProjects() : Collections.emptyList();
+
+        Map<String, Object> kpiMap = new LinkedHashMap<>();
+        if (overview.getKpi() != null) {
+            ErpOverviewRespVO.Kpi kpi = overview.getKpi();
+            kpiMap.put("projectTotal", kpi.getProjectTotal());
+            kpiMap.put("projectActive", kpi.getProjectActive());
+            kpiMap.put("projectNotStarted", kpi.getProjectNotStarted());
+            kpiMap.put("workerActive", kpi.getWorkerActive());
+            kpiMap.put("todayAttendance", kpi.getTodayAttendance());
+            kpiMap.put("monthPurchaseInCount", kpi.getMonthPurchaseInCount());
+            kpiMap.put("monthPurchaseInAmount", zeroIfNull(kpi.getMonthPurchaseInAmount()));
+            kpiMap.put("monthShiftDays", zeroIfNull(kpi.getMonthShiftDays()));
+            kpiMap.put("monthDailyMeasureAmount", zeroIfNull(kpi.getMonthDailyMeasureAmount()));
+        }
+
+        Map<String, Object> stockMap = new LinkedHashMap<>();
+        if (overview.getStock() != null) {
+            stockMap.put("ownerAItemCount", overview.getStock().getOwnerAItemCount());
+            stockMap.put("ownerBItemCount", overview.getStock().getOwnerBItemCount());
+        }
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("today", overview.getToday());
+        data.put("projectId", overview.getProjectId() != null ? overview.getProjectId() : projectId);
+        data.put("kpi", kpiMap);
+        data.put("stock", stockMap);
+        data.put("todos", todos);
+        data.put("pendingTodoTotal", pendingTodoTotal);
+        data.put("activeProjects", activeProjects);
+
+        long activeCount = overview.getKpi() != null && overview.getKpi().getProjectActive() != null
+                ? overview.getKpi().getProjectActive() : activeProjects.size();
+        return McpToolResult.ok(
+                String.format("已查询经营概览与待办（日期 %s，在建项目 %d 个，待办合计 %d 条）",
+                        StrUtil.nullToEmpty(overview.getToday()),
+                        activeCount,
+                        pendingTodoTotal),
                 data);
     }
 

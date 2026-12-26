@@ -37,9 +37,6 @@ public class AiVisionReimburseExtractRespVO {
     @Schema(description = "商户/收款方名称", example = "老街餐馆")
     private String merchantName;
 
-    @Schema(description = "支付渠道", example = "微信支付")
-    private String paymentChannel;
-
     @Schema(description = "备注")
     private String remark;
 

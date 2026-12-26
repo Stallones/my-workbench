@@ -129,4 +129,66 @@ class McpLogBizStatusResolverTest {
         assertThat(deletedLog.getCurrentBizStatusColor()).isEqualTo("default");
     }
 
+    @Test
+    void enrich_handlesConstructionLogWithoutStatusColumnAndMealRecord() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        doAnswer(inv -> {
+            String sql = inv.getArgument(0);
+            RowCallbackHandler handler = inv.getArgument(1);
+            if (sql.contains("erp_construction_log")) {
+                assertThat(sql).startsWith("SELECT id FROM erp_construction_log");
+                ResultSet rs = mock(ResultSet.class);
+                org.mockito.Mockito.when(rs.getLong("id")).thenReturn(101L);
+                handler.processRow(rs);
+            } else if (sql.contains("erp_meal_record")) {
+                assertThat(sql).startsWith("SELECT id, status FROM erp_meal_record");
+                ResultSet rsDraft = mock(ResultSet.class);
+                org.mockito.Mockito.when(rsDraft.getLong("id")).thenReturn(201L);
+                org.mockito.Mockito.when(rsDraft.getObject("status")).thenReturn(0);
+                handler.processRow(rsDraft);
+
+                ResultSet rsConfirmed = mock(ResultSet.class);
+                org.mockito.Mockito.when(rsConfirmed.getLong("id")).thenReturn(202L);
+                org.mockito.Mockito.when(rsConfirmed.getObject("status")).thenReturn(10);
+                handler.processRow(rsConfirmed);
+            }
+            return null;
+        }).when(jdbcTemplate).query(anyString(), any(RowCallbackHandler.class), any(Object[].class));
+
+        McpLogRespVO presentConstructionLog = new McpLogRespVO();
+        presentConstructionLog.setBizType("CONSTRUCTION_LOG");
+        presentConstructionLog.setBizId(101L);
+
+        McpLogRespVO deletedConstructionLog = new McpLogRespVO();
+        deletedConstructionLog.setBizType("CONSTRUCTION_LOG");
+        deletedConstructionLog.setBizId(102L);
+
+        McpLogRespVO draftMealLog = new McpLogRespVO();
+        draftMealLog.setBizType("MEAL_RECORD");
+        draftMealLog.setBizId(201L);
+
+        McpLogRespVO confirmedMealLog = new McpLogRespVO();
+        confirmedMealLog.setBizType("MEAL_RECORD");
+        confirmedMealLog.setBizId(202L);
+
+        McpLogBizStatusResolver resolver = new McpLogBizStatusResolver(jdbcTemplate);
+        resolver.enrich(List.of(presentConstructionLog, deletedConstructionLog, draftMealLog, confirmedMealLog));
+
+        assertThat(presentConstructionLog.getCurrentBizStatus()).isNull();
+        assertThat(presentConstructionLog.getCurrentBizStatusLabel()).isEqualTo("已保存");
+        assertThat(presentConstructionLog.getCurrentBizStatusColor()).isEqualTo("success");
+
+        assertThat(deletedConstructionLog.getCurrentBizStatus()).isNull();
+        assertThat(deletedConstructionLog.getCurrentBizStatusLabel()).isEqualTo("已删除");
+        assertThat(deletedConstructionLog.getCurrentBizStatusColor()).isEqualTo("default");
+
+        assertThat(draftMealLog.getCurrentBizStatus()).isEqualTo(0);
+        assertThat(draftMealLog.getCurrentBizStatusLabel()).isEqualTo("草稿");
+        assertThat(draftMealLog.getCurrentBizStatusColor()).isEqualTo("default");
+
+        assertThat(confirmedMealLog.getCurrentBizStatus()).isEqualTo(10);
+        assertThat(confirmedMealLog.getCurrentBizStatusLabel()).isEqualTo("已入应付");
+        assertThat(confirmedMealLog.getCurrentBizStatusColor()).isEqualTo("success");
+    }
+
 }

@@ -199,6 +199,9 @@
             + (SELECT COUNT(*) FROM erp_eng_daily_measure
                WHERE deleted = 0 AND creator = #{gatewayUserId} AND status = 0
                <if test="projectId != null">AND project_id = #{projectId}</if>)
+            + (SELECT COUNT(*) FROM erp_meal_record
+               WHERE deleted = 0 AND creator = #{gatewayUserId} AND status = 0
+               <if test="projectId != null">AND project_id = #{projectId}</if>)
             + (SELECT COUNT(*) FROM erp_stock_in
                WHERE deleted = 0 AND creator = #{gatewayUserId} AND scene = 'OWNER_SUPPLIED' AND status = 10
                <if test="projectId != null">AND project_id = #{projectId}</if>)

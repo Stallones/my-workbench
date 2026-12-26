@@ -69,4 +69,17 @@ class ErpAgentPageContextPromptTest {
         assertFalse(after.contains("/erp/finance/reimburse"));
     }
 
+    @Test
+    void systemPromptShouldMatchCurrentReimburseAndPurchaseWorkflow() {
+        ErpResourceCatalog catalog = Mockito.mock(ErpResourceCatalog.class);
+        when(catalog.renderIndexMarkdown()).thenReturn("# ERP 资源索引");
+        ErpAgentPromptBuilder promptBuilder = new ErpAgentPromptBuilder(catalog);
+
+        String prompt = promptBuilder.buildSystemPrompt(2L);
+        assertFalse(prompt.contains("已移除支付渠道与报销人类型"));
+        assertFalse(prompt.contains("停在待审核入库 status=10"));
+        assertTrue(prompt.contains("claimantType"));
+        assertTrue(prompt.contains("待审核采购订单 status=10"));
+    }
+
 }

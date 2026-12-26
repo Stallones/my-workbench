@@ -33,9 +33,12 @@ import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngChange
 import cn.iocoder.yudao.module.erp.construction.service.engineering.ErpEngDailyMeasureService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinReceivableService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinReimburseService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpMeasurementService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPayableQueryService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
+import cn.iocoder.yudao.module.erp.construction.service.labor.ErpAttendanceMealMatrixService;
+import cn.iocoder.yudao.module.erp.construction.service.labor.ErpMealRecordService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpTeamService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpWorkLogService;
 import cn.iocoder.yudao.module.erp.construction.service.labor.ErpWorkTypeService;
@@ -44,6 +47,13 @@ import cn.iocoder.yudao.module.erp.construction.service.machine.ErpMachineServic
 import cn.iocoder.yudao.module.erp.construction.service.machine.ErpMachineShiftService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
 import cn.iocoder.yudao.module.erp.construction.service.report.ErpProjectProfitReportService;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.matrix.AttendanceMealMatrixRespVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealRecordCandidateRespVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealRecordRespVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealRecordSummaryRespVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.mealrecord.MealSettlementSummaryRespVO;
+import cn.iocoder.yudao.module.erp.controller.admin.statistics.vo.overview.ErpOverviewRespVO;
+import cn.iocoder.yudao.module.erp.service.statistics.ErpOverviewService;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.catalog.ErpPurchaseCatalogSaveReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.supplier.ErpSupplierSaveReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseCatalogDO;
@@ -67,6 +77,7 @@ import cn.iocoder.yudao.module.mcp.framework.support.McpToolResult;
 import cn.iocoder.yudao.module.mcp.service.memory.ErpAiMemoryService;
 import cn.iocoder.yudao.module.mcp.tool.FinanceQueryTool;
 import cn.iocoder.yudao.module.mcp.tool.LaborCheckInTool;
+import cn.iocoder.yudao.module.mcp.tool.LaborMealTool;
 import cn.iocoder.yudao.module.mcp.tool.MachineAndEngineeringTool;
 import cn.iocoder.yudao.module.mcp.tool.MemoryAndMasterTool;
 import cn.iocoder.yudao.module.mcp.tool.OwnerSuppliedTool;
@@ -165,6 +176,14 @@ class ErpGatewayToolTest {
     private ErpFinReceivableService receivableService;
     @Mock
     private ErpConstructionLogService constructionLogService;
+    @Mock
+    private ErpMealRecordService mealRecordService;
+    @Mock
+    private ErpAttendanceMealMatrixService attendanceMealMatrixService;
+    @Mock
+    private ErpMeasurementService measurementService;
+    @Mock
+    private ErpOverviewService overviewService;
 
     private ErpResourceCatalog catalog;
     private ErpGatewayTool gatewayTool;
@@ -178,6 +197,8 @@ class ErpGatewayToolTest {
                 warehouseService, projectWarehouseMapper, machineService);
         LaborCheckInTool laborCheckInTool = new LaborCheckInTool(
                 workLogService, memoryService, mediaIngestService, idempotencyService);
+        LaborMealTool laborMealTool = new LaborMealTool(
+                mealRecordService, attendanceMealMatrixService, memoryService, idempotencyService);
         ReimburseTool reimburseTool = new ReimburseTool(
                 reimburseService, workerService, mediaIngestService, idempotencyService);
         PurchaseAndStockTool purchaseAndStockTool = new PurchaseAndStockTool(
@@ -192,12 +213,13 @@ class ErpGatewayToolTest {
                 changeOrderService, pricingItemService, contractMapper, projectWarehouseMapper,
                 memoryService, mediaIngestService, idempotencyService, constructionLogService);
         FinanceQueryTool financeQueryTool = new FinanceQueryTool(
-                projectProfitReportService, projectCostService, payableQueryService, receivableService);
+                projectProfitReportService, projectCostService, payableQueryService, receivableService,
+                measurementService, overviewService);
 
         ObjectMapper objectMapper = new ObjectMapper();
         McpResourceHandlerRegistry handlerRegistry = McpResourceHandlerRegistry.defaultRegistry(
                 objectMapper,
-                memoryAndMasterTool, laborCheckInTool, reimburseTool, purchaseAndStockTool,
+                memoryAndMasterTool, laborCheckInTool, laborMealTool, reimburseTool, purchaseAndStockTool,
                 ownerSuppliedTool, machineAndEngineeringTool, financeQueryTool);
         McpWritePipeline writePipeline = new McpWritePipeline(
                 catalog, ss, idempotencyService, objectMapper, handlerRegistry);
@@ -288,9 +310,14 @@ class ErpGatewayToolTest {
         assertThat(badFilter.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
         assertThat(badFilter.getSummary()).contains("hackSql");
 
-        // 只写资源不允许查询
-        McpToolResult writeOnlyQuery = gatewayTool.erpQuery("MACHINE_SHIFT", 2L, null, null, null);
-        assertThat(writeOnlyQuery.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
+        // 已开放只读查询的原只写资源 MACHINE_SHIFT 现在可正常查询
+        when(machineShiftService.getShiftPage(any())).thenReturn(new PageResult<>(Collections.emptyList(), 0L));
+        McpToolResult shiftQuery = gatewayTool.erpQuery("MACHINE_SHIFT", 2L, null, null, null);
+        assertThat(shiftQuery.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
+
+        // 未注册的未知资源不允许查询
+        McpToolResult unknownQuery = gatewayTool.erpQuery("UNKNOWN_RESOURCE", null, null, null, null);
+        assertThat(unknownQuery.getStatus()).isEqualTo(McpToolResult.STATUS_VALIDATION_ERROR);
     }
 
     @Test
@@ -979,6 +1006,91 @@ class ErpGatewayToolTest {
         assertThat(queryRes.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
         Map<String, Object> queryData = (Map<String, Object>) queryRes.getData();
         assertThat(queryData.get("total")).isEqualTo(1L);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void newlyAddedAndOpenedResources_workEndToEndThroughGateway() {
+        // 1. MEAL_RECORD VALIDATE + CREATE + QUERY
+        McpToolResult validateOk = gatewayTool.erpWrite(
+                "MEAL_RECORD", "VALIDATE", 2L,
+                McpIsoJsonSupport.toJsonNode("{\"mealDate\":\"2026-12-23\",\"mealType\":\"LUNCH\",\"unitPrice\":25,\"workerNames\":[\"张三\"]}"),
+                null);
+        assertThat(validateOk.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
+
+        when(idempotencyService.claimReservation(anyString(), anyString(), anyString()))
+                .thenReturn(McpIdempotencyService.ReservationClaim.acquired("tok-meal"));
+        MealRecordCandidateRespVO candidate = new MealRecordCandidateRespVO();
+        candidate.setWorkerId(11L);
+        candidate.setWorkerName("张三");
+        when(mealRecordService.getCandidates(eq(2L), any())).thenReturn(List.of(candidate));
+        when(mealRecordService.saveMealRecord(any())).thenReturn(301L);
+        MealRecordRespVO mealResp = new MealRecordRespVO();
+        mealResp.setId(301L);
+        mealResp.setNo("CF20261223001");
+        mealResp.setStatus(0);
+        when(mealRecordService.getMealRecord(301L)).thenReturn(mealResp);
+        McpToolResult mealWrite = gatewayTool.erpWrite(
+                "MEAL_RECORD", "CREATE", 2L,
+                McpIsoJsonSupport.toJsonNode("{\"mealDate\":\"2026-12-23\",\"mealType\":\"LUNCH\",\"unitPrice\":25,\"workerNames\":[\"张三\"]}"),
+                "idem-meal-1");
+        assertThat(mealWrite.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
+        verify(mealRecordService, never()).confirmMealRecord(any());
+        verify(mealRecordService, never()).saveAndConfirmMealRecord(any());
+
+        when(mealRecordService.getMealRecordPage(any())).thenReturn(new PageResult<>(List.of(mealResp), 1L));
+        when(mealRecordService.getMealRecordSummary(any())).thenReturn(new MealRecordSummaryRespVO());
+        assertThat(gatewayTool.erpQuery("MEAL_RECORD", 2L, null, 1, 10).getStatus())
+                .isEqualTo(McpToolResult.STATUS_OK);
+
+        // 2. MEAL_SETTLEMENT & ATTENDANCE_MEAL_MATRIX
+        when(mealRecordService.getMealSettlementPage(any())).thenReturn(new PageResult<>(List.of(), 0L));
+        when(mealRecordService.getMealSettlementSummary(any())).thenReturn(new MealSettlementSummaryRespVO());
+        assertThat(gatewayTool.erpQuery("MEAL_SETTLEMENT", 2L, null, 1, 10).getStatus())
+                .isEqualTo(McpToolResult.STATUS_OK);
+
+        AttendanceMealMatrixRespVO matrix = new AttendanceMealMatrixRespVO();
+        matrix.setProjectId(2L);
+        matrix.setSelectedMonth("2026-12");
+        matrix.setHasRecords(false);
+        when(attendanceMealMatrixService.getMonthlyMatrix(2L, "2026-12")).thenReturn(matrix);
+        assertThat(gatewayTool.erpQuery("ATTENDANCE_MEAL_MATRIX", 2L, McpIsoJsonSupport.toJsonNode("{\"month\":\"2026-12\"}"), 1, 10).getStatus())
+                .isEqualTo(McpToolResult.STATUS_OK);
+
+        // 3. 5 newly opened read resources
+        when(ownerSuppliedInService.getOwnerSuppliedInPage(any())).thenReturn(new PageResult<>(List.of(), 0L));
+        when(ownerReturnService.getOwnerReturnPage(any())).thenReturn(new PageResult<>(List.of(), 0L));
+        when(machineShiftService.getShiftPage(any())).thenReturn(new PageResult<>(List.of(), 0L));
+        when(dailyMeasureService.getDailyMeasurePage(any())).thenReturn(new PageResult<>(List.of(), 0L));
+        when(changeOrderService.getChangeOrderPage(any())).thenReturn(new PageResult<>(List.of(), 0L));
+        assertThat(gatewayTool.erpQuery("OWNER_SUPPLIED_IN", 2L, McpIsoJsonSupport.toJsonNode("{\"status\":10}"), 1, 10).getStatus())
+                .isEqualTo(McpToolResult.STATUS_OK);
+        assertThat(gatewayTool.erpQuery("OWNER_RETURN", 2L, McpIsoJsonSupport.toJsonNode("{\"status\":10}"), 1, 10).getStatus())
+                .isEqualTo(McpToolResult.STATUS_OK);
+        assertThat(gatewayTool.erpQuery("MACHINE_SHIFT", 2L, McpIsoJsonSupport.toJsonNode("{\"status\":0}"), 1, 10).getStatus())
+                .isEqualTo(McpToolResult.STATUS_OK);
+        assertThat(gatewayTool.erpQuery("DAILY_MEASURE", 2L, McpIsoJsonSupport.toJsonNode("{\"status\":0}"), 1, 10).getStatus())
+                .isEqualTo(McpToolResult.STATUS_OK);
+        assertThat(gatewayTool.erpQuery("CHANGE_ORDER", 2L, McpIsoJsonSupport.toJsonNode("{\"title\":\"抽水\"}"), 1, 10).getStatus())
+                .isEqualTo(McpToolResult.STATUS_OK);
+
+        // 4. MEASUREMENT, OVERVIEW_TODO & PAYABLE(sourceType=MEAL_SETTLEMENT)
+        when(measurementService.getMeasurementPage(any())).thenReturn(new PageResult<>(List.of(), 0L));
+        assertThat(gatewayTool.erpQuery("MEASUREMENT", 2L, McpIsoJsonSupport.toJsonNode("{\"periodYm\":\"2026-12\"}"), 1, 10).getStatus())
+                .isEqualTo(McpToolResult.STATUS_OK);
+
+        ErpOverviewRespVO overview = new ErpOverviewRespVO();
+        overview.setTodos(List.of());
+        overview.setProjects(List.of());
+        when(overviewService.getOverview(2L)).thenReturn(overview);
+        assertThat(gatewayTool.erpQuery("OVERVIEW_TODO", 2L, null, 1, 10).getStatus())
+                .isEqualTo(McpToolResult.STATUS_OK);
+
+        when(payableQueryService.getPayablePage(any())).thenReturn(new PageResult<>(List.of(), 0L));
+        when(payableQueryService.getSummary(any())).thenReturn(List.of());
+        McpToolResult payableMeal = gatewayTool.erpQuery(
+                "PAYABLE", 2L, McpIsoJsonSupport.toJsonNode("{\"sourceType\":\"MEAL_SETTLEMENT\"}"), 1, 10);
+        assertThat(payableMeal.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
     }
 
 }

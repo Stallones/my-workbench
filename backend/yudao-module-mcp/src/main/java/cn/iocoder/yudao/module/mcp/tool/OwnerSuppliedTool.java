@@ -2,13 +2,16 @@ package cn.iocoder.yudao.module.mcp.tool;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.pricing.PricingItemSimpleRespVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinAttachmentDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectWarehouseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAttachmentMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
+import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.owner.ErpOwnerReturnPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.owner.ErpOwnerReturnSaveReqVO;
+import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.owner.ErpOwnerSuppliedInPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.owner.ErpOwnerSuppliedInSaveReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockInDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockOutDO;
@@ -80,6 +83,95 @@ public class OwnerSuppliedTool {
         private Long batchItemId;
         private BigDecimal count;
         private String remark;
+    }
+
+    public McpToolResult erpQueryOwnerSuppliedIns(
+            Long projectId,
+            String keyword,
+            Long warehouseId,
+            Long customerId,
+            Integer status,
+            String startDate,
+            String endDate,
+            Integer pageNo,
+            Integer pageSize) {
+        if (projectId != null) {
+            McpAuditContext.setProjectId(projectId);
+        }
+        int page = pageNo != null && pageNo > 0 ? pageNo : 1;
+        int size = pageSize != null && pageSize > 0 ? Math.min(pageSize, 100) : 20;
+
+        ErpOwnerSuppliedInPageReqVO req = new ErpOwnerSuppliedInPageReqVO();
+        req.setProjectId(projectId);
+        req.setNo(StrUtil.trimToNull(keyword));
+        req.setWarehouseId(warehouseId);
+        req.setCustomerId(customerId);
+        req.setStatus(status);
+        req.setInTime(parseDateTimeRange(startDate, endDate));
+        req.setPageNo(page);
+        req.setPageSize(size);
+
+        PageResult<ErpStockInDO> resultPage = ownerSuppliedInService.getOwnerSuppliedInPage(req);
+        long total = resultPage != null && resultPage.getTotal() != null ? resultPage.getTotal() : 0L;
+        List<ErpStockInDO> items = resultPage != null && resultPage.getList() != null
+                ? resultPage.getList() : Collections.emptyList();
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("items", items);
+        data.put("total", total);
+        data.put("pageNo", page);
+        data.put("pageSize", size);
+        return McpToolResult.ok("查询到甲供入库单共 " + total + " 条（本页返回 " + items.size() + " 条）", data);
+    }
+
+    public McpToolResult erpQueryOwnerReturns(
+            Long projectId,
+            String keyword,
+            Long warehouseId,
+            Long customerId,
+            Integer status,
+            String startDate,
+            String endDate,
+            Integer pageNo,
+            Integer pageSize) {
+        if (projectId != null) {
+            McpAuditContext.setProjectId(projectId);
+        }
+        int page = pageNo != null && pageNo > 0 ? pageNo : 1;
+        int size = pageSize != null && pageSize > 0 ? Math.min(pageSize, 100) : 20;
+
+        ErpOwnerReturnPageReqVO req = new ErpOwnerReturnPageReqVO();
+        req.setProjectId(projectId);
+        req.setNo(StrUtil.trimToNull(keyword));
+        req.setWarehouseId(warehouseId);
+        req.setCustomerId(customerId);
+        req.setStatus(status);
+        req.setOutTime(parseDateTimeRange(startDate, endDate));
+        req.setPageNo(page);
+        req.setPageSize(size);
+
+        PageResult<ErpStockOutDO> resultPage = ownerReturnService.getOwnerReturnPage(req);
+        long total = resultPage != null && resultPage.getTotal() != null ? resultPage.getTotal() : 0L;
+        List<ErpStockOutDO> items = resultPage != null && resultPage.getList() != null
+                ? resultPage.getList() : Collections.emptyList();
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("items", items);
+        data.put("total", total);
+        data.put("pageNo", page);
+        data.put("pageSize", size);
+        return McpToolResult.ok("查询到甲供退回单共 " + total + " 条（本页返回 " + items.size() + " 条）", data);
+    }
+
+    private static LocalDateTime[] parseDateTimeRange(String startDate, String endDate) {
+        LocalDate start = McpToolSupport.parseDate(startDate, null);
+        LocalDate end = McpToolSupport.parseDate(endDate, null);
+        if (start == null && end == null) {
+            return null;
+        }
+        LocalDateTime startDt = (start != null ? start : LocalDate.of(2000, 1, 1)).atStartOfDay();
+        LocalDateTime endDt = (end != null ? end : LocalDate.of(2099, 12, 31)).atTime(23, 59, 59);
+        return new LocalDateTime[]{startDt, endDt};
     }
 
     @Transactional(rollbackFor = Exception.class)

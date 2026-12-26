@@ -1,11 +1,15 @@
 package cn.iocoder.yudao.module.mcp.tool;
 
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.changeorder.EngChangeOrderPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.changeorder.EngChangeOrderRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.changeorder.EngChangeOrderSaveReqVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.dailymeasure.EngDailyMeasurePageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.dailymeasure.EngDailyMeasureRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.engineering.vo.dailymeasure.EngDailyMeasureSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.pricing.PricingItemSimpleRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.machine.MachineRespVO;
+import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.shift.MachineShiftPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.shift.MachineShiftRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.machine.vo.shift.MachineShiftSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineShiftDO;
@@ -49,6 +53,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -399,6 +404,107 @@ class MachineAndEngineeringToolTest {
         assertThat(reqVO.getAttachments().get(0).getFileUrl()).isEqualTo(imgUrl);
 
         verify(changeOrderService, never()).confirmChangeOrder(anyLong());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void queryMachineShifts_mapsFiltersAndDateRange() {
+        MachineShiftRespVO shift = new MachineShiftRespVO();
+        shift.setId(7001L);
+        shift.setNo("TB20261127001");
+        when(machineShiftService.getShiftPage(any()))
+                .thenReturn(new PageResult<>(List.of(shift), 1L));
+
+        McpToolResult result = tool.erpQueryMachineShifts(
+                1024L, 201L, 88L, 12L, " 2026-11 ", 10, Boolean.FALSE,
+                "2026-11-01", "2026-11-30", 2, 150);
+
+        assertThat(result.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
+        Map<String, Object> data = (Map<String, Object>) result.getData();
+        assertThat(data.get("total")).isEqualTo(1L);
+        assertThat(data.get("pageNo")).isEqualTo(2);
+        assertThat(data.get("pageSize")).isEqualTo(100);
+        assertThat((List<MachineShiftRespVO>) data.get("items")).containsExactly(shift);
+
+        ArgumentCaptor<MachineShiftPageReqVO> captor = ArgumentCaptor.forClass(MachineShiftPageReqVO.class);
+        verify(machineShiftService).getShiftPage(captor.capture());
+        MachineShiftPageReqVO req = captor.getValue();
+        assertThat(req.getProjectId()).isEqualTo(1024L);
+        assertThat(req.getMachineId()).isEqualTo(201L);
+        assertThat(req.getSupplierId()).isEqualTo(88L);
+        assertThat(req.getContractId()).isEqualTo(12L);
+        assertThat(req.getPeriodYm()).isEqualTo("2026-11");
+        assertThat(req.getStatus()).isEqualTo(10);
+        assertThat(req.getSettled()).isFalse();
+        assertThat(req.getWorkDate()).containsExactly(LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void queryDailyMeasures_mapsFiltersAndDateRange() {
+        EngDailyMeasureRespVO dm = new EngDailyMeasureRespVO();
+        dm.setId(8001L);
+        dm.setNo("DJ20261127001");
+        when(dailyMeasureService.getDailyMeasurePage(any()))
+                .thenReturn(new PageResult<>(List.of(dm), 1L));
+
+        McpToolResult result = tool.erpQueryDailyMeasures(
+                1024L, 12L, 200L, " DJ2026 ", "2026-11", 0, Boolean.TRUE,
+                null, "2026-11-30", null, null);
+
+        assertThat(result.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
+        Map<String, Object> data = (Map<String, Object>) result.getData();
+        assertThat(data.get("total")).isEqualTo(1L);
+        assertThat(data.get("pageNo")).isEqualTo(1);
+        assertThat(data.get("pageSize")).isEqualTo(20);
+        assertThat((List<EngDailyMeasureRespVO>) data.get("items")).containsExactly(dm);
+
+        ArgumentCaptor<EngDailyMeasurePageReqVO> captor = ArgumentCaptor.forClass(EngDailyMeasurePageReqVO.class);
+        verify(dailyMeasureService).getDailyMeasurePage(captor.capture());
+        EngDailyMeasurePageReqVO req = captor.getValue();
+        assertThat(req.getProjectId()).isEqualTo(1024L);
+        assertThat(req.getContractId()).isEqualTo(12L);
+        assertThat(req.getWarehouseId()).isEqualTo(200L);
+        assertThat(req.getNo()).isEqualTo("DJ2026");
+        assertThat(req.getPeriodYm()).isEqualTo("2026-11");
+        assertThat(req.getStatus()).isEqualTo(0);
+        assertThat(req.getMeasured()).isTrue();
+        assertThat(req.getMeasureDate()).containsExactly(LocalDate.of(2000, 1, 1), LocalDate.of(2026, 11, 30));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void queryChangeOrders_mapsFiltersTitleAndDateRange() {
+        EngChangeOrderRespVO co = new EngChangeOrderRespVO();
+        co.setId(9001L);
+        co.setNo("BG20261127001");
+        co.setTitle("抽水签证");
+        when(changeOrderService.getChangeOrderPage(any()))
+                .thenReturn(new PageResult<>(List.of(co), 1L));
+
+        McpToolResult result = tool.erpQueryChangeOrders(
+                1024L, 12L, "BG2026", " 抽水 ", "SITE_VISA", "2026-11", 10, Boolean.FALSE,
+                "2026-11-05", "2026-11-27", 1, 10);
+
+        assertThat(result.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
+        Map<String, Object> data = (Map<String, Object>) result.getData();
+        assertThat(data.get("total")).isEqualTo(1L);
+        assertThat(data.get("pageNo")).isEqualTo(1);
+        assertThat(data.get("pageSize")).isEqualTo(10);
+        assertThat((List<EngChangeOrderRespVO>) data.get("items")).containsExactly(co);
+
+        ArgumentCaptor<EngChangeOrderPageReqVO> captor = ArgumentCaptor.forClass(EngChangeOrderPageReqVO.class);
+        verify(changeOrderService).getChangeOrderPage(captor.capture());
+        EngChangeOrderPageReqVO req = captor.getValue();
+        assertThat(req.getProjectId()).isEqualTo(1024L);
+        assertThat(req.getContractId()).isEqualTo(12L);
+        assertThat(req.getNo()).isEqualTo("BG2026");
+        assertThat(req.getTitle()).isEqualTo("抽水");
+        assertThat(req.getChangeType()).isEqualTo("SITE_VISA");
+        assertThat(req.getPeriodYm()).isEqualTo("2026-11");
+        assertThat(req.getStatus()).isEqualTo(10);
+        assertThat(req.getMeasured()).isFalse();
+        assertThat(req.getOccurDate()).containsExactly(LocalDate.of(2026, 11, 5), LocalDate.of(2026, 11, 27));
     }
 
 }

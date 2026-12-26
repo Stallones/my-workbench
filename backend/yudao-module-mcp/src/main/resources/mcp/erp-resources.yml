@@ -468,10 +468,11 @@ resources:
   - code: OWNER_SUPPLIED_IN
     label: 甲供材料入库单
     module: STOCK
-    summary: 创建甲供材料入库草稿单（待审核 status=10）
-    readable: false
+    summary: 分页查询甲供材料入库单；创建甲供材料入库草稿单（待审核 status=10）
+    readable: true
     writable: true
     financialReadOnly: false
+    readPermissions: [erp:owner-supplied:query]
     writeActions: [CREATE]
     createPermissions: [erp:owner-supplied:create]
     defaultStatusHint: 待审核草稿(status=10)，需人工在甲供入库页面审核过账
@@ -480,6 +481,13 @@ resources:
       "20": "已审核"
     rules:
       - 支持 items[].pricingKeyword 结合项目记忆第3节自动匹配计价清单项
+    readFilters:
+      - { name: keyword, type: string, desc: "甲供入库单号关键字" }
+      - { name: warehouseId, type: long, desc: "现场仓ID" }
+      - { name: customerId, type: long, desc: "甲方（客户）ID" }
+      - { name: status, type: integer, enumValues: ["10", "20"], desc: "状态：10 待审核 / 20 已审核" }
+      - { name: startDate, type: string, desc: "入库开始日期 yyyy-MM-dd" }
+      - { name: endDate, type: string, desc: "入库结束日期 yyyy-MM-dd" }
     writeFields:
       - { name: projectId, type: long, desc: "项目编号（缺省取顶层 projectId）" }
       - { name: contractId, type: long, desc: "合同编号" }
@@ -505,16 +513,24 @@ resources:
   - code: OWNER_RETURN
     label: 甲供材料退回单
     module: STOCK
-    summary: 创建甲供退回草稿单（待审核 status=10）
-    readable: false
+    summary: 分页查询甲供退回单；创建甲供退回草稿单（待审核 status=10）
+    readable: true
     writable: true
     financialReadOnly: false
+    readPermissions: [erp:owner-return:query]
     writeActions: [CREATE]
     createPermissions: [erp:owner-return:create]
     defaultStatusHint: 待审核草稿(status=10)，需人工在甲供退回页面审核过账
     statusEnum:
       "10": "待审核"
       "20": "已审核"
+    readFilters:
+      - { name: keyword, type: string, desc: "甲供退回单号关键字" }
+      - { name: warehouseId, type: long, desc: "现场仓ID" }
+      - { name: customerId, type: long, desc: "甲方（客户）ID" }
+      - { name: status, type: integer, enumValues: ["10", "20"], desc: "状态：10 待审核 / 20 已审核" }
+      - { name: startDate, type: string, desc: "退回开始日期 yyyy-MM-dd" }
+      - { name: endDate, type: string, desc: "退回结束日期 yyyy-MM-dd" }
     writeFields:
       - { name: projectId, type: long, desc: "项目编号（缺省取顶层 projectId）" }
       - { name: contractId, type: long, desc: "合同编号" }
@@ -535,10 +551,11 @@ resources:
   - code: MACHINE_SHIFT
     label: 机械台班记录
     module: MACHINE
-    summary: 单条或批量登记机械台班草稿（status=0）
-    readable: false
+    summary: 分页查询机械台班记录；单条或批量登记机械台班草稿（status=0）
+    readable: true
     writable: true
     financialReadOnly: false
+    readPermissions: [erp:machine-shift:query]
     writeActions: [CREATE]
     createPermissions: [erp:machine-shift:create]
     defaultStatusHint: 草稿状态(status=0)，需人工在台班记录页面确认
@@ -549,6 +566,15 @@ resources:
       - 仅启用状态的外租机械(ownershipType=LEASED, status=0)可登记台班；人工确认后直接计入项目成本并进入应付台账
       - 同机同日库内+本次累计台班 > 1.0 天时，必须传 overtimeConfirmed=true 且填写 overtimeReason
       - 缺省 dailyRate 自动读取机械档案默认日租单价
+    readFilters:
+      - { name: machineId, type: long, desc: "机械档案ID" }
+      - { name: supplierId, type: long, desc: "供应商ID" }
+      - { name: contractId, type: long, desc: "租赁合同ID" }
+      - { name: periodYm, type: string, desc: "账期 yyyy-MM" }
+      - { name: status, type: integer, enumValues: ["0", "10"], desc: "状态：0 草稿 / 10 已确认" }
+      - { name: settled, type: boolean, desc: "是否已关联月结" }
+      - { name: startDate, type: string, desc: "作业开始日期 yyyy-MM-dd" }
+      - { name: endDate, type: string, desc: "作业结束日期 yyyy-MM-dd" }
     writeFields:
       - { name: projectId, type: long, desc: "项目编号（缺省取顶层 projectId）" }
       - { name: machineId, type: long, required: true, requiredMode: REQUIRED, desc: "机械档案ID" }
@@ -566,10 +592,11 @@ resources:
   - code: DAILY_MEASURE
     label: 工程每日计量
     module: ENG
-    summary: 创建工程每日计量草稿单（status=0）
-    readable: false
+    summary: 分页查询工程每日计量单；创建工程每日计量草稿单（status=0）
+    readable: true
     writable: true
     financialReadOnly: false
+    readPermissions: [erp:daily-measure:query]
     writeActions: [CREATE]
     createPermissions: [erp:daily-measure:create]
     defaultStatusHint: 草稿状态(status=0)，需人工在每日计量页面确认
@@ -578,6 +605,15 @@ resources:
       "10": "已确认"
     rules:
       - NEW_INSTALL（装新）仅支持 PRICING 计价清单模式；DEMOLITION（拆除）支持 PRICING 或 CUSTOM
+    readFilters:
+      - { name: contractId, type: long, desc: "业主合同ID" }
+      - { name: warehouseId, type: long, desc: "现场仓ID" }
+      - { name: keyword, type: string, desc: "单号关键字" }
+      - { name: periodYm, type: string, desc: "归属月份 yyyy-MM" }
+      - { name: status, type: integer, enumValues: ["0", "10"], desc: "状态：0 草稿 / 10 已确认" }
+      - { name: measured, type: boolean, desc: "是否已导入月度计量单" }
+      - { name: startDate, type: string, desc: "计量开始日期 yyyy-MM-dd" }
+      - { name: endDate, type: string, desc: "计量结束日期 yyyy-MM-dd" }
     writeFields:
       - { name: projectId, type: long, desc: "项目编号（缺省取顶层 projectId）" }
       - { name: contractId, type: long, desc: "业主合同ID（留空自动解析）" }
@@ -608,16 +644,27 @@ resources:
   - code: CHANGE_ORDER
     label: 工程变更与现场签证
     module: ENG
-    summary: 创建工程变更/现场签证草稿单（status=0）并挂载现场签证照片
-    readable: false
+    summary: 分页查询工程变更/现场签证单；创建草稿单（status=0）并挂载现场签证照片
+    readable: true
     writable: true
     financialReadOnly: false
+    readPermissions: [erp:change-order:query]
     writeActions: [CREATE]
     createPermissions: [erp:change-order:create]
     defaultStatusHint: 草稿状态(status=0)，需人工在变更签证页面确认
     statusEnum:
       "0": "草稿"
       "10": "已确认"
+    readFilters:
+      - { name: contractId, type: long, desc: "业主合同ID" }
+      - { name: keyword, type: string, desc: "单号关键字" }
+      - { name: title, type: string, desc: "签证主题关键字" }
+      - { name: changeType, type: string, enumValues: ["SITE_VISA", "OWNER_CHANGE", "DESIGN_CHANGE"], desc: "变更类型" }
+      - { name: periodYm, type: string, desc: "归属月份 yyyy-MM" }
+      - { name: status, type: integer, enumValues: ["0", "10"], desc: "状态：0 草稿 / 10 已确认" }
+      - { name: measured, type: boolean, desc: "是否已导入计量单" }
+      - { name: startDate, type: string, desc: "发生开始日期 yyyy-MM-dd" }
+      - { name: endDate, type: string, desc: "发生结束日期 yyyy-MM-dd" }
     writeFields:
       - { name: projectId, type: long, desc: "项目编号（缺省取顶层 projectId）" }
       - { name: contractId, type: long, desc: "业主合同ID（留空自动解析）" }
@@ -710,7 +757,112 @@ resources:
     readFilters:
       - { name: supplierId, type: long, desc: "供应商编号（可选，仅筛选采购应付与退货）" }
       - { name: status, type: integer, enumValues: ["0", "10", "20"], desc: "应付状态：0 未付 / 10 部分付款 / 20 已付清" }
-      - { name: sourceType, type: string, enumValues: ["PURCHASE_IN", "PURCHASE_RETURN", "PAYROLL", "REIMBURSE", "MACHINE_SETTLEMENT", "MACHINE_SHIFT"], desc: "应付来源类型" }
+      - { name: sourceType, type: string, enumValues: ["PURCHASE_IN", "PURCHASE_RETURN", "PAYROLL", "REIMBURSE", "MACHINE_SETTLEMENT", "MACHINE_SHIFT", "MEAL_SETTLEMENT"], desc: "应付来源类型" }
+
+  - code: MEAL_RECORD
+    label: 食堂用餐登记
+    module: LABOR
+    summary: 分页查询餐费台账与汇总；保存餐费草稿单（status=0），严禁通过 AI 确认入应付或删除
+    readable: true
+    writable: true
+    financialReadOnly: false
+    readPermissions: [erp:meal-record:query]
+    writeActions: [CREATE]
+    createPermissions: [erp:meal-record:create, erp:meal-record:update]
+    defaultStatusHint: 草稿状态(status=0)，需人工在餐费台账页面批量汇总确认入应付
+    statusEnum:
+      "0": "草稿"
+      "10": "已入应付"
+    rules:
+      - mealType 严格仅支持 LUNCH（中餐）或 DINNER（晚餐）
+      - 缺省 unitPrice 自动读取项目同餐次历史默认餐标；仍为空或 <= 0 时返回校验错误
+      - 支持传入 items 或简化 workerNames（结合项目/全局记忆第1节别名消歧）；0 命中或多命中返回 AMBIGUOUS 不落库
+      - AI 仅允许保存餐费草稿（status=0），严禁调用确认入应付、退回或删除
+    readFilters:
+      - { name: startDate, type: string, desc: "用餐开始日期 yyyy-MM-dd" }
+      - { name: endDate, type: string, desc: "用餐结束日期 yyyy-MM-dd" }
+      - { name: mealType, type: string, enumValues: ["LUNCH", "DINNER"], desc: "餐次：LUNCH 中餐 / DINNER 晚餐" }
+      - { name: status, type: integer, enumValues: ["0", "10"], desc: "状态：0 草稿 / 10 已入应付" }
+      - { name: paymentStatus, type: integer, enumValues: ["0", "10", "20"], desc: "付款状态：0 未付 / 10 部分付款 / 20 已付清" }
+      - { name: payeeName, type: string, desc: "收款方名称" }
+    writeFields:
+      - { name: projectId, type: long, desc: "项目编号（缺省取顶层 projectId）" }
+      - { name: mealDate, type: string, desc: "用餐日期 yyyy-MM-dd，留空默认今天" }
+      - { name: mealType, type: string, required: true, requiredMode: REQUIRED, enumValues: ["LUNCH", "DINNER"], desc: "餐次：LUNCH 中餐 / DINNER 晚餐" }
+      - { name: unitPrice, type: decimal, desc: "餐标单价（元/餐，留空取项目默认餐标）" }
+      - { name: payeeName, type: string, desc: "收款方名称（选填）" }
+      - { name: workerNames, type: "array<string>", desc: "简化用餐工人姓名或别名列表（与 items 二选一或同时传入）" }
+      - { name: items, type: "array<object>", desc: "用餐工人明细列表（详见子字段）" }
+      - { name: remark, type: string, desc: "备注" }
+    itemFields:
+      - { name: workerId, type: long, desc: "工人ID（须在当日候选集中）" }
+      - { name: workerName, type: string, desc: "工人姓名或别名" }
+      - { name: mealPortions, type: integer, desc: "餐份数（默认 1，最小 1）" }
+      - { name: remark, type: string, desc: "行备注" }
+    writeExample: '{"projectId":2,"mealDate":"2026-12-23","mealType":"LUNCH","unitPrice":25,"workerNames":["张三"]}'
+
+  - code: MEAL_SETTLEMENT
+    label: 餐费汇总应付单
+    module: LABOR
+    summary: 只读分页查询餐费汇总应付单与统计（禁止任何写入、确认、退回或付款操作）
+    readable: true
+    writable: false
+    financialReadOnly: true
+    readPermissions: [erp:meal-record:query]
+    rules:
+      - 财务只读资源，禁止任何写入、退回或付款操作
+    readFilters:
+      - { name: keyword, type: string, desc: "汇总单号关键字" }
+      - { name: startDate, type: string, desc: "结算截至开始日期 yyyy-MM-dd" }
+      - { name: endDate, type: string, desc: "结算截至结束日期 yyyy-MM-dd" }
+      - { name: payeeName, type: string, desc: "收款方名称" }
+      - { name: paymentStatus, type: integer, enumValues: ["0", "10", "20"], desc: "付款状态：0 未付 / 10 部分付款 / 20 已付清" }
+
+  - code: ATTENDANCE_MEAL_MATRIX
+    label: 考勤就餐汇总矩阵
+    module: LABOR
+    summary: 只读查询项目指定月份的每日考勤与就餐汇总矩阵（用于核对考勤餐费差异）
+    readable: true
+    writable: false
+    financialReadOnly: false
+    readPermissions: [erp:attendance-meal-matrix:query]
+    rules:
+      - 调用 erp_query 时必须传入 projectId
+    readFilters:
+      - { name: month, type: string, desc: "查询月份 yyyy-MM（留空默认当月）" }
+
+  - code: MEASUREMENT
+    label: 月度计量单
+    module: ENG
+    summary: 只读分页查询月度计量单（禁止任何审批、退回或作废操作）
+    readable: true
+    writable: false
+    financialReadOnly: true
+    readPermissions: [erp:measurement:query]
+    statusEnum:
+      "0": "草稿"
+      "10": "已申报"
+      "20": "已审定"
+    rules:
+      - 财务只读资源，禁止任何写入、审批、退回或作废操作
+    readFilters:
+      - { name: contractId, type: long, desc: "业主合同ID" }
+      - { name: periodYm, type: string, desc: "计量期间 yyyy-MM" }
+      - { name: status, type: integer, enumValues: ["0", "10", "20"], desc: "状态：0 草稿 / 10 已申报 / 20 已审定" }
+      - { name: stage, type: string, enumValues: ["IN_PROGRESS", "APPROVED", "ALL"], desc: "工位分段" }
+      - { name: startDate, type: string, desc: "计量开始日期 yyyy-MM-dd" }
+      - { name: endDate, type: string, desc: "计量结束日期 yyyy-MM-dd" }
+
+  - code: OVERVIEW_TODO
+    label: 概览与待办指引
+    module: GENERAL
+    summary: 只读查询 ERP 非财务经营概览、在建项目清单与当前待办统计
+    readable: true
+    writable: false
+    financialReadOnly: false
+    readPermissions: [erp:statistics:query]
+    rules:
+      - 仅使用顶层可选 projectId 参数筛选，无需额外 filters 键
 
   - code: RECEIVABLE
     label: 甲方应收台账

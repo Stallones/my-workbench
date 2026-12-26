@@ -12,9 +12,9 @@ import {
 } from '../page-context';
 
 describe('resolveBizRoute', () => {
-  it('covers all 16 business route types with exact paths and labels', () => {
+  it('covers all 20 business route types with exact paths and labels', () => {
     const entries = Object.entries(BIZ_ROUTE_MAP);
-    expect(entries).toHaveLength(16);
+    expect(entries).toHaveLength(20);
 
     for (const [bizType, target] of entries) {
       expect(resolveBizRoute(bizType)).toEqual(target);
@@ -53,6 +53,7 @@ describe('getQuickPromptsForRoute', () => {
         '待审核入库单',
         '录入送货单(带图)',
       ]);
+      expect(prompts[1]?.prompt).toBe('录入送货单并生成待审核采购订单');
       expect(prompts[0]?.needsImage).toBeFalsy();
       expect(prompts[1]?.needsImage).toBe(true);
       expect(prompts[1]?.imageHint).toBeTruthy();

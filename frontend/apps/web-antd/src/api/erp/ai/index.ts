@@ -208,7 +208,6 @@ export namespace ErpAiApi {
     expenseCategory?: string;
     summary?: string;
     merchantName?: string;
-    paymentChannel?: string;
     remark?: string;
     warnings?: string[];
   }

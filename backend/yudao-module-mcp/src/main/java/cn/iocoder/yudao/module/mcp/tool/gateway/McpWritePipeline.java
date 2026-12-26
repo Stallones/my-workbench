@@ -30,7 +30,7 @@ import java.util.TreeMap;
 public class McpWritePipeline {
 
     private static final List<String> DRY_RUN_DATE_KEYS = List.of(
-            "entryDate", "leaveDate", "workDate", "expenseDate",
+            "entryDate", "leaveDate", "workDate", "mealDate", "expenseDate",
             "arrivalDate", "measureDate", "occurDate", "logDate");
     private static final List<String> DRY_RUN_DATETIME_KEYS = List.of("orderTime", "inTime", "outTime");
 
