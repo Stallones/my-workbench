@@ -48,7 +48,7 @@ docker compose --env-file /home/marcus/project/my-workbench/.local/prod/workbenc
 
 ### 3.4 备份与恢复
 
-分层备份、归档校验与隔离冷恢复见 [runbook-backup.md](./runbook-backup.md)。生产端启用备份控制台时在 `.local/prod/workbench.env` 配置 `ERP_BACKUP_ENABLED`、`ERP_BACKUP_RUNNER_URL`、`ERP_BACKUP_RUNNER_TOKEN`（`ERP_BACKUP_ENV=PROD` 与 `ERP_BACKUP_ALLOW_DEV_REFRESH="false"` 固定在 compose 并由测试守卫）。
+分层备份、归档校验与隔离冷恢复见 [runbook-backup.md](./runbook-backup.md)。生产端备份控制台默认启用（`ERP_BACKUP_ENABLED` 默认 `true`，如需显式关闭在 `.local/prod/workbench.env` 设 `false`）；启用时需在 `.local/prod/workbench.env` 配置 `ERP_BACKUP_RUNNER_URL`、`ERP_BACKUP_RUNNER_TOKEN`（`ERP_BACKUP_ENV=PROD` 与 `ERP_BACKUP_ALLOW_DEV_REFRESH="false"` 固定在 compose 并由测试守卫）。
 
 ```bash
 /home/marcus/project/infra-prod/scripts/backup.sh

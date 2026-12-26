@@ -229,10 +229,17 @@ class RepositoryInvariantsTest {
         Path repoRoot = resolveRepoRoot();
         String composeCommon = Files.readString(repoRoot.resolve("deploy/docker-compose.common.yaml"), StandardCharsets.UTF_8);
         String composeProd = Files.readString(repoRoot.resolve("deploy/docker-compose.prod.yaml"), StandardCharsets.UTF_8);
+        String appLocal = Files.readString(
+                repoRoot.resolve("backend/yudao-server/src/main/resources/application-local.yaml"),
+                StandardCharsets.UTF_8);
+        String appProd = Files.readString(
+                repoRoot.resolve("backend/yudao-server/src/main/resources/application-prod.yaml"),
+                StandardCharsets.UTF_8);
         String gitignore = Files.readString(repoRoot.resolve(".gitignore"), StandardCharsets.UTF_8);
 
         assertThat(findCommonComposeLoopbackViolations(composeCommon)).isEmpty();
         assertThat(findProdBackupSafetyViolations(composeProd)).isEmpty();
+        assertThat(findBackupDefaultViolations(composeProd, appLocal, appProd)).isEmpty();
         assertThat(findGitignoreSecretBoundaryViolations(gitignore)).isEmpty();
     }
 
@@ -519,6 +526,7 @@ class RepositoryInvariantsTest {
                 services:
                   workbench-backend:
                     environment:
+                      ERP_BACKUP_ENABLED: ${ERP_BACKUP_ENABLED:-false}
                       ERP_BACKUP_ENV: DEV
                       ERP_BACKUP_ALLOW_DEV_REFRESH: "true"
                 """;
@@ -526,6 +534,20 @@ class RepositoryInvariantsTest {
                 .hasSize(2)
                 .anyMatch(msg -> msg.contains("ERP_BACKUP_ENV"))
                 .anyMatch(msg -> msg.contains("ERP_BACKUP_ALLOW_DEV_REFRESH"));
+
+        String badProdApp = """
+                  backup:
+                    enabled: ${ERP_BACKUP_ENABLED:false}
+                """;
+        String badLocalApp = """
+                  backup:
+                    enabled: ${ERP_BACKUP_ENABLED:true}
+                """;
+        assertThat(findBackupDefaultViolations(badProd, badLocalApp, badProdApp))
+                .hasSize(3)
+                .anyMatch(msg -> msg.contains("docker-compose.prod.yaml"))
+                .anyMatch(msg -> msg.contains("application-prod.yaml"))
+                .anyMatch(msg -> msg.contains("application-local.yaml"));
 
         String badGitignore = "# /.local/\n*.log\n";
         assertThat(findGitignoreSecretBoundaryViolations(badGitignore))
@@ -1070,6 +1092,31 @@ class RepositoryInvariantsTest {
             violations.add("deploy/docker-compose.prod.yaml must set ERP_BACKUP_ALLOW_DEV_REFRESH: \"false\".");
         }
         return violations;
+    }
+
+    static List<String> findBackupDefaultViolations(
+            String composeProdYaml,
+            String appLocalYaml,
+            String appProdYaml
+    ) {
+        List<String> violations = new ArrayList<>();
+        if (!Pattern.compile("(?m)^[ \\t]*ERP_BACKUP_ENABLED:[ \\t]*\\$\\{ERP_BACKUP_ENABLED:-true\\}[ \\t]*(?:#.*)?$")
+                .matcher(composeProdYaml).find()) {
+            violations.add("deploy/docker-compose.prod.yaml must default ERP_BACKUP_ENABLED to true.");
+        }
+        if (!hasBackupEnabledDefault(appProdYaml, "true")) {
+            violations.add("application-prod.yaml must default yudao.backup.enabled to true.");
+        }
+        if (!hasBackupEnabledDefault(appLocalYaml, "false")) {
+            violations.add("application-local.yaml must default yudao.backup.enabled to false.");
+        }
+        return violations;
+    }
+
+    private static boolean hasBackupEnabledDefault(String yaml, String expected) {
+        return Pattern.compile("(?m)^[ \\t]*backup:[ \\t]*\\r?\\n[ \\t]+enabled:[ \\t]*"
+                        + "\\$\\{ERP_BACKUP_ENABLED:" + expected + "\\}[ \\t]*(?:#.*)?$")
+                .matcher(yaml).find();
     }
 
     static List<String> findGitignoreSecretBoundaryViolations(String gitignore) {

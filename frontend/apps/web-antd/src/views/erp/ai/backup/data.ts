@@ -230,6 +230,15 @@ export function canMutateBackup(
   return status.activeRun?.status !== 'RUNNING';
 }
 
+export function shouldLoadBackupRunnerData(
+  status:
+    | null
+    | Pick<ErpBackupApi.BackupStatus, 'featureEnabled' | 'runnerOnline'>
+    | undefined,
+): boolean {
+  return Boolean(status?.featureEnabled && status?.runnerOnline);
+}
+
 export function validateWindowsPathInput(rawPath?: string): {
   error?: string;
   valid: boolean;

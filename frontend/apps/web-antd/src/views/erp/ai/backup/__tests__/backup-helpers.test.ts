@@ -13,6 +13,7 @@ import {
   getStepStatusMeta,
   getTargetLabel,
   isRefreshDevConfirmValid,
+  shouldLoadBackupRunnerData,
   shortRunId,
   validateWindowsPathInput,
 } from '../data';
@@ -186,6 +187,28 @@ describe('backup helpers', () => {
       ),
     ).toBe(false);
     expect(canMutateBackup(undefined, true)).toBe(false);
+  });
+
+  it('loads drive and run data only when feature enabled and runner online', () => {
+    expect(
+      shouldLoadBackupRunnerData({
+        featureEnabled: true,
+        runnerOnline: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldLoadBackupRunnerData({
+        featureEnabled: false,
+        runnerOnline: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldLoadBackupRunnerData({
+        featureEnabled: true,
+        runnerOnline: false,
+      }),
+    ).toBe(false);
+    expect(shouldLoadBackupRunnerData(undefined)).toBe(false);
   });
 
   it('validates Windows and WSL archive path inputs safely', () => {

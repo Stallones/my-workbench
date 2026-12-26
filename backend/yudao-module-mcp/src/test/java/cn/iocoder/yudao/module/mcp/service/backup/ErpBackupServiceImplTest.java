@@ -73,19 +73,25 @@ class ErpBackupServiceImplTest {
     }
 
     @Test
-    void featureDisabled_statusIsGracefulWithoutRunnerCall_andOtherOpsThrow() {
+    void featureDisabled_statusStillProbesRunner_andOtherOpsThrow() {
         properties.setEnabled(false);
         properties.setEnvironment("PROD");
         properties.setAllowDevRefresh(true);
+        when(runnerClient.getStatus()).thenReturn(BackupStatusRespVO.builder()
+                .runnerOnline(true)
+                .runnerVersion("1.0.0")
+                .runnerMessage("Idle")
+                .build());
 
         BackupStatusRespVO status = service.getStatus();
         assertThat(status.getFeatureEnabled()).isFalse();
-        assertThat(status.getRunnerOnline()).isFalse();
+        assertThat(status.getRunnerOnline()).isTrue();
+        assertThat(status.getRunnerVersion()).isEqualTo("1.0.0");
+        assertThat(status.getRunnerMessage()).isEqualTo("Idle");
         assertThat(status.getAllowDevRefresh()).isFalse();
         assertThat(status.getEnvironment()).isEqualTo("PROD");
         assertThat(status.getDisabledReason()).contains("ERP_BACKUP_ENABLED=true");
         assertThat(status.getConfig()).isNotNull();
-        verifyNoInteractions(runnerClient);
 
         assertThrowsCode(() -> service.listDrives(), BACKUP_FEATURE_DISABLED.getCode());
         assertThrowsCode(() -> service.updateConfig(BackupConfigVO.defaults()), BACKUP_FEATURE_DISABLED.getCode());
@@ -97,7 +103,21 @@ class ErpBackupServiceImplTest {
         assertThrowsCode(() -> service.getRun("run-1"), BACKUP_FEATURE_DISABLED.getCode());
         assertThrowsCode(() -> service.verifySnapshot(BackupVerifyReqVO.builder().snapshotPath("/mnt/d/bk").build()),
                 BACKUP_FEATURE_DISABLED.getCode());
-        verifyNoInteractions(runnerClient);
+        verify(runnerClient).getStatus();
+    }
+
+    @Test
+    void featureDisabled_whenRunnerUnreachable_keepsDisabledStatus() {
+        properties.setEnabled(false);
+        properties.setEnvironment("DEV");
+        when(runnerClient.getStatus()).thenThrow(exception(BACKUP_RUNNER_OFFLINE, "connection refused"));
+
+        BackupStatusRespVO status = service.getStatus();
+
+        assertThat(status.getFeatureEnabled()).isFalse();
+        assertThat(status.getRunnerOnline()).isFalse();
+        assertThat(status.getRunnerMessage()).contains("connection refused");
+        assertThat(status.getDisabledReason()).contains("ERP_BACKUP_ENABLED=true");
     }
 
     @Test

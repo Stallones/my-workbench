@@ -62,6 +62,7 @@ import {
   isRefreshDevConfirmValid,
   REFRESH_DEV_CONFIRM_TEXT,
   SCHEDULE_FREQUENCY_OPTIONS,
+  shouldLoadBackupRunnerData,
   shortRunId,
   validateWindowsPathInput,
 } from './data';
@@ -320,7 +321,13 @@ async function loadRuns() {
 }
 
 async function handleRefreshAll(syncForm = false) {
-  await Promise.all([loadStatus(syncForm), loadRuns(), loadDrives()]);
+  await loadStatus(syncForm);
+  if (!shouldLoadBackupRunnerData(status.value)) {
+    runs.value = [];
+    drives.value = [];
+    return;
+  }
+  await Promise.all([loadRuns(), loadDrives()]);
 }
 
 function handleQuickDriveSelect(mountPath: string | undefined) {
@@ -499,8 +506,11 @@ function formatDriveOptionLabel(drive: ErpBackupApi.DriveInfo): string {
 }
 
 onMounted(async () => {
-  await loadDrives();
-  await Promise.all([loadStatus(true), loadRuns()]);
+  await loadStatus(true);
+  if (!shouldLoadBackupRunnerData(status.value)) {
+    return;
+  }
+  await Promise.all([loadDrives(), loadRuns()]);
 });
 
 onBeforeUnmount(() => {
@@ -528,17 +538,40 @@ onBeforeUnmount(() => {
                     : 'blue'
                 "
               >
-                {{ (status?.environment || 'DEV').toUpperCase() }}
+                {{
+                  status
+                    ? (status.environment || 'DEV').toUpperCase()
+                    : '检测中'
+                }}
               </Tag>
-              <Tag :color="featureEnabled ? 'success' : 'default'">
-                {{ featureEnabled ? '功能已启用' : '默认关闭' }}
+              <Tag
+                :color="
+                  !status ? 'default' : featureEnabled ? 'success' : 'default'
+                "
+              >
+                {{
+                  !status
+                    ? '检测中'
+                    : featureEnabled
+                      ? '功能已启用'
+                      : '默认关闭'
+                }}
               </Tag>
-              <Tag :color="runnerOnline ? 'success' : 'error'">
+              <Tag
+                :color="
+                  !status ? 'default' : runnerOnline ? 'success' : 'error'
+                "
+              >
                 <Badge
-                  :status="runnerOnline ? 'success' : 'error'"
+                  :status="
+                    !status ? 'default' : runnerOnline ? 'success' : 'error'
+                  "
                   class="mr-1"
                 />
-                WSL Runner {{ runnerOnline ? '在线' : '离线' }}
+                WSL Runner
+                {{
+                  !status ? '检测中' : runnerOnline ? '在线' : '离线'
+                }}
                 <template v-if="runnerOnline && status?.runnerVersion">
                   （{{ status.runnerVersion }}）
                 </template>
@@ -589,7 +622,7 @@ onBeforeUnmount(() => {
         message="备份功能当前处于关闭状态，所有写入与触发操作已锁定"
         :description="
           status.disabledReason ||
-          '该环境未开启数据备份开关（默认关闭）。请在确认部署边界后由运维开启并重启服务。'
+          '该环境未开启数据备份开关。请在确认部署边界后由运维开启并重启服务。'
         "
       />
       <Alert

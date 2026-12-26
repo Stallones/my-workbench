@@ -45,6 +45,8 @@ export ERP_BACKUP_RUNNER_URL=http://127.0.0.1:18990
 export ERP_BACKUP_RUNNER_TOKEN="$(sed -n 's/^RUNNER_TOKEN=//p' .local/backup-runner/runner.env)"
 ```
 
+本地 `local`/`dev` 默认关闭（`ERP_BACKUP_ENABLED=false`），测试时需显式开启；生产 `prod` profile 与 `deploy/docker-compose.prod.yaml` 默认开启，可用 `ERP_BACKUP_ENABLED=false` 显式关闭。
+
 > 切勿写入 `.env.production` 或提交密钥。后端在 Docker 容器内运行时，按实际网桥地址配置 `ERP_BACKUP_RUNNER_URL` 与 Runner 的 `RUNNER_HOST` / `RUNNER_ALLOWED_IPS`。
 
 ## 5. 校验快照完整性

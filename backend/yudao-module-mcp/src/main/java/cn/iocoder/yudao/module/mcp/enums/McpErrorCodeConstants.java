@@ -47,7 +47,7 @@ public interface McpErrorCodeConstants {
             "幂等键 idempotencyKey 长度不能超过 128 个字符且不能包含控制字符");
 
     // ========== 分层数据备份与同步（1-031-123-000） ==========
-    ErrorCode BACKUP_FEATURE_DISABLED = new ErrorCode(1_031_123_000, "备份功能默认关闭，如需启用请配置环境变量 ERP_BACKUP_ENABLED=true");
+    ErrorCode BACKUP_FEATURE_DISABLED = new ErrorCode(1_031_123_000, "备份功能未启用，如需启用请配置环境变量 ERP_BACKUP_ENABLED=true");
     ErrorCode BACKUP_RUNNER_OFFLINE = new ErrorCode(1_031_123_001, "备份执行器离线或不可达：{}");
     ErrorCode BACKUP_RUNNER_AUTH_FAILED = new ErrorCode(1_031_123_002, "备份执行器鉴权失败：{}");
     ErrorCode BACKUP_RUN_IN_PROGRESS = new ErrorCode(1_031_123_003, "当前已有备份或同步任务正在执行，请稍后再试");

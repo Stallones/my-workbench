@@ -33,7 +33,7 @@ import static cn.iocoder.yudao.module.mcp.enums.McpErrorCodeConstants.BACKUP_RUN
 public class ErpBackupServiceImpl implements ErpBackupService {
 
     static final String DISABLED_REASON =
-            "备份功能默认关闭（yudao.backup.enabled=false），如需启用请配置环境变量 ERP_BACKUP_ENABLED=true";
+            "备份功能未启用（yudao.backup.enabled=false），如需启用请配置环境变量 ERP_BACKUP_ENABLED=true";
     static final String REFRESH_DEV_CONFIRM_TOKEN = "REFRESH_DEV";
 
     @Resource
@@ -44,43 +44,61 @@ public class ErpBackupServiceImpl implements ErpBackupService {
 
     @Override
     public BackupStatusRespVO getStatus() {
+        BackupStatusRespVO runnerStatus = null;
+        String runnerErrorMessage = null;
+        try {
+            runnerStatus = runnerClient.getStatus();
+            if (runnerStatus == null) {
+                runnerStatus = new BackupStatusRespVO();
+                runnerStatus.setRunnerOnline(false);
+            }
+        } catch (ServiceException ex) {
+            if (properties.isEnabled()
+                    && !BACKUP_RUNNER_OFFLINE.getCode().equals(ex.getCode())
+                    && !BACKUP_RUNNER_AUTH_FAILED.getCode().equals(ex.getCode())) {
+                throw ex;
+            }
+            runnerErrorMessage = ex.getMessage();
+        }
+
         if (!properties.isEnabled()) {
             return BackupStatusRespVO.builder()
                     .featureEnabled(false)
                     .environment(properties.getEnvironment())
                     .allowDevRefresh(false)
                     .disabledReason(DISABLED_REASON)
-                    .runnerOnline(false)
+                    .runnerOnline(runnerStatus != null && Boolean.TRUE.equals(runnerStatus.getRunnerOnline()))
+                    .runnerVersion(runnerStatus == null ? null : runnerStatus.getRunnerVersion())
+                    .runnerMessage(resolveRunnerMessage(runnerStatus, runnerErrorMessage))
                     .config(BackupConfigVO.defaults())
                     .build();
         }
-        try {
-            BackupStatusRespVO status = runnerClient.getStatus();
-            if (status == null) {
-                status = new BackupStatusRespVO();
-            }
-            status.setFeatureEnabled(true);
-            status.setEnvironment(properties.getEnvironment());
-            status.setAllowDevRefresh(properties.isAllowDevRefresh());
-            status.setDisabledReason(null);
-            if (status.getConfig() == null) {
-                status.setConfig(BackupConfigVO.defaults());
-            }
-            return status;
-        } catch (ServiceException ex) {
-            if (BACKUP_RUNNER_OFFLINE.getCode().equals(ex.getCode())
-                    || BACKUP_RUNNER_AUTH_FAILED.getCode().equals(ex.getCode())) {
-                return BackupStatusRespVO.builder()
-                        .featureEnabled(true)
-                        .environment(properties.getEnvironment())
-                        .allowDevRefresh(properties.isAllowDevRefresh())
-                        .runnerOnline(false)
-                        .runnerMessage(ex.getMessage())
-                        .config(BackupConfigVO.defaults())
-                        .build();
-            }
-            throw ex;
+
+        if (runnerStatus == null) {
+            return BackupStatusRespVO.builder()
+                    .featureEnabled(true)
+                    .environment(properties.getEnvironment())
+                    .allowDevRefresh(properties.isAllowDevRefresh())
+                    .runnerOnline(false)
+                    .runnerMessage(runnerErrorMessage)
+                    .config(BackupConfigVO.defaults())
+                    .build();
         }
+        runnerStatus.setFeatureEnabled(true);
+        runnerStatus.setEnvironment(properties.getEnvironment());
+        runnerStatus.setAllowDevRefresh(properties.isAllowDevRefresh());
+        runnerStatus.setDisabledReason(null);
+        if (runnerStatus.getConfig() == null) {
+            runnerStatus.setConfig(BackupConfigVO.defaults());
+        }
+        return runnerStatus;
+    }
+
+    private static String resolveRunnerMessage(BackupStatusRespVO runnerStatus, String runnerErrorMessage) {
+        if (runnerStatus != null && StrUtil.isNotBlank(runnerStatus.getRunnerMessage())) {
+            return runnerStatus.getRunnerMessage();
+        }
+        return runnerErrorMessage;
     }
 
     @Override
