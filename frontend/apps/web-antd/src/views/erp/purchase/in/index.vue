@@ -260,21 +260,25 @@ const [Grid, gridApi] = useVbenVxeGrid({
     <div class="flex h-full min-h-0 flex-col">
       <!-- 票税汇总卡片 -->
       <div class="mb-3 grid shrink-0 grid-cols-3 gap-3">
-        <div class="rounded border border-border bg-card px-4 py-2">
+        <div class="rounded-lg border border-border bg-card px-4 py-3">
           <div class="text-xs text-muted-foreground">已审核含税总额</div>
-          <div class="text-lg font-semibold">
+          <div class="mt-1 text-lg font-semibold tabular-nums">
             ¥{{ erpNumberFormatter(summary.totalAmount, 2) }}
           </div>
         </div>
-        <div class="rounded border border-border bg-card px-4 py-2">
+        <div class="rounded-lg border border-border bg-card px-4 py-3">
           <div class="text-xs text-muted-foreground">专票可抵扣进项税</div>
-          <div class="text-lg font-semibold text-green-600">
+          <div
+            class="mt-1 text-lg font-semibold text-emerald-600 tabular-nums dark:text-emerald-400"
+          >
             ¥{{ erpNumberFormatter(summary.deductibleTax, 2) }}
           </div>
         </div>
-        <div class="rounded border border-border bg-card px-4 py-2">
+        <div class="rounded-lg border border-border bg-card px-4 py-3">
           <div class="text-xs text-muted-foreground">待收票金额</div>
-          <div class="text-lg font-semibold text-orange-600">
+          <div
+            class="mt-1 text-lg font-semibold text-amber-600 tabular-nums dark:text-amber-400"
+          >
             ¥{{ erpNumberFormatter(summary.pendingInvoiceAmount, 2) }}
           </div>
         </div>

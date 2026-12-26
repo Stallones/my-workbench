@@ -51,7 +51,7 @@ function handleEditRecord(record: ErpConstructionMealApi.MealRecord) {
 
 <template>
   <Page auto-content-height>
-    <div class="meal-record-page flex h-full min-h-0 flex-col px-2 pt-1">
+    <div class="meal-record-page flex h-full min-h-0 flex-col">
       <Tabs
         :active-key="activeTab"
         class="meal-record-tabs flex min-h-0 flex-1 flex-col"
@@ -80,6 +80,18 @@ function handleEditRecord(record: ErpConstructionMealApi.MealRecord) {
 </template>
 
 <style scoped>
+.meal-record-tabs :deep(> .ant-tabs-nav) {
+  padding: 0 16px;
+  margin-bottom: 10px;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: 8px;
+}
+
+.meal-record-tabs :deep(> .ant-tabs-nav::before) {
+  border-bottom-color: transparent;
+}
+
 .meal-record-tabs :deep(.ant-tabs-content-holder) {
   flex: 1;
   min-height: 0;

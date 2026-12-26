@@ -7,11 +7,10 @@ import { useRouter } from 'vue-router';
 
 import { useAccess } from '@vben/access';
 import { Page } from '@vben/common-ui';
+import { erpNumberFormatter } from '@vben/utils';
 
 import { getPayableSummary } from '#/api/erp/construction/finance';
 import { getAccountBalanceList } from '#/api/erp/finance/account';
-
-import { formatMoney } from '../constants';
 
 /** 财务概览 */
 defineOptions({ name: 'ErpConstructionFinanceOverview' });
@@ -115,6 +114,10 @@ async function loadOverview() {
   }
 }
 
+function formatCurrency(value?: null | number) {
+  return `¥${erpNumberFormatter(Number(value ?? 0), 2)}`;
+}
+
 onMounted(loadOverview);
 </script>
 
@@ -122,56 +125,56 @@ onMounted(loadOverview);
   <Page auto-content-height>
     <div class="h-full overflow-auto p-4">
       <div class="mx-auto flex max-w-6xl flex-col gap-4">
-        <header>
+        <header class="rounded-lg border border-border bg-card p-4">
           <h1 class="text-xl font-semibold">财务概览</h1>
-          <p class="mt-1 text-sm text-muted-foreground">
+          <p class="mt-1 text-xs text-muted-foreground">
             资金、应付与项目经营数据的统一入口。
           </p>
         </header>
 
         <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <div class="rounded-xl border border-border bg-card p-4 shadow-sm">
+          <div class="rounded-lg border border-border bg-card p-4">
             <div class="text-xs text-muted-foreground">全部账户余额</div>
-            <div class="mt-2 text-2xl font-semibold">
-              {{ loading ? '...' : formatMoney(totalBalance) }}
+            <div class="mt-2 text-2xl font-semibold tabular-nums">
+              {{ loading ? '...' : formatCurrency(totalBalance) }}
             </div>
             <div class="mt-1 text-xs text-muted-foreground">
               公户与私户实时余额合计
             </div>
           </div>
-          <div class="rounded-xl border border-border bg-card p-4 shadow-sm">
+          <div class="rounded-lg border border-border bg-card p-4">
             <div class="text-xs text-muted-foreground">公户合计</div>
-            <div class="mt-2 text-2xl font-semibold">
-              {{ loading ? '...' : formatMoney(publicBalance) }}
+            <div class="mt-2 text-2xl font-semibold tabular-nums">
+              {{ loading ? '...' : formatCurrency(publicBalance) }}
             </div>
             <div class="mt-1 text-xs text-muted-foreground">
               银行对公账户可用资金
             </div>
           </div>
-          <div class="rounded-xl border border-border bg-card p-4 shadow-sm">
+          <div class="rounded-lg border border-border bg-card p-4">
             <div class="text-xs text-muted-foreground">私户合计</div>
-            <div class="mt-2 text-2xl font-semibold">
-              {{ loading ? '...' : formatMoney(privateBalance) }}
+            <div class="mt-2 text-2xl font-semibold tabular-nums">
+              {{ loading ? '...' : formatCurrency(privateBalance) }}
             </div>
-            <div class="mt-1 text-xs text-muted-foreground">
+            <div class="mt-1 text-xs text-muted-foreground tabular-nums">
               <span v-if="privateAdvance > 0">
-                待公户补回 {{ formatMoney(privateAdvance) }}
+                待公户补回 {{ formatCurrency(privateAdvance) }}
               </span>
               <span v-else>个人垫付账户余额合计</span>
             </div>
           </div>
-          <div class="rounded-xl border border-border bg-card p-4 shadow-sm">
+          <div class="rounded-lg border border-border bg-card p-4">
             <div class="text-xs text-muted-foreground">应付未付</div>
-            <div class="mt-2 text-2xl font-semibold">
-              {{ loading ? '...' : formatMoney(unpaidAmount) }}
+            <div class="mt-2 text-2xl font-semibold tabular-nums">
+              {{ loading ? '...' : formatCurrency(unpaidAmount) }}
             </div>
-            <div class="mt-1 text-xs text-muted-foreground">
+            <div class="mt-1 text-xs text-muted-foreground tabular-nums">
               共 {{ unpaidCount }} 张单据待付款
             </div>
           </div>
         </div>
 
-        <section class="rounded-xl border border-border bg-card p-4 shadow-sm">
+        <section class="rounded-lg border border-border bg-card p-4">
           <div>
             <h2 class="text-base font-semibold">快捷入口</h2>
             <p class="mt-1 text-xs text-muted-foreground">
@@ -180,13 +183,13 @@ onMounted(loadOverview);
           </div>
           <div
             v-if="visibleQuickEntries.length > 0"
-            class="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3"
+            class="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-5"
           >
             <button
               v-for="entry in visibleQuickEntries"
               :key="entry.path"
               type="button"
-              class="rounded-lg border border-border bg-muted/30 p-3 text-left transition-colors hover:border-primary/40 hover:bg-primary/5"
+              class="cursor-pointer rounded-lg border border-border bg-muted/30 p-3 text-left transition-colors hover:border-primary/40 hover:bg-primary/5"
               @click="router.push(entry.path)"
             >
               <span class="text-sm font-medium">{{ entry.title }}</span>

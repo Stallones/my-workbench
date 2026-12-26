@@ -10,7 +10,7 @@ import { useAccess } from '@vben/access';
 import { Page } from '@vben/common-ui';
 import { IconifyIcon } from '@vben/icons';
 
-import { Card, Select, Spin, Table, Tag, Tooltip } from 'ant-design-vue';
+import { Button, Card, Select, Spin, Table, Tag, Tooltip } from 'ant-design-vue';
 
 import { getErpOverview } from '#/api/erp/statistics/overview';
 import { useErpProjectStore } from '#/store/erp-project';
@@ -422,7 +422,7 @@ onMounted(async () => {
       <div class="h-full overflow-auto p-4">
         <div class="mx-auto flex max-w-6xl flex-col gap-4">
           <header
-            class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4 shadow-sm"
+            class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-4"
           >
             <div>
               <h1 class="text-xl font-semibold">概览</h1>
@@ -450,7 +450,7 @@ onMounted(async () => {
             <component
               :is="canViewProjects ? 'button' : 'div'"
               :type="canViewProjects ? 'button' : undefined"
-              class="rounded-xl border border-border bg-card p-4 text-left shadow-sm"
+              class="rounded-lg border border-border bg-card p-4 text-left"
               :class="
                 canViewProjects
                   ? 'cursor-pointer transition-colors hover:border-primary/50 hover:bg-primary/5'
@@ -471,7 +471,7 @@ onMounted(async () => {
             <component
               :is="canViewWorkLog ? 'button' : 'div'"
               :type="canViewWorkLog ? 'button' : undefined"
-              class="rounded-xl border border-border bg-card p-4 text-left shadow-sm"
+              class="rounded-lg border border-border bg-card p-4 text-left"
               :class="
                 canViewWorkLog
                   ? 'cursor-pointer transition-colors hover:border-primary/50 hover:bg-primary/5'
@@ -488,7 +488,7 @@ onMounted(async () => {
               </div>
             </component>
 
-            <div class="rounded-xl border border-border bg-card p-4 shadow-sm">
+            <div class="rounded-lg border border-border bg-card p-4">
               <div class="text-xs text-muted-foreground">本月采购入库</div>
               <div class="mt-2 text-2xl font-semibold tabular-nums">
                 {{ formatMoney(overview?.kpi?.monthPurchaseInAmount) }}
@@ -498,7 +498,7 @@ onMounted(async () => {
               </div>
             </div>
 
-            <div class="rounded-xl border border-border bg-card p-4 shadow-sm">
+            <div class="rounded-lg border border-border bg-card p-4">
               <div class="text-xs text-muted-foreground">本月每日计量产值</div>
               <div class="mt-2 text-2xl font-semibold tabular-nums">
                 {{ formatMoney(overview?.kpi?.monthDailyMeasureAmount) }}
@@ -511,7 +511,7 @@ onMounted(async () => {
           </div>
 
           <section
-            class="rounded-xl border border-border bg-card p-4 shadow-sm"
+            class="rounded-lg border border-border bg-card p-4"
           >
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -520,10 +520,9 @@ onMounted(async () => {
                   按当前账号权限统计待审核与草稿单据，点击卡片可前往处理。
                 </p>
               </div>
-              <button
+              <Button
                 v-if="hasHiddenZeroTodos"
-                type="button"
-                class="cursor-pointer rounded-md border border-border bg-background px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+                size="small"
                 @click="showZeroTodos = !showZeroTodos"
               >
                 {{
@@ -531,7 +530,7 @@ onMounted(async () => {
                     ? '收起零项'
                     : `展开全部（${totalVisibleTodoCount}）`
                 }}
-              </button>
+              </Button>
             </div>
 
             <div class="mt-3 grid gap-4 lg:grid-cols-2">
@@ -661,19 +660,20 @@ onMounted(async () => {
               </template>
               <template #bodyCell="{ column, record }">
                 <template v-if="column.key === 'name'">
-                  <button
-                    type="button"
-                    class="cursor-pointer font-medium text-primary hover:underline"
+                  <Button
+                    type="link"
+                    size="small"
+                    class="!h-auto !px-0 font-medium"
                     @click="handleSelectProjectRow(record.id)"
                   >
                     {{ record.name }}
                     <span
                       v-if="selectedProjectId === record.id"
-                      class="ml-1 text-xs text-muted-foreground"
+                      class="ml-1 text-xs font-normal text-muted-foreground"
                     >
                       (已筛选)
                     </span>
-                  </button>
+                  </Button>
                 </template>
                 <template v-else-if="column.key === 'status'">
                   <Tag :color="record.status === 10 ? 'processing' : 'default'">
@@ -703,7 +703,7 @@ onMounted(async () => {
 
           <div
             v-if="canViewStock"
-            class="rounded-xl border border-border bg-card p-4 shadow-sm"
+            class="rounded-lg border border-border bg-card p-4"
           >
             <h2 class="text-base font-semibold">库存概览</h2>
             <p class="mt-1 text-xs text-muted-foreground">
@@ -712,7 +712,7 @@ onMounted(async () => {
             <div class="mt-3 grid gap-3 sm:grid-cols-2">
               <button
                 type="button"
-                class="flex items-center justify-between rounded-lg border border-border bg-muted/30 p-3 text-left transition-colors hover:border-primary/40 hover:bg-primary/5"
+                class="flex cursor-pointer items-center justify-between rounded-lg border border-border bg-muted/30 p-3 text-left transition-colors hover:border-primary/40 hover:bg-primary/5"
                 @click="router.push('/erp/stock/owner-stock')"
               >
                 <div>
@@ -721,13 +721,13 @@ onMounted(async () => {
                     查看甲供材料实时库存明细
                   </div>
                 </div>
-                <div class="text-xl font-semibold">
+                <div class="text-xl font-semibold tabular-nums">
                   {{ overview?.stock?.ownerAItemCount ?? 0 }}
                 </div>
               </button>
               <button
                 type="button"
-                class="flex items-center justify-between rounded-lg border border-border bg-muted/30 p-3 text-left transition-colors hover:border-primary/40 hover:bg-primary/5"
+                class="flex cursor-pointer items-center justify-between rounded-lg border border-border bg-muted/30 p-3 text-left transition-colors hover:border-primary/40 hover:bg-primary/5"
                 @click="router.push('/erp/stock/material-stock')"
               >
                 <div>
@@ -736,7 +736,7 @@ onMounted(async () => {
                     查看乙自购材料库存结存明细
                   </div>
                 </div>
-                <div class="text-xl font-semibold">
+                <div class="text-xl font-semibold tabular-nums">
                   {{ overview?.stock?.ownerBItemCount ?? 0 }}
                 </div>
               </button>
@@ -744,7 +744,7 @@ onMounted(async () => {
           </div>
 
           <section
-            class="rounded-xl border border-border bg-card p-4 shadow-sm"
+            class="rounded-lg border border-border bg-card p-4"
           >
             <div>
               <h2 class="text-base font-semibold">快捷入口</h2>
@@ -754,7 +754,7 @@ onMounted(async () => {
             </div>
             <div
               v-if="visibleQuickEntries.length > 0"
-              class="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3"
+              class="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-5"
             >
               <button
                 v-for="entry in visibleQuickEntries"

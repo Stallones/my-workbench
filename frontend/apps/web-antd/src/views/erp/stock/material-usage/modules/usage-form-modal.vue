@@ -333,7 +333,7 @@ const [Modal, modalApi] = useVbenModal({
             size="small"
             allow-clear
             placeholder="搜索编码/名称/规格"
-            class="w-48"
+            class="!w-48"
           />
           <Button
             size="small"

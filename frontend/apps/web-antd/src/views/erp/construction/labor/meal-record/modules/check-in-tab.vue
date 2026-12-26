@@ -1058,7 +1058,7 @@ onMounted(async () => {
           <Input
             v-model:value="payeeName"
             :disabled="isLocked"
-            class="w-48"
+            class="!w-48"
             size="small"
             placeholder="留空默认按「餐费」入应付"
             allow-clear

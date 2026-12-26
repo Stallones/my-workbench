@@ -541,7 +541,7 @@ onMounted(() => {
         </div>
       </header>
 
-      <main class="amm-main">
+      <div class="amm-main">
         <div v-if="projectsLoading" class="amm-state-panel">
           <Spin size="large" />
           <span class="amm-loading-text">正在加载项目…</span>
@@ -611,7 +611,7 @@ onMounted(() => {
             :workers="matrixWorkers"
           />
         </template>
-      </main>
+      </div>
     </div>
   </Page>
 </template>

@@ -1563,7 +1563,7 @@ onMounted(() => {
               :aria-pressed="activeStatusKey === item.key"
               class="cursor-pointer rounded border-0 bg-transparent p-0"
               :class="
-                activeStatusKey === item.key ? 'ring-2 ring-blue-400/60' : ''
+                activeStatusKey === item.key ? 'ring-2 ring-primary/50' : ''
               "
               type="button"
               @click="focusStatus(item)"
@@ -1577,7 +1577,7 @@ onMounted(() => {
 
         <div
           v-if="projectsError"
-          class="mt-2 flex flex-wrap items-center justify-between gap-2 rounded border border-red-200 bg-red-50 px-2 py-1.5 text-xs text-red-700"
+          class="mt-2 flex flex-wrap items-center justify-between gap-2 rounded border border-destructive/30 bg-destructive/10 px-2 py-1.5 text-xs text-destructive"
         >
           <span>{{ projectsError }}</span>
           <Button
@@ -1644,7 +1644,7 @@ onMounted(() => {
                   </Tag>
                   <span
                     v-if="activeTaskDirty"
-                    class="text-xs font-medium text-orange-600"
+                    class="text-xs font-medium text-amber-600 dark:text-amber-400"
                   >
                     有未保存修改
                   </span>
@@ -1659,7 +1659,7 @@ onMounted(() => {
                     :disabled="!attendanceEditable"
                     :value="attendance.state.weather"
                     allow-clear
-                    class="w-28"
+                    class="!w-32"
                     placeholder="天气（选填）"
                     size="small"
                     @update:value="handleWeatherChange"
@@ -1723,7 +1723,7 @@ onMounted(() => {
                 class="flex flex-wrap items-center gap-2 text-xs"
                 :class="
                   attendanceHintTone === 'warning'
-                    ? 'text-orange-600'
+                    ? 'text-amber-600 dark:text-amber-400'
                     : 'text-muted-foreground'
                 "
               >
@@ -1765,7 +1765,7 @@ onMounted(() => {
                     :disabled="!mealEditable"
                     :value="currentMealState.payeeName"
                     allow-clear
-                    class="w-36"
+                    class="!w-36"
                     placeholder="默认：餐费"
                     size="small"
                     @update:value="handleMealPayeeChange"
@@ -1797,7 +1797,7 @@ onMounted(() => {
                 class="flex flex-wrap items-center gap-2 text-xs"
                 :class="
                   mealActionHintTone === 'warning'
-                    ? 'text-orange-600'
+                    ? 'text-amber-600 dark:text-amber-400'
                     : 'text-muted-foreground'
                 "
               >
@@ -1816,7 +1816,7 @@ onMounted(() => {
           </Card>
 
           <div
-            class="min-h-0 flex-1 overflow-hidden rounded-md border border-border bg-card"
+            class="min-h-0 flex-1 overflow-hidden rounded-lg border border-border bg-card"
           >
             <div
               v-if="!projectId"
@@ -1972,14 +1972,14 @@ onMounted(() => {
           </div>
 
           <div
-            class="daily-record-summary shrink-0 rounded-md border border-border bg-card px-4 py-2"
+            class="daily-record-summary shrink-0 rounded-lg border border-border bg-card px-4 py-2"
           >
             <div
               class="flex flex-wrap items-center justify-between gap-x-6 gap-y-1"
             >
               <div
                 v-if="activeTask === 'attendance'"
-                class="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm"
+                class="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm tabular-nums"
               >
                 <span class="font-medium text-foreground">考勤汇总</span>
                 <span>
@@ -2012,7 +2012,7 @@ onMounted(() => {
               </div>
               <div
                 v-else
-                class="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm"
+                class="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm tabular-nums"
               >
                 <span class="font-medium text-foreground">
                   {{ selectedMealType === 'LUNCH' ? '中餐' : '晚餐' }}汇总
@@ -2046,7 +2046,7 @@ onMounted(() => {
               <div class="text-xs">
                 <span
                   v-if="hasUnsavedChanges"
-                  class="font-medium text-orange-600"
+                  class="font-medium text-amber-600 dark:text-amber-400"
                 >
                   未保存修改：{{ dirtyTaskLabels }}
                 </span>
@@ -2071,7 +2071,7 @@ onMounted(() => {
         <div class="space-y-2 text-sm">
           <p>
             当前有未保存内容：
-            <span class="font-medium text-orange-600">
+            <span class="font-medium text-amber-600 dark:text-amber-400">
               {{ pendingChangeDirtyLabels }}
             </span>
             。
@@ -2088,7 +2088,7 @@ onMounted(() => {
           </p>
           <div
             v-if="pendingSaveError"
-            class="rounded border border-red-200 bg-red-50 px-2 py-1.5 text-xs text-red-600"
+            class="rounded border border-destructive/30 bg-destructive/10 px-2 py-1.5 text-xs text-destructive"
           >
             {{ pendingSaveError }}
           </div>

@@ -738,7 +738,7 @@ async function handleSubmit(auditAfterSave: boolean) {
                     size="small"
                     allow-clear
                     placeholder="行备注"
-                    class="w-44 shrink-0"
+                    class="!w-44 shrink-0"
                   />
                 </div>
 
@@ -748,7 +748,7 @@ async function handleSubmit(auditAfterSave: boolean) {
                     size="small"
                     allow-clear
                     placeholder="位号（如 T1001）"
-                    class="w-28"
+                    class="!w-28"
                   />
                   <Select
                     v-model:value="item.qualityCertStatus"

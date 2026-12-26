@@ -2,6 +2,7 @@ import type { VbenFormSchema } from '#/adapter/form';
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionMealApi } from '#/api/erp/construction/labor/meal-record';
 
+import { createNumericColumnOptions } from '#/adapter/vxe-table';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 
 import { formatMoney, toDateString } from '../constants';
@@ -141,7 +142,7 @@ export function useMealRecordFormSchema(): VbenFormSchema[] {
 export function useMealRecordColumns(): VxeTableGridOptions<ErpConstructionMealApi.MealRecord>['columns'] {
   return [
     { type: 'checkbox', width: 44, fixed: 'left' },
-    { field: 'no', title: '单号', minWidth: 165, slots: { default: 'no' } },
+    { field: 'no', title: '单号', minWidth: 195, slots: { default: 'no' } },
     {
       field: 'mealDate',
       title: '日期',
@@ -160,20 +161,22 @@ export function useMealRecordColumns(): VxeTableGridOptions<ErpConstructionMealA
       title: '餐次数',
       width: 90,
       align: 'right',
+      headerAlign: 'right',
+      className: 'tabular-nums',
     },
     {
       field: 'unitPrice',
       title: '餐标（元）',
       width: 110,
-      align: 'right',
-      formatter: ({ cellValue }) => formatMoney(cellValue),
+      ...createNumericColumnOptions(),
+      formatter: 'formatAmount2',
     },
     {
       field: 'totalAmount',
-      title: '餐费总额',
-      minWidth: 120,
-      align: 'right',
-      formatter: ({ cellValue }) => formatMoney(cellValue),
+      title: '餐费总额（元）',
+      minWidth: 130,
+      ...createNumericColumnOptions(),
+      formatter: 'formatAmount2',
     },
     {
       field: 'payeeName',
@@ -190,7 +193,7 @@ export function useMealRecordColumns(): VxeTableGridOptions<ErpConstructionMealA
     {
       field: 'settlementNo',
       title: '所属汇总单',
-      minWidth: 175,
+      minWidth: 195,
       slots: { default: 'settlementNo' },
     },
     {

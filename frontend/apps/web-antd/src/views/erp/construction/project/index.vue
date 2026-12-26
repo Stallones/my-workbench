@@ -262,7 +262,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
         @pointerdown="handleDividerPointerDown"
       >
         <span
-          class="h-1 w-16 rounded-full bg-gray-300 transition-colors group-hover:bg-blue-500"
+          class="h-1 w-16 rounded-full bg-border transition-colors group-hover:bg-primary"
         ></span>
       </div>
 

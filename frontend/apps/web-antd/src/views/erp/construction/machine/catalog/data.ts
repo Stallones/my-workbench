@@ -4,6 +4,7 @@ import type { ErpConstructionMachineApi } from '#/api/erp/construction/machine';
 
 import { getDictOptions } from '@vben/hooks';
 
+import { createNumericColumnOptions } from '#/adapter/vxe-table';
 import { getSupplierSimpleList } from '#/api/erp/purchase/supplier';
 import { formatMoney } from '#/views/erp/construction/finance/constants';
 
@@ -322,10 +323,10 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionMachineApi.
     { field: 'supplierName', title: '供应商', minWidth: 150 },
     {
       field: 'defaultDailyRate',
-      title: '默认日租',
-      minWidth: 110,
-      align: 'right',
-      formatter: ({ cellValue }) => formatMoney(cellValue),
+      title: '默认日租（元）',
+      minWidth: 120,
+      ...createNumericColumnOptions(),
+      formatter: 'formatAmount2',
     },
     {
       field: 'fuelIncluded',
@@ -347,7 +348,7 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionMachineApi.
     },
     {
       title: '操作',
-      width: 250,
+      width: 220,
       fixed: 'right',
       slots: { default: 'actions' },
     },

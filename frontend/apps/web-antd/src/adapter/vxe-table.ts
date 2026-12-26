@@ -611,7 +611,19 @@ export const useVbenVxeGrid = <
   >
 ) => {
   const [options, ...otherArgs] = rest;
-  const formOptions = options?.formOptions;
+  const rawFormOptions = options?.formOptions;
+  const formOptions = rawFormOptions
+    ? {
+        ...rawFormOptions,
+        commonConfig: {
+          labelWidth: 96,
+          ...rawFormOptions.commonConfig,
+        },
+      }
+    : undefined;
+  const normalizedOptions = formOptions
+    ? ({ ...options, formOptions } as typeof options)
+    : options;
   const schemaList = Array.isArray(formOptions?.schema)
     ? formOptions.schema
     : [];
@@ -637,7 +649,7 @@ export const useVbenVxeGrid = <
       ComponentPropsMap,
       TFormValues,
       TSubmitValues
-    >(...rest);
+    >(normalizedOptions, ...otherArgs);
   }
 
   const instance = getCurrentInstance();

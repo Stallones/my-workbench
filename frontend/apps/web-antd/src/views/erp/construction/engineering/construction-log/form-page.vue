@@ -1321,7 +1321,7 @@ onBeforeUnmount(() => {
             @pointerdown="handleDividerPointerDown"
           >
             <span
-              class="h-16 w-1 rounded-full bg-gray-300 transition-colors group-hover:bg-blue-500"
+              class="h-16 w-1 rounded-full bg-border transition-colors group-hover:bg-primary"
             ></span>
           </div>
 

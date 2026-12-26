@@ -439,7 +439,7 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionLogApi.Cons
     },
     {
       title: '操作',
-      width: 200,
+      width: 190,
       fixed: 'right',
       slots: { default: 'actions' },
     },

@@ -27,8 +27,8 @@ const baseOptions: EChartsOption = {
     bottom: 20,
     containLabel: true,
     left: 20,
-    right: 20,
-    top: 40,
+    right: 24,
+    top: 36,
   },
   series: [
     {

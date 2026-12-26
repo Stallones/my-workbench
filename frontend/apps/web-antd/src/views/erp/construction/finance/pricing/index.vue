@@ -562,7 +562,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
             <Input
               v-model:value="filters.keyword"
               allow-clear
-              class="w-48"
+              class="!w-52"
               placeholder="编号 / 名称 / 描述关键字"
               @press-enter="handleQuery"
             />
@@ -574,8 +574,8 @@ const [Grid, gridApi] = useVbenVxeGrid({
               placeholder="状态"
               @change="handleQuery"
             />
-            <Button type="primary" @click="handleQuery">查询</Button>
             <Button @click="handleResetFilters">重置</Button>
+            <Button type="primary" @click="handleQuery">查询</Button>
           </div>
         </Card>
         <div class="min-h-0 flex-1">

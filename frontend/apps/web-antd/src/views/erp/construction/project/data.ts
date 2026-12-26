@@ -4,9 +4,10 @@ import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import { getDictOptions } from '@vben/hooks';
 
 import { z } from '#/adapter/form';
+import { createNumericColumnOptions } from '#/adapter/vxe-table';
 import { getSimpleUserList } from '#/api/system/user';
 
-import { ERP_PROJECT_DICT, formatMoney, toDateString } from './constants';
+import { ERP_PROJECT_DICT, toDateString } from './constants';
 
 /** 新增/修改的表单 */
 export function useFormSchema(): VbenFormSchema[] {
@@ -182,10 +183,10 @@ export function useGridColumns(
     },
     {
       field: 'contractAmount',
-      title: '合同金额',
-      minWidth: 140,
-      align: 'right',
-      formatter: ({ cellValue }) => formatMoney(cellValue),
+      title: '合同金额（元）',
+      minWidth: 145,
+      ...createNumericColumnOptions(),
+      formatter: 'formatAmount2',
     },
     {
       field: 'startDate',

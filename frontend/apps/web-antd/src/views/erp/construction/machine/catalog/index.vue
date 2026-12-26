@@ -278,7 +278,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
             placeholder="全部账期"
             @change="loadCostSummary"
           />
-          <span class="text-xs text-gray-500">
+          <span class="text-xs text-muted-foreground">
             公共行为未指定机械的调整/油修/其他成本：Σ单机 + 公共 =
             项目机械总成本
           </span>
@@ -305,7 +305,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
             {{ costMachine?.name || '-' }}
           </Descriptions.Item>
         </Descriptions>
-        <div class="text-xs text-gray-500">
+        <div class="text-xs text-muted-foreground">
           橙色行为「未指定机械公共成本」兜底行，蓝色行为当前点击的机械。
         </div>
       </div>
@@ -391,13 +391,13 @@ const [Grid, gridApi] = useVbenVxeGrid({
   </Page>
 </template>
 
-<style>
-.machine-cost-public-row {
+<style scoped>
+:deep(.machine-cost-public-row) {
   font-weight: 600;
-  background-color: #fff7e6 !important;
+  background-color: hsl(38 92% 50% / 12%) !important;
 }
 
-.machine-cost-current-row {
-  background-color: #e6f4ff !important;
+:deep(.machine-cost-current-row) {
+  background-color: hsl(var(--primary) / 10%) !important;
 }
 </style>

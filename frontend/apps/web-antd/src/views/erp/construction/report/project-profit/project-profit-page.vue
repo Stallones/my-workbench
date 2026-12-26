@@ -190,7 +190,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
         <template #investedGrossProfit="{ row }">
           <span
             :class="
-              Number(row.investedGrossProfit ?? 0) < 0 ? 'text-red-500' : ''
+              Number(row.investedGrossProfit ?? 0) < 0 ? 'text-destructive' : ''
             "
           >
             {{ formatMoneyOrDash(row.investedGrossProfit) }}
@@ -200,7 +200,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
           <span
             :class="
               Number(row.referenceGrossProfitWithStock ?? 0) < 0
-                ? 'text-red-500'
+                ? 'text-destructive'
                 : ''
             "
           >
@@ -210,7 +210,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
         <template #receivableBalance="{ row }">
           <span
             :class="
-              Number(row.receivableBalance ?? 0) < 0 ? 'text-red-500' : ''
+              Number(row.receivableBalance ?? 0) < 0 ? 'text-destructive' : ''
             "
           >
             {{ formatMoneyOrDash(row.receivableBalance) }}
@@ -218,7 +218,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
         </template>
         <template #payableBalance="{ row }">
           <span
-            :class="Number(row.payableBalance ?? 0) < 0 ? 'text-red-500' : ''"
+            :class="Number(row.payableBalance ?? 0) < 0 ? 'text-destructive' : ''"
           >
             {{ formatMoneyOrDash(row.payableBalance) }}
           </span>
@@ -231,7 +231,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
           </Tag>
         </template>
         <template #netCashFlow="{ row }">
-          <span :class="Number(row.netCashFlow ?? 0) < 0 ? 'text-red-500' : ''">
+          <span :class="Number(row.netCashFlow ?? 0) < 0 ? 'text-destructive' : ''">
             {{ formatMoneyOrDash(row.netCashFlow) }}
           </span>
         </template>
@@ -241,8 +241,10 @@ const [Grid, gridApi] = useVbenVxeGrid({
         </template>
       </Grid>
     </div>
-    <div class="shrink-0 rounded-md bg-card px-3 py-2 text-sm">
-      <span class="text-gray-500">未归属项目历史采购付款：</span>
+    <div
+      class="shrink-0 rounded-lg border border-border bg-card px-3 py-2 text-sm tabular-nums"
+    >
+      <span class="text-muted-foreground">未归属项目历史采购付款：</span>
       <span class="ml-1 font-semibold">
         {{
           unattributedHistoricalPaymentAmount === undefined
@@ -250,17 +252,17 @@ const [Grid, gridApi] = useVbenVxeGrid({
             : formatMoneyOrDash(unattributedHistoricalPaymentAmount)
         }}
       </span>
-      <span class="ml-4 text-gray-500">返工损失备忘合计：</span>
+      <span class="ml-4 text-muted-foreground">返工损失备忘合计：</span>
       <span class="ml-1 font-semibold">
         {{ formatMoneyOrDash(summary?.totalReworkMemoAmount) }}
       </span>
-      <span class="ml-4 text-gray-500">返工追偿/扣款合计：</span>
+      <span class="ml-4 text-muted-foreground">返工追偿/扣款合计：</span>
       <span class="ml-1 font-semibold">
         {{ formatMoneyOrDash(summary?.totalReworkClaimAmount) }}
       </span>
       <span
         v-if="unattributedHistoricalPaymentAmount === undefined"
-        class="ml-2 text-xs text-orange-500"
+        class="ml-2 text-xs text-amber-600 dark:text-amber-400"
       >
         后端未返回 unattributedHistoricalPaymentAmount 汇总字段
       </span>

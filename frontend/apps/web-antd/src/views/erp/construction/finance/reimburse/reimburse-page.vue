@@ -251,6 +251,10 @@ const [Grid, gridApi] = useVbenVxeGrid({
     }),
     collapsed: false,
     showCollapseButton: false,
+    commonConfig: {
+      labelWidth: 76,
+    },
+    wrapperClass: 'grid-cols-1 lg:grid-cols-2',
   },
   gridOptions: {
     columns: useGridColumns(),
@@ -372,15 +376,17 @@ const [Grid, gridApi] = useVbenVxeGrid({
       <div class="min-w-0 flex-1">
         <Grid :table-title="title">
           <template #toolbar-actions>
-            <div class="ml-3 flex flex-wrap items-center gap-3">
+            <div class="ml-2 flex items-center gap-2 whitespace-nowrap">
               <Segmented
                 :options="STAGE_OPTIONS"
                 :value="activeStatus"
                 size="small"
                 @change="handleStageChange"
               />
-              <span class="text-xs font-normal text-muted-foreground">
-                审批通过后常规报销自动流转至
+              <span
+                class="text-xs font-normal text-muted-foreground whitespace-nowrap"
+              >
+                <span class="hidden 2xl:inline">审批后常规报销自动</span>流转至
                 <Button
                   class="!h-auto !px-1 text-xs"
                   size="small"

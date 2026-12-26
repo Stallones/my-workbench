@@ -54,7 +54,7 @@ async function handleDrillCost(payload: {
 
 <template>
   <Page auto-content-height>
-    <div class="finance-hub flex h-full min-h-0 flex-col px-2 pt-2">
+    <div class="finance-hub flex h-full min-h-0 flex-col">
       <div
         v-if="visibleTabs.length === 0"
         class="flex flex-1 items-center justify-center"
@@ -96,8 +96,16 @@ async function handleDrillCost(payload: {
   flex-direction: column;
 }
 
-.finance-hub :deep(.ant-tabs-nav) {
-  margin-bottom: 8px;
+.finance-hub :deep(> .ant-tabs > .ant-tabs-nav) {
+  padding: 0 16px;
+  margin-bottom: 10px;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: 8px;
+}
+
+.finance-hub :deep(> .ant-tabs > .ant-tabs-nav::before) {
+  border-bottom-color: transparent;
 }
 
 .finance-hub :deep(.ant-tabs-content-holder) {

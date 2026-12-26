@@ -195,7 +195,7 @@ function handlePanelChange(date: Dayjs | string) {
 
     <div
       v-if="error"
-      class="mb-2 flex items-center justify-between gap-2 rounded border border-orange-200 bg-orange-50 px-2 py-1 text-xs text-orange-700"
+      class="mb-2 flex items-center justify-between gap-2 rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-xs text-amber-700 dark:text-amber-300"
     >
       <span>{{ error }}</span>
       <Button
@@ -258,7 +258,7 @@ function handlePanelChange(date: Dayjs | string) {
           ></span>
           {{ item.label }}
         </span>
-        <span v-if="!canQueryAttendance" class="text-orange-600">无权限</span>
+        <span v-if="!canQueryAttendance" class="text-amber-600 dark:text-amber-400">无权限</span>
       </div>
       <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span class="font-medium text-foreground">餐费</span>
@@ -285,7 +285,7 @@ function handlePanelChange(date: Dayjs | string) {
           ></span>
           {{ item.label }}
         </span>
-        <span v-if="!canQueryMeal" class="text-orange-600">无权限</span>
+        <span v-if="!canQueryMeal" class="text-amber-600 dark:text-amber-400">无权限</span>
       </div>
     </div>
   </Card>
@@ -345,7 +345,8 @@ function handlePanelChange(date: Dayjs | string) {
 }
 
 .daily-calendar :deep(.daily-cal-cell--outside) {
-  opacity: 0.4;
+  color: hsl(var(--muted-foreground));
+  opacity: 0.52;
 }
 
 .daily-calendar :deep(.ant-picker-cell-today .daily-cal-cell) {

@@ -9,7 +9,12 @@ import { useVbenModal } from '@vben/common-ui';
 
 import { Button, message } from 'ant-design-vue';
 
-import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
+import {
+  ACTION_ICON,
+  createNumericColumnOptions,
+  TableAction,
+  useVbenVxeGrid,
+} from '#/adapter/vxe-table';
 import {
   deleteContract,
   getContractListByProjectId,
@@ -18,7 +23,6 @@ import { $t } from '#/locales';
 
 import {
   ERP_PROJECT_DICT,
-  formatMoney,
   formatPercent,
   toDateString,
 } from '../constants';
@@ -85,18 +89,18 @@ const gridColumns: VxeTableGridOptions<ErpConstructionProjectApi.Contract>['colu
     {
       field: 'no',
       title: '合同编号',
-      width: 140,
+      width: 130,
       slots: { default: 'no' },
     },
     {
       field: 'name',
       title: '合同名称',
-      minWidth: 230,
+      minWidth: 170,
     },
     {
       field: 'contractType',
       title: '合同类型',
-      width: 90,
+      width: 85,
       cellRender: {
         name: 'CellDict',
         props: { type: ERP_PROJECT_DICT.CONTRACT_TYPE },
@@ -111,21 +115,23 @@ const gridColumns: VxeTableGridOptions<ErpConstructionProjectApi.Contract>['colu
     {
       field: 'partyName',
       title: '合同对方',
-      minWidth: 110,
+      minWidth: 105,
       formatter: ({ row }) => getPartyName(row),
     },
     {
       field: 'contractAmount',
-      title: '合同金额',
-      width: 110,
-      align: 'right',
-      formatter: ({ cellValue }) => formatMoney(cellValue),
+      title: '合同金额（元）',
+      width: 125,
+      ...createNumericColumnOptions(),
+      formatter: 'formatAmount2',
     },
     {
       field: 'retentionRate',
       title: '质保金比例',
       width: 90,
       align: 'right',
+      headerAlign: 'right',
+      className: 'tabular-nums',
       formatter: ({ cellValue }) => formatPercent(cellValue),
     },
     {
@@ -143,7 +149,7 @@ const gridColumns: VxeTableGridOptions<ErpConstructionProjectApi.Contract>['colu
     {
       field: 'status',
       title: '状态',
-      width: 90,
+      width: 80,
       cellRender: {
         name: 'CellDict',
         props: { type: ERP_PROJECT_DICT.CONTRACT_STATUS },
@@ -151,7 +157,7 @@ const gridColumns: VxeTableGridOptions<ErpConstructionProjectApi.Contract>['colu
     },
     {
       title: '操作',
-      width: 250,
+      width: 210,
       fixed: 'right',
       slots: { default: 'actions' },
     },
@@ -277,7 +283,7 @@ watch(
           />
         </template>
         <template #empty>
-          <div class="py-10 text-center text-gray-500">
+          <div class="py-10 text-center text-muted-foreground">
             {{ projectId ? '暂无合同' : '请先选择项目' }}
           </div>
         </template>

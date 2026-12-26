@@ -7,6 +7,7 @@ import { useRouter } from 'vue-router';
 
 import { useAccess } from '@vben/access';
 import { useVbenDrawer, useVbenModal } from '@vben/common-ui';
+import { erpNumberFormatter } from '@vben/utils';
 
 import { Button, Descriptions, message, Segmented, Tag } from 'ant-design-vue';
 
@@ -17,7 +18,6 @@ import {
 } from '#/api/erp/construction/finance';
 import { createDetailCellClickHandler } from '#/views/erp/construction/shared/detail-link';
 
-import { formatMoney } from '../constants';
 import {
   formatMoneyOrDash,
   PAYABLE_SOURCE_TO_PAYMENT_TYPE,
@@ -300,36 +300,44 @@ const [Grid, gridApi] = useVbenVxeGrid({
   <PaymentPushModalComp @success="handleRefresh" />
   <ReturnModalComp @success="handleRefresh" />
   <div class="flex h-full min-h-0 flex-col gap-3">
-    <div class="shrink-0 rounded-md border border-border bg-card p-3">
+    <div class="shrink-0 rounded-lg border border-border bg-card p-3">
       <Descriptions bordered :column="3" size="small">
         <Descriptions.Item label="单据数">
-          {{ summaryCount || '-' }}
+          <span class="tabular-nums">{{ summaryCount || '-' }}</span>
         </Descriptions.Item>
         <Descriptions.Item label="应付总额">
-          {{ formatMoney(totalAmount) }}
+          <span class="tabular-nums">
+            {{ erpNumberFormatter(totalAmount, 2) }}
+          </span>
         </Descriptions.Item>
         <Descriptions.Item label="已付/已退">
-          {{ formatMoney(paidAmount) }}
+          <span class="tabular-nums">
+            {{ erpNumberFormatter(paidAmount, 2) }}
+          </span>
         </Descriptions.Item>
         <Descriptions.Item label="未付/待抵扣">
-          <span :class="unpaidAmount < 0 ? 'text-red-500' : 'font-semibold'">
-            {{ formatMoney(unpaidAmount) }}
+          <span
+            class="tabular-nums"
+            :class="unpaidAmount < 0 ? 'text-destructive' : 'font-semibold'"
+          >
+            {{ erpNumberFormatter(unpaidAmount, 2) }}
           </span>
         </Descriptions.Item>
         <Descriptions.Item label="待出纳确认">
-          <span class="text-amber-600">
-            {{ formatMoney(pendingPaymentAmount) }}
+          <span class="text-amber-600 tabular-nums dark:text-amber-400">
+            {{ erpNumberFormatter(pendingPaymentAmount, 2) }}
           </span>
         </Descriptions.Item>
         <Descriptions.Item label="可发起付款">
           <span
+            class="tabular-nums"
             :class="
               availableAmount < 0
-                ? 'text-red-500'
+                ? 'text-destructive'
                 : 'font-semibold text-primary'
             "
           >
-            {{ formatMoney(availableAmount) }}
+            {{ erpNumberFormatter(availableAmount, 2) }}
           </span>
         </Descriptions.Item>
       </Descriptions>
@@ -394,7 +402,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
         </template>
         <template #unpaidAmount="{ row }">
           <span
-            :class="Number(row.unpaidAmount ?? 0) < 0 ? 'text-red-500' : ''"
+            :class="Number(row.unpaidAmount ?? 0) < 0 ? 'text-destructive' : ''"
           >
             {{ formatMoneyOrDash(row.unpaidAmount) }}
           </span>
@@ -405,7 +413,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
             class="flex flex-col items-end gap-0.5"
             @click.stop
           >
-            <span class="text-amber-600">
+            <span class="text-amber-600 dark:text-amber-400">
               {{ formatMoneyOrDash(row.pendingPaymentAmount) }}
             </span>
             <div class="flex flex-wrap justify-end gap-1">
@@ -427,7 +435,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
           <span
             :class="
               getAvailableAmount(row) < 0
-                ? 'text-red-500'
+                ? 'text-destructive'
                 : getAvailableAmount(row) > 0
                   ? 'font-semibold'
                   : 'text-muted-foreground'

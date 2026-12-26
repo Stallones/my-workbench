@@ -213,7 +213,7 @@ function clearSelection() {
         <Input
           :value="keyword"
           size="small"
-          class="w-56"
+          class="!w-56"
           placeholder="按姓名或工号搜索"
           allow-clear
           @update:value="handleKeywordChange"

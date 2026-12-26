@@ -7,7 +7,11 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue';
 
 import { Page } from '@vben/common-ui';
 import { DICT_TYPE } from '@vben/constants';
-import { erpCountInputFormatter, erpPriceInputFormatter } from '@vben/utils';
+import {
+  erpCountInputFormatter,
+  erpNumberFormatter,
+  erpPriceInputFormatter,
+} from '@vben/utils';
 
 import { Tabs } from 'ant-design-vue';
 
@@ -579,8 +583,7 @@ const summaryCards = computed(() =>
         },
         {
           label: '结存估值（元）',
-          value:
-            erpPriceInputFormatter(summary.value.bValuationAmount) || '0.00',
+          value: erpNumberFormatter(summary.value.bValuationAmount ?? 0, 2),
         },
       ],
 );
@@ -594,10 +597,10 @@ const summaryCards = computed(() =>
         <div
           v-for="card in summaryCards"
           :key="card.label"
-          class="rounded border border-border bg-card p-3"
+          class="rounded-lg border border-border bg-card px-4 py-3"
         >
           <div class="text-xs text-muted-foreground">{{ card.label }}</div>
-          <div class="mt-1 text-lg font-semibold text-foreground">
+          <div class="mt-1 text-lg font-semibold text-foreground tabular-nums">
             {{ card.value }}
           </div>
         </div>
@@ -625,7 +628,7 @@ const summaryCards = computed(() =>
           @pointerdown="handleDividerPointerDown"
         >
           <span
-            class="h-1 w-16 rounded-full bg-gray-300 transition-colors group-hover:bg-blue-500"
+            class="h-1 w-16 rounded-full bg-border transition-colors group-hover:bg-primary"
           ></span>
         </div>
 

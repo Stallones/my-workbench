@@ -296,7 +296,7 @@ const summaryColumns: TableColumnsType<ErpConstructionFinanceInvoiceApi.InvoiceP
 
 <template>
   <Page auto-content-height>
-    <div class="finance-hub flex h-full min-h-0 flex-col px-2 pt-2">
+    <div class="finance-hub flex h-full min-h-0 flex-col">
       <Tabs v-model:active-key="activeTab" class="min-h-0 flex-1">
         <Tabs.TabPane key="ledger" tab="发票登记台账" force-render>
           <div v-if="activeTab === 'ledger'" class="h-full min-h-0">
@@ -450,8 +450,16 @@ const summaryColumns: TableColumnsType<ErpConstructionFinanceInvoiceApi.InvoiceP
   flex-direction: column;
 }
 
-.finance-hub :deep(.ant-tabs-nav) {
-  margin-bottom: 8px;
+.finance-hub :deep(> .ant-tabs > .ant-tabs-nav) {
+  padding: 0 16px;
+  margin-bottom: 10px;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: 8px;
+}
+
+.finance-hub :deep(> .ant-tabs > .ant-tabs-nav::before) {
+  border-bottom-color: transparent;
 }
 
 .finance-hub :deep(.ant-tabs-content-holder) {

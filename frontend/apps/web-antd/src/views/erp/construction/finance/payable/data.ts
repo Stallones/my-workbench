@@ -52,28 +52,28 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionFinanceApi.
     {
       field: 'sourceType',
       title: '来源类型',
-      minWidth: 130,
+      minWidth: 115,
       formatter: ({ row }) =>
         row.sourceTypeName || getPayableSourceTypeLabel(row.sourceType),
     },
     {
       field: 'sourceNo',
       title: '来源单号',
-      minWidth: 170,
+      minWidth: 205,
       slots: { default: 'sourceNo' },
     },
     {
       field: 'sourceDate',
       title: '应付日期',
-      minWidth: 115,
+      minWidth: 105,
       formatter: ({ cellValue }) => toDateString(cellValue) ?? '-',
     },
-    { field: 'projectName', title: '项目', minWidth: 170 },
-    { field: 'payeeName', title: '收款方', minWidth: 140 },
+    { field: 'projectName', title: '项目', minWidth: 145 },
+    { field: 'payeeName', title: '收款方', minWidth: 105 },
     {
       field: 'totalAmount',
       title: '应付总额（元）',
-      minWidth: 130,
+      minWidth: 125,
       ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoneyOrDash(cellValue),
     },
@@ -119,7 +119,7 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionFinanceApi.
     },
     {
       title: '操作',
-      width: 210,
+      width: 185,
       fixed: 'right',
       slots: { default: 'actions' },
     },

@@ -727,7 +727,13 @@ async function initComponentAdapter() {
     Rate,
     Select: withDefaultPlaceholder(Select, 'select'),
     Space,
-    Switch,
+    Switch: (props, { attrs, slots }) => {
+      return h(
+        Switch,
+        { ...props, ...attrs, class: [attrs.class, '!w-auto'] },
+        slots,
+      );
+    },
     Textarea: withDefaultPlaceholder(Textarea, 'input'),
     RichTextarea,
     TimePicker,

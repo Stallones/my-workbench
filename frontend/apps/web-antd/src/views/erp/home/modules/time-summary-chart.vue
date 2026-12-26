@@ -28,13 +28,13 @@ const { renderEcharts } = useEcharts(chartRef);
 const lineChartOptions: EChartsOption = {
   grid: {
     left: 20,
-    right: 20,
+    right: 40,
     bottom: 20,
-    top: 80,
+    top: 64,
     containLabel: true,
   },
   legend: {
-    top: 50,
+    top: 34,
   },
   series: [
     {

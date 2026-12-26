@@ -8,7 +8,11 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { Page, useVbenModal } from '@vben/common-ui';
-import { downloadFileFromBlobPart } from '@vben/utils';
+import { IconifyIcon } from '@vben/icons';
+import {
+  downloadFileFromBlobPart,
+  erpNumberFormatter,
+} from '@vben/utils';
 
 import {
   Button,
@@ -365,6 +369,10 @@ function buildLedgerParams(
 const [Grid, gridApi] = useVbenVxeGrid({
   formOptions: {
     schema: searchSchema,
+    commonConfig: {
+      labelWidth: 76,
+    },
+    wrapperClass: 'grid-cols-1 xl:grid-cols-2 2xl:grid-cols-3',
   },
   gridOptions: {
     columns,
@@ -537,15 +545,15 @@ async function handleExport() {
         <div class="rounded-lg border border-border bg-card p-3">
           <div class="flex items-baseline justify-between">
             <span class="text-sm text-muted-foreground">账户余额合计</span>
-            <span class="text-lg font-semibold">
-              {{ formatMoney(totalBalance) }}
+            <span class="text-lg font-semibold tabular-nums">
+              {{ erpNumberFormatter(totalBalance, 2) }}
             </span>
           </div>
           <div
             class="mt-1 flex items-center justify-between text-xs text-muted-foreground"
           >
-            <span>账户数 {{ accountCount }}</span>
-            <span>
+            <span class="tabular-nums">账户数 {{ accountCount }}</span>
+            <span class="tabular-nums">
               公户 {{ publicAccountCount }} · 私户
               {{ privateAccountCount }}
             </span>
@@ -553,22 +561,22 @@ async function handleExport() {
           <div class="mt-2 grid grid-cols-2 gap-2">
             <div class="rounded-md bg-muted/40 px-2 py-1.5">
               <div class="text-xs text-muted-foreground">公户合计</div>
-              <div class="mt-0.5 text-sm font-medium">
-                {{ formatMoney(publicBalance) }}
+              <div class="mt-0.5 text-sm font-medium tabular-nums">
+                {{ erpNumberFormatter(publicBalance, 2) }}
               </div>
             </div>
             <div class="rounded-md bg-muted/40 px-2 py-1.5">
               <div class="text-xs text-muted-foreground">私户合计</div>
-              <div class="mt-0.5 text-sm font-medium">
-                {{ formatMoney(privateBalance) }}
+              <div class="mt-0.5 text-sm font-medium tabular-nums">
+                {{ erpNumberFormatter(privateBalance, 2) }}
               </div>
             </div>
           </div>
           <div
             v-if="privateAdvance > 0"
-            class="mt-2 rounded-md bg-primary/10 px-2 py-1 text-xs text-primary"
+            class="mt-2 rounded-md bg-primary/10 px-2 py-1 text-xs text-primary tabular-nums"
           >
-            累计私户垫付 {{ formatMoney(privateAdvance) }} 待公户补回（{{
+            累计私户垫付 {{ erpNumberFormatter(privateAdvance, 2) }} 待公户补回（{{
               privateNegativeCount
             }}
             个账户余额为负）
@@ -602,15 +610,21 @@ async function handleExport() {
             </div>
           </div>
           <div class="border-b border-border px-2 py-2">
-            <Input.Search
+            <Input
               v-model:value="accountPage.keyword"
               allow-clear
-              enter-button="搜索"
-              placeholder="账户名称"
+              placeholder="搜索账户名称"
               size="small"
               @change="handleAccountKeywordChange"
-              @search="handleAccountSearch"
-            />
+              @press-enter="handleAccountSearch(accountPage.keyword)"
+            >
+              <template #prefix>
+                <IconifyIcon
+                  class="size-3.5 text-muted-foreground"
+                  icon="ant-design:search-outlined"
+                />
+              </template>
+            </Input>
           </div>
           <div class="min-h-0 flex-1 overflow-auto p-2">
             <div
@@ -624,7 +638,9 @@ async function handleExport() {
             >
               <div class="flex items-center justify-between">
                 <span class="font-medium">全部账户</span>
-                <span class="text-sm">{{ formatMoney(totalBalance) }}</span>
+                <span class="text-sm tabular-nums">
+                  {{ erpNumberFormatter(totalBalance, 2) }}
+                </span>
               </div>
               <div class="mt-0.5 text-xs text-muted-foreground">
                 查看所有账户流水
@@ -663,8 +679,8 @@ async function handleExport() {
                 <span class="size-2 shrink-0 rounded-full bg-blue-500"></span>
                 <span class="truncate font-medium">{{ account.name }}</span>
                 <Tag v-if="account.defaultStatus" color="blue">默认</Tag>
-                <span class="ml-auto shrink-0 text-sm text-foreground">
-                  {{ formatMoney(account.balance) }}
+                <span class="ml-auto shrink-0 text-sm text-foreground tabular-nums">
+                  {{ erpNumberFormatter(account.balance, 2) }}
                 </span>
               </div>
               <div
@@ -713,14 +729,14 @@ async function handleExport() {
                 <span class="truncate font-medium">{{ account.name }}</span>
                 <Tag v-if="account.defaultStatus" color="blue">默认</Tag>
                 <span
-                  class="ml-auto shrink-0 text-sm"
+                  class="ml-auto shrink-0 text-sm tabular-nums"
                   :class="
                     Number(account.balance) < 0
-                      ? 'text-red-500'
+                      ? 'text-destructive'
                       : 'text-foreground'
                   "
                 >
-                  {{ formatMoney(account.balance) }}
+                  {{ erpNumberFormatter(account.balance, 2) }}
                 </span>
               </div>
               <div
@@ -765,31 +781,36 @@ async function handleExport() {
             <span class="text-sm font-medium">
               {{ selectedTitle }} · 收支明细
             </span>
-            <Tag v-if="summary && summary.balanced !== undefined">
-              <template v-if="summary.balanced">
-                <span class="text-green-600">余额校验一致</span>
-              </template>
+            <Tag
+              v-if="summary && summary.balanced !== undefined"
+              :color="summary.balanced ? 'success' : 'error'"
+            >
+              <template v-if="summary.balanced">余额校验一致</template>
               <template v-else>
-                <span class="text-red-500">
-                  余额校验不一致（差异
-                  {{ formatMoney(summary.checkDifference) }}）
-                </span>
+                余额校验不一致（差异
+                {{ erpNumberFormatter(summary.checkDifference, 2) }}）
               </template>
             </Tag>
           </div>
           <Descriptions bordered :column="4" size="small">
             <Descriptions.Item label="期初余额">
-              {{ formatMoney(summary?.beginBalance) }}
+              <span class="tabular-nums">
+                {{ erpNumberFormatter(summary?.beginBalance, 2) }}
+              </span>
             </Descriptions.Item>
             <Descriptions.Item label="本期收入">
-              {{ formatMoney(summary?.totalIncome) }}
+              <span class="tabular-nums">
+                {{ erpNumberFormatter(summary?.totalIncome, 2) }}
+              </span>
             </Descriptions.Item>
             <Descriptions.Item label="本期支出">
-              {{ formatMoney(summary?.totalExpense) }}
+              <span class="tabular-nums">
+                {{ erpNumberFormatter(summary?.totalExpense, 2) }}
+              </span>
             </Descriptions.Item>
             <Descriptions.Item label="期末余额">
-              <span class="font-semibold">
-                {{ formatMoney(summary?.endBalance) }}
+              <span class="font-semibold tabular-nums">
+                {{ erpNumberFormatter(summary?.endBalance, 2) }}
               </span>
             </Descriptions.Item>
           </Descriptions>

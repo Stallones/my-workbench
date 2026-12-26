@@ -6,6 +6,7 @@ import { ref } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { useVbenDrawer } from '@vben/common-ui';
+import { erpNumberFormatter } from '@vben/utils';
 
 import { Button, Descriptions, message, Tag } from 'ant-design-vue';
 
@@ -17,7 +18,7 @@ import {
   getMealRecordSummary,
 } from '#/api/erp/construction/labor/meal-record';
 
-import { formatMoney, toDateString } from '../../constants';
+import { toDateString } from '../../constants';
 import {
   getMealPaymentStatusTag,
   getMealRecordStatusTag,
@@ -180,30 +181,34 @@ defineExpose({ refresh });
   <DetailDrawerComp />
   <SettlementDrawerComp />
   <div class="flex h-full min-h-0 flex-col gap-3">
-    <div class="shrink-0 rounded-md border border-border bg-card p-3">
+    <div class="shrink-0 rounded-lg border border-border bg-card p-3">
       <Descriptions bordered :column="5" size="small">
         <Descriptions.Item label="记录数">
-          {{ summary?.recordCount ?? 0 }}
+          <span class="tabular-nums">{{ summary?.recordCount ?? 0 }}</span>
         </Descriptions.Item>
         <Descriptions.Item label="总餐次（中 / 晚）">
-          {{ summary?.totalMealCount ?? 0 }} 餐（{{
-            summary?.lunchCount ?? 0
-          }}
-          / {{ summary?.dinnerCount ?? 0 }}）
+          <span class="tabular-nums">
+            {{ summary?.totalMealCount ?? 0 }} 餐（{{
+              summary?.lunchCount ?? 0
+            }}
+            / {{ summary?.dinnerCount ?? 0 }}）
+          </span>
         </Descriptions.Item>
         <Descriptions.Item label="餐费总额">
-          <span class="font-semibold">
-            ¥{{ formatMoney(summary?.totalAmount) }}
+          <span class="font-semibold tabular-nums">
+            ¥{{ erpNumberFormatter(summary?.totalAmount ?? 0, 2) }}
           </span>
         </Descriptions.Item>
         <Descriptions.Item label="待入应付总额">
-          <span class="font-semibold text-orange-600">
-            ¥{{ formatMoney(summary?.draftAmount) }}
+          <span
+            class="font-semibold text-amber-600 tabular-nums dark:text-amber-400"
+          >
+            ¥{{ erpNumberFormatter(summary?.draftAmount ?? 0, 2) }}
           </span>
         </Descriptions.Item>
         <Descriptions.Item label="已入应付总额">
-          <span class="font-semibold text-primary">
-            ¥{{ formatMoney(summary?.confirmedAmount) }}
+          <span class="font-semibold text-primary tabular-nums">
+            ¥{{ erpNumberFormatter(summary?.confirmedAmount ?? 0, 2) }}
           </span>
         </Descriptions.Item>
       </Descriptions>

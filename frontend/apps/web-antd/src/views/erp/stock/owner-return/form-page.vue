@@ -793,7 +793,7 @@ async function handleSubmit(auditAfterSave: boolean) {
                     size="small"
                     allow-clear
                     placeholder="行备注"
-                    class="w-40 shrink-0"
+                    class="!w-40 shrink-0"
                   />
                 </div>
               </div>
