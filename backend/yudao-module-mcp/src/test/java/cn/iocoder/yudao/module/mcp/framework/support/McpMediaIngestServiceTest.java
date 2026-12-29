@@ -17,10 +17,12 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -126,6 +128,62 @@ class McpMediaIngestServiceTest {
         assertThat(media.getFileSize()).isEqualTo(4L);
         assertThat(McpAuditContext.get().getMediaFileIds()).containsExactly(9001L);
         assertThat(McpAuditContext.get().getMediaUrls()).containsExactly(expectedUrl);
+    }
+
+    @Test
+    void ingest_internalImageHandle_reusesExistingFileWithoutSecondCreate() {
+        String expectedUrl = "https://example.com/ai-agent/1/1.jpg";
+        FileDO fileDO = new FileDO();
+        fileDO.setId(9002L);
+        fileDO.setName("送货单.jpg");
+        fileDO.setUrl(expectedUrl);
+        fileDO.setType("image/jpeg");
+        fileDO.setSize(1234L);
+        when(fileMapper.selectList(any())).thenReturn(List.of(fileDO));
+
+        try (McpMediaIngestService.InternalImageHandleScope ignored =
+                     McpMediaIngestService.openInternalImageHandleScope(
+                             88L, "ag_session_1", Map.of("IMG_1", expectedUrl))) {
+            McpMediaIngestService.IngestedMedia media = ingestService.ingest("img_1", "PURCHASE_ORDER");
+
+            assertThat(media.getFileId()).isEqualTo(9002L);
+            assertThat(media.getFileUrl()).isEqualTo(expectedUrl);
+            assertThat(media.getFileName()).isEqualTo("送货单.jpg");
+            assertThat(media.getFileSize()).isEqualTo(1234L);
+            assertThat(media.getMimeType()).isEqualTo("image/jpeg");
+            assertThat(McpAuditContext.get().getMediaFileIds()).containsExactly(9002L);
+            assertThat(McpAuditContext.get().getMediaUrls()).containsExactly(expectedUrl);
+        }
+
+        assertThatThrownBy(() -> ingestService.ingest("IMG_1", "PURCHASE_ORDER"))
+                .isInstanceOf(ServiceException.class)
+                .extracting("code")
+                .isEqualTo(McpErrorCodeConstants.MCP_MEDIA_PATH_FORBIDDEN.getCode());
+        verifyNoInteractions(fileService);
+    }
+
+    @Test
+    void ingest_internalImageHandle_isRejectedOutsideInternalScope() {
+        assertThatThrownBy(() -> ingestService.ingest("IMG_1", "PURCHASE_ORDER"))
+                .isInstanceOf(ServiceException.class)
+                .extracting("code")
+                .isEqualTo(McpErrorCodeConstants.MCP_MEDIA_PATH_FORBIDDEN.getCode());
+
+        verifyNoInteractions(fileService);
+    }
+
+    @Test
+    void ingest_unknownInternalImageHandleFailsWithoutReadingDiskOrCreatingFile() {
+        try (McpMediaIngestService.InternalImageHandleScope ignored =
+                     McpMediaIngestService.openInternalImageHandleScope(
+                             88L, "ag_session_1", Map.of("IMG_1", "https://example.com/1.jpg"))) {
+            assertThatThrownBy(() -> ingestService.ingest("IMG_9", "PURCHASE_ORDER"))
+                    .isInstanceOf(ServiceException.class)
+                    .extracting("code")
+                    .isEqualTo(McpErrorCodeConstants.MCP_MEDIA_NOT_FOUND.getCode());
+        }
+
+        verifyNoInteractions(fileService);
     }
 
 }

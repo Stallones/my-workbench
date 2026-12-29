@@ -21,29 +21,59 @@ public class ErpAgentProperties {
     private int contextWindowSize = 32768;
 
     /**
-     * 压缩保留区 token（避免默认 20000 在 16K~32K 模型下触发钳制）
+     * 模型真实上下文窗口之外需要额外保留的安全余量（token）
      */
     private int compactionReserved = 4096;
 
     /**
-     * 上下文压缩触发阈值（token）
+     * 工具 schema 的预算（token）
      */
-    private int compactionTriggerTokens = 24000;
+    private int compactionToolSchemaBudget = 4096;
 
     /**
-     * 上下文压缩触发阈值（消息条数）
+     * 用户轮次边界软压缩阈值占可用上下文的比例
      */
-    private int compactionTriggerMessages = 30;
+    private double compactionTriggerRatio = 0.72;
 
     /**
-     * 压缩后保留最近对话的 token 上限
+     * 单轮 ReAct 执行期间的硬阈值比例；仅在逼近真实窗口上限时兜底压缩
      */
-    private int compactionKeepTokens = 6000;
+    private double compactionEmergencyTriggerRatio = 0.94;
+
+    /**
+     * 可选的手动 token 触发上限；小于等于 0 时按真实窗口动态计算
+     */
+    private int compactionTriggerTokens = 0;
+
+    /**
+     * 仅在用户轮次边界生效的消息条数阈值；0 表示仅按 token 触发
+     */
+    private int compactionTriggerMessages = 0;
+
+    /**
+     * 压缩后保留最近对话的 token 上限；小于等于 0 时按可用窗口动态计算
+     */
+    private int compactionKeepTokens = 0;
+
+    /**
+     * 压缩后恢复上下文保留比例
+     */
+    private double compactionKeepTokensRatio = 0.25;
+
+    /**
+     * 压缩后恢复上下文的最大 token 数
+     */
+    private int compactionKeepTokensMax = 32768;
 
     /**
      * 当 keepTokens <= 0 时按消息条数保留的最近消息数
      */
     private int compactionKeepMessages = 8;
+
+    /**
+     * 轻量裁剪旧工具结果时的最大输出字符数
+     */
+    private int compactionPruneMaxOutputChars = 1200;
 
     /**
      * 是否优先开启流式模型调用（遇到不支持流式 tool_calls 的兼容模型可设为 false 回退非流式再推送）

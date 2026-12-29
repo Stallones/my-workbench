@@ -26,7 +26,7 @@ import java.util.Set;
 public class PurchaseAndStockResourceHandler implements McpResourceHandler {
 
     private static final Set<String> READABLE = Set.of("STOCK", "PURCHASE_ORDER", "PURCHASE_IN");
-    private static final Set<String> WRITABLE = Set.of("PURCHASE_IN");
+    private static final Set<String> WRITABLE = Set.of("PURCHASE_ORDER", "PURCHASE_IN");
 
     private final PurchaseAndStockTool purchaseAndStockTool;
     private final ObjectMapper objectMapper;
@@ -118,6 +118,16 @@ public class PurchaseAndStockResourceHandler implements McpResourceHandler {
                                Long effectiveProjectId,
                                Map<String, Object> row,
                                String idempotencyKey) {
+        return write(resource, action, effectiveProjectId, row, idempotencyKey, false);
+    }
+
+    @Override
+    public McpToolResult write(String resource,
+                               String action,
+                               Long effectiveProjectId,
+                               Map<String, Object> row,
+                               String idempotencyKey,
+                               boolean compactReceipt) {
         return purchaseAndStockTool.erpPreparePurchaseAndIn(
                 effectiveProjectId,
                 McpToolSupport.toLong(row.get("supplierId")),
@@ -133,7 +143,13 @@ public class PurchaseAndStockResourceHandler implements McpResourceHandler {
                 McpToolSupport.toBigDecimal(row.get("declaredTotal")),
                 McpGatewayPayloadSupport.toStringList(row.get("listImagePaths")),
                 McpToolSupport.toStr(row.get("remark")),
-                idempotencyKey);
+                idempotencyKey,
+                compactReceipt);
+    }
+
+    @Override
+    public String actualResource(String resource) {
+        return "PURCHASE_ORDER";
     }
 
 }

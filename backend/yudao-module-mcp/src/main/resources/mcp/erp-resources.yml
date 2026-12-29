@@ -310,7 +310,7 @@ resources:
       - { name: overrides, type: "array<object>", desc: "特殊工时/加班/半天覆盖明细（详见子字段）" }
       - { name: weather, type: string, desc: "天气" }
       - { name: remark, type: string, desc: "备注" }
-      - { name: photoPaths, type: "array<string>", desc: "本地打卡合照路径列表（白名单目录，不识图）" }
+      - { name: photoPaths, type: "array<string>", desc: "打卡合照路径（外部 /mcp 用白名单本地路径，内部 Agent 用 IMG_n 句柄；不识图）" }
     itemFields:
       - { name: workerId, type: long, desc: "工人ID" }
       - { name: workerName, type: string, desc: "工人姓名或别名" }
@@ -366,7 +366,7 @@ resources:
       - { name: ocrAmount, type: decimal, desc: "截图识别金额（用于与 amount 交叉核对）" }
       - { name: summary, type: string, required: true, requiredMode: REQUIRED, desc: "摘要/事由" }
       - { name: payWithSalary, type: boolean, desc: "是否随工资发放（默认 false；仅报销人为系统工人且指定了 projectId 时可设为 true）" }
-      - { name: receiptImagePaths, type: "array<string>", desc: "支付截图/票据本地路径列表" }
+      - { name: receiptImagePaths, type: "array<string>", desc: "支付截图/票据路径（外部 /mcp 用本地路径，内部 Agent 用 IMG_n 句柄）" }
       - { name: confirmAmountMismatch, type: boolean, desc: "金额不一致时用户确认仍按 amount 提交" }
       - { name: remark, type: string, desc: "备注" }
     writeExample: '{"projectId":2,"expenseDate":"2026-12-05","claimantName":"张三","expenseCategory":"MEAL","amount":328.5,"summary":"加班工作餐"}'
@@ -395,27 +395,61 @@ resources:
   - code: PURCHASE_ORDER
     label: 采购订单
     module: PURCHASE
-    summary: 只读分页查询项目采购订单列表
+    summary: 分页查询采购订单；提交采购清单时仅创建待审核采购订单（status=10）
     readable: true
-    writable: false
+    writable: true
     financialReadOnly: false
     readPermissions: [erp:purchase-order:query]
+    writeActions: [CREATE]
+    createPermissions: [erp:purchase-order:create]
+    defaultStatusHint: 仅创建待审核采购订单(status=10)，不自动审批、不生成采购入库单；需人工在采购订单页面审核后再办理入库
     statusEnum:
       "10": "未审核"
       "20": "已审核"
+    rules:
+      - 多张同类送货单优先合并到一个 recordsJson 数组，单次提交 PURCHASE_ORDER
+      - 服务端按 BigDecimal 逐行核算并与行 declaredLineTotal / 总 declaredTotal 比对，偏差超 0.01 元直接拒绝建单
+      - 仅生成待审核采购订单(status=10)，不自动审批订单、不生成采购入库单、不触发采购清单累计量与最近采购日回写
+      - 订单未审批前不改写既有采购清单参考价、票种与税率；按名称自动沉淀的新物料清单默认停用(1)，需人工确认后启用
+      - 送货单原图首图写入采购订单 fileUrl，供人工审核时核对
     readFilters:
-      - { name: keyword, type: string, desc: "采购订单号关键字" }
+      - { name: keyword, type: string, desc: "采购订单号或备注关键字" }
       - { name: status, type: integer, enumValues: ["10", "20"], desc: "审核状态：10 未审核 / 20 已审核" }
       - { name: supplierId, type: long, desc: "供应商ID" }
       - { name: warehouseId, type: long, desc: "现场仓ID" }
       - { name: inStatus, type: integer, enumValues: ["0", "1", "2"], desc: "入库状态：0 无 / 1 部分 / 2 全部" }
       - { name: startDate, type: string, desc: "采购开始日期 yyyy-MM-dd" }
       - { name: endDate, type: string, desc: "采购结束日期 yyyy-MM-dd" }
+    writeFields:
+      - { name: projectId, type: long, desc: "项目编号（缺省取顶层 projectId）" }
+      - { name: supplierId, type: long, required: true, requiredMode: REQUIRED, desc: "供应商编号" }
+      - { name: warehouseId, type: long, desc: "现场仓编号（留空取项目默认仓）" }
+      - { name: orderTime, type: string, desc: "采购时间 yyyy-MM-ddTHH:mm:ss 或 yyyy-MM-dd" }
+      - { name: arrivalDate, type: string, desc: "到场验收日 yyyy-MM-dd" }
+      - { name: truckNo, type: string, desc: "送货车牌号" }
+      - { name: invoiceType, type: string, enumValues: ["NONE", "NORMAL", "SPECIAL"], desc: "发票类型（NONE/NORMAL/SPECIAL，默认按税率自动推导）" }
+      - { name: items, type: "array<object>", required: true, requiredMode: REQUIRED, desc: "采购明细行列表（详见子字段）" }
+      - { name: declaredTotal, type: decimal, desc: "清单宣称总额（偏差超 0.01 元拒绝）" }
+      - { name: listImagePaths, type: "array<string>", desc: "送货单/清单图片路径或内部会话图片句柄列表" }
+      - { name: remark, type: string, desc: "备注" }
+    itemFields:
+      - { name: catalogId, type: long, desc: "物料目录ID" }
+      - { name: category, type: string, enumValues: ["PIPE_FITTING", "VALVE_FLANGE", "WELDING_CONSUMABLE", "FASTENER_GASKET", "ANTICORROSION_INSULATION", "ELECTRIC_INSTRUMENT", "HARDWARE_PPE", "OTHER"], desc: "材料分类（默认 OTHER）：PIPE_FITTING 管材管件 / VALVE_FLANGE 阀门法兰 / WELDING_CONSUMABLE 焊材耗材 / FASTENER_GASKET 紧固件垫片 / ANTICORROSION_INSULATION 防腐保温 / ELECTRIC_INSTRUMENT 电气仪表 / HARDWARE_PPE 五金劳保 / OTHER 其他" }
+      - { name: itemName, type: string, requiredMode: CONDITIONAL, desc: "材料名称（未传 catalogId 时必填）" }
+      - { name: spec, type: string, desc: "规格" }
+      - { name: unit, type: string, requiredMode: CONDITIONAL, desc: "单位（未传 catalogId 时必填）" }
+      - { name: count, type: decimal, required: true, requiredMode: REQUIRED, desc: "采购数量（必须大于 0）" }
+      - { name: purchasePrice, type: decimal, desc: "采购未税单价（元）" }
+      - { name: productPrice, type: decimal, desc: "不含税单价（兼容别名）" }
+      - { name: taxPercent, type: decimal, desc: "税率(0~100)" }
+      - { name: declaredLineTotal, type: decimal, desc: "行宣称含税小计（偏差超 0.01 元拒绝）" }
+      - { name: remark, type: string, desc: "行备注" }
+    writeExample: '{"projectId":2,"supplierId":2,"declaredTotal":1850,"items":[{"itemName":"镀锌铁丝","spec":"DN12","unit":"kg","count":100,"purchasePrice":12.5},{"itemName":"膨胀螺栓","spec":"M12","unit":"盒","count":20,"purchasePrice":30}]}'
 
   - code: PURCHASE_IN
-    label: 采购入库单
+    label: 采购入库单（兼容别名）
     module: PURCHASE
-    summary: 分页查询采购入库单；提交采购清单仅创建待审核采购订单（status=10）
+    summary: deprecated 兼容别名；按原采购入库单资源名查询，写入时实际创建待审核采购订单（PURCHASE_ORDER）并返回 actualResource
     readable: true
     writable: true
     financialReadOnly: false
@@ -427,12 +461,13 @@ resources:
       "10": "待审核入库"
       "20": "已审核入库"
     rules:
+      - deprecated：新调用请使用 PURCHASE_ORDER；本资源仅为兼容旧客户端保留，写入实际落为采购订单
       - 服务端按 BigDecimal 逐行核算并与行 declaredLineTotal / 总 declaredTotal 比对，偏差超 0.01 元直接拒绝建单
       - 仅生成待审核采购订单(status=10)，不自动审批订单、不生成采购入库单、不触发采购清单累计量与最近采购日回写
       - 订单未审批前不改写既有采购清单参考价、票种与税率；按名称自动沉淀的新物料清单默认停用(1)，需人工确认后启用
       - 送货单原图首图写入采购订单 fileUrl，供人工审核时核对
     readFilters:
-      - { name: keyword, type: string, desc: "采购入库单号关键字" }
+      - { name: keyword, type: string, desc: "采购入库单号或备注关键字" }
       - { name: status, type: integer, enumValues: ["10", "20"], desc: "入库状态：10 待审核入库 / 20 已审核入库" }
       - { name: supplierId, type: long, desc: "供应商ID" }
       - { name: warehouseId, type: long, desc: "现场仓ID" }
@@ -449,7 +484,7 @@ resources:
       - { name: invoiceType, type: string, enumValues: ["NONE", "NORMAL", "SPECIAL"], desc: "发票类型（NONE/NORMAL/SPECIAL，默认按税率自动推导）" }
       - { name: items, type: "array<object>", required: true, requiredMode: REQUIRED, desc: "采购明细行列表（详见子字段）" }
       - { name: declaredTotal, type: decimal, desc: "清单宣称总额（偏差超 0.01 元拒绝）" }
-      - { name: listImagePaths, type: "array<string>", desc: "送货单/清单本地图片路径列表" }
+      - { name: listImagePaths, type: "array<string>", desc: "送货单/清单本地图片路径列表（仅外部 /mcp；内部句柄请用 PURCHASE_ORDER）" }
       - { name: remark, type: string, desc: "备注" }
     itemFields:
       - { name: catalogId, type: long, desc: "物料目录ID" }
@@ -497,7 +532,7 @@ resources:
       - { name: arrivalDate, type: string, desc: "到场验收日 yyyy-MM-dd" }
       - { name: truckNo, type: string, desc: "车号" }
       - { name: items, type: "array<object>", required: true, requiredMode: REQUIRED, desc: "甲供入库明细行（详见子字段）" }
-      - { name: proofImagePaths, type: "array<string>", desc: "送货单/签收单图片路径列表" }
+      - { name: proofImagePaths, type: "array<string>", desc: "送货单/签收单图片路径（外部 /mcp 用本地路径，内部 Agent 用 IMG_n 句柄）" }
       - { name: remark, type: string, desc: "备注" }
     itemFields:
       - { name: pricingItemId, type: long, desc: "计价清单项ID" }
@@ -538,7 +573,7 @@ resources:
       - { name: customerId, type: long, desc: "甲方（客户）编号" }
       - { name: outTime, type: string, desc: "退回时间" }
       - { name: items, type: "array<object>", required: true, requiredMode: REQUIRED, desc: "甲供退回明细行（详见子字段）" }
-      - { name: proofImagePaths, type: "array<string>", desc: "退回签收单图片路径列表" }
+      - { name: proofImagePaths, type: "array<string>", desc: "退回签收单图片路径（外部 /mcp 用本地路径，内部 Agent 用 IMG_n 句柄）" }
       - { name: remark, type: string, desc: "备注" }
     itemFields:
       - { name: pricingItemId, type: long, desc: "计价清单项ID" }
@@ -677,7 +712,7 @@ resources:
       - { name: hourlyRate, type: decimal, desc: "工时单价" }
       - { name: totalAmount, type: decimal, desc: "签证总金额（元，可选；留空为 0 于月度计量审定定价）" }
       - { name: reason, type: string, desc: "变更/签证原因及依据" }
-      - { name: sitePhotoPaths, type: "array<string>", desc: "现场签证照片本地路径列表" }
+      - { name: sitePhotoPaths, type: "array<string>", desc: "现场签证照片路径（外部 /mcp 用本地路径，内部 Agent 用 IMG_n 句柄）" }
       - { name: remark, type: string, desc: "备注" }
     writeExample: '{"projectId":2,"title":"沟槽临时抽水签证","workContent":"东侧沟槽临时抽水与支护","workerCount":2,"workHours":8,"hourlyRate":60,"totalAmount":960}'
 

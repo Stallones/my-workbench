@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.mcp.tool.gateway;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.security.core.service.SecurityFrameworkService;
 import cn.iocoder.yudao.module.mcp.framework.support.McpAuditContext;
 import cn.iocoder.yudao.module.mcp.framework.support.McpIdempotencyService;
@@ -45,6 +46,15 @@ public class McpWritePipeline {
                                  Long projectId,
                                  JsonNode recordsJson,
                                  String idempotencyKey) {
+        return execute(resource, action, projectId, recordsJson, idempotencyKey, false);
+    }
+
+    public McpToolResult execute(String resource,
+                                 String action,
+                                 Long projectId,
+                                 JsonNode recordsJson,
+                                 String idempotencyKey,
+                                 boolean compactReceipt) {
         String act = StrUtil.blankToDefault(action, "CREATE").trim().toUpperCase(Locale.ROOT);
         boolean validateOnly = "VALIDATE".equals(act);
 
@@ -68,10 +78,11 @@ public class McpWritePipeline {
         if (spec == null) {
             return McpToolResult.validationError("不支持的写入资源：" + resource + "，请先调用 erp_schema 查看允许的资源目录");
         }
+        String actualResource = resolveActualResource(res);
 
         McpAuditContext.setModule(spec.getModule());
         McpAuditContext.setActionType(validateOnly ? "VALIDATE" : ("MEMORY".equals(res) ? "MEMORY" : "WRITE"));
-        McpAuditContext.setBizRef(spec.getCode(), null, null);
+        McpAuditContext.setBizRef(actualResource, null, null);
 
         if (!spec.isWritable()) {
             if (spec.isFinancialReadOnly()) {
@@ -128,7 +139,17 @@ public class McpWritePipeline {
             if (reservation != null && reservation.hit()) {
                 return reservation.cachedResult();
             }
-            McpToolResult singleResult = executeSingleWrite(res, rowAct, projectId, row, null);
+            McpToolResult singleResult;
+            try {
+                singleResult = executeSingleWrite(res, rowAct, projectId, row, null, compactReceipt);
+            } catch (AccessDeniedException | ServiceException | IllegalArgumentException ex) {
+                releaseWriteReservation(reservation);
+                throw ex;
+            } catch (RuntimeException ex) {
+                McpToolResult ambiguous = buildSingleAmbiguousResult(res, actualResource, ex);
+                return finishWriteReservation(reservation, ambiguous, true);
+            }
+            attachActualResource(singleResult, res, actualResource);
             return finishWriteReservation(reservation, singleResult, false);
         }
 
@@ -162,7 +183,7 @@ public class McpWritePipeline {
             }
 
             try {
-                McpToolResult rowRes = executeSingleWrite(res, rowAct, projectId, row, null);
+                McpToolResult rowRes = executeSingleWrite(res, rowAct, projectId, row, null, compactReceipt);
                 if (rowRes != null && McpToolResult.STATUS_OK.equals(rowRes.getStatus())) {
                     Long bizId = rowRes.getBizRef() != null ? rowRes.getBizRef().getBizId() : null;
                     if (bizId != null) {
@@ -207,6 +228,9 @@ public class McpWritePipeline {
         int successCount = rows.size() - failedCount;
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("resource", res);
+        if (!actualResource.equals(res)) {
+            data.put("actualResource", actualResource);
+        }
         data.put("action", act);
         data.put("totalCount", rows.size());
         data.put("successCount", successCount);
@@ -241,8 +265,8 @@ public class McpWritePipeline {
         String bizNo = successCount == 1 && StrUtil.isNotBlank(firstBizNo)
                 ? firstBizNo
                 : res + "(" + successCount + ")";
-        McpAuditContext.setBizRef(spec.getCode(), firstId, bizNo);
-        McpToolResult.BizRef bizRef = new McpToolResult.BizRef(spec.getCode(), firstId, bizNo);
+        McpAuditContext.setBizRef(actualResource, firstId, bizNo);
+        McpToolResult.BizRef bizRef = new McpToolResult.BizRef(actualResource, firstId, bizNo);
 
         List<String> warnings = new ArrayList<>();
         if (ambiguousCount > 0) {
@@ -275,7 +299,8 @@ public class McpWritePipeline {
                                              String action,
                                              Long defaultProjectId,
                                              Map<String, Object> row,
-                                             String idempotencyKey) {
+                                             String idempotencyKey,
+                                             boolean compactReceipt) {
         Long rowProjectId = McpToolSupport.toLong(row.get("projectId"));
         Long effectiveProjectId = rowProjectId != null ? rowProjectId : defaultProjectId;
         if (effectiveProjectId != null) {
@@ -285,7 +310,54 @@ public class McpWritePipeline {
         if (handler == null) {
             return McpToolResult.validationError("未实现的写入资源：" + res);
         }
-        return handler.write(res, action, effectiveProjectId, row, idempotencyKey);
+        return compactReceipt
+                ? handler.write(res, action, effectiveProjectId, row, idempotencyKey, true)
+                : handler.write(res, action, effectiveProjectId, row, idempotencyKey);
+    }
+
+    private String resolveActualResource(String resource) {
+        McpResourceHandler handler = handlerRegistry.findWriteHandler(resource);
+        return handler != null ? handler.actualResource(resource) : resource;
+    }
+
+    private void attachActualResource(McpToolResult result, String resource, String actualResource) {
+        if (result == null || StrUtil.isBlank(actualResource) || actualResource.equals(resource)
+                || !(result.getData() instanceof Map<?, ?> rawData)) {
+            return;
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : rawData.entrySet()) {
+            if (entry.getKey() != null) {
+                data.put(String.valueOf(entry.getKey()), entry.getValue());
+            }
+        }
+        data.putIfAbsent("actualResource", actualResource);
+        result.setData(data);
+    }
+
+    private McpToolResult buildSingleAmbiguousResult(String resource,
+                                                     String actualResource,
+                                                     RuntimeException ex) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("resource", resource);
+        data.put("actualResource", actualResource);
+        data.put("totalCount", 1);
+        data.put("ambiguousCount", 1);
+        return McpToolResult.builder()
+                .status(McpToolResult.STATUS_AMBIGUOUS)
+                .errorCode("AMBIGUOUS")
+                .summary("单条写入执行异常，结果不确定：" + StrUtil.blankToDefault(ex.getMessage(), "系统异常")
+                        + "；严禁换新幂等键直接重试，请先按业务字段人工核对")
+                .data(data)
+                .build();
+    }
+
+    private void releaseWriteReservation(WriteReservation reservation) {
+        if (reservation == null || reservation.claim() == null) {
+            return;
+        }
+        idempotencyService.releaseReservation("erp_write", reservation.idempotencyKey(),
+                reservation.fingerprint(), reservation.claim().reservationToken());
     }
 
     private McpToolResult executeValidateDryRun(ErpResourceSpec spec,

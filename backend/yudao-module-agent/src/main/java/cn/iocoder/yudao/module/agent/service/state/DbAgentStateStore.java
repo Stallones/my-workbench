@@ -7,7 +7,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.agentscope.core.message.ContentBlock;
 import io.agentscope.core.message.Msg;
+import io.agentscope.core.message.ThinkingBlock;
 import io.agentscope.core.state.AgentState;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.core.state.State;
@@ -242,6 +244,60 @@ public class DbAgentStateStore implements AgentStateStore {
             return;
         }
         save(String.valueOf(userId), sessionKey, "agent_state", state);
+    }
+
+    /**
+     * 在一轮对话完成、下一轮尚未开始时剥离历史 ThinkingBlock。
+     * 完整思考文本由 erp_agent_turn_log.thinking_text 留存，这里仅清理会跨轮回灌给模型的上下文。
+     */
+    public int stripHistoricalThinkingForNextTurn(Long userId, String sessionKey) {
+        if (userId == null || StrUtil.isBlank(sessionKey)) {
+            return 0;
+        }
+        Optional<AgentState> stateOpt = loadAgentState(userId, sessionKey);
+        if (stateOpt.isEmpty() || stateOpt.get().getContext() == null
+                || stateOpt.get().getContext().isEmpty()) {
+            return 0;
+        }
+        AgentState state = stateOpt.get();
+        List<Msg> sanitized = new ArrayList<>(state.getContext().size());
+        int removedBlocks = 0;
+        for (Msg msg : state.getContext()) {
+            if (msg == null || !msg.hasContentBlocks(ThinkingBlock.class)) {
+                sanitized.add(msg);
+                continue;
+            }
+            List<ContentBlock> retained = new ArrayList<>();
+            for (ContentBlock block : msg.getContent()) {
+                if (block instanceof ThinkingBlock) {
+                    removedBlocks++;
+                } else if (block != null) {
+                    retained.add(block);
+                }
+            }
+            if (!retained.isEmpty()) {
+                sanitized.add(msg.withContent(retained));
+            }
+        }
+        if (removedBlocks == 0) {
+            return 0;
+        }
+
+        AgentState updatedState = AgentState.builder()
+                .sessionId(state.getSessionId())
+                .userId(state.getUserId())
+                .summary(state.getSummary())
+                .context(sanitized)
+                .replyId(state.getReplyId())
+                .curIter(state.getCurIter())
+                .shutdownInterrupted(state.isShutdownInterrupted())
+                .permissionContext(state.getPermissionContext())
+                .toolContext(state.getToolContext())
+                .tasksContext(state.getTasksContext())
+                .planModeContext(state.getPlanModeContext())
+                .build();
+        saveAgentState(userId, sessionKey, updatedState);
+        return removedBlocks;
     }
 
     private ReentrantLock lockFor(String sessionId) {

@@ -19,13 +19,14 @@ import cn.iocoder.yudao.module.erp.enums.purchase.ErpInvoiceTypeEnum;
 import cn.iocoder.yudao.module.erp.service.purchase.ErpPurchaseCatalogService;
 import cn.iocoder.yudao.module.erp.service.purchase.ErpPurchaseInService;
 import cn.iocoder.yudao.module.erp.service.purchase.ErpPurchaseOrderService;
+import cn.iocoder.yudao.module.erp.service.purchase.ErpSupplierService;
 import cn.iocoder.yudao.module.erp.service.stock.ErpStockLedgerService;
 import cn.iocoder.yudao.module.mcp.framework.support.*;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -37,7 +38,6 @@ import java.util.*;
  * Group D：采购下单与库存查询内部执行器
  */
 @Component
-@RequiredArgsConstructor
 public class PurchaseAndStockTool {
 
     private static final BigDecimal TOLERANCE = new BigDecimal("0.01");
@@ -46,11 +46,48 @@ public class PurchaseAndStockTool {
     private final ErpPurchaseOrderService purchaseOrderService;
     private final ErpPurchaseInService purchaseInService;
     private final ErpPurchaseCatalogService purchaseCatalogService;
+    private final ErpSupplierService supplierService;
     private final ErpStockLedgerService stockLedgerService;
     private final ErpProjectWarehouseMapper projectWarehouseMapper;
     private final McpMediaIngestService mediaIngestService;
     private final McpIdempotencyService idempotencyService;
     private final SecurityFrameworkService securityFrameworkService;
+
+    @Autowired
+    public PurchaseAndStockTool(
+            ErpPurchaseOrderService purchaseOrderService,
+            ErpPurchaseInService purchaseInService,
+            ErpPurchaseCatalogService purchaseCatalogService,
+            ErpSupplierService supplierService,
+            ErpStockLedgerService stockLedgerService,
+            ErpProjectWarehouseMapper projectWarehouseMapper,
+            McpMediaIngestService mediaIngestService,
+            McpIdempotencyService idempotencyService,
+            SecurityFrameworkService securityFrameworkService) {
+        this.purchaseOrderService = purchaseOrderService;
+        this.purchaseInService = purchaseInService;
+        this.purchaseCatalogService = purchaseCatalogService;
+        this.supplierService = supplierService;
+        this.stockLedgerService = stockLedgerService;
+        this.projectWarehouseMapper = projectWarehouseMapper;
+        this.mediaIngestService = mediaIngestService;
+        this.idempotencyService = idempotencyService;
+        this.securityFrameworkService = securityFrameworkService;
+    }
+
+    public PurchaseAndStockTool(
+            ErpPurchaseOrderService purchaseOrderService,
+            ErpPurchaseInService purchaseInService,
+            ErpPurchaseCatalogService purchaseCatalogService,
+            ErpStockLedgerService stockLedgerService,
+            ErpProjectWarehouseMapper projectWarehouseMapper,
+            McpMediaIngestService mediaIngestService,
+            McpIdempotencyService idempotencyService,
+            SecurityFrameworkService securityFrameworkService) {
+        this(purchaseOrderService, purchaseInService, purchaseCatalogService, null,
+                stockLedgerService, projectWarehouseMapper, mediaIngestService,
+                idempotencyService, securityFrameworkService);
+    }
 
     @Data
     @Builder
@@ -82,7 +119,7 @@ public class PurchaseAndStockTool {
             String remark,
             String idempotencyKey) {
         return erpPreparePurchaseAndIn(projectId, supplierId, warehouseId, orderTime, null, null, null,
-                items, declaredTotal, listImagePaths, remark, idempotencyKey);
+                items, declaredTotal, listImagePaths, remark, idempotencyKey, false);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -99,6 +136,25 @@ public class PurchaseAndStockTool {
             List<String> listImagePaths,
             String remark,
             String idempotencyKey) {
+        return erpPreparePurchaseAndIn(projectId, supplierId, warehouseId, orderTime, arrivalDate, truckNo,
+                invoiceType, items, declaredTotal, listImagePaths, remark, idempotencyKey, false);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public McpToolResult erpPreparePurchaseAndIn(
+            Long projectId,
+            Long supplierId,
+            Long warehouseId,
+            String orderTime,
+            String arrivalDate,
+            String truckNo,
+            String invoiceType,
+            List<PurchaseLineItem> items,
+            BigDecimal declaredTotal,
+            List<String> listImagePaths,
+            String remark,
+            String idempotencyKey,
+            boolean compactReceipt) {
         Optional<McpToolResult> cached = McpToolSupport.getCached(idempotencyService, "erp_prepare_purchase_and_in", idempotencyKey);
         if (cached.isPresent()) {
             return cached.get();
@@ -266,14 +322,26 @@ public class PurchaseAndStockTool {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("orderId", orderId);
         data.put("orderNo", orderNo);
+        data.put("actualResource", PURCHASE_ORDER_BIZ_TYPE);
         data.put("status", orderStatus);
-        data.put("totalCount", totalCount);
-        data.put("totalProductPrice", totalProductPrice);
-        data.put("totalTaxPrice", totalTaxPrice);
-        data.put("totalPrice", liveTotal);
-        data.put("items", verificationLines);
-        data.put("fileUrl", mainFileUrl);
-        data.put("mediaUrls", ingestedImages.stream().map(McpMediaIngestService.IngestedMedia::getFileUrl).toList());
+        List<String> mediaUrls = ingestedImages.stream()
+                .map(McpMediaIngestService.IngestedMedia::getFileUrl)
+                .toList();
+        if (compactReceipt) {
+            data.put("lineCount", verificationLines.size());
+            data.put("totalCount", totalCount);
+            data.put("totalPrice", liveTotal);
+            data.put("fileUrl", mainFileUrl);
+            data.put("mediaUrls", mediaUrls);
+        } else {
+            data.put("totalCount", totalCount);
+            data.put("totalProductPrice", totalProductPrice);
+            data.put("totalTaxPrice", totalTaxPrice);
+            data.put("totalPrice", liveTotal);
+            data.put("items", verificationLines);
+            data.put("fileUrl", mainFileUrl);
+            data.put("mediaUrls", mediaUrls);
+        }
 
         McpToolResult result = McpToolResult.ok(
                 String.format("已创建待审核采购订单 %s（共 %d 行，服务端核算合计 %s 元，当前为待审核状态 status=10，请前往采购订单页面人工审核后再办理入库）",
@@ -334,25 +402,9 @@ public class PurchaseAndStockTool {
             }
             case "PURCHASE_ORDER" -> {
                 McpToolSupport.requirePermission(securityFrameworkService, "erp:purchase-order:query");
-                ErpPurchaseOrderPageReqVO req = new ErpPurchaseOrderPageReqVO();
-                req.setProjectId(projectId);
-                req.setNo(kw);
-                req.setStatus(status);
-                req.setSupplierId(supplierId);
-                req.setWarehouseId(warehouseId);
-                req.setInStatus(inStatus);
-                req.setOrderTime(timeRange);
-                req.setPageNo(page);
-                req.setPageSize(size);
-                PageResult<ErpPurchaseOrderDO> orderPage = purchaseOrderService.getPurchaseOrderPage(req);
-                List<ErpPurchaseOrderDO> items = orderPage != null && orderPage.getList() != null
-                        ? orderPage.getList() : Collections.emptyList();
-                long total = orderPage != null && orderPage.getTotal() != null ? orderPage.getTotal() : 0L;
-                data.put("items", items);
-                data.put("total", total);
-                data.put("pageNo", page);
-                data.put("pageSize", size);
-                return McpToolResult.ok("已查询采购订单列表（共 " + total + " 条，本页返回 " + items.size() + " 条）", data);
+                fillPurchaseOrderData(data, projectId, kw, status, supplierId, warehouseId,
+                        inStatus, timeRange, page, size);
+                return McpToolResult.ok("已查询采购订单列表", data);
             }
             case "ALL" -> {
                 McpToolSupport.requirePermission(securityFrameworkService, "erp:stock:query");
@@ -437,7 +489,7 @@ public class PurchaseAndStockTool {
                                     int page, int size, boolean primaryEnvelope) {
         ErpPurchaseInPageReqVO req = new ErpPurchaseInPageReqVO();
         req.setProjectId(projectId);
-        req.setNo(kw);
+        req.setKeyword(kw);
         req.setStatus(status);
         req.setSupplierId(supplierId);
         req.setWarehouseId(warehouseId);
@@ -446,9 +498,10 @@ public class PurchaseAndStockTool {
         req.setPageNo(page);
         req.setPageSize(size);
         PageResult<ErpPurchaseInDO> inPage = purchaseInService.getPurchaseInPage(req);
-        List<ErpPurchaseInDO> items = inPage != null && inPage.getList() != null
+        List<ErpPurchaseInDO> records = inPage != null && inPage.getList() != null
                 ? inPage.getList() : Collections.emptyList();
         long total = inPage != null && inPage.getTotal() != null ? inPage.getTotal() : 0L;
+        List<Map<String, Object>> items = projectPurchaseIns(records);
         if (primaryEnvelope) {
             data.put("items", items);
             data.put("total", total);
@@ -458,6 +511,180 @@ public class PurchaseAndStockTool {
             data.put("purchaseInItems", items);
             data.put("purchaseInTotal", total);
         }
+    }
+
+    private void fillPurchaseOrderData(Map<String, Object> data, Long projectId, String kw,
+                                       Integer status, Long supplierId, Long warehouseId,
+                                       Integer inStatus, LocalDateTime[] orderTimeRange,
+                                       int page, int size) {
+        ErpPurchaseOrderPageReqVO req = new ErpPurchaseOrderPageReqVO();
+        req.setProjectId(projectId);
+        req.setKeyword(kw);
+        req.setStatus(status);
+        req.setSupplierId(supplierId);
+        req.setWarehouseId(warehouseId);
+        req.setInStatus(inStatus);
+        req.setOrderTime(orderTimeRange);
+        req.setPageNo(page);
+        req.setPageSize(size);
+        PageResult<ErpPurchaseOrderDO> orderPage = purchaseOrderService.getPurchaseOrderPage(req);
+        List<ErpPurchaseOrderDO> records = orderPage != null && orderPage.getList() != null
+                ? orderPage.getList() : Collections.emptyList();
+        long total = orderPage != null && orderPage.getTotal() != null ? orderPage.getTotal() : 0L;
+        data.put("items", projectPurchaseOrders(records));
+        data.put("total", total);
+        data.put("pageNo", page);
+        data.put("pageSize", size);
+    }
+
+    private List<Map<String, Object>> projectPurchaseOrders(List<ErpPurchaseOrderDO> orders) {
+        if (CollUtil.isEmpty(orders)) {
+            return Collections.emptyList();
+        }
+        Map<Long, String> supplierNames = loadSupplierNames(orders.stream()
+                .map(ErpPurchaseOrderDO::getSupplierId)
+                .filter(Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet()));
+        List<Long> orderIds = orders.stream().map(ErpPurchaseOrderDO::getId)
+                .filter(Objects::nonNull).toList();
+        List<ErpPurchaseOrderItemDO> allItems = orderIds.isEmpty()
+                ? Collections.emptyList()
+                : purchaseOrderService.getPurchaseOrderItemListByOrderIds(orderIds);
+        Map<Long, List<ErpPurchaseOrderItemDO>> itemsByOrderId = new LinkedHashMap<>();
+        if (allItems != null) {
+            for (ErpPurchaseOrderItemDO item : allItems) {
+                itemsByOrderId.computeIfAbsent(item.getOrderId(), ignored -> new ArrayList<>()).add(item);
+            }
+        }
+
+        List<Map<String, Object>> projected = new ArrayList<>(orders.size());
+        for (ErpPurchaseOrderDO order : orders) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            putIfPresent(item, "id", order.getId());
+            putIfPresent(item, "no", order.getNo());
+            putIfPresent(item, "status", order.getStatus());
+            putIfPresent(item, "supplierId", order.getSupplierId());
+            putIfPresent(item, "supplierName", supplierNames.get(order.getSupplierId()));
+            putIfPresent(item, "warehouseId", order.getWarehouseId());
+            putIfPresent(item, "orderTime", order.getOrderTime());
+            putIfPresent(item, "arrivalDate", order.getArrivalDate());
+            putIfPresent(item, "truckNo", order.getTruckNo());
+            putIfPresent(item, "totalCount", order.getTotalCount());
+            putIfPresent(item, "totalPrice", order.getTotalPrice());
+            putIfPresent(item, "remark", order.getRemark());
+            List<ErpPurchaseOrderItemDO> orderItems =
+                    itemsByOrderId.getOrDefault(order.getId(), Collections.emptyList());
+            item.put("itemCount", orderItems.size());
+            putIfPresent(item, "itemSummary", summarizeOrderItems(orderItems));
+            projected.add(item);
+        }
+        return projected;
+    }
+
+    private List<Map<String, Object>> projectPurchaseIns(List<ErpPurchaseInDO> records) {
+        if (CollUtil.isEmpty(records)) {
+            return Collections.emptyList();
+        }
+        Map<Long, String> supplierNames = loadSupplierNames(records.stream()
+                .map(ErpPurchaseInDO::getSupplierId)
+                .filter(Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet()));
+        List<Long> inIds = records.stream().map(ErpPurchaseInDO::getId)
+                .filter(Objects::nonNull).toList();
+        List<ErpPurchaseInItemDO> allItems = inIds.isEmpty()
+                ? Collections.emptyList()
+                : purchaseInService.getPurchaseInItemListByInIds(inIds);
+        Map<Long, List<ErpPurchaseInItemDO>> itemsByInId = new LinkedHashMap<>();
+        if (allItems != null) {
+            for (ErpPurchaseInItemDO item : allItems) {
+                itemsByInId.computeIfAbsent(item.getInId(), ignored -> new ArrayList<>()).add(item);
+            }
+        }
+
+        List<Map<String, Object>> projected = new ArrayList<>(records.size());
+        for (ErpPurchaseInDO record : records) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            putIfPresent(item, "id", record.getId());
+            putIfPresent(item, "no", record.getNo());
+            putIfPresent(item, "status", record.getStatus());
+            putIfPresent(item, "supplierId", record.getSupplierId());
+            putIfPresent(item, "supplierName", supplierNames.get(record.getSupplierId()));
+            putIfPresent(item, "warehouseId", record.getWarehouseId());
+            putIfPresent(item, "inTime", record.getInTime());
+            putIfPresent(item, "arrivalDate", record.getArrivalDate());
+            putIfPresent(item, "truckNo", record.getTruckNo());
+            putIfPresent(item, "totalCount", record.getTotalCount());
+            putIfPresent(item, "totalPrice", record.getTotalPrice());
+            putIfPresent(item, "remark", record.getRemark());
+            List<ErpPurchaseInItemDO> recordItems =
+                    itemsByInId.getOrDefault(record.getId(), Collections.emptyList());
+            item.put("itemCount", recordItems.size());
+            putIfPresent(item, "itemSummary", summarizeInItems(recordItems));
+            projected.add(item);
+        }
+        return projected;
+    }
+
+    private Map<Long, String> loadSupplierNames(Collection<Long> supplierIds) {
+        if (CollUtil.isEmpty(supplierIds) || supplierService == null) {
+            return Collections.emptyMap();
+        }
+        List<ErpSupplierDO> suppliers = supplierService.getSupplierList(supplierIds);
+        if (CollUtil.isEmpty(suppliers)) {
+            return Collections.emptyMap();
+        }
+        Map<Long, String> names = new LinkedHashMap<>();
+        for (ErpSupplierDO supplier : suppliers) {
+            if (supplier != null && supplier.getId() != null && StrUtil.isNotBlank(supplier.getName())) {
+                names.put(supplier.getId(), supplier.getName());
+            }
+        }
+        return names;
+    }
+
+    private String summarizeOrderItems(List<ErpPurchaseOrderItemDO> items) {
+        if (CollUtil.isEmpty(items)) {
+            return null;
+        }
+        List<String> parts = new ArrayList<>(Math.min(items.size(), 3));
+        for (int i = 0; i < Math.min(items.size(), 3); i++) {
+            ErpPurchaseOrderItemDO item = items.get(i);
+            parts.add(formatItemSummary(item.getItemName(), item.getCount(), item.getUnit(), item.getCatalogId()));
+        }
+        return appendMoreItemHint(parts, items.size());
+    }
+
+    private String summarizeInItems(List<ErpPurchaseInItemDO> items) {
+        if (CollUtil.isEmpty(items)) {
+            return null;
+        }
+        List<String> parts = new ArrayList<>(Math.min(items.size(), 3));
+        for (int i = 0; i < Math.min(items.size(), 3); i++) {
+            ErpPurchaseInItemDO item = items.get(i);
+            parts.add(formatItemSummary(item.getItemName(), item.getCount(), item.getUnit(), item.getCatalogId()));
+        }
+        return appendMoreItemHint(parts, items.size());
+    }
+
+    private String formatItemSummary(String name, BigDecimal count, String unit, Long fallbackId) {
+        String itemName = StrUtil.blankToDefault(StrUtil.trim(name),
+                fallbackId != null ? "物料#" + fallbackId : "未命名物料");
+        if (count == null) {
+            return itemName;
+        }
+        return itemName + "×" + count.stripTrailingZeros().toPlainString() + StrUtil.nullToEmpty(unit);
+    }
+
+    private String appendMoreItemHint(List<String> parts, int totalSize) {
+        String text = String.join("；", parts);
+        return totalSize > parts.size() ? text + "；另 " + (totalSize - parts.size()) + " 项" : text;
+    }
+
+    private void putIfPresent(Map<String, Object> target, String key, Object value) {
+        if (value == null || (value instanceof CharSequence text && StrUtil.isBlank(text))) {
+            return;
+        }
+        target.put(key, value);
     }
 
     private Long resolveWarehouseId(Long projectId, Long requestedWarehouseId) {

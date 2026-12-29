@@ -210,7 +210,7 @@ public class ErpGatewayTool {
             description = "统一写入 ERP 业务单据/草稿/停用态主数据与项目记忆（单条或 1~100 条数组，逐行独立直写无批次事务回滚；支持 action=VALIDATE 做 dry-run 预校验）。严禁任何财务写入、审批、作废与资金过账；调用前请先用 erp_schema 查询字段白名单。")
     @McpAudit(toolName = "erp_write", module = "GENERAL", actionType = "WRITE", bizType = "WRITE")
     public McpToolResult erpWrite(
-            @ToolParam(description = "资源名称，如 MEMORY/WORKER/TEAM/SUPPLIER/CATALOG/MACHINE/WORK_LOG/MEAL_RECORD/REIMBURSE/PURCHASE_IN/OWNER_SUPPLIED_IN/OWNER_RETURN/MACHINE_SHIFT/DAILY_MEASURE/CHANGE_ORDER/CONSTRUCTION_LOG")
+            @ToolParam(description = "资源名称，如 MEMORY/WORKER/TEAM/SUPPLIER/CATALOG/MACHINE/WORK_LOG/MEAL_RECORD/REIMBURSE/PURCHASE_ORDER（PURCHASE_IN 为 deprecated 兼容别名）/OWNER_SUPPLIED_IN/OWNER_RETURN/MACHINE_SHIFT/DAILY_MEASURE/CHANGE_ORDER/CONSTRUCTION_LOG")
             String resource,
             @ToolParam(required = false, description = "写动作：CREATE（默认）/ UPDATE / UPSERT / VALIDATE（dry-run 预校验不落库）")
             String action,
@@ -220,7 +220,20 @@ public class ErpGatewayTool {
             JsonNode recordsJson,
             @ToolParam(required = false, description = "幂等键（非 VALIDATE 写操作必填，最长 128 字符且不得包含控制字符；同工具同键绑定请求参数，重复提交返回原单结果，同键改参数或并发重复会被拒绝）")
             String idempotencyKey) {
-        return writePipeline.execute(resource, action, projectId, recordsJson, idempotencyKey);
+        return erpWrite(resource, action, projectId, recordsJson, idempotencyKey, false);
+    }
+
+    /**
+     * 供进程内 Agent 调用的写入入口；compactReceipt=true 时采购写入仅返回瘦身回执。
+     */
+    public McpToolResult erpWrite(String resource,
+                                  String action,
+                                  Long projectId,
+                                  JsonNode recordsJson,
+                                  String idempotencyKey,
+                                  boolean compactReceipt) {
+        return writePipeline.execute(resource, action, projectId, recordsJson,
+                idempotencyKey, compactReceipt);
     }
 
     private void requireAllPermissions(List<String> permissions) {

@@ -21,9 +21,11 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.mcp.enums.McpErrorCodeConstants.*;
@@ -34,6 +36,11 @@ import static cn.iocoder.yudao.module.mcp.enums.McpErrorCodeConstants.*;
 @Service
 @RequiredArgsConstructor
 public class McpMediaIngestService {
+
+    private static final Pattern INTERNAL_IMAGE_HANDLE =
+            Pattern.compile("IMG_([1-9][0-9]*)", Pattern.CASE_INSENSITIVE);
+    private static final ThreadLocal<InternalImageHandleBinding> INTERNAL_IMAGE_HANDLE_BINDING =
+            new ThreadLocal<>();
 
     private static final Map<String, String> ALLOWED_EXT_MIME = Map.of(
             "jpg", "image/jpeg",
@@ -80,7 +87,14 @@ public class McpMediaIngestService {
      * 校验本地文件路径并写入 FileService
      */
     public IngestedMedia ingest(String rawPath, String bizType) {
-        if (StrUtil.isBlank(rawPath) || rawPath.contains("..")) {
+        if (StrUtil.isBlank(rawPath)) {
+            throw exception(MCP_MEDIA_PATH_FORBIDDEN, rawPath);
+        }
+        String normalizedPath = rawPath.trim();
+        if (INTERNAL_IMAGE_HANDLE.matcher(normalizedPath).matches()) {
+            return ingestInternalImageHandle(normalizedPath);
+        }
+        if (rawPath.contains("..")) {
             throw exception(MCP_MEDIA_PATH_FORBIDDEN, rawPath);
         }
         List<Path> allowedRoots = resolveAllowedRoots();
@@ -142,14 +156,88 @@ public class McpMediaIngestService {
                 .build();
     }
 
-    private Long findInsertedFileId(String fileUrl) {
+    /**
+     * 为单次内部 Agent 工具调用打开会话级短图片句柄映射。
+     *
+     * <p>外部 /mcp 请求不会打开该作用域；即使客户端提交 IMG_n，也只会按非法本地路径拒绝。
+     */
+    public static InternalImageHandleScope openInternalImageHandleScope(
+            Long userId, String sessionKey, Map<String, String> handleToFileUrl) {
+        if (userId == null || StrUtil.isBlank(sessionKey)) {
+            throw new IllegalArgumentException("内部图片句柄必须绑定 userId 与 sessionKey");
+        }
+        Map<String, String> normalized = new LinkedHashMap<>();
+        if (handleToFileUrl != null) {
+            for (Map.Entry<String, String> entry : handleToFileUrl.entrySet()) {
+                String handle = normalizeInternalImageHandle(entry.getKey());
+                if (handle == null || StrUtil.isBlank(entry.getValue())) {
+                    throw new IllegalArgumentException("内部图片句柄映射不合法");
+                }
+                normalized.put(handle, entry.getValue().trim());
+            }
+        }
+        InternalImageHandleBinding previous = INTERNAL_IMAGE_HANDLE_BINDING.get();
+        INTERNAL_IMAGE_HANDLE_BINDING.set(new InternalImageHandleBinding(
+                userId, sessionKey.trim(), Collections.unmodifiableMap(normalized)));
+        return new InternalImageHandleScope(previous);
+    }
+
+    private IngestedMedia ingestInternalImageHandle(String rawHandle) {
+        InternalImageHandleBinding binding = INTERNAL_IMAGE_HANDLE_BINDING.get();
+        if (binding == null) {
+            throw exception(MCP_MEDIA_PATH_FORBIDDEN, rawHandle);
+        }
+        String fileUrl = binding.handleToFileUrl().get(normalizeInternalImageHandle(rawHandle));
+        if (StrUtil.isBlank(fileUrl)) {
+            throw exception(MCP_MEDIA_NOT_FOUND, rawHandle);
+        }
+        FileDO file = findInsertedFile(fileUrl);
+        Long fileId = file != null ? file.getId() : null;
+        String fileName = file != null && StrUtil.isNotBlank(file.getName())
+                ? file.getName()
+                : fallbackFileName(fileUrl);
+        String ext = StrUtil.emptyToDefault(FileUtil.extName(fileName), "").toLowerCase(Locale.ROOT);
+        String mimeType = file != null && StrUtil.isNotBlank(file.getType())
+                ? file.getType()
+                : ALLOWED_EXT_MIME.get(ext);
+        McpAuditContext.addMedia(fileId, fileUrl);
+        return IngestedMedia.builder()
+                .fileId(fileId)
+                .fileUrl(fileUrl)
+                .fileName(fileName)
+                .fileSize(file != null ? file.getSize() : null)
+                .mimeType(mimeType)
+                .build();
+    }
+
+    private FileDO findInsertedFile(String fileUrl) {
         if (StrUtil.isBlank(fileUrl) || fileMapper == null) {
             return null;
         }
         List<FileDO> list = fileMapper.selectList(new LambdaQueryWrapperX<FileDO>()
                 .eq(FileDO::getUrl, fileUrl)
                 .orderByDesc(FileDO::getId));
-        return CollUtil.isNotEmpty(list) ? list.get(0).getId() : null;
+        return CollUtil.isNotEmpty(list) ? list.get(0) : null;
+    }
+
+    private static String normalizeInternalImageHandle(String rawHandle) {
+        if (StrUtil.isBlank(rawHandle)) {
+            return null;
+        }
+        String handle = rawHandle.trim().toUpperCase(Locale.ROOT);
+        return INTERNAL_IMAGE_HANDLE.matcher(handle).matches() ? handle : null;
+    }
+
+    private static String fallbackFileName(String fileUrl) {
+        String path = StrUtil.subBefore(fileUrl, "?", false);
+        int slash = path.lastIndexOf('/');
+        String fileName = slash >= 0 ? path.substring(slash + 1) : path;
+        return StrUtil.blankToDefault(fileName, "image");
+    }
+
+    private Long findInsertedFileId(String fileUrl) {
+        FileDO file = findInsertedFile(fileUrl);
+        return file != null ? file.getId() : null;
     }
 
     private List<Path> resolveAllowedRoots() {
@@ -189,6 +277,36 @@ public class McpMediaIngestService {
             }
         }
         return false;
+    }
+
+    private record InternalImageHandleBinding(
+            Long userId,
+            String sessionKey,
+            Map<String, String> handleToFileUrl
+    ) {
+    }
+
+    public static final class InternalImageHandleScope implements AutoCloseable {
+
+        private final InternalImageHandleBinding previous;
+        private boolean closed;
+
+        private InternalImageHandleScope(InternalImageHandleBinding previous) {
+            this.previous = previous;
+        }
+
+        @Override
+        public void close() {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            if (previous == null) {
+                INTERNAL_IMAGE_HANDLE_BINDING.remove();
+            } else {
+                INTERNAL_IMAGE_HANDLE_BINDING.set(previous);
+            }
+        }
     }
 
 }

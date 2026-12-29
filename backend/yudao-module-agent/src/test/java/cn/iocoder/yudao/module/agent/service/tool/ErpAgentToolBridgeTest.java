@@ -122,7 +122,7 @@ class ErpAgentToolBridgeTest {
     @Test
     void shouldConvertAccessDeniedIntoForbiddenTrace() {
         stubValidGatewayUser();
-        when(erpGatewayTool.erpWrite(eq("FIN_PAYMENT"), isNull(), eq(2L), any(), isNull()))
+        when(erpGatewayTool.erpWrite(eq("FIN_PAYMENT"), isNull(), eq(2L), any(), isNull(), eq(true)))
                 .thenThrow(new AccessDeniedException("严禁AI写入财务付款"));
 
         ErpAgentToolBridge bridge = buildBridge(2L);
@@ -154,7 +154,7 @@ class ErpAgentToolBridgeTest {
                             Map.of("items", List.of(w), "total", 1, "pageNo", 1, "pageSize", 5));
                 });
 
-        when(erpGatewayTool.erpWrite(eq("WORKER"), eq("UPDATE"), eq(2L), any(), anyString()))
+        when(erpGatewayTool.erpWrite(eq("WORKER"), eq("UPDATE"), eq(2L), any(), anyString(), eq(true)))
                 .thenThrow(new ServiceException(1030001000, "工人不存在"));
 
         ErpAgentToolBridge bridge = buildBridge(2L);

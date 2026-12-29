@@ -29,6 +29,11 @@ import java.util.Objects;
 public interface ErpPurchaseInMapper extends BaseMapperX<ErpPurchaseInDO> {
 
     default PageResult<ErpPurchaseInDO> selectPage(ErpPurchaseInPageReqVO reqVO) {
+        MPJLambdaWrapperX<ErpPurchaseInDO> query = buildPageQuery(reqVO);
+        return selectJoinPage(reqVO, ErpPurchaseInDO.class, query);
+    }
+
+    static MPJLambdaWrapperX<ErpPurchaseInDO> buildPageQuery(ErpPurchaseInPageReqVO reqVO) {
         MPJLambdaWrapperX<ErpPurchaseInDO> query = new MPJLambdaWrapperX<ErpPurchaseInDO>()
                 .likeIfPresent(ErpPurchaseInDO::getNo, reqVO.getNo())
                 .eqIfPresent(ErpPurchaseInDO::getSupplierId, reqVO.getSupplierId())
@@ -43,6 +48,13 @@ public interface ErpPurchaseInMapper extends BaseMapperX<ErpPurchaseInDO> {
                 .eqIfPresent(ErpPurchaseInDO::getInvoiceStatus, reqVO.getInvoiceStatus())
                 .eqIfPresent(ErpPurchaseInDO::getSettlementMode, reqVO.getSettlementMode())
                 .orderByDesc(ErpPurchaseInDO::getId);
+        if (StrUtil.isNotBlank(reqVO.getKeyword())) {
+            String keyword = StrUtil.trim(reqVO.getKeyword());
+            query.and(wrapper -> wrapper
+                    .like(ErpPurchaseInDO::getNo, keyword)
+                    .or()
+                    .like(ErpPurchaseInDO::getRemark, keyword));
+        }
         // 付款状态。为什么需要 t. 的原因，是因为联表查询时，需要指定表名，不然会报字段不存在的错误
         if (Objects.equals(reqVO.getPaymentStatus(), ErpPurchaseInPageReqVO.PAYMENT_STATUS_NONE)) {
             query.eq(ErpPurchaseInDO::getPaymentPrice, 0);
@@ -64,7 +76,7 @@ public interface ErpPurchaseInMapper extends BaseMapperX<ErpPurchaseInDO> {
                     .like(StrUtil.isNotBlank(reqVO.getInKey()), ErpPurchaseInItemDO::getInKey, StrUtil.trim(reqVO.getInKey()))
                     .groupBy(ErpPurchaseInDO::getId); // 避免 1 对多查询，产生相同的 1
         }
-        return selectJoinPage(reqVO, ErpPurchaseInDO.class, query);
+        return query;
     }
 
     default int updateByIdAndStatus(Long id, Integer status, ErpPurchaseInDO updateObj) {

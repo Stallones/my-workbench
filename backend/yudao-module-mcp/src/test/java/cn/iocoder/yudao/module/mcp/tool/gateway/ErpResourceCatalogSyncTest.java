@@ -150,9 +150,19 @@ class ErpResourceCatalogSyncTest {
                 .findFirst().orElseThrow();
         assertThat(changeType.getEnumValues()).containsExactlyInAnyOrder(EngChangeTypeEnum.ARRAYS);
 
-        // 3.1 MCP 采购入口只应具备采购订单创建权限，不再自动审批订单或创建入库单
+        // 3.1 MCP 采购入口规范化为 PURCHASE_ORDER，PURCHASE_IN 仅保留 deprecated 兼容写入
+        ErpResourceSpec purchaseOrder = catalog.get("PURCHASE_ORDER");
+        assertThat(purchaseOrder.isReadable()).isTrue();
+        assertThat(purchaseOrder.isWritable()).isTrue();
+        assertThat(purchaseOrder.getWriteActions()).containsExactly("CREATE");
+        assertThat(purchaseOrder.getCreatePermissions())
+                .containsExactly("erp:purchase-order:create");
         assertThat(catalog.get("PURCHASE_IN").getCreatePermissions())
                 .containsExactly("erp:purchase-order:create");
+        assertThat(catalog.get("PURCHASE_IN").isWritable()).isTrue();
+        assertThat(catalog.get("PURCHASE_IN").getSummary()).contains("deprecated");
+        assertThat(writeFieldNames(catalog.get("PURCHASE_IN")))
+                .containsExactlyElementsOf(writeFieldNames(purchaseOrder));
 
         // 4. V59 已下线作废状态的单据 statusEnum 不含已作废
         assertThat(catalog.get("MACHINE_SHIFT").getStatusEnum()).containsOnlyKeys("0", "10");

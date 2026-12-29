@@ -37,6 +37,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.io.IOException;
@@ -240,11 +242,21 @@ public class ErpAgentServiceImpl implements ErpAgentService {
         }
 
         try {
-            List<StagedUploadImage> stagedImages = uploadImageStager.stage(validFiles, "ai-agent");
-            List<String> mediaUrls = stagedImages.stream().map(StagedUploadImage::fileUrl).toList();
-
             Long effectiveProjectId = projectId != null ? projectId : session.getProjectId();
             updateSessionBeforeRun(session, message, effectiveProjectId, modelConfig.getId());
+
+            Model compactionModel = agentModelFactory.buildModel(modelConfig, false, null, false);
+            RuntimeContext runtimeContext = RuntimeContext.builder()
+                    .userId(String.valueOf(userId))
+                    .sessionId(sessionKey)
+                    .build();
+            String systemPrompt = promptBuilder.buildSystemPrompt(effectiveProjectId);
+
+            List<StagedUploadImage> stagedImages = uploadImageStager.stage(validFiles, "ai-agent");
+            List<String> mediaUrls = stagedImages.stream().map(StagedUploadImage::fileUrl).toList();
+            List<ErpAgentTurnLogDO> previousTurnLogs = turnLogMapper.selectListBySessionKey(sessionKey);
+            SessionImageHandles sessionImageHandles =
+                    allocateSessionImageHandles(previousTurnLogs, stagedImages);
 
             int nextTurn = turnLogMapper.selectMaxTurnIndex(sessionKey) + 1;
             String displayUserText = StrUtil.isNotBlank(message) ? message.trim() : "已上传图片附件";
@@ -262,12 +274,12 @@ public class ErpAgentServiceImpl implements ErpAgentService {
             String primaryImage = !stagedImages.isEmpty() ? stagedImages.get(0).fileName() : null;
             boolean streamMode = agentProperties.isStreamEnabled();
             Model model = agentModelFactory.buildModel(modelConfig, streamMode, primaryImage);
-            Model compactionModel = agentModelFactory.buildModel(modelConfig, false, null, false);
 
             String traceId = IdUtil.fastSimpleUUID();
             ErpAgentToolBridge toolBridge = new ErpAgentToolBridge(
                     erpGatewayTool, gatewayIdentityExecutor, objectMapper,
-                    traceId, effectiveProjectId
+                    traceId, effectiveProjectId, userId, sessionKey,
+                    sessionImageHandles.handleToFileUrl()
             );
 
             HarnessAgent agent = buildMinimalHarnessAgent(
@@ -276,11 +288,7 @@ public class ErpAgentServiceImpl implements ErpAgentService {
             newRun.agent = agent;
 
             String userPromptText = buildUserTurnText(message, stagedImages, pageContext);
-            Msg userMsg = buildUserMsg(userPromptText, stagedImages);
-            RuntimeContext runtimeContext = RuntimeContext.builder()
-                    .userId(String.valueOf(userId))
-                    .sessionId(sessionKey)
-                    .build();
+            Msg userMsg = buildUserMsg(userPromptText, stagedImages, sessionImageHandles.currentImageHandles());
 
             String modelDisplayName = StrUtil.blankToDefault(modelConfig.getName(), modelConfig.getModelId());
             String providerCode = modelConfig.getProvider();
@@ -298,7 +306,8 @@ public class ErpAgentServiceImpl implements ErpAgentService {
                     "mediaUrls", mediaUrls
             ));
 
-            startAgentRunAsync(newRun, runKey, userMsg, runtimeContext, toolBridge,
+            startAgentRunAsync(newRun, runKey, session, modelConfig, compactionModel,
+                    systemPrompt, previousTurnLogs, userMsg, runtimeContext, toolBridge,
                     nextTurn + 1, modelDisplayName, providerCode, streamMode);
             return emitter;
         } catch (Throwable ex) {
@@ -353,7 +362,9 @@ public class ErpAgentServiceImpl implements ErpAgentService {
         toolBridge.registerInto(toolkit);
 
         int contextWindow = Math.max(4096, configuredContextWindow);
-        CompactionConfig compactionConfig = compactionService.buildAutoCompactionConfig(compactionModel, contextWindow);
+        String systemPrompt = promptBuilder.buildSystemPrompt(projectId);
+        CompactionConfig compactionConfig = compactionService.buildAutoCompactionConfig(
+                compactionModel, contextWindow, systemPrompt);
 
         Path wsPath = Path.of(agentProperties.getWorkspaceDir()).toAbsolutePath().normalize();
         try {
@@ -365,7 +376,7 @@ public class ErpAgentServiceImpl implements ErpAgentService {
         HarnessAgent agent = HarnessAgent.builder()
                 .name("erp-assistant")
                 .description("ERP 施工业务对话助手")
-                .sysPrompt(promptBuilder.buildSystemPrompt(projectId))
+                .sysPrompt(systemPrompt)
                 .model(model)
                 .toolkit(toolkit)
                 .maxIters(agentProperties.getMaxIters())
@@ -411,6 +422,11 @@ public class ErpAgentServiceImpl implements ErpAgentService {
     private void startAgentRunAsync(
             ActiveRun run,
             String runKey,
+            ErpAgentSessionDO session,
+            ErpAiModelConfigDO modelConfig,
+            Model compactionModel,
+            String systemPrompt,
+            List<ErpAgentTurnLogDO> previousTurnLogs,
             Msg userMsg,
             RuntimeContext runtimeContext,
             ErpAgentToolBridge toolBridge,
@@ -422,6 +438,36 @@ public class ErpAgentServiceImpl implements ErpAgentService {
         AtomicInteger traceCursor = new AtomicInteger(0);
         AtomicBoolean finishing = new AtomicBoolean(false);
         Duration runTimeout = Duration.ofMillis(Math.max(30_000L, agentProperties.getRunTimeoutMs()));
+        Mono<Void> preCompactStep = Mono.fromRunnable(() -> {
+            if (run.interrupted.get()) {
+                return;
+            }
+            AgentSessionCompactRespVO compactResp;
+            try {
+                compactResp = compactionService.preCompactBeforeTurn(
+                        run.userId, session, modelConfig, compactionModel,
+                        runtimeContext, systemPrompt, previousTurnLogs);
+            } catch (Throwable ex) {
+                log.warn("[streamChat] 会话 {} 轮次入口预压缩失败，降级继续执行: {}",
+                        run.sessionKey, ExceptionUtil.getRootCauseMessage(ex));
+                return;
+            }
+            if (compactResp != null && Boolean.TRUE.equals(compactResp.getCompacted())) {
+                ErpAgentSessionDO refreshed = sessionMapper.selectBySessionKey(run.sessionKey);
+                synchronized (run.stateLock) {
+                    if (refreshed != null) {
+                        run.summaryBeforeRun = StrUtil.nullToEmpty(refreshed.getSummaryText());
+                    }
+                    if (!run.finalized.get() && compactResp.getSession() != null && compactResp.getStats() != null) {
+                        broadcastSseEvent(run, "compacted", Map.of(
+                                "auto", true,
+                                "session", compactResp.getSession(),
+                                "stats", compactResp.getStats()
+                        ));
+                    }
+                }
+            }
+        });
 
         Runnable cleanup = () -> {
             runRegistry.safeCloseAgent(run.agent);
@@ -439,7 +485,8 @@ public class ErpAgentServiceImpl implements ErpAgentService {
             interruptedBeforeStart = run.interrupted.get();
             if (!interruptedBeforeStart) {
                 if (!streamMode) {
-                    run.subscription = run.agent.call(userMsg, runtimeContext)
+                    run.subscription = preCompactStep
+                            .then(Mono.defer(() -> run.agent.call(userMsg, runtimeContext)))
                             .timeout(runTimeout)
                             .subscribeOn(Schedulers.boundedElastic())
                             .subscribe(
@@ -465,7 +512,8 @@ public class ErpAgentServiceImpl implements ErpAgentService {
                                             toolBridge.getTraces(), assistantTurnIndex, modelDisplayName, providerCode, err)
                             );
                 } else {
-                    run.subscription = run.agent.streamEvents(userMsg, runtimeContext)
+                    run.subscription = preCompactStep
+                            .thenMany(Flux.defer(() -> run.agent.streamEvents(userMsg, runtimeContext)))
                             .timeout(runTimeout)
                             .subscribeOn(Schedulers.boundedElastic())
                             .subscribe(
@@ -622,6 +670,7 @@ public class ErpAgentServiceImpl implements ErpAgentService {
 
             Long savedTurnId = saveAssistantTurn(
                     run, replyText, thinkingText, traces, assistantTurnIndex, modelDisplayName, providerCode, status);
+            dbAgentStateStore.stripHistoricalThinkingForNextTurn(run.userId, run.sessionKey);
 
             ErpAgentSessionDO latest = sessionMapper.selectBySessionKey(run.sessionKey);
             boolean autoCompacted = false;
@@ -854,10 +903,20 @@ public class ErpAgentServiceImpl implements ErpAgentService {
         sessionMapper.updateById(session);
     }
 
-    private Msg buildUserMsg(String text, List<StagedUploadImage> stagedImages) {
+    static Msg buildUserMsg(
+            String text,
+            List<StagedUploadImage> stagedImages,
+            List<String> imageHandles) {
         List<ContentBlock> blocks = new ArrayList<>();
         blocks.add(TextBlock.builder().text(text).build());
-        for (StagedUploadImage img : stagedImages) {
+        List<StagedUploadImage> images = stagedImages != null ? stagedImages : Collections.emptyList();
+        List<String> handles = imageHandles != null ? imageHandles : Collections.emptyList();
+        for (int i = 0; i < images.size(); i++) {
+            StagedUploadImage img = images.get(i);
+            String handle = i < handles.size() ? handles.get(i) : "IMG_" + (i + 1);
+            blocks.add(TextBlock.builder()
+                    .text("[图片 " + handle + ": " + sanitizeImageLabel(img.fileName()) + "]")
+                    .build());
             blocks.add(ImageBlock.builder()
                     .source(Base64Source.builder()
                             .mediaType(img.mimeType())
@@ -878,14 +937,6 @@ public class ErpAgentServiceImpl implements ErpAgentService {
         } else if (CollUtil.isNotEmpty(stagedImages)) {
             body.append("请按该图片对应默认流程处理。");
         }
-        if (CollUtil.isNotEmpty(stagedImages)) {
-            for (StagedUploadImage img : stagedImages) {
-                if (!body.isEmpty()) {
-                    body.append('\n');
-                }
-                body.append("[本地图片路径: ").append(img.localPath()).append("]");
-            }
-        }
         String prefix = pageContext != null ? pageContext.formatReadOnlyPrefixBlock() : "";
         if (StrUtil.isBlank(prefix)) {
             return body.toString();
@@ -894,6 +945,55 @@ public class ErpAgentServiceImpl implements ErpAgentService {
             return prefix;
         }
         return prefix + "\n\n" + body;
+    }
+
+    static SessionImageHandles allocateSessionImageHandles(
+            List<ErpAgentTurnLogDO> previousTurnLogs,
+            List<StagedUploadImage> currentImages) {
+        Map<String, String> fileUrlToHandle = new LinkedHashMap<>();
+        if (CollUtil.isNotEmpty(previousTurnLogs)) {
+            for (ErpAgentTurnLogDO turnLog : previousTurnLogs) {
+                if (turnLog == null || !"user".equals(turnLog.getRole())
+                        || CollUtil.isEmpty(turnLog.getMediaUrls())) {
+                    continue;
+                }
+                for (String fileUrl : turnLog.getMediaUrls()) {
+                    if (StrUtil.isNotBlank(fileUrl) && !fileUrlToHandle.containsKey(fileUrl.trim())) {
+                        fileUrlToHandle.put(fileUrl.trim(), "IMG_" + (fileUrlToHandle.size() + 1));
+                    }
+                }
+            }
+        }
+        int nextHandleSeq = fileUrlToHandle.size() + 1;
+        List<String> currentHandles = new ArrayList<>();
+        if (CollUtil.isNotEmpty(currentImages)) {
+            for (StagedUploadImage image : currentImages) {
+                String fileUrl = image != null && StrUtil.isNotBlank(image.fileUrl())
+                        ? image.fileUrl().trim() : "";
+                if (StrUtil.isBlank(fileUrl)) {
+                    currentHandles.add("IMG_" + (nextHandleSeq++));
+                    continue;
+                }
+                String handle = fileUrlToHandle.get(fileUrl);
+                if (handle == null) {
+                    handle = "IMG_" + (nextHandleSeq++);
+                    fileUrlToHandle.put(fileUrl, handle);
+                }
+                currentHandles.add(handle);
+            }
+        }
+        Map<String, String> handleToFileUrl = new LinkedHashMap<>();
+        fileUrlToHandle.forEach((fileUrl, handle) -> handleToFileUrl.put(handle, fileUrl));
+        return new SessionImageHandles(List.copyOf(currentHandles), Collections.unmodifiableMap(handleToFileUrl));
+    }
+
+    private static String sanitizeImageLabel(String fileName) {
+        return StrUtil.blankToDefault(
+                StrUtil.blankToDefault(fileName, "image").replace('\r', ' ').replace('\n', ' ').trim(),
+                "image");
+    }
+
+    record SessionImageHandles(List<String> currentImageHandles, Map<String, String> handleToFileUrl) {
     }
 
     private List<MultipartFile> filterNonEmptyFiles(List<MultipartFile> files) {

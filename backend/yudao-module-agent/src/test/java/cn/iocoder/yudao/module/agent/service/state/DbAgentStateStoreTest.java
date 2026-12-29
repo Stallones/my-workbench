@@ -154,6 +154,61 @@ class DbAgentStateStoreTest {
     }
 
     @Test
+    void shouldStripHistoricalThinkingWhilePreservingBusinessBlocks() {
+        insertSession("ag_strip_thinking", 101L);
+        ToolUseBlock toolUse = ToolUseBlock.builder()
+                .id("call-purchase-1")
+                .name("erp_write")
+                .input(Map.of("resource", "PURCHASE_ORDER", "idempotencyKey", "idem-1"))
+                .build();
+        ToolResultBlock toolResult = ToolResultBlock.of(
+                "call-purchase-1",
+                "erp_write",
+                TextBlock.builder().text("{\"orderId\":88,\"orderNo\":\"PO-88\"}").build());
+        Msg historicalAssistant = Msg.builder()
+                .role(MsgRole.ASSISTANT)
+                .content(List.of(
+                        ThinkingBlock.builder().thinking("内部推演：核对供应商与单价").build(),
+                        TextBlock.builder().text("已创建待审核采购订单 PO-88").build(),
+                        toolUse))
+                .build();
+        Msg toolMessage = Msg.builder().role(MsgRole.TOOL).content(toolResult).build();
+        Msg onlyThinking = Msg.builder()
+                .role(MsgRole.ASSISTANT)
+                .content(ThinkingBlock.builder().thinking("仅存在于历史上下文中的旧思考").build())
+                .build();
+        String auditThinkingText = "内部推演：核对供应商与单价";
+
+        store.saveAgentState(101L, "ag_strip_thinking", AgentState.builder()
+                .userId("101")
+                .sessionId("ag_strip_thinking")
+                .context(List.of(historicalAssistant, toolMessage, onlyThinking))
+                .build());
+
+        int removed = store.stripHistoricalThinkingForNextTurn(101L, "ag_strip_thinking");
+
+        assertEquals(2, removed);
+        assertEquals(0, store.stripHistoricalThinkingForNextTurn(101L, "ag_strip_thinking"),
+                "重复剥离必须幂等");
+        AgentState sanitized = store.loadAgentState(101L, "ag_strip_thinking").orElseThrow();
+        assertEquals(2, sanitized.getContext().size(),
+                "只含 ThinkingBlock 的历史消息应整体移除");
+        assertTrue(sanitized.getContext().stream()
+                .noneMatch(msg -> msg.hasContentBlocks(ThinkingBlock.class)));
+        Msg retainedAssistant = sanitized.getContext().get(0);
+        assertEquals("已创建待审核采购订单 PO-88", retainedAssistant.getTextContent());
+        assertEquals("call-purchase-1",
+                retainedAssistant.getContentBlocks(ToolUseBlock.class).get(0).getId());
+        Msg retainedTool = sanitized.getContext().get(1);
+        ToolResultBlock retainedResult =
+                retainedTool.getContentBlocks(ToolResultBlock.class).get(0);
+        assertEquals("{\"orderId\":88,\"orderNo\":\"PO-88\"}",
+                ((TextBlock) retainedResult.getOutput().get(0)).getText());
+        assertEquals(auditThinkingText, "内部推演：核对供应商与单价",
+                "审计 thinking_text 不受上下文剥离影响");
+    }
+
+    @Test
     void lateSaveAfterDeleteShouldNotRecreateSession() {
         insertSession("ag_deleted_1", 101L);
         store.save("101", "ag_deleted_1", "agent_state", AgentState.builder()

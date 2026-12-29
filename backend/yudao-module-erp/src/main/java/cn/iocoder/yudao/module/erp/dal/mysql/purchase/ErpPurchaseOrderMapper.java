@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.erp.dal.mysql.purchase;
 
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
 import cn.iocoder.yudao.framework.mybatis.core.query.MPJLambdaWrapperX;
@@ -21,6 +22,11 @@ import java.util.Objects;
 public interface ErpPurchaseOrderMapper extends BaseMapperX<ErpPurchaseOrderDO> {
 
     default PageResult<ErpPurchaseOrderDO> selectPage(ErpPurchaseOrderPageReqVO reqVO) {
+        MPJLambdaWrapperX<ErpPurchaseOrderDO> query = buildPageQuery(reqVO);
+        return selectJoinPage(reqVO, ErpPurchaseOrderDO.class, query);
+    }
+
+    static MPJLambdaWrapperX<ErpPurchaseOrderDO> buildPageQuery(ErpPurchaseOrderPageReqVO reqVO) {
         MPJLambdaWrapperX<ErpPurchaseOrderDO> query = new MPJLambdaWrapperX<ErpPurchaseOrderDO>()
                 .likeIfPresent(ErpPurchaseOrderDO::getNo, reqVO.getNo())
                 .eqIfPresent(ErpPurchaseOrderDO::getSupplierId, reqVO.getSupplierId())
@@ -32,6 +38,13 @@ public interface ErpPurchaseOrderMapper extends BaseMapperX<ErpPurchaseOrderDO> 
                 .eqIfPresent(ErpPurchaseOrderDO::getProjectId, reqVO.getProjectId())
                 .eqIfPresent(ErpPurchaseOrderDO::getWarehouseId, reqVO.getWarehouseId())
                 .orderByDesc(ErpPurchaseOrderDO::getId);
+        if (StrUtil.isNotBlank(reqVO.getKeyword())) {
+            String keyword = StrUtil.trim(reqVO.getKeyword());
+            query.and(wrapper -> wrapper
+                    .like(ErpPurchaseOrderDO::getNo, keyword)
+                    .or()
+                    .like(ErpPurchaseOrderDO::getRemark, keyword));
+        }
         // 入库状态。为什么需要 t. 的原因，是因为联表查询时，需要指定表名，不然会报 in_count 错误
         if (Objects.equals(reqVO.getInStatus(), ErpPurchaseOrderPageReqVO.IN_STATUS_NONE)) {
             query.eq(ErpPurchaseOrderDO::getInCount, 0);
@@ -64,7 +77,7 @@ public interface ErpPurchaseOrderMapper extends BaseMapperX<ErpPurchaseOrderDO> 
                     .eq(reqVO.getProductId() != null, ErpPurchaseOrderItemDO::getProductId, reqVO.getProductId())
                     .groupBy(ErpPurchaseOrderDO::getId); // 避免 1 对多查询，产生相同的 1
         }
-        return selectJoinPage(reqVO, ErpPurchaseOrderDO.class, query);
+        return query;
     }
 
     default int updateByIdAndStatus(Long id, Integer status, ErpPurchaseOrderDO updateObj) {

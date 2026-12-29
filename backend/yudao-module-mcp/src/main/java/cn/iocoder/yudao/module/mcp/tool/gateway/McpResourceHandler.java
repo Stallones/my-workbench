@@ -57,4 +57,23 @@ public interface McpResourceHandler {
         return McpToolResult.validationError("未实现的写入资源：" + resource);
     }
 
+    /**
+     * 执行单行正式写入，并允许内部 Agent 请求紧凑回执；外部 /mcp 默认走 5 参完整回执入口。
+     */
+    default McpToolResult write(String resource,
+                                String action,
+                                Long effectiveProjectId,
+                                Map<String, Object> row,
+                                String idempotencyKey,
+                                boolean compactReceipt) {
+        return write(resource, action, effectiveProjectId, row, idempotencyKey);
+    }
+
+    /**
+     * 兼容别名实际写入的规范资源，用于统一回执与审计，不得改变权限口径。
+     */
+    default String actualResource(String resource) {
+        return resource;
+    }
+
 }

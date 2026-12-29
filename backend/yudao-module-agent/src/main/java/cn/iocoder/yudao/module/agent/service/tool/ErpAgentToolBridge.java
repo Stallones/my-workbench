@@ -8,6 +8,7 @@ import cn.iocoder.yudao.module.agent.controller.admin.vo.AgentToolTraceVO;
 import cn.iocoder.yudao.module.mcp.framework.security.McpGatewayIdentityExecutor;
 import cn.iocoder.yudao.module.mcp.framework.support.McpAuditContext;
 import cn.iocoder.yudao.module.mcp.framework.support.McpIsoJsonSupport;
+import cn.iocoder.yudao.module.mcp.framework.support.McpMediaIngestService;
 import cn.iocoder.yudao.module.mcp.framework.support.McpToolResult;
 import cn.iocoder.yudao.module.mcp.tool.McpToolSupport;
 import cn.iocoder.yudao.module.mcp.tool.gateway.ErpGatewayTool;
@@ -17,7 +18,6 @@ import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.tool.AgentTool;
 import io.agentscope.core.tool.ToolCallParam;
 import io.agentscope.core.tool.Toolkit;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Mono;
@@ -27,6 +27,7 @@ import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 
 /**
  * 进程内三工具桥接器（按方案 2A 实现）：
@@ -37,8 +38,9 @@ import java.util.function.Supplier;
  * 参数兼容 object/array/string 多形态，且结果直接以非双重转义的 ISO 日期 JSON 文本返回。
  */
 @Slf4j
-@RequiredArgsConstructor
 public class ErpAgentToolBridge {
+
+    private static final Pattern INTERNAL_IMAGE_HANDLE = Pattern.compile("\\bIMG_[1-9][0-9]*\\b");
 
     private final ErpGatewayTool erpGatewayTool;
     private final McpGatewayIdentityExecutor gatewayIdentityExecutor;
@@ -46,8 +48,42 @@ public class ErpAgentToolBridge {
 
     private final String traceId;
     private final Long defaultProjectId;
+    private final Long actorUserId;
+    private final String sessionKey;
+    private final Map<String, String> imageHandleToFileUrl;
     private final List<AgentToolTraceVO> traceCollector = new CopyOnWriteArrayList<>();
     private final AtomicInteger callSequence = new AtomicInteger(0);
+
+    public ErpAgentToolBridge(
+            ErpGatewayTool erpGatewayTool,
+            McpGatewayIdentityExecutor gatewayIdentityExecutor,
+            ObjectMapper objectMapper,
+            String traceId,
+            Long defaultProjectId) {
+        this(erpGatewayTool, gatewayIdentityExecutor, objectMapper,
+                traceId, defaultProjectId, null, null, Collections.emptyMap());
+    }
+
+    public ErpAgentToolBridge(
+            ErpGatewayTool erpGatewayTool,
+            McpGatewayIdentityExecutor gatewayIdentityExecutor,
+            ObjectMapper objectMapper,
+            String traceId,
+            Long defaultProjectId,
+            Long actorUserId,
+            String sessionKey,
+            Map<String, String> imageHandleToFileUrl) {
+        this.erpGatewayTool = erpGatewayTool;
+        this.gatewayIdentityExecutor = gatewayIdentityExecutor;
+        this.objectMapper = objectMapper;
+        this.traceId = traceId;
+        this.defaultProjectId = defaultProjectId;
+        this.actorUserId = actorUserId;
+        this.sessionKey = StrUtil.trimToNull(sessionKey);
+        this.imageHandleToFileUrl = imageHandleToFileUrl == null
+                ? Collections.emptyMap()
+                : Collections.unmodifiableMap(new LinkedHashMap<>(imageHandleToFileUrl));
+    }
 
     public List<AgentToolTraceVO> getTraces() {
         return List.copyOf(traceCollector);
@@ -99,7 +135,9 @@ public class ErpAgentToolBridge {
         args.put("recordsJson", recordsJson);
         args.put("idempotencyKey", idempotencyKey);
         return executeTool("erp_write", args,
-                () -> erpGatewayTool.erpWrite(resource, action, effectiveProjectId, McpIsoJsonSupport.toJsonNode(recordsJson), idempotencyKey));
+                () -> erpGatewayTool.erpWrite(
+                        resource, action, effectiveProjectId,
+                        McpIsoJsonSupport.toJsonNode(recordsJson), idempotencyKey, true));
     }
 
     private AgentTool buildSchemaAgentTool() {
@@ -165,7 +203,7 @@ public class ErpAgentToolBridge {
         Map<String, Object> props = new LinkedHashMap<>();
         props.put("resource", Map.of(
                 "type", "string",
-                "description", "资源名称，如 MEMORY/WORKER/TEAM/SUPPLIER/CATALOG/MACHINE/WORK_LOG/REIMBURSE/PURCHASE_IN/OWNER_SUPPLIED_IN/OWNER_RETURN/MACHINE_SHIFT/DAILY_MEASURE/CHANGE_ORDER"
+                "description", "资源名称，如 MEMORY/WORKER/TEAM/SUPPLIER/CATALOG/MACHINE/WORK_LOG/REIMBURSE/PURCHASE_ORDER/OWNER_SUPPLIED_IN/OWNER_RETURN/MACHINE_SHIFT/DAILY_MEASURE/CHANGE_ORDER；PURCHASE_IN 仅保留为 deprecated 兼容别名"
         ));
         props.put("action", Map.of(
                 "type", "string",
@@ -240,11 +278,12 @@ public class ErpAgentToolBridge {
         Long bizId = extractBizIdFromArgs(args);
         String bizNo = null;
         List<String> warnings = Collections.emptyList();
+        String errorCode = null;
         String rawResultJson;
         Object rawResultObj;
 
         try {
-            McpToolResult result = executeAsGateway(callTraceId, action);
+            McpToolResult result = executeAsGateway(callTraceId, () -> executeWithImageHandles(action));
             if (StrUtil.isBlank(result.getTraceId())) {
                 result.setTraceId(callTraceId);
             }
@@ -255,6 +294,7 @@ public class ErpAgentToolBridge {
                 result.setBizRef(new McpToolResult.BizRef(bizType, bizId, null));
             }
             status = StrUtil.blankToDefault(result.getStatus(), "OK");
+            errorCode = StrUtil.trimToNull(result.getErrorCode());
             summary = StrUtil.blankToDefault(result.getSummary(), "");
             if (result.getBizRef() != null) {
                 result.getBizRef().setBizNo(result.getBizRef().getBizNo());
@@ -270,7 +310,6 @@ public class ErpAgentToolBridge {
             rawResultJson = McpIsoJsonSupport.toJson(result);
             rawResultObj = parseJsonSafe(rawResultJson, result);
         } catch (Throwable ex) {
-            String errorCode;
             AccessDeniedException denied = findCause(ex, AccessDeniedException.class);
             if (denied != null) {
                 status = "FORBIDDEN";
@@ -325,7 +364,45 @@ public class ErpAgentToolBridge {
                 .durationMs(durationMs)
                 .rawResult(rawResultObj)
                 .build());
+        int resultChars = rawResultJson != null ? rawResultJson.length() : 0;
+        int mediaHandleCount = countDistinctImageHandles(argumentsJson);
+        log.info("erp_agent_tool toolName={} resource={} status={} errorCode={} bizRef={}:{}:{} "
+                        + "mediaHandles={} resultChars={} estimatedTokens={} durationMs={}",
+                toolName,
+                StrUtil.blankToDefault(bizType, toolName),
+                status,
+                StrUtil.blankToDefault(errorCode, ""),
+                StrUtil.blankToDefault(bizType, ""),
+                bizId,
+                StrUtil.blankToDefault(bizNo, ""),
+                mediaHandleCount,
+                resultChars,
+                (resultChars + 3) / 4,
+                durationMs);
         return rawResultJson;
+    }
+
+    private McpToolResult executeWithImageHandles(Supplier<McpToolResult> action) {
+        if (actorUserId == null || sessionKey == null) {
+            return action.get();
+        }
+        try (McpMediaIngestService.InternalImageHandleScope ignored =
+                     McpMediaIngestService.openInternalImageHandleScope(
+                             actorUserId, sessionKey, imageHandleToFileUrl)) {
+            return action.get();
+        }
+    }
+
+    private int countDistinctImageHandles(String argumentsJson) {
+        if (StrUtil.isBlank(argumentsJson)) {
+            return 0;
+        }
+        Set<String> handles = new LinkedHashSet<>();
+        java.util.regex.Matcher matcher = INTERNAL_IMAGE_HANDLE.matcher(argumentsJson);
+        while (matcher.find()) {
+            handles.add(matcher.group());
+        }
+        return handles.size();
     }
 
     private String nextCallTraceId() {

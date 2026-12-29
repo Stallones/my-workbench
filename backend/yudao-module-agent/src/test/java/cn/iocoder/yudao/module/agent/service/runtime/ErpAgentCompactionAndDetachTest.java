@@ -29,12 +29,14 @@ import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.message.TextBlock;
+import io.agentscope.core.message.ThinkingBlock;
 import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.message.ToolUseBlock;
 import io.agentscope.core.model.ChatResponse;
 import io.agentscope.core.model.Model;
 import io.agentscope.core.state.AgentState;
 import io.agentscope.harness.agent.memory.compaction.ConversationCompactor;
+import io.agentscope.harness.agent.memory.compaction.TokenCounterUtil;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -236,6 +238,73 @@ class ErpAgentCompactionAndDetachTest {
         assertEquals(100L, stats.getCompactedBeforeTurnId());
         assertEquals(3, stats.getActiveMessages());
         assertFalse(stats.getRunning());
+    }
+
+    @Test
+    void strippingHistoricalThinkingShouldReduceTokensAndKeepAuditWithoutLosingBusinessIds() {
+        String sessionKey = "ag_thinking_audit";
+        ErpAgentSessionDO session = ErpAgentSessionDO.builder()
+                .id(11L)
+                .sessionKey(sessionKey)
+                .userId(11L)
+                .title("思考审计")
+                .stateJson("{}")
+                .summaryText("")
+                .build();
+        sessionDb.put(sessionKey, session);
+
+        String historicalThinking = "核对供应商、税率、采购订单号与金额口径。".repeat(1200);
+        ToolUseBlock toolUse = ToolUseBlock.builder()
+                .id("call-po-88")
+                .name("erp_write")
+                .input(Map.of("resource", "PURCHASE_ORDER", "idempotencyKey", "idem-po-88"))
+                .build();
+        ToolResultBlock toolResult = ToolResultBlock.of(
+                "call-po-88",
+                "erp_write",
+                TextBlock.builder().text("{\"orderId\":88,\"orderNo\":\"PO-88\"}").build());
+        List<Msg> context = List.of(
+                Msg.builder()
+                        .role(MsgRole.ASSISTANT)
+                        .content(List.of(
+                                ThinkingBlock.builder().thinking(historicalThinking).build(),
+                                TextBlock.builder().text("已创建待审核采购订单 PO-88").build(),
+                                toolUse))
+                        .build(),
+                Msg.builder().role(MsgRole.TOOL).content(toolResult).build());
+        stateStore.saveAgentState(11L, sessionKey, AgentState.builder()
+                .userId("11")
+                .sessionId(sessionKey)
+                .context(context)
+                .build());
+        turnDb.add(ErpAgentTurnLogDO.builder()
+                .id(1201L)
+                .sessionKey(sessionKey)
+                .userId(11L)
+                .turnIndex(1)
+                .role("assistant")
+                .contentText("已创建待审核采购订单 PO-88，orderId=88")
+                .thinkingText(historicalThinking)
+                .build());
+
+        int tokensBefore = TokenCounterUtil.calculateToken(context);
+        int removed = stateStore.stripHistoricalThinkingForNextTurn(11L, sessionKey);
+        List<Msg> sanitized = stateStore.loadAgentState(11L, sessionKey).orElseThrow().getContext();
+        int tokensAfter = TokenCounterUtil.calculateToken(sanitized);
+
+        assertEquals(1, removed);
+        assertTrue(tokensBefore > tokensAfter * 2,
+                "historical thinking must not continue contributing to cross-turn context tokens");
+        assertTrue(sanitized.stream().noneMatch(msg -> msg.hasContentBlocks(ThinkingBlock.class)));
+        assertEquals("call-po-88",
+                sanitized.get(0).getContentBlocks(ToolUseBlock.class).get(0).getId());
+        assertTrue(((TextBlock) sanitized.get(1)
+                .getContentBlocks(ToolResultBlock.class).get(0)
+                .getOutput().get(0)).getText().contains("\"orderId\":88"));
+        assertEquals(historicalThinking, turnDb.get(0).getThinkingText(),
+                "erp_agent_turn_log.thinking_text must retain the complete thinking audit text");
+        assertTrue(turnDb.get(0).getContentText().contains("orderId=88"),
+                "business IDs must remain intact in the persisted turn log");
     }
 
     @Test
@@ -921,6 +990,236 @@ class ErpAgentCompactionAndDetachTest {
         // Slot must be released cleanly afterwards
         AgentSessionCompactRespVO followUp = blockingCompactService.compactSession(50L, req);
         assertNotNull(followUp);
+    }
+
+    @Test
+    void preTurnCompactionShouldRunAsyncBroadcastCompactedEventAndAlignTurnCursor() throws Exception {
+        String sessionKey = "ag_async_pre_compact";
+        ErpAgentSessionDO session = ErpAgentSessionDO.builder()
+                .id(80L)
+                .sessionKey(sessionKey)
+                .userId(80L)
+                .title("异步预压缩")
+                .stateJson("{}")
+                .summaryText("")
+                .compactedCount(0)
+                .compactedBeforeTurnId(0L)
+                .lastPromptTokens(0)
+                .lastUsageTurnId(0L)
+                .build();
+        sessionDb.put(sessionKey, session);
+
+        String longText = "采购订单核对与项目材料口径说明。".repeat(80);
+        List<Msg> context = new ArrayList<>();
+        for (int i = 1; i <= 2; i++) {
+            long uid = 800L + (i * 2L - 1);
+            long aid = 800L + (i * 2L);
+            turnDb.add(ErpAgentTurnLogDO.builder()
+                    .id(uid).sessionKey(sessionKey).userId(80L)
+                    .turnIndex(i * 2 - 1).role("user").contentText("历史提问" + i + longText).build());
+            turnDb.add(ErpAgentTurnLogDO.builder()
+                    .id(aid).sessionKey(sessionKey).userId(80L)
+                    .turnIndex(i * 2).role("assistant").contentText("历史回答" + i + longText).build());
+            context.add(Msg.builder().role(MsgRole.USER).textContent("历史提问" + i + longText).build());
+            context.add(Msg.builder().role(MsgRole.ASSISTANT).textContent("历史回答" + i + longText).build());
+        }
+        stateStore.saveAgentState(80L, sessionKey, AgentState.builder()
+                .userId("80")
+                .sessionId(sessionKey)
+                .context(context)
+                .build());
+
+        ErpAiModelConfigDO smallModel = new ErpAiModelConfigDO();
+        smallModel.setId(801L);
+        smallModel.setName("small-model");
+        smallModel.setModelId("small-model");
+        smallModel.setProvider("OPENAI_COMPAT");
+        smallModel.setBaseUrl("http://127.0.0.1:9999/v1");
+        smallModel.setContextWindow(4096);
+        smallModel.setTimeoutSeconds(30);
+        smallModel.setTemperature(new BigDecimal("0.10"));
+        smallModel.setReasoningEffort("NONE");
+        lenient().when(modelConfigService.getActiveDefaultModelConfig()).thenReturn(smallModel);
+
+        CountDownLatch preCompactEntered = new CountDownLatch(1);
+        CountDownLatch allowPreCompactFinish = new CountDownLatch(1);
+        RecordingSseEmitter emitter = new RecordingSseEmitter(false);
+        ErpAgentProperties props = new ErpAgentProperties();
+        props.setStreamEnabled(true);
+        props.setCompactionToolSchemaBudget(128);
+        props.setCompactionReserved(256);
+        props.setCompactionTriggerRatio(0.50d);
+        props.setCompactionKeepMessages(2);
+        props.setRunTimeoutMs(60_000L);
+        McpServerProperties mcpProps = new McpServerProperties();
+        AgentModelFactory fakeFactory = new AgentModelFactory(new ModelCryptoService(mcpProps), props) {
+            @Override
+            public Model buildModel(ErpAiModelConfigDO config, boolean stream, String primaryImageFilename) {
+                return new Model() {
+                    @Override
+                    public Flux<ChatResponse> stream(
+                            List<Msg> messages,
+                            List<io.agentscope.core.model.ToolSchema> tools,
+                            io.agentscope.core.model.GenerateOptions options) {
+                        return Flux.just(ChatResponse.builder()
+                                .content(List.of(TextBlock.builder().text("继续处理本轮请求").build()))
+                                .build());
+                    }
+
+                    @Override
+                    public String getModelName() {
+                        return "fake-stream-model";
+                    }
+                };
+            }
+
+            @Override
+            public Model buildModel(
+                    ErpAiModelConfigDO config, boolean stream, String primaryImageFilename, boolean reasoningEnabled) {
+                return buildModel(config, stream, primaryImageFilename);
+            }
+        };
+        AgentRunRegistry registry = new AgentRunRegistry();
+        ErpAgentPromptBuilder promptBuilder = new ErpAgentPromptBuilder(resourceCatalog);
+        AgentCompactionService asyncCompaction = new AgentCompactionService(
+                props, sessionMapper, turnLogMapper, stateStore, fakeFactory,
+                promptBuilder, modelConfigService, registry) {
+            @Override
+            protected Optional<List<Msg>> runNativeCompaction(
+                    Model model, RuntimeContext runtimeContext, List<Msg> messages,
+                    int keepMessages, String sk, int contextWindow) {
+                preCompactEntered.countDown();
+                try {
+                    allowPreCompactFinish.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                List<Msg> compacted = new ArrayList<>();
+                compacted.add(Msg.builder()
+                        .name(ConversationCompactor.SUMMARY_MSG_NAME)
+                        .role(MsgRole.USER)
+                        .textContent("摘要：已归档历史第1轮对话。")
+                        .build());
+                compacted.addAll(messages.subList(messages.size() - keepMessages, messages.size()));
+                return Optional.of(compacted);
+            }
+        };
+        ErpAgentServiceImpl asyncService = new ErpAgentServiceImpl(
+                props, sessionMapper, turnLogMapper, stateStore, fakeFactory,
+                promptBuilder, modelConfigService, erpGatewayTool,
+                new McpGatewayIdentityExecutor(mcpProps, adminUserService, permissionService, roleService),
+                new AiUploadImageStager(mcpProps, fileService), objectMapper, registry, asyncCompaction) {
+            @Override
+            protected SseEmitter createSseEmitter() {
+                return emitter;
+            }
+        };
+
+        SseEmitter returned = asyncService.streamChat(80L, sessionKey, "第3轮新问题", null, null);
+        assertSame(emitter, returned);
+        // streamChat must return immediately before pre-compaction completes
+        assertTrue(preCompactEntered.await(3, TimeUnit.SECONDS));
+        assertFalse(emitter.awaitComplete(50, TimeUnit.MILLISECONDS));
+
+        allowPreCompactFinish.countDown();
+        assertTrue(emitter.awaitComplete(5, TimeUnit.SECONDS));
+
+        String output = emitter.joinedOutput();
+        assertTrue(output.contains("event:session"));
+        assertTrue(output.contains("event:compacted"));
+        assertEquals(1, output.split("event:compacted", -1).length - 1,
+                "compacted SSE event must be emitted once for pre-turn compaction");
+        assertTrue(output.contains("event:done"));
+        assertEquals(802L, sessionDb.get(sessionKey).getCompactedBeforeTurnId(),
+                "cursor must align against historical turns before the newly inserted current user turn");
+        assertTrue(turnDb.stream().anyMatch(t -> "assistant".equals(t.getRole())
+                && "SUCCESS".equals(t.getStatus())
+                && t.getContentText().contains("继续处理本轮请求")));
+    }
+
+    @Test
+    void preTurnCompactionFailureShouldDegradeGracefullyWithoutAbortingChat() throws Exception {
+        String sessionKey = "ag_pre_compact_fail";
+        ErpAgentSessionDO session = ErpAgentSessionDO.builder()
+                .id(81L)
+                .sessionKey(sessionKey)
+                .userId(81L)
+                .title("预压缩降级")
+                .stateJson("{}")
+                .summaryText("")
+                .compactedCount(0)
+                .compactedBeforeTurnId(0L)
+                .lastPromptTokens(0)
+                .lastUsageTurnId(0L)
+                .build();
+        sessionDb.put(sessionKey, session);
+
+        RecordingSseEmitter emitter = new RecordingSseEmitter(false);
+        ErpAgentProperties props = new ErpAgentProperties();
+        props.setStreamEnabled(true);
+        props.setRunTimeoutMs(60_000L);
+        McpServerProperties mcpProps = new McpServerProperties();
+        AgentModelFactory fakeFactory = new AgentModelFactory(new ModelCryptoService(mcpProps), props) {
+            @Override
+            public Model buildModel(ErpAiModelConfigDO config, boolean stream, String primaryImageFilename) {
+                return new Model() {
+                    @Override
+                    public Flux<ChatResponse> stream(
+                            List<Msg> messages,
+                            List<io.agentscope.core.model.ToolSchema> tools,
+                            io.agentscope.core.model.GenerateOptions options) {
+                        return Flux.just(ChatResponse.builder()
+                                .content(List.of(TextBlock.builder().text("降级后正常回复").build()))
+                                .build());
+                    }
+
+                    @Override
+                    public String getModelName() {
+                        return "fake-stream-model";
+                    }
+                };
+            }
+
+            @Override
+            public Model buildModel(
+                    ErpAiModelConfigDO config, boolean stream, String primaryImageFilename, boolean reasoningEnabled) {
+                return buildModel(config, stream, primaryImageFilename);
+            }
+        };
+        AgentRunRegistry registry = new AgentRunRegistry();
+        ErpAgentPromptBuilder promptBuilder = new ErpAgentPromptBuilder(resourceCatalog);
+        AgentCompactionService failingCompaction = new AgentCompactionService(
+                props, sessionMapper, turnLogMapper, stateStore, fakeFactory,
+                promptBuilder, modelConfigService, registry) {
+            @Override
+            public AgentSessionCompactRespVO preCompactBeforeTurn(
+                    Long userId, ErpAgentSessionDO s, ErpAiModelConfigDO mc,
+                    Model cm, RuntimeContext rc, String sp, List<ErpAgentTurnLogDO> historicalTurnLogs) {
+                throw new RuntimeException("summary provider timeout");
+            }
+        };
+        ErpAgentServiceImpl resilientService = new ErpAgentServiceImpl(
+                props, sessionMapper, turnLogMapper, stateStore, fakeFactory,
+                promptBuilder, modelConfigService, erpGatewayTool,
+                new McpGatewayIdentityExecutor(mcpProps, adminUserService, permissionService, roleService),
+                new AiUploadImageStager(mcpProps, fileService), objectMapper, registry, failingCompaction) {
+            @Override
+            protected SseEmitter createSseEmitter() {
+                return emitter;
+            }
+        };
+
+        SseEmitter returned = resilientService.streamChat(81L, sessionKey, "测试降级", null, null);
+        assertSame(emitter, returned);
+        assertTrue(emitter.awaitComplete(5, TimeUnit.SECONDS));
+
+        String output = emitter.joinedOutput();
+        assertTrue(output.contains("event:done"));
+        assertTrue(output.contains("status=SUCCESS") || output.contains("\"status\":\"SUCCESS\""));
+        assertTrue(output.contains("降级后正常回复"));
+        assertTrue(turnDb.stream().anyMatch(t -> "assistant".equals(t.getRole())
+                && "SUCCESS".equals(t.getStatus())
+                && t.getContentText().contains("降级后正常回复")));
     }
 
     private static class RecordingSseEmitter extends SseEmitter {

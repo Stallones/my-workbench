@@ -203,7 +203,7 @@ class ErpGatewayToolTest {
                 reimburseService, workerService, mediaIngestService, idempotencyService);
         PurchaseAndStockTool purchaseAndStockTool = new PurchaseAndStockTool(
                 purchaseOrderService, purchaseInService, purchaseCatalogService,
-                stockLedgerService, projectWarehouseMapper,
+                supplierService, stockLedgerService, projectWarehouseMapper,
                 mediaIngestService, idempotencyService, ss);
         OwnerSuppliedTool ownerSuppliedTool = new OwnerSuppliedTool(
                 ownerSuppliedInService, ownerReturnService, pricingItemService, projectWarehouseMapper,
@@ -395,8 +395,35 @@ class ErpGatewayToolTest {
         assertThat(purchaseRes.getBizRef().getBizType()).isEqualTo("PURCHASE_ORDER");
         assertThat(purchaseRes.getBizRef().getBizId()).isEqualTo(301L);
         assertThat(purchaseRes.getBizRef().getBizNo()).isEqualTo("CGDD20261128001");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> legacyData = (Map<String, Object>) purchaseRes.getData();
+        assertThat(legacyData.get("actualResource")).isEqualTo("PURCHASE_ORDER");
+        assertThat(legacyData).containsKeys("items", "totalProductPrice", "totalTaxPrice", "mediaUrls");
+        assertThat((List<?>) legacyData.get("items")).hasSize(2);
         verify(purchaseOrderService, never()).updatePurchaseOrderStatus(anyLong(), anyInt());
         verifyNoInteractions(purchaseInService);
+
+        McpToolResult compactRes = gatewayTool.erpWrite(
+                "PURCHASE_ORDER", "CREATE", 2L,
+                McpIsoJsonSupport.toJsonNode("{\"supplierId\":2,\"declaredTotal\":1850,\"items\":[{\"itemName\":\"镀锌铁丝\",\"unit\":\"kg\",\"count\":100,\"purchasePrice\":12.5},{\"itemName\":\"膨胀螺栓\",\"unit\":\"盒\",\"count\":20,\"purchasePrice\":30}]}"),
+                "idem-purchase-order-compact", true);
+        assertThat(compactRes.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> compactData = (Map<String, Object>) compactRes.getData();
+        assertThat(compactData).containsOnlyKeys(
+                "orderId", "orderNo", "actualResource", "status", "lineCount",
+                "totalCount", "totalPrice", "fileUrl", "mediaUrls");
+        assertThat(compactData.get("actualResource")).isEqualTo("PURCHASE_ORDER");
+
+        McpToolResult batchAliasRes = gatewayTool.erpWrite(
+                "PURCHASE_IN", "CREATE", 2L,
+                McpIsoJsonSupport.toJsonNode("[{\"supplierId\":2,\"declaredTotal\":1500,\"items\":[{\"itemName\":\"镀锌铁丝\",\"unit\":\"kg\",\"count\":100,\"purchasePrice\":15}]},{\"supplierId\":2,\"declaredTotal\":350,\"items\":[{\"itemName\":\"焊条\",\"unit\":\"箱\",\"count\":2,\"purchasePrice\":175}]}]"),
+                "idem-purchase-alias-batch");
+        assertThat(batchAliasRes.getStatus()).isEqualTo(McpToolResult.STATUS_OK);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> batchData = (Map<String, Object>) batchAliasRes.getData();
+        assertThat(batchData.get("actualResource")).isEqualTo("PURCHASE_ORDER");
+        assertThat(batchData.get("successCount")).isEqualTo(2);
     }
 
     @Test

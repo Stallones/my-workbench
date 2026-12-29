@@ -56,7 +56,7 @@ public class AgentCompactionService {
             1. 当前默认或已确认的目标项目（projectId 与项目名称）及关键口径约束；
             2. 已经查询、创建或更新的单据类型、单据编号（bizNo）、业务 ID 与状态（如草稿/待审核入库 status=10）；
             3. 尚未确认的问题（如 NEED_CONFIRM 金额差异提示）或待执行的下一步操作；
-            4. 用户已上传凭证/现场图片的关键识别结论与本地文件路径。
+            4. 用户已上传凭证/现场图片的关键识别结论与短句柄（IMG_1、IMG_2...）；不要记录本地 UUID 文件路径。
 
             <messages>
             {messages}
@@ -83,20 +83,195 @@ public class AgentCompactionService {
                 int contextWindow);
     }
 
+    public record CompactionBudget(
+            int contextWindow,
+            int systemPromptTokens,
+            int toolSchemaTokens,
+            int safetyReserveTokens,
+            int fixedOverheadTokens,
+            int effectiveContextTokens,
+            int softTriggerTokens,
+            int hardTriggerTokens,
+            int keepTokens) {
+    }
+
     public CompactionConfig buildAutoCompactionConfig(Model compactionModel, int configuredContextWindow) {
+        return buildAutoCompactionConfig(
+                compactionModel, configuredContextWindow, promptBuilder.buildSystemPrompt(null));
+    }
+
+    /**
+     * 单轮执行期间使用的自动压缩配置。消息数触发被禁用，token 阈值靠近真实窗口硬上限，
+     * 避免多工具 ReAct 轨迹在单轮中途触发全量摘要。
+     */
+    public CompactionConfig buildAutoCompactionConfig(
+            Model compactionModel, int configuredContextWindow, String systemPrompt) {
+        CompactionBudget budget = calculateCompactionBudget(configuredContextWindow, systemPrompt);
+        return buildCompactionConfig(
+                compactionModel,
+                budget,
+                budget.hardTriggerTokens(),
+                0,
+                budget.keepTokens());
+    }
+
+    /**
+     * 在用户轮次入口判断并执行软阈值预压缩。调用方必须先领取会话 ActiveRun，
+     * 以避免与手动压缩并发；若异步在写入当前用户消息后调用，应传入写入前的 historicalTurnLogs。
+     */
+    public AgentSessionCompactRespVO preCompactBeforeTurn(
+            Long userId,
+            ErpAgentSessionDO session,
+            ErpAiModelConfigDO modelConfig,
+            Model compactionModel,
+            RuntimeContext runtimeContext,
+            String systemPrompt) {
+        return preCompactBeforeTurn(
+                userId, session, modelConfig, compactionModel, runtimeContext, systemPrompt, null);
+    }
+
+    /**
+     * 在用户轮次入口判断并执行软阈值预压缩（支持传入当前轮写入前的历史消息列表以保证游标对齐）。
+     */
+    public AgentSessionCompactRespVO preCompactBeforeTurn(
+            Long userId,
+            ErpAgentSessionDO session,
+            ErpAiModelConfigDO modelConfig,
+            Model compactionModel,
+            RuntimeContext runtimeContext,
+            String systemPrompt,
+            List<ErpAgentTurnLogDO> historicalTurnLogs) {
+        if (session == null || !Objects.equals(session.getUserId(), userId)) {
+            throw exception(AGENT_SESSION_FORBIDDEN);
+        }
+        String sessionKey = session.getSessionKey();
+        List<ErpAgentTurnLogDO> turnLogs = historicalTurnLogs != null
+                ? historicalTurnLogs
+                : turnLogMapper.selectListBySessionKey(sessionKey);
+        AgentSessionStatsRespVO beforeStats = computeSessionStats(
+                userId, session, turnLogs, modelConfig, false);
+
+        Optional<AgentState> stateOpt = dbAgentStateStore.loadAgentState(userId, sessionKey);
+        if (stateOpt.isEmpty() || CollUtil.isEmpty(stateOpt.get().getContext())) {
+            return notCompacted(session, beforeStats, "当前会话尚无可压缩的上下文消息。");
+        }
+
+        AgentState state = stateOpt.get();
+        List<Msg> originalContext = state.getContext();
+        int contextWindow = agentModelFactory.resolveContextWindow(modelConfig);
+        CompactionBudget budget = calculateCompactionBudget(contextWindow, systemPrompt);
+        int contextTokens = TokenCounterUtil.calculateToken(originalContext);
+        int messageTrigger = agentProperties.getCompactionTriggerMessages();
+        boolean tokenTriggered = contextTokens >= budget.softTriggerTokens();
+        boolean messageTriggered = messageTrigger > 0 && originalContext.size() >= messageTrigger;
+        if (!tokenTriggered && !messageTriggered) {
+            return notCompacted(session, beforeStats, "当前上下文未达到用户轮次边界压缩阈值。");
+        }
+        if (countUserMessages(originalContext) <= 1) {
+            return notCompacted(session, beforeStats, "当前活跃对话轮次较短，暂无可压缩的历史消息。");
+        }
+
+        int keepMessages = resolveKeepMessages(originalContext, 1);
+        Optional<List<Msg>> compactedOpt = runNativeCompaction(
+                compactionModel, runtimeContext, originalContext, keepMessages, sessionKey, contextWindow);
+        if (!hasEffectiveCompaction(originalContext, compactedOpt)) {
+            return notCompacted(session, beforeStats, "当前上下文压缩未产生有效摘要。");
+        }
+
+        List<Msg> compactedMsgs = compactedOpt.get();
+        AgentState updatedState = copyAgentState(state)
+                .summary(extractSummaryFromMessages(compactedMsgs))
+                .context(compactedMsgs)
+                .build();
+        int prevCount = session.getCompactedCount() != null ? session.getCompactedCount() : 0;
+        dbAgentStateStore.saveAgentState(userId, sessionKey, updatedState);
+
+        ErpAgentSessionDO latest = sessionMapper.selectBySessionKey(sessionKey);
+        if (latest == null) {
+            latest = session;
+        }
+        int savedCount = latest.getCompactedCount() != null ? latest.getCompactedCount() : 0;
+        if (savedCount <= prevCount) {
+            latest.setCompactedCount(prevCount + 1);
+            latest.setLastCompactedTime(LocalDateTime.now());
+        }
+        latest.setCompactedBeforeTurnId(resolveCompactedBeforeTurnId(turnLogs, compactedMsgs));
+        latest.setLastPromptTokens(0);
+        latest.setLastUsageTurnId(0L);
+        sessionMapper.updateById(latest);
+
+        AgentSessionStatsRespVO afterStats = computeSessionStats(userId, latest, turnLogs, modelConfig, false);
+        return AgentSessionCompactRespVO.builder()
+                .compacted(true)
+                .compactedMessages(Math.max(1, countNonSummaryMessages(originalContext)
+                        - countNonSummaryMessages(compactedMsgs)))
+                .beforeTokens(beforeStats.getUsedTokens())
+                .afterTokens(afterStats.getUsedTokens())
+                .session(toSessionVO(latest, false))
+                .stats(afterStats)
+                .build();
+    }
+
+    public CompactionBudget calculateCompactionBudget(int configuredContextWindow, String systemPrompt) {
         int contextWindow = Math.max(4096, configuredContextWindow);
-        int reserved = Math.min(agentProperties.getCompactionReserved(), Math.max(512, contextWindow / 4));
-        int triggerTokens = Math.min(agentProperties.getCompactionTriggerTokens(), Math.max(1024, (int) (contextWindow * 0.72)));
-        int keepTokens = Math.min(agentProperties.getCompactionKeepTokens(), Math.max(0, (int) (contextWindow * 0.20)));
+        int systemPromptTokens = estimateTokensFromChars(StrUtil.nullToEmpty(systemPrompt).length());
+        int toolSchemaTokens = Math.max(0, agentProperties.getCompactionToolSchemaBudget());
+        int safetyReserveTokens = Math.min(
+                Math.max(0, agentProperties.getCompactionReserved()),
+                Math.max(512, contextWindow / 4));
+        int fixedOverheadTokens = systemPromptTokens + toolSchemaTokens;
+        int effectiveContextTokens = Math.max(
+                1024, contextWindow - fixedOverheadTokens - safetyReserveTokens);
+        int dynamicSoftTrigger = Math.max(
+                512, (int) Math.floor(effectiveContextTokens * clampRatio(
+                        agentProperties.getCompactionTriggerRatio(), 0.50d, 0.85d)));
+        int configuredTrigger = agentProperties.getCompactionTriggerTokens();
+        int softTriggerTokens = configuredTrigger > 0
+                ? Math.min(dynamicSoftTrigger, configuredTrigger)
+                : dynamicSoftTrigger;
+        double emergencyRatio = clampRatio(
+                agentProperties.getCompactionEmergencyTriggerRatio(), 0.85d, 0.98d);
+        int hardTriggerTokens = Math.min(
+                effectiveContextTokens,
+                Math.max(softTriggerTokens, (int) Math.floor(effectiveContextTokens * emergencyRatio)));
+        int keepTokens = resolveDynamicKeepTokens(effectiveContextTokens);
+        return new CompactionBudget(
+                contextWindow,
+                systemPromptTokens,
+                toolSchemaTokens,
+                safetyReserveTokens,
+                fixedOverheadTokens,
+                effectiveContextTokens,
+                softTriggerTokens,
+                hardTriggerTokens,
+                keepTokens);
+    }
+
+    private CompactionConfig buildCompactionConfig(
+            Model compactionModel,
+            CompactionBudget budget,
+            int triggerTokens,
+            int triggerMessages,
+            int keepTokens) {
+        CompactionConfig.PruneConfig pruneConfig = CompactionConfig.PruneConfig.builder()
+                .protectTokens(Math.max(1024, Math.min(8192, budget.effectiveContextTokens() / 5)))
+                .minimumTokens(Math.max(512, Math.min(2048, budget.effectiveContextTokens() / 16)))
+                .maxOutputChars(Math.max(400, agentProperties.getCompactionPruneMaxOutputChars()))
+                .build();
         return CompactionConfig.builder()
                 .triggerTokens(triggerTokens)
-                .triggerMessages(agentProperties.getCompactionTriggerMessages())
+                .triggerMessages(triggerMessages)
                 .keepTokens(keepTokens)
                 .keepMessages(agentProperties.getCompactionKeepMessages())
-                .reserved(reserved)
+                .keepTokensMin(Math.max(512, Math.min(2048, keepTokens)))
+                .keepTokensMax(Math.max(1024, Math.min(
+                        agentProperties.getCompactionKeepTokensMax(), budget.effectiveContextTokens())))
+                .keepTokensRatio(agentProperties.getCompactionKeepTokensRatio())
+                .reserved(budget.fixedOverheadTokens() + budget.safetyReserveTokens())
                 .summaryPrompt(ERP_COMPACTION_SUMMARY_PROMPT)
                 .flushBeforeCompact(false)
                 .offloadBeforeCompact(false)
+                .prune(pruneConfig)
                 .model(compactionModel)
                 .build();
     }
@@ -189,18 +364,11 @@ public class AgentCompactionService {
             int compactedMsgCount = Math.max(1, nonSummaryBefore - nonSummaryAfter);
             String newSummary = extractSummaryFromMessages(compactedMsgs);
 
-            AgentState updatedState = AgentState.builder()
+            AgentState updatedState = copyAgentState(state)
                     .sessionId(StrUtil.blankToDefault(state.getSessionId(), sessionKey))
                     .userId(StrUtil.blankToDefault(state.getUserId(), String.valueOf(userId)))
                     .summary(newSummary)
                     .context(compactedMsgs)
-                    .replyId(state.getReplyId())
-                    .curIter(state.getCurIter())
-                    .shutdownInterrupted(state.isShutdownInterrupted())
-                    .permissionContext(state.getPermissionContext())
-                    .toolContext(state.getToolContext())
-                    .tasksContext(state.getTasksContext())
-                    .planModeContext(state.getPlanModeContext())
                     .build();
 
             int prevCount = session.getCompactedCount() != null ? session.getCompactedCount() : 0;
@@ -242,17 +410,23 @@ public class AgentCompactionService {
             int keepMessages,
             String sessionKey,
             int contextWindow) {
-        int safeWindow = Math.max(4096, contextWindow);
-        int reserved = Math.min(agentProperties.getCompactionReserved(), Math.max(512, safeWindow / 4));
+        CompactionBudget budget = calculateCompactionBudget(
+                contextWindow, promptBuilder.buildSystemPrompt(null));
+        CompactionConfig.PruneConfig pruneConfig = CompactionConfig.PruneConfig.builder()
+                .protectTokens(Math.max(1024, Math.min(8192, budget.effectiveContextTokens() / 5)))
+                .minimumTokens(Math.max(512, Math.min(2048, budget.effectiveContextTokens() / 16)))
+                .maxOutputChars(Math.max(400, agentProperties.getCompactionPruneMaxOutputChars()))
+                .build();
         CompactionConfig manualConfig = CompactionConfig.builder()
                 .triggerTokens(1)
                 .triggerMessages(1)
                 .keepTokens(0)
                 .keepMessages(Math.max(0, keepMessages))
-                .reserved(reserved)
+                .reserved(budget.fixedOverheadTokens() + budget.safetyReserveTokens())
                 .summaryPrompt(ERP_COMPACTION_SUMMARY_PROMPT)
                 .flushBeforeCompact(false)
                 .offloadBeforeCompact(false)
+                .prune(pruneConfig)
                 .model(model)
                 .build();
         ConversationCompactor compactor = new ConversationCompactor(model, null);
@@ -279,9 +453,8 @@ public class AgentCompactionService {
                 ? providedModelConfig
                 : resolveActiveModelConfigQuietly();
         int contextWindow = agentModelFactory.resolveContextWindow(modelConfig);
-
-        int sysChars = promptBuilder.buildSystemPrompt(session.getProjectId()).length();
-        int sysTokens = estimateTokensFromChars(sysChars);
+        String systemPrompt = promptBuilder.buildSystemPrompt(session.getProjectId());
+        CompactionBudget budget = calculateCompactionBudget(contextWindow, systemPrompt);
 
         Optional<AgentState> stateOpt = dbAgentStateStore.loadAgentState(userId, session.getSessionKey());
         long compactedBeforeTurnId = session.getCompactedBeforeTurnId() != null
@@ -298,13 +471,12 @@ public class AgentCompactionService {
                 long rowId = row.getId() != null ? row.getId() : Long.MAX_VALUE;
                 if (compactedBeforeTurnId <= 0L || rowId > compactedBeforeTurnId) {
                     turnChars += StrUtil.nullToEmpty(row.getContentText()).length();
-                    turnChars += StrUtil.nullToEmpty(row.getThinkingText()).length();
                 }
             }
             contextTokens = estimateTokensFromChars(turnChars);
         }
 
-        int estTokens = sysTokens + contextTokens;
+        int estTokens = budget.fixedOverheadTokens() + contextTokens;
         int usedTokens = estTokens;
         int lastPromptTokens = session.getLastPromptTokens() != null ? session.getLastPromptTokens() : 0;
         long lastUsageTurnId = session.getLastUsageTurnId() != null ? session.getLastUsageTurnId() : 0L;
@@ -314,7 +486,6 @@ public class AgentCompactionService {
                 long rowId = row.getId() != null ? row.getId() : 0L;
                 if (rowId > lastUsageTurnId) {
                     trailingChars += StrUtil.nullToEmpty(row.getContentText()).length();
-                    trailingChars += StrUtil.nullToEmpty(row.getThinkingText()).length();
                 }
             }
             usedTokens = Math.max(estTokens, lastPromptTokens + estimateTokensFromChars(trailingChars));
@@ -322,6 +493,9 @@ public class AgentCompactionService {
 
         double usagePct = Math.round(
                 Math.min(100.0d, (usedTokens * 100.0d) / Math.max(1, contextWindow)) * 10.0d) / 10.0d;
+        int totalSoftThresholdTokens = budget.fixedOverheadTokens() + budget.softTriggerTokens();
+        int autoThresholdPct = Math.max(1, Math.min(100, (int) Math.round(
+                totalSoftThresholdTokens * 100.0d / Math.max(1, contextWindow))));
 
         int activeMessages = 0;
         for (ErpAgentTurnLogDO row : turnLogs) {
@@ -346,7 +520,7 @@ public class AgentCompactionService {
                 .compactedBeforeTurnId(compactedBeforeTurnId)
                 .summaryChars(summaryText.length())
                 .lastCompactedTime(session.getLastCompactedTime())
-                .autoThresholdPct(AUTO_COMPACT_THRESHOLD_PCT)
+                .autoThresholdPct(autoThresholdPct)
                 .running(running)
                 .build();
     }
@@ -482,6 +656,55 @@ public class AgentCompactionService {
             return 0;
         }
         return Math.max(1, (int) Math.ceil(charCount / 2.2d));
+    }
+
+    private AgentSessionCompactRespVO notCompacted(
+            ErpAgentSessionDO session,
+            AgentSessionStatsRespVO stats,
+            String reason) {
+        return AgentSessionCompactRespVO.builder()
+                .compacted(false)
+                .reason(reason)
+                .compactedMessages(0)
+                .beforeTokens(stats.getUsedTokens())
+                .afterTokens(stats.getUsedTokens())
+                .session(toSessionVO(session, false))
+                .stats(stats)
+                .build();
+    }
+
+    private AgentState.Builder copyAgentState(AgentState state) {
+        return AgentState.builder()
+                .sessionId(state.getSessionId())
+                .userId(state.getUserId())
+                .summary(state.getSummary())
+                .context(state.getContext())
+                .replyId(state.getReplyId())
+                .curIter(state.getCurIter())
+                .shutdownInterrupted(state.isShutdownInterrupted())
+                .permissionContext(state.getPermissionContext())
+                .toolContext(state.getToolContext())
+                .tasksContext(state.getTasksContext())
+                .planModeContext(state.getPlanModeContext());
+    }
+
+    private int resolveDynamicKeepTokens(int effectiveContextTokens) {
+        int configured = agentProperties.getCompactionKeepTokens();
+        if (configured > 0) {
+            return Math.min(configured, Math.max(0, effectiveContextTokens / 3));
+        }
+        int ratioTokens = (int) Math.floor(effectiveContextTokens * clampRatio(
+                agentProperties.getCompactionKeepTokensRatio(), 0.10d, 0.50d));
+        return Math.min(
+                agentProperties.getCompactionKeepTokensMax(),
+                Math.max(512, ratioTokens));
+    }
+
+    private double clampRatio(double value, double min, double max) {
+        if (Double.isNaN(value)) {
+            return min;
+        }
+        return Math.max(min, Math.min(max, value));
     }
 
     private ErpAiModelConfigDO resolveActiveModelConfigOrThrow() {
