@@ -29,6 +29,7 @@ export namespace ErpPurchaseReturnApi {
     discountPrice?: number; // 优惠金额
     otherPrice?: number; // 其它金额
     fileUrl?: string; // 附件地址
+    proofImages?: string[]; // 图片附件地址列表
     remark?: string; // 备注
     itemNames?: string; // 材料名称列表
     items?: PurchaseReturnItem[];

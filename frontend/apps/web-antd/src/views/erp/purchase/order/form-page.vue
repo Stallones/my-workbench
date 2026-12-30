@@ -44,7 +44,6 @@ import {
   updatePurchaseOrderStatus,
 } from '#/api/erp/purchase/order';
 import { getWarehouseSimpleList } from '#/api/erp/stock/warehouse';
-import { FileUpload } from '#/components/upload';
 import { toDateString } from '#/views/erp/construction/shared/date';
 import {
   getCreateFormProjectId,
@@ -56,9 +55,10 @@ import {
   getErrorMessage,
   loadProjectContractOptions,
   loadProjectWarehouseOptions,
-  OWNER_FILE_ACCEPT,
   toDayjs,
 } from '#/views/erp/stock/shared/owner-workbench';
+
+import ProofImageUpload from '../shared/proof-image-upload.vue';
 
 import {
   getCategoryOptions,
@@ -129,11 +129,14 @@ const header = reactive<{
   defaultTaxPercent: number;
   depositPrice: number;
   discountPercent: number;
+  discountPrice: number;
   fileUrl: string;
   invoiceType: ErpPurchaseOrderApi.InvoiceType;
   no?: string;
   orderTime?: Dayjs;
+  paymentProofImages: string[];
   projectId?: number;
+  proofImages: string[];
   remark: string;
   status?: number;
   supplierId?: number;
@@ -153,11 +156,14 @@ const header = reactive<{
   defaultTaxPercent: 0,
   accountId: undefined,
   discountPercent: 0,
+  discountPrice: 0,
   depositPrice: 0,
   arrivalDate: undefined,
   truckNo: '',
   remark: '',
   fileUrl: '',
+  proofImages: [],
+  paymentProofImages: [],
 });
 
 const items = ref<EditableOrderItem[]>([]);
@@ -222,12 +228,10 @@ const pageTitle = computed(() => {
 const hasExtraFilled = computed(() =>
   Boolean(
     header.accountId ||
-    Number(header.discountPercent || 0) > 0 ||
     Number(header.depositPrice || 0) > 0 ||
     header.arrivalDate ||
     header.truckNo.trim() ||
-    header.remark.trim() ||
-    header.fileUrl,
+    header.remark.trim(),
   ),
 );
 
@@ -261,18 +265,51 @@ const orderTotals = computed(() => {
     totalTax = round2(totalTax + tax);
   }
   const totalGross = round2(totalNet + totalTax);
-  const discountRate = Number(header.discountPercent || 0);
-  const discountPrice = round2(totalGross * (discountRate / 100));
+  const rawDiscount = Number(header.discountPrice ?? 0);
+  const discountPrice = Number.isFinite(rawDiscount) ? round2(rawDiscount) : 0;
   const payable = round2(totalGross - discountPrice);
+  const discountRate =
+    totalGross > 0 && discountPrice > 0
+      ? round2((discountPrice / totalGross) * 100)
+      : 0;
   return {
     totalCount,
     totalNet,
     totalTax,
     totalGross,
+    discountRate,
     discountPrice,
     payable,
   };
 });
+
+const discountExceedsGross = computed(
+  () => orderTotals.value.discountPrice > orderTotals.value.totalGross,
+);
+
+const discountNegative = computed(() => orderTotals.value.discountPrice < 0);
+
+const discountOverTenPercent = computed(
+  () =>
+    !discountExceedsGross.value &&
+    orderTotals.value.totalGross > 0 &&
+    orderTotals.value.discountPrice / orderTotals.value.totalGross > 0.1,
+);
+
+function handlePayableChange(val: null | number | string) {
+  const numeric = Number(val ?? 0);
+  if (!Number.isFinite(numeric)) {
+    return;
+  }
+  const gross = orderTotals.value.totalGross;
+  const clamped = Math.min(Math.max(0, round2(numeric)), gross);
+  header.discountPrice = round2(Math.max(0, gross - clamped));
+}
+
+function handleDiscountPriceChange(val: null | number | string) {
+  const numeric = Number(val ?? 0);
+  header.discountPrice = Number.isFinite(numeric) ? round2(numeric) : 0;
+}
 
 async function loadBaseOptions() {
   const [projects, accounts, warehouses] = await Promise.all([
@@ -355,11 +392,14 @@ function resetState() {
   header.defaultTaxPercent = 0;
   header.accountId = undefined;
   header.discountPercent = 0;
+  header.discountPrice = 0;
   header.depositPrice = 0;
   header.arrivalDate = undefined;
   header.truckNo = '';
   header.remark = '';
   header.fileUrl = '';
+  header.proofImages = [];
+  header.paymentProofImages = [];
   items.value = [];
   contractOptions.value = [];
   warehouseOptions.value = [];
@@ -422,14 +462,19 @@ async function initFromRoute() {
     header.truckNo = order.truckNo || '';
     header.remark = order.remark || '';
     header.fileUrl = order.fileUrl || '';
+    header.proofImages =
+      order.proofImages && order.proofImages.length > 0
+        ? [...order.proofImages]
+        : order.fileUrl
+          ? [order.fileUrl]
+          : [];
+    header.paymentProofImages = [...(order.paymentProofImages ?? [])];
     extraExpanded.value = Boolean(
       order.accountId ||
-      Number(order.discountPercent || 0) > 0 ||
       Number(order.depositPrice || 0) > 0 ||
       order.arrivalDate ||
       order.truckNo ||
-      order.remark ||
-      order.fileUrl,
+      order.remark,
     );
     items.value = orderItems.map((item) => {
       const purchasePrice = Number(item.purchasePrice ?? 0);
@@ -445,6 +490,15 @@ async function initFromRoute() {
         grossUnitPrice: round6(purchasePrice * (1 + taxPercent / 100)),
       };
     });
+    if (order.discountPrice !== undefined && order.discountPrice !== null) {
+      header.discountPrice = round2(Number(order.discountPrice));
+    } else if (Number(order.discountPercent ?? 0) > 0) {
+      header.discountPrice = round2(
+        orderTotals.value.totalGross * (Number(order.discountPercent) / 100),
+      );
+    } else {
+      header.discountPrice = 0;
+    }
     await loadProjectDependencies(order.projectId, true);
   } catch (error: unknown) {
     message.error(getErrorMessage(error, '加载采购订单失败'));
@@ -496,8 +550,10 @@ async function handleAiExtract(options: UploadRequestOption) {
   try {
     const res = await extractPurchaseFromImage(file, header.projectId);
     if (res.fileUrl) {
-      header.fileUrl = res.fileUrl;
-      extraExpanded.value = true;
+      if (!header.proofImages.includes(res.fileUrl)) {
+        header.proofImages.push(res.fileUrl);
+      }
+      header.fileUrl = header.proofImages[0] || res.fileUrl;
     }
     if (res.orderDate && dayjs(res.orderDate).isValid()) {
       header.orderTime = dayjs(res.orderDate);
@@ -861,6 +917,19 @@ function buildSavePayload(): ErpPurchaseOrderApi.PurchaseOrderSaveReq {
     },
   );
 
+  const totalGross = orderTotals.value.totalGross;
+  const discountPrice = round2(Number(header.discountPrice || 0));
+  if (!Number.isFinite(discountPrice) || discountPrice < 0) {
+    throw new Error('抹零优惠金额不能小于 0');
+  }
+  if (discountPrice > totalGross) {
+    throw new Error('抹零优惠金额不能超过含税原价合计');
+  }
+  const discountPercent =
+    totalGross > 0 && discountPrice > 0
+      ? round2((discountPrice / totalGross) * 100)
+      : 0;
+
   return {
     id: formType.value === 'edit' ? recordId.value : undefined,
     projectId: header.projectId,
@@ -871,17 +940,24 @@ function buildSavePayload(): ErpPurchaseOrderApi.PurchaseOrderSaveReq {
     orderTime: String(header.orderTime.valueOf()),
     invoiceType: header.invoiceType || 'NONE',
     defaultTaxPercent: Number(header.defaultTaxPercent ?? 0),
-    discountPercent: Number(header.discountPercent ?? 0),
+    discountPercent,
+    discountPrice,
     depositPrice: Number(header.depositPrice ?? 0),
     arrivalDate: header.arrivalDate || undefined,
     truckNo: header.truckNo.trim() || undefined,
-    fileUrl: header.fileUrl || undefined,
+    fileUrl: header.proofImages[0] || undefined,
+    proofImages: [...header.proofImages],
+    paymentProofImages: [...header.paymentProofImages],
     remark: header.remark.trim() || undefined,
     items: reqItems,
   };
 }
 
 async function handleSubmit(auditAfterSave: boolean) {
+  if (auditAfterSave && header.paymentProofImages.length === 0) {
+    message.warning('审批前请先上传至少 1 张支付截图');
+    return;
+  }
   let payload: ErpPurchaseOrderApi.PurchaseOrderSaveReq;
   try {
     payload = buildSavePayload();
@@ -1110,12 +1186,54 @@ async function handleSubmit(auditAfterSave: boolean) {
             </div>
           </div>
 
+          <!-- 常驻凭证区：支付截图（审批必填）与收据/货单（选填） -->
+          <div
+            class="mt-2 grid grid-cols-12 gap-3 border-t border-border/60 pt-2"
+          >
+            <div class="col-span-6 flex flex-col gap-1">
+              <label class="text-xs font-medium">
+                <span class="text-red-500">*</span> 支付截图
+                <Tag color="red" class="!ml-1 !mr-0 !px-1 !text-[10px] leading-4">
+                  审批必填
+                </Tag>
+              </label>
+              <ProofImageUpload
+                :model-value="header.paymentProofImages"
+                hint="审批必填，草稿可先保存；支持多张支付截图/银行回单"
+                @update:model-value="
+                  (urls) => {
+                    header.paymentProofImages = urls;
+                  }
+                "
+              />
+            </div>
+
+            <div class="col-span-6 flex flex-col gap-1">
+              <label class="text-xs font-medium">
+                收据 / 货单
+                <span class="ml-1 font-normal text-muted-foreground">
+                  （选填）
+                </span>
+              </label>
+              <ProofImageUpload
+                :model-value="header.proofImages"
+                hint="选填，支持多张；AI 识图原图自动归入此处"
+                @update:model-value="
+                  (urls) => {
+                    header.proofImages = urls;
+                    header.fileUrl = urls[0] || '';
+                  }
+                "
+              />
+            </div>
+          </div>
+
           <!-- 折叠扩展区 -->
           <div
             v-show="extraExpanded"
             class="mt-2 grid grid-cols-12 gap-2 border-t border-border/60 pt-2"
           >
-            <div class="col-span-2 flex flex-col gap-1">
+            <div class="col-span-3 flex flex-col gap-1">
               <label class="text-xs font-medium">结算账户</label>
               <Select
                 v-model:value="header.accountId"
@@ -1128,19 +1246,7 @@ async function handleSubmit(auditAfterSave: boolean) {
               />
             </div>
 
-            <div class="col-span-1 flex flex-col gap-1">
-              <label class="text-xs font-medium">优惠率(%)</label>
-              <InputNumber
-                v-model:value="header.discountPercent"
-                :min="0"
-                :max="100"
-                :precision="2"
-                size="small"
-                class="w-full"
-              />
-            </div>
-
-            <div class="col-span-1 flex flex-col gap-1">
+            <div class="col-span-2 flex flex-col gap-1">
               <label class="text-xs font-medium">定金金额</label>
               <InputNumber
                 v-model:value="header.depositPrice"
@@ -1163,7 +1269,7 @@ async function handleSubmit(auditAfterSave: boolean) {
               />
             </div>
 
-            <div class="col-span-1 flex flex-col gap-1">
+            <div class="col-span-2 flex flex-col gap-1">
               <label class="text-xs font-medium">车号</label>
               <Input
                 v-model:value="header.truckNo"
@@ -1173,24 +1279,13 @@ async function handleSubmit(auditAfterSave: boolean) {
               />
             </div>
 
-            <div class="col-span-2 flex flex-col gap-1">
+            <div class="col-span-3 flex flex-col gap-1">
               <label class="text-xs font-medium">备注</label>
               <Input
                 v-model:value="header.remark"
                 size="small"
                 allow-clear
                 placeholder="单据备注"
-              />
-            </div>
-
-            <div class="col-span-3 flex flex-col gap-1">
-              <label class="text-xs font-medium">附件</label>
-              <FileUpload
-                v-model:value="header.fileUrl"
-                :max-number="1"
-                :max-size="10"
-                :accept="OWNER_FILE_ACCEPT"
-                :show-description="false"
               />
             </div>
           </div>
@@ -1229,52 +1324,88 @@ async function handleSubmit(auditAfterSave: boolean) {
             class="flex w-[48%] min-w-0 flex-col rounded-md border border-border bg-background p-2.5"
           >
             <div
-              class="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border pb-2"
+              class="mb-2 flex shrink-0 flex-col gap-1.5 border-b border-border pb-2"
             >
-              <div
-                class="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs"
-              >
-                <span class="text-sm font-medium">
-                  订单明细（{{ items.length }} 项）
-                </span>
-                <span class="text-muted-foreground">
-                  未税
-                  <strong class="text-foreground">
-                    ¥{{ erpNumberFormatter(orderTotals.totalNet, 2) }}
-                  </strong>
-                </span>
-                <span class="text-muted-foreground">
-                  税额
-                  <strong class="text-foreground">
-                    ¥{{ erpNumberFormatter(orderTotals.totalTax, 2) }}
-                  </strong>
-                </span>
-                <span class="text-muted-foreground">
-                  含税总额
-                  <strong class="text-foreground">
-                    ¥{{ erpNumberFormatter(orderTotals.totalGross, 2) }}
-                  </strong>
-                </span>
-                <span class="text-muted-foreground">
-                  折后应付
-                  <strong class="text-primary">
-                    ¥{{ erpNumberFormatter(orderTotals.payable, 2) }}
-                  </strong>
-                </span>
-              </div>
-              <div class="flex items-center gap-1.5">
-                <Button size="small" type="dashed" @click="openAddManualModal">
-                  + 手填新辅材
-                </Button>
-                <Popconfirm
-                  title="确认清空右侧全部采购明细吗？"
-                  :disabled="items.length === 0"
-                  @confirm="items = []"
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div
+                  class="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs"
                 >
-                  <Button size="small" danger :disabled="items.length === 0">
-                    清空
+                  <span class="text-sm font-medium">
+                    订单明细（{{ items.length }} 项）
+                  </span>
+                  <span class="text-muted-foreground">
+                    未税
+                    <strong class="text-foreground">
+                      ¥{{ erpNumberFormatter(orderTotals.totalNet, 2) }}
+                    </strong>
+                  </span>
+                  <span class="text-muted-foreground">
+                    税额
+                    <strong class="text-foreground">
+                      ¥{{ erpNumberFormatter(orderTotals.totalTax, 2) }}
+                    </strong>
+                  </span>
+                  <span class="text-muted-foreground">
+                    含税原价
+                    <strong class="text-foreground">
+                      ¥{{ erpNumberFormatter(orderTotals.totalGross, 2) }}
+                    </strong>
+                  </span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <Button size="small" type="dashed" @click="openAddManualModal">
+                    + 手填新辅材
                   </Button>
-                </Popconfirm>
+                  <Popconfirm
+                    title="确认清空右侧全部采购明细吗？"
+                    :disabled="items.length === 0"
+                    @confirm="items = []"
+                  >
+                    <Button size="small" danger :disabled="items.length === 0">
+                      清空
+                    </Button>
+                  </Popconfirm>
+                </div>
+              </div>
+              <div
+                class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded bg-muted/40 px-2 py-1.5 text-xs"
+              >
+                <div class="flex items-center gap-1.5">
+                  <span class="text-muted-foreground">抹零优惠(元)</span>
+                  <InputNumber
+                    :value="header.discountPrice"
+                    :min="0"
+                    :max="orderTotals.totalGross"
+                    :precision="2"
+                    size="small"
+                    class="!w-28"
+                    @update:value="handleDiscountPriceChange"
+                  />
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <span class="font-medium text-foreground">实付总额(元)</span>
+                  <InputNumber
+                    :value="orderTotals.payable"
+                    :min="0"
+                    :max="orderTotals.totalGross"
+                    :precision="2"
+                    size="small"
+                    class="!w-32"
+                    @update:value="handlePayableChange"
+                  />
+                </div>
+                <span v-if="discountNegative" class="text-red-500">
+                  抹零金额不能小于 0
+                </span>
+                <span v-else-if="discountExceedsGross" class="text-red-500">
+                  抹零金额不能超过含税原价合计
+                </span>
+                <span
+                  v-else-if="discountOverTenPercent"
+                  class="text-amber-600"
+                >
+                  抹零超过原价 10%，请核对实付金额
+                </span>
               </div>
             </div>
 

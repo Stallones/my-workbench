@@ -51,6 +51,34 @@ public class ErpAccountRespVO {
     @ExcelProperty("持有人姓名")
     private String holderName;
 
+    @Schema(description = "开户户名", example = "某某建筑工程有限公司")
+    @ExcelProperty("开户户名")
+    private String accountHolderName;
+
+    @Schema(description = "银行账号/卡号", example = "42050123456700000123")
+    @ExcelProperty("银行账号")
+    private String bankAccountNo;
+
+    @Schema(description = "开户银行", example = "中国建设银行")
+    @ExcelProperty("开户银行")
+    private String bankName;
+
+    @Schema(description = "开户支行全称", example = "中国建设银行股份有限公司沙洋支行")
+    @ExcelProperty("开户支行")
+    private String bankBranchName;
+
+    @Schema(description = "开户省份", example = "湖北省")
+    @ExcelProperty("开户省份")
+    private String bankProvince;
+
+    @Schema(description = "开户城市/区县", example = "沙洋县")
+    @ExcelProperty("开户城市")
+    private String bankCity;
+
+    @Schema(description = "联行号（CNAPS）", example = "105537000012")
+    @ExcelProperty("联行号")
+    private String bankUnionNo;
+
     @Schema(description = "创建时间", requiredMode = Schema.RequiredMode.REQUIRED)
     @ExcelProperty("创建时间")
     private LocalDateTime createTime;

@@ -174,10 +174,6 @@ onMounted(async () => {
       label: project.name ?? `#${project.id}`,
       value: project.id as number,
     }));
-    const defaultProject = projects.find((project) => project.defaultStatus);
-    if (defaultProject?.id && summaryProjectId.value === undefined) {
-      summaryProjectId.value = defaultProject.id;
-    }
   } catch {
     projectOptions.value = [];
   }

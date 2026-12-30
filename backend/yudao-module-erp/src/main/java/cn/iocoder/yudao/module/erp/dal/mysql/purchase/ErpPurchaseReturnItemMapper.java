@@ -57,4 +57,8 @@ public interface ErpPurchaseReturnItemMapper extends BaseMapperX<ErpPurchaseRetu
     default long selectCountByBoqItemId(Long boqItemId) {
         return selectCount(ErpPurchaseReturnItemDO::getBoqItemId, boqItemId);
     }
+
+    default long selectCountByCatalogId(Long catalogId) {
+        return selectCount(ErpPurchaseReturnItemDO::getCatalogId, catalogId);
+    }
 }

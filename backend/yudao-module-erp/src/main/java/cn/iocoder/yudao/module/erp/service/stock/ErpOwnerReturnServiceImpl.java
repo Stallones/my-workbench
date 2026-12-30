@@ -282,8 +282,9 @@ public class ErpOwnerReturnServiceImpl implements ErpOwnerReturnService {
             }
         });
         docs.forEach(doc -> {
-            stockOutMapper.deleteById(doc.getId());
+            // 先删除明细再软删单头，满足 V74 复合外键 fk_souti_hdr_live
             stockOutItemMapper.deleteByOutId(doc.getId());
+            stockOutMapper.deleteById(doc.getId());
         });
     }
 

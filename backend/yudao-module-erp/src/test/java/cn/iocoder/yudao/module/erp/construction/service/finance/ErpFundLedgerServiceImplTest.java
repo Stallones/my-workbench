@@ -525,6 +525,53 @@ class ErpFundLedgerServiceImplTest {
     }
 
     @Test
+    void ledgerPage_transferWithFee_splitsFeeAsExternalExpenseAndKeepsBalanced() {
+        FundLedgerLinePageReqVO reqVO = new FundLedgerLinePageReqVO();
+        reqVO.setBeginDate(BEGIN_DATE);
+        reqVO.setEndDate(END_DATE);
+        reqVO.setSourceType("TRANSFER");
+        reqVO.setPageNo(1);
+        reqVO.setPageSize(20);
+
+        ErpFinAccountTransferDO transfer = ledgerTransfer(13L, "ZZ001", ACCOUNT_ID, 2L,
+                LocalDate.of(2026, 11, 15), "1000.000000");
+        transfer.setFeeAmount(new BigDecimal("15.000000"));
+        transfer.setPurpose("劳务费");
+        transfer.setBankTxnNo("CCB001");
+        transfer.setFromBankName("中国建设银行");
+
+        when(accountOpeningMapper.selectListAll()).thenReturn(List.of(opening("2000.000000")));
+        when(ownerReceiptMapper.selectListForLedger(null, null, null, END_DATE)).thenReturn(List.of());
+        when(paymentMapper.selectListForLedger(null, null, null, END_DATE)).thenReturn(List.of());
+        when(accountTransferMapper.selectListForLedger(null, END_DATE)).thenReturn(List.of(transfer));
+        when(otherEntryMapper.selectListForLedger(null, END_DATE)).thenReturn(List.of());
+        when(erpAdapter.getAccountMap(anyCollection())).thenReturn(Map.of(
+                ACCOUNT_ID, account(),
+                2L, ErpAccountDO.builder().id(2L).name("张三农行卡").status(0).accountType("PRIVATE").build()));
+
+        FundLedgerPageRespVO result = fundLedgerService.getFundLedgerPage(reqVO);
+
+        assertThat(result.getTotal()).isEqualTo(3L);
+        assertThat(result.getList()).extracting(FundLedgerLineRespVO::getSourceType)
+                .containsExactly("TRANSFER_OUT", "TRANSFER_IN", "TRANSFER_FEE");
+        assertThat(result.getList()).extracting(FundLedgerLineRespVO::getInternal)
+                .containsExactly(true, true, false);
+        // 转出账户 2000 - 1000 - 15 = 985；转入账户 0 + 1000 = 1000；合计期末 1985
+        assertThat(result.getList().get(0).getBalance()).isEqualByComparingTo("1000.000000");
+        assertThat(result.getList().get(1).getBalance()).isEqualByComparingTo("1000.000000");
+        assertThat(result.getList().get(2).getBalance()).isEqualByComparingTo("985.000000");
+        assertThat(result.getList().get(2).getCounterpartyName()).isEqualTo("中国建设银行");
+        assertThat(result.getList().get(2).getRemark()).contains("用途：劳务费", "流水号：CCB001");
+        assertThat(result.getTotalIncome()).isEqualByComparingTo("0.000000");
+        assertThat(result.getTotalExpense()).isEqualByComparingTo("15.000000");
+        assertThat(result.getTransferOutAmount()).isEqualByComparingTo("1000.000000");
+        assertThat(result.getTransferInAmount()).isEqualByComparingTo("1000.000000");
+        assertThat(result.getEndBalance()).isEqualByComparingTo("1985.000000");
+        assertThat(result.getBalanced()).isTrue();
+        assertThat(result.getCheckDifference()).isEqualByComparingTo("0.000000");
+    }
+
+    @Test
     void ledgerPage_projectFilterKeepsRunningBalance() {
         FundLedgerLinePageReqVO reqVO = ledgerPageReq();
         reqVO.setProjectId(9L);

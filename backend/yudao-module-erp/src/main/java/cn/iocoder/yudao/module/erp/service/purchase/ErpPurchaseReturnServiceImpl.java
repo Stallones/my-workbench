@@ -10,11 +10,13 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpDocumentAttachmentService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.payable.PaymentReservationQuery;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpDocumentEventService;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.returns.ErpPurchaseReturnPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.returns.ErpPurchaseReturnSaveReqVO;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseCatalogDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInItemDO;
@@ -115,6 +117,8 @@ public class ErpPurchaseReturnServiceImpl implements ErpPurchaseReturnService {
     private ErpPurchaseCatalogService purchaseCatalogService;
     @Resource
     private ErpProjectCostService projectCostService;
+    @Resource
+    private ErpDocumentAttachmentService documentAttachmentService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -135,11 +139,18 @@ public class ErpPurchaseReturnServiceImpl implements ErpPurchaseReturnService {
         }
 
         // 2.1 插入退货
+        List<String> attachmentUrls = PurchaseAttachmentSupport.resolveIncomingUrls(
+                createReqVO.getProofImages(), createReqVO.getFileUrl());
         ErpPurchaseReturnDO purchaseReturn = BeanUtils.toBean(createReqVO, ErpPurchaseReturnDO.class, in -> in
                 .setNo(no).setStatus(ErpAuditStatus.PROCESS.getStatus()).setContractId(contractId))
-                .setOrderNo(purchaseOrder.getNo()).setSupplierId(purchaseOrder.getSupplierId());
+                .setOrderNo(purchaseOrder.getNo()).setSupplierId(purchaseOrder.getSupplierId())
+                .setFileUrl(PurchaseAttachmentSupport.firstUrlOrNull(attachmentUrls));
         calculateTotalPrice(purchaseReturn, purchaseReturnItems);
         purchaseReturnMapper.insert(purchaseReturn);
+        if (documentAttachmentService != null && CollUtil.isNotEmpty(attachmentUrls)) {
+            documentAttachmentService.replaceAll(DocumentBizTypeConstants.PURCHASE_RETURN,
+                    purchaseReturn.getId(), PurchaseAttachmentSupport.toCreateReqs(attachmentUrls));
+        }
         // 2.2 插入退货项
         purchaseReturnItems.forEach(o -> o.setReturnId(purchaseReturn.getId()));
         purchaseReturnItemMapper.insertBatch(purchaseReturnItems);
@@ -168,11 +179,24 @@ public class ErpPurchaseReturnServiceImpl implements ErpPurchaseReturnService {
         accountService.validateAccount(updateReqVO.getAccountId());
 
         // 2.1 更新退货
+        List<String> incomingAttachments = PurchaseAttachmentSupport.resolveIncomingUrls(
+                updateReqVO.getProofImages(), updateReqVO.getFileUrl());
         ErpPurchaseReturnDO updateObj = BeanUtils.toBean(updateReqVO, ErpPurchaseReturnDO.class)
                 .setContractId(contractId)
                 .setOrderNo(purchaseOrder.getNo()).setSupplierId(purchaseOrder.getSupplierId());
+        if (incomingAttachments != null) {
+            updateObj.setFileUrl(PurchaseAttachmentSupport.firstUrlOrNull(incomingAttachments));
+        }
         calculateTotalPrice(updateObj, purchaseReturnItems);
-        purchaseReturnMapper.updateById(updateObj);
+        LambdaUpdateWrapper<ErpPurchaseReturnDO> updateWrapper = new LambdaUpdateWrapper<ErpPurchaseReturnDO>()
+                .eq(ErpPurchaseReturnDO::getId, updateReqVO.getId())
+                .set(incomingAttachments != null && incomingAttachments.isEmpty(),
+                        ErpPurchaseReturnDO::getFileUrl, null);
+        purchaseReturnMapper.update(updateObj, updateWrapper);
+        if (documentAttachmentService != null && incomingAttachments != null) {
+            documentAttachmentService.replaceAll(DocumentBizTypeConstants.PURCHASE_RETURN,
+                    updateReqVO.getId(), PurchaseAttachmentSupport.toCreateReqs(incomingAttachments));
+        }
         // 2.2 更新退货项
         updatePurchaseReturnItemList(updateReqVO.getId(), purchaseReturnItems);
 
@@ -530,8 +554,12 @@ public class ErpPurchaseReturnServiceImpl implements ErpPurchaseReturnService {
 
         // 2. 遍历删除，并记录操作日志
         purchaseReturns.forEach(purchaseReturn -> {
-            // 2.1 先删除订单项，避免活跃子项阻止表头软删
+            // 2.1 先删除订单项与附件，避免活跃子项阻止表头软删
             purchaseReturnItemMapper.deleteByReturnId(purchaseReturn.getId());
+            if (documentAttachmentService != null) {
+                documentAttachmentService.deleteByBiz(DocumentBizTypeConstants.PURCHASE_RETURN,
+                        purchaseReturn.getId());
+            }
             // 2.2 删除订单
             purchaseReturnMapper.deleteById(purchaseReturn.getId());
 

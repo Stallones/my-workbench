@@ -24,4 +24,10 @@ public class ErpAccountPageReqVO extends PageParam {
     @Schema(description = "账户类型：PUBLIC / PRIVATE", example = "PUBLIC")
     private String accountType;
 
+    @Schema(description = "开户银行", example = "中国建设银行")
+    private String bankName;
+
+    @Schema(description = "银行账号/卡号", example = "420501")
+    private String bankAccountNo;
+
 }

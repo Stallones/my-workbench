@@ -12,6 +12,14 @@ import jakarta.validation.Valid;
 public interface ErpFundTransferService {
 
     /**
+     * 获得账户转账详情（含双方银行快照与电子回单附件）
+     *
+     * @param id 转账编号
+     * @return 账户转账详情
+     */
+    FundAccountTransferRespVO getAccountTransfer(Long id);
+
+    /**
      * 获得账户转账分页
      *
      * @param pageReqVO 分页查询

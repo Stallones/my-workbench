@@ -53,6 +53,9 @@ public class ErpPurchaseReturnSaveReqVO {
     @Schema(description = "附件地址", example = "https://www.iocoder.cn")
     private String fileUrl;
 
+    @Schema(description = "单据图片附件列表（选填）")
+    private List<String> proofImages;
+
     @Schema(description = "备注", example = "你猜")
     private String remark;
 

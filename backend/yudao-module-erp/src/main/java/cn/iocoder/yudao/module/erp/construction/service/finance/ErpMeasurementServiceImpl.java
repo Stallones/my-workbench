@@ -354,17 +354,16 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
         if (!Objects.equals(measurement.getStatus(), MeasurementStatusEnum.DRAFT.getStatus())) {
             throw exception(MEASUREMENT_DELETE_FAIL_NOT_DRAFT, id);
         }
-        // 2. 带状态条件逻辑删除单头，避免并发提交后仍删除
+        // 2. 先逻辑删除草稿消耗行、明细并释放来源单（满足 V74 复合外键 fk_meas_item_hdr_live / fk_chg_meas_live / fk_dmeas_meas_live），再带状态条件删除单头
+        deleteDraftConsumptionRows(id);
+        measurementItemMapper.deleteByMeasurementId(id);
+        releaseSourceDocs(id);
         int deleted = measurementMapper.delete(new LambdaQueryWrapper<ErpFinMeasurementDO>()
                 .eq(ErpFinMeasurementDO::getId, id)
                 .eq(ErpFinMeasurementDO::getStatus, MeasurementStatusEnum.DRAFT.getStatus()));
         if (deleted == 0) {
             throw exception(MEASUREMENT_DELETE_FAIL_NOT_DRAFT, id);
         }
-        // 3. 逻辑删除明细与草稿消耗行，释放来源单回到待计量池
-        deleteDraftConsumptionRows(id);
-        measurementItemMapper.deleteByMeasurementId(id);
-        releaseSourceDocs(id);
     }
 
     @Override

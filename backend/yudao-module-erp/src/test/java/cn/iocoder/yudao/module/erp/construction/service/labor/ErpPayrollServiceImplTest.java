@@ -464,20 +464,35 @@ class ErpPayrollServiceImplTest {
 
     @Test
     void deletePayroll_clearsWorkLogItemPayrollId() {
-        when(payrollMapper.selectById(PAYROLL_ID))
+        when(payrollMapper.selectByIdForUpdate(PAYROLL_ID))
                 .thenReturn(payroll(PayrollStatusEnum.DRAFT.getStatus(), false));
         when(payrollMapper.delete(any())).thenReturn(1);
 
         payrollService.deletePayroll(PAYROLL_ID);
 
-        verify(workLogItemMapper).clearPayrollId(PAYROLL_ID);
-        verify(payrollItemMapper).deleteByPayrollId(PAYROLL_ID);
-        verify(payrollMapper).delete(any());
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(workLogItemMapper, payrollItemMapper, reimburseService, payrollMapper);
+        order.verify(workLogItemMapper).clearPayrollId(PAYROLL_ID);
+        order.verify(payrollItemMapper).deleteByPayrollId(PAYROLL_ID);
+        order.verify(reimburseService).releasePayroll(PAYROLL_ID);
+        order.verify(payrollMapper).delete(any());
     }
 
     @Test
     void deletePayroll_concurrentConfirmed_throwsAndKeepsWorkLog() {
-        when(payrollMapper.selectById(PAYROLL_ID))
+        when(payrollMapper.selectByIdForUpdate(PAYROLL_ID))
+                .thenReturn(payroll(PayrollStatusEnum.CONFIRMED.getStatus(), false));
+
+        assertThatThrownBy(() -> payrollService.deletePayroll(PAYROLL_ID))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code",
+                        cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants
+                                .PAYROLL_DELETE_FAIL_NOT_DRAFT.getCode());
+        verifyNoInteractions(workLogItemMapper, payrollItemMapper);
+    }
+
+    @Test
+    void deletePayroll_conditionalDeleteReturnsZero_throwsToRollback() {
+        when(payrollMapper.selectByIdForUpdate(PAYROLL_ID))
                 .thenReturn(payroll(PayrollStatusEnum.DRAFT.getStatus(), false));
         when(payrollMapper.delete(any())).thenReturn(0);
 
@@ -486,7 +501,6 @@ class ErpPayrollServiceImplTest {
                 .hasFieldOrPropertyWithValue("code",
                         cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants
                                 .PAYROLL_DELETE_FAIL_NOT_DRAFT.getCode());
-        verifyNoInteractions(workLogItemMapper, payrollItemMapper);
     }
 
     @Test
@@ -601,7 +615,7 @@ class ErpPayrollServiceImplTest {
 
     @Test
     void deletePayroll_releasesReimbursePayrollId() {
-        when(payrollMapper.selectById(PAYROLL_ID))
+        when(payrollMapper.selectByIdForUpdate(PAYROLL_ID))
                 .thenReturn(payroll(PayrollStatusEnum.DRAFT.getStatus(), false));
         when(payrollMapper.delete(any())).thenReturn(1);
 

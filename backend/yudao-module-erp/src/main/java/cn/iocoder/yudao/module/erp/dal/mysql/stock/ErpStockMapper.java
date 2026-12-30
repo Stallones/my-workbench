@@ -87,6 +87,13 @@ public interface ErpStockMapper extends BaseMapperX<ErpStockDO> {
                 .eq(ErpStockDO::getItemId, itemId));
     }
 
+    default long selectCountPositiveByItemKey(String itemSource, Long itemId) {
+        return selectCount(new LambdaQueryWrapperX<ErpStockDO>()
+                .eq(ErpStockDO::getItemSource, itemSource)
+                .eq(ErpStockDO::getItemId, itemId)
+                .gt(ErpStockDO::getCount, BigDecimal.ZERO));
+    }
+
     default java.util.List<ErpStockDO> selectListByProjectAndItemSource(Long projectId, Long warehouseId,
                                                                         String ownerType, String itemSource) {
         return selectList(new LambdaQueryWrapperX<ErpStockDO>()

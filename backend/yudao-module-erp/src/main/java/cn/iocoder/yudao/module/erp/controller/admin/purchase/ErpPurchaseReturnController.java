@@ -8,6 +8,8 @@ import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.collection.MapUtils;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.framework.excel.core.util.ExcelUtils;
+import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpDocumentAttachmentService;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.returns.ErpPurchaseReturnPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.returns.ErpPurchaseReturnRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.returns.ErpPurchaseReturnSaveReqVO;
@@ -17,6 +19,7 @@ import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
 import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
 import cn.iocoder.yudao.module.erp.service.purchase.ErpPurchaseReturnService;
 import cn.iocoder.yudao.module.erp.service.purchase.ErpSupplierService;
+import cn.iocoder.yudao.module.erp.service.purchase.PurchaseAttachmentSupport;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import cn.iocoder.yudao.module.system.api.user.dto.AdminUserRespDTO;
 import io.swagger.v3.oas.annotations.Operation;
@@ -48,6 +51,8 @@ public class ErpPurchaseReturnController {
     private ErpPurchaseReturnService purchaseReturnService;
     @Resource
     private ErpSupplierService supplierService;
+    @Resource
+    private ErpDocumentAttachmentService documentAttachmentService;
 
     @Resource
     private AdminUserApi adminUserApi;
@@ -99,8 +104,18 @@ public class ErpPurchaseReturnController {
             return success(null);
         }
         List<ErpPurchaseReturnItemDO> purchaseReturnItemList = purchaseReturnService.getPurchaseReturnItemListByReturnId(id);
-        return success(BeanUtils.toBean(purchaseReturn, ErpPurchaseReturnRespVO.class, purchaseReturnVO ->
-                purchaseReturnVO.setItems(BeanUtils.toBean(purchaseReturnItemList, ErpPurchaseReturnRespVO.Item.class))));
+        List<String> proofImages = PurchaseAttachmentSupport.resolveDisplayUrls(
+                documentAttachmentService != null
+                        ? documentAttachmentService.listUrlsByBiz(DocumentBizTypeConstants.PURCHASE_RETURN, id)
+                        : List.of(),
+                purchaseReturn.getFileUrl());
+        return success(BeanUtils.toBean(purchaseReturn, ErpPurchaseReturnRespVO.class, purchaseReturnVO -> {
+            purchaseReturnVO.setItems(BeanUtils.toBean(purchaseReturnItemList, ErpPurchaseReturnRespVO.Item.class));
+            purchaseReturnVO.setProofImages(proofImages);
+            if (purchaseReturnVO.getFileUrl() == null && !proofImages.isEmpty()) {
+                purchaseReturnVO.setFileUrl(proofImages.get(0));
+            }
+        }));
     }
 
     @GetMapping("/page")
@@ -137,10 +152,22 @@ public class ErpPurchaseReturnController {
         // 1.4 管理员信息
         Map<Long, AdminUserRespDTO> userMap = adminUserApi.getUserMap(
                 convertSet(pageResult.getList(), purchaseReturn -> Long.parseLong(purchaseReturn.getCreator())));
+        // 1.5 单据图片附件
+        Map<Long, List<String>> proofImagesMap = documentAttachmentService != null
+                ? documentAttachmentService.listUrlsByBizIds(
+                        DocumentBizTypeConstants.PURCHASE_RETURN,
+                        convertSet(pageResult.getList(), ErpPurchaseReturnDO::getId))
+                : Map.of();
         // 2. 开始拼接
         return BeanUtils.toBean(pageResult, ErpPurchaseReturnRespVO.class, purchaseReturn -> {
             purchaseReturn.setItems(BeanUtils.toBean(purchaseReturnItemMap.get(purchaseReturn.getId()), ErpPurchaseReturnRespVO.Item.class));
             purchaseReturn.setItemNames(CollUtil.join(purchaseReturn.getItems(), "，", ErpPurchaseReturnRespVO.Item::getItemName));
+            List<String> proofImages = PurchaseAttachmentSupport.resolveDisplayUrls(
+                    proofImagesMap.get(purchaseReturn.getId()), purchaseReturn.getFileUrl());
+            purchaseReturn.setProofImages(proofImages);
+            if (purchaseReturn.getFileUrl() == null && !proofImages.isEmpty()) {
+                purchaseReturn.setFileUrl(proofImages.get(0));
+            }
             MapUtils.findAndThen(supplierMap, purchaseReturn.getSupplierId(), supplier -> purchaseReturn.setSupplierName(supplier.getName()));
             MapUtils.findAndThen(userMap, Long.parseLong(purchaseReturn.getCreator()), user -> purchaseReturn.setCreatorName(user.getNickname()));
         });

@@ -9,9 +9,7 @@ import {
   h,
   nextTick,
   onActivated,
-  onDeactivated,
   toRaw,
-  watch,
 } from 'vue';
 import { useRoute } from 'vue-router';
 
@@ -42,12 +40,9 @@ import {
   Switch,
   Tag,
 } from 'ant-design-vue';
-import { getActivePinia } from 'pinia';
 
 import { DictTag } from '#/components/dict-tag';
 import { $t } from '#/locales';
-import { useErpProjectStore } from '#/store/erp-project';
-import { getWorkspaceFilterProjectId } from '#/views/erp/construction/shared/use-default-project';
 
 import { useVbenForm } from './form';
 
@@ -559,17 +554,6 @@ function resolveSafeRoute() {
   }
 }
 
-function resolveSafeErpProjectStore() {
-  if (!getActivePinia()) {
-    return undefined;
-  }
-  try {
-    return useErpProjectStore();
-  } catch {
-    return undefined;
-  }
-}
-
 async function applyQueryBackfill(
   formApi: any,
   queryValues: Record<string, number | string>,
@@ -577,13 +561,6 @@ async function applyQueryBackfill(
   for (const [key, val] of Object.entries(queryValues)) {
     await formApi?.setFieldValue?.(key, val);
   }
-}
-
-async function setProjectFieldValue(
-  formApi: any,
-  projectId: number | undefined,
-): Promise<void> {
-  await formApi?.setFieldValue?.('projectId', projectId);
 }
 
 async function syncLatestSubmissionValues(formApi: any): Promise<void> {
@@ -637,12 +614,8 @@ export const useVbenVxeGrid = <
     }
   }
   const hasWhitelistSchema = whitelistSchemaMap.size > 0;
-  const hasProjectFilter = schemaList.some(
-    (item: any) =>
-      item?.fieldName === 'projectId' && item?.defaultValue === undefined,
-  );
 
-  if (!formOptions || (!hasProjectFilter && !hasWhitelistSchema)) {
+  if (!formOptions || !hasWhitelistSchema) {
     return useGrid<
       T,
       ComponentType,
@@ -654,40 +627,11 @@ export const useVbenVxeGrid = <
 
   const instance = getCurrentInstance();
   const route = resolveSafeRoute();
-  const erpProjectStore = hasProjectFilter
-    ? resolveSafeErpProjectStore()
-    : undefined;
 
   let initialLoadDone = false;
-  let isActive = true;
-  let isSyncingFromStore = false;
-  let projectDirty = false;
-  let lastSyncedProjectId: number | undefined;
   let lastQuerySignature = '';
 
-  async function applyProjectFieldSafely(
-    formApi: any,
-    nextId: number | undefined,
-  ): Promise<void> {
-    isSyncingFromStore = true;
-    try {
-      await setProjectFieldValue(formApi, nextId);
-      await nextTick();
-    } finally {
-      isSyncingFromStore = false;
-    }
-  }
-
-  function normalizeProjectId(value: unknown): number | undefined {
-    if (value === undefined || value === null || value === '') {
-      return undefined;
-    }
-    const num = typeof value === 'number' ? value : Number(value);
-    return Number.isSafeInteger(num) && num > 0 ? num : undefined;
-  }
-
   const prevBeforeAutoLoad = formOptions.beforeAutoLoad;
-  const prevHandleValuesChange = formOptions.handleValuesChange;
   const enhancedOptions = {
     ...options,
     formOptions: {
@@ -697,49 +641,14 @@ export const useVbenVxeGrid = <
           route?.query as Record<string, unknown> | undefined,
           whitelistSchemaMap,
         );
-        isSyncingFromStore = true;
-        try {
-          await applyQueryBackfill(formApi, queryValues);
-
-          if (hasProjectFilter) {
-            if ('projectId' in queryValues) {
-              lastSyncedProjectId = normalizeProjectId(queryValues.projectId);
-            } else {
-              const workspaceProjectId = await getWorkspaceFilterProjectId();
-              await setProjectFieldValue(formApi, workspaceProjectId);
-              lastSyncedProjectId = workspaceProjectId;
-            }
-          }
-          await nextTick();
-        } finally {
-          isSyncingFromStore = false;
-        }
+        await applyQueryBackfill(formApi, queryValues);
+        await nextTick();
 
         lastQuerySignature = JSON.stringify(queryValues);
         if (prevBeforeAutoLoad) {
           await prevBeforeAutoLoad(formApi);
         }
         initialLoadDone = true;
-      },
-      handleValuesChange: (
-        values: any,
-        fieldsChanged: string[],
-        getFormattedValues: any,
-      ) => {
-        prevHandleValuesChange?.(values, fieldsChanged, getFormattedValues);
-        if (
-          hasProjectFilter &&
-          initialLoadDone &&
-          !isSyncingFromStore &&
-          isActive &&
-          erpProjectStore &&
-          Array.isArray(fieldsChanged) &&
-          fieldsChanged.includes('projectId')
-        ) {
-          const nextId = normalizeProjectId(values?.projectId);
-          lastSyncedProjectId = nextId;
-          erpProjectStore.setCurrentProject(nextId);
-        }
       },
     },
   };
@@ -754,91 +663,23 @@ export const useVbenVxeGrid = <
   const gridApi = gridResult[1];
 
   if (instance) {
-    onDeactivated(() => {
-      isActive = false;
-    });
-
     onActivated(async () => {
-      isActive = true;
       if (!initialLoadDone) {
         return;
-      }
-      if (hasProjectFilter && erpProjectStore && !erpProjectStore.loaded) {
-        await erpProjectStore.init();
       }
       const nextQueryValues = extractWhitelistedQuery(
         route?.query as Record<string, unknown> | undefined,
         whitelistSchemaMap,
       );
       const nextQuerySignature = JSON.stringify(nextQueryValues);
-      if (hasWhitelistSchema && nextQuerySignature !== lastQuerySignature) {
+      if (nextQuerySignature !== lastQuerySignature) {
         lastQuerySignature = nextQuerySignature;
-        isSyncingFromStore = true;
-        try {
-          await applyQueryBackfill(gridApi.formApi, nextQueryValues);
-          if (hasProjectFilter) {
-            if ('projectId' in nextQueryValues) {
-              lastSyncedProjectId = normalizeProjectId(
-                nextQueryValues.projectId,
-              );
-              projectDirty = false;
-            } else if (
-              erpProjectStore &&
-              (projectDirty ||
-                lastSyncedProjectId !== erpProjectStore.currentProjectId)
-            ) {
-              const nextId = erpProjectStore.currentProjectId;
-              await setProjectFieldValue(gridApi.formApi, nextId);
-              lastSyncedProjectId = nextId;
-              projectDirty = false;
-            }
-          }
-          await nextTick();
-        } finally {
-          isSyncingFromStore = false;
-        }
-        await syncLatestSubmissionValues(gridApi.formApi);
-        await gridApi.reload();
-        return;
-      }
-
-      if (
-        hasProjectFilter &&
-        erpProjectStore &&
-        (projectDirty ||
-          lastSyncedProjectId !== erpProjectStore.currentProjectId)
-      ) {
-        const nextId = erpProjectStore.currentProjectId;
-        lastSyncedProjectId = nextId;
-        projectDirty = false;
-        await applyProjectFieldSafely(gridApi.formApi, nextId);
+        await applyQueryBackfill(gridApi.formApi, nextQueryValues);
+        await nextTick();
         await syncLatestSubmissionValues(gridApi.formApi);
         await gridApi.reload();
       }
     });
-
-    if (hasProjectFilter && erpProjectStore) {
-      watch(
-        () => erpProjectStore.currentProjectId,
-        async (nextId) => {
-          if (!initialLoadDone) {
-            return;
-          }
-          if (nextId === lastSyncedProjectId && !projectDirty) {
-            return;
-          }
-          if (!isActive) {
-            projectDirty = true;
-            return;
-          }
-          lastSyncedProjectId = nextId;
-          projectDirty = false;
-          await applyProjectFieldSafely(gridApi.formApi, nextId);
-          await syncLatestSubmissionValues(gridApi.formApi);
-          await gridApi.reload();
-        },
-      );
-    }
   }
 
   return gridResult;

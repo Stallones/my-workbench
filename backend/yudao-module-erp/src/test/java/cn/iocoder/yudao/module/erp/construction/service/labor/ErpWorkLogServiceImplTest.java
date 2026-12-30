@@ -522,7 +522,7 @@ class ErpWorkLogServiceImplTest {
 
     @Test
     void deleteWorkLog_notDraft_throws() {
-        when(workLogMapper.selectById(WORK_LOG_ID)).thenReturn(buildWorkLog(WorkLogStatusEnum.CONFIRMED.getStatus()));
+        when(workLogMapper.selectByIdForUpdate(WORK_LOG_ID)).thenReturn(buildWorkLog(WorkLogStatusEnum.CONFIRMED.getStatus()));
 
         assertThatThrownBy(() -> workLogService.deleteWorkLog(WORK_LOG_ID))
                 .isInstanceOf(ServiceException.class)
@@ -545,13 +545,28 @@ class ErpWorkLogServiceImplTest {
 
     @Test
     void deleteWorkLog_concurrentConfirmed_throwsAndKeepsItems() {
-        when(workLogMapper.selectById(WORK_LOG_ID)).thenReturn(buildWorkLog(WorkLogStatusEnum.DRAFT.getStatus()));
-        when(workLogMapper.delete(any())).thenReturn(0);
+        when(workLogMapper.selectByIdForUpdate(WORK_LOG_ID))
+                .thenReturn(buildWorkLog(WorkLogStatusEnum.CONFIRMED.getStatus()));
 
         assertThatThrownBy(() -> workLogService.deleteWorkLog(WORK_LOG_ID))
                 .isInstanceOf(ServiceException.class)
                 .hasFieldOrPropertyWithValue("code", WORK_LOG_DELETE_FAIL_NOT_DRAFT.getCode());
         verify(workLogItemMapper, never()).deleteByLogId(any());
+    }
+
+    @Test
+    void deleteWorkLog_deletesItemsBeforeHeaderAndThrowsWhenDeleteReturnsZero() {
+        when(workLogMapper.selectByIdForUpdate(WORK_LOG_ID))
+                .thenReturn(buildWorkLog(WorkLogStatusEnum.DRAFT.getStatus()));
+        when(workLogMapper.delete(any())).thenReturn(0);
+
+        assertThatThrownBy(() -> workLogService.deleteWorkLog(WORK_LOG_ID))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", WORK_LOG_DELETE_FAIL_NOT_DRAFT.getCode());
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(workLogItemMapper, documentAttachmentService, workLogMapper);
+        order.verify(workLogItemMapper).deleteByLogId(WORK_LOG_ID);
+        order.verify(documentAttachmentService).deleteByBiz(DocumentBizTypeConstants.WORK_LOG, WORK_LOG_ID);
+        order.verify(workLogMapper).delete(any());
     }
 
     @Test

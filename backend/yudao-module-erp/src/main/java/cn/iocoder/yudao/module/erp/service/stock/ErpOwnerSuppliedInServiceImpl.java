@@ -6,6 +6,7 @@ import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpPricingItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpConstructionLogMaterialMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPricingItemService;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
@@ -67,6 +68,8 @@ public class ErpOwnerSuppliedInServiceImpl implements ErpOwnerSuppliedInService 
     private ErpProjectService projectService;
     @Resource
     private ErpCustomerService customerService;
+    @Resource
+    private ErpConstructionLogMaterialMapper constructionLogMaterialMapper;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -256,10 +259,23 @@ public class ErpOwnerSuppliedInServiceImpl implements ErpOwnerSuppliedInService 
             if (ErpAuditStatus.APPROVE.getStatus().equals(doc.getStatus())) {
                 throw exception(STOCK_IN_DELETE_FAIL_APPROVE, doc.getNo());
             }
+            if (constructionLogMaterialMapper != null) {
+                if (constructionLogMaterialMapper.selectCountBySourceStockInId(doc.getId()) > 0) {
+                    throw exception(STOCK_IN_DELETE_FAIL_USED_BY_CONSTRUCTION_LOG, doc.getNo());
+                }
+                List<ErpStockInItemDO> items = stockInItemMapper.selectListByInId(doc.getId());
+                if (CollUtil.isNotEmpty(items)) {
+                    List<Long> itemIds = convertList(items, ErpStockInItemDO::getId);
+                    if (constructionLogMaterialMapper.selectCountBySourceStockInItemIds(itemIds) > 0) {
+                        throw exception(STOCK_IN_DELETE_FAIL_USED_BY_CONSTRUCTION_LOG, doc.getNo());
+                    }
+                }
+            }
         });
         docs.forEach(doc -> {
-            stockInMapper.deleteById(doc.getId());
+            // 先删除明细再软删单头，满足 V74 复合外键 fk_sini_hdr_live
             stockInItemMapper.deleteByInId(doc.getId());
+            stockInMapper.deleteById(doc.getId());
         });
     }
 

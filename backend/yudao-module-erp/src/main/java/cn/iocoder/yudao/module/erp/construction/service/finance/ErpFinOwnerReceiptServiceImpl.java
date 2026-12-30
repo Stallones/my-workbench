@@ -212,15 +212,14 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
         if (!Objects.equals(receipt.getStatus(), OwnerReceiptStatusEnum.DRAFT.getStatus())) {
             throw exception(OWNER_RECEIPT_DELETE_FAIL_NOT_DRAFT, id);
         }
-        // 2. 带状态条件逻辑删除收款头
+        // 2. 先逻辑删除分配行（满足 V74 复合外键 fk_ralloc_rec_live），再带状态条件删除收款头；并发下 deleted == 0 触发事务回滚
+        receiptAllocationMapper.deleteByReceiptId(id);
         int deleted = ownerReceiptMapper.delete(new LambdaQueryWrapper<ErpFinOwnerReceiptDO>()
                 .eq(ErpFinOwnerReceiptDO::getId, id)
                 .eq(ErpFinOwnerReceiptDO::getStatus, OwnerReceiptStatusEnum.DRAFT.getStatus()));
         if (deleted == 0) {
             throw exception(OWNER_RECEIPT_DELETE_FAIL_NOT_DRAFT, id);
         }
-        // 3. 逻辑删除分配行
-        receiptAllocationMapper.deleteByReceiptId(id);
         // 4. 记录单据事件
         documentEventService.record(DocumentBizTypeConstants.OWNER_RECEIPT, id, "DELETE",
                 receipt.getStatus(), null, null, null, null);

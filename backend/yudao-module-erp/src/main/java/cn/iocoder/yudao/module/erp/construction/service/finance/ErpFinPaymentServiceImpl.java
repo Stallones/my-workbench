@@ -184,16 +184,15 @@ public class ErpFinPaymentServiceImpl implements ErpFinPaymentService {
         if (!Objects.equals(payment.getStatus(), PaymentStatusEnum.DRAFT.getStatus())) {
             throw exception(PAYMENT_DELETE_FAIL_NOT_DRAFT, id);
         }
-        // 2. 带状态条件逻辑删除单头
+        // 2. 先逻辑删除分摊与明细（满足 V74 复合外键 fk_pay_ip_item_live / fk_pay_item_hdr_live），再带状态条件删除单头；并发下 deleted == 0 触发事务回滚
+        paymentItemProjectMapper.deleteByPaymentId(id);
+        paymentItemMapper.deleteByPaymentId(id);
         int deleted = paymentMapper.delete(new LambdaQueryWrapper<ErpFinPaymentDO>()
                 .eq(ErpFinPaymentDO::getId, id)
                 .eq(ErpFinPaymentDO::getStatus, PaymentStatusEnum.DRAFT.getStatus()));
         if (deleted == 0) {
             throw exception(PAYMENT_DELETE_FAIL_NOT_DRAFT, id);
         }
-        // 3. 逻辑删除明细与分摊
-        paymentItemMapper.deleteByPaymentId(id);
-        paymentItemProjectMapper.deleteByPaymentId(id);
     }
 
     @Override

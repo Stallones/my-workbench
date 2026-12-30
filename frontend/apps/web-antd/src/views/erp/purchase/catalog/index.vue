@@ -75,7 +75,7 @@ async function handleToggleStatus(row: ErpPurchaseCatalogApi.Catalog) {
   }
 }
 
-/** 删除（后端校验被订单引用时拒绝） */
+/** 删除（后端校验被业务单据引用时拒绝并提示具体来源） */
 async function handleDelete(row: ErpPurchaseCatalogApi.Catalog) {
   const hideLoading = message.loading({
     content: $t('ui.actionMessage.deleting', [row.name]),
@@ -85,15 +85,6 @@ async function handleDelete(row: ErpPurchaseCatalogApi.Catalog) {
     await deletePurchaseCatalog(row.id!);
     message.success($t('ui.actionMessage.deleteSuccess', [row.name]));
     handleRefresh();
-  } catch (error: unknown) {
-    const text =
-      error !== null &&
-      typeof error === 'object' &&
-      'message' in error &&
-      typeof error.message === 'string'
-        ? error.message
-        : '删除物料清单失败';
-    message.error(text);
   } finally {
     hideLoading();
   }

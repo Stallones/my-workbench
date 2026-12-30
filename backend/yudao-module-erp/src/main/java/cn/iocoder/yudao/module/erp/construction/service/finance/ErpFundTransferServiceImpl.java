@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.erp.construction.service.finance;
 
 import cn.hutool.core.collection.CollUtil;
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpAccountDO;
@@ -29,6 +30,7 @@ import java.util.Set;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertSet;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.FIN_ACCOUNT_TRANSFER_AMOUNT_INVALID;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.FIN_ACCOUNT_TRANSFER_FEE_INVALID;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.FIN_ACCOUNT_TRANSFER_NOT_EXISTS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.FIN_ACCOUNT_TRANSFER_SAME_ACCOUNT;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.FIN_ACCOUNT_TRANSFER_VOID_FAIL_STATUS;
@@ -51,9 +53,20 @@ public class ErpFundTransferServiceImpl implements ErpFundTransferService {
     @Resource
     private ErpDocumentEventService documentEventService;
     @Resource
+    private ErpDocumentAttachmentService documentAttachmentService;
+    @Resource
     private ErpNoRedisDAO noRedisDAO;
     @Resource
     private ErpFundBalanceGuard fundBalanceGuard;
+
+    @Override
+    public FundAccountTransferRespVO getAccountTransfer(Long id) {
+        ErpFinAccountTransferDO transfer = accountTransferMapper.selectById(id);
+        if (transfer == null) {
+            return null;
+        }
+        return buildAccountTransferRespVOList(List.of(transfer)).get(0);
+    }
 
     @Override
     public PageResult<FundAccountTransferRespVO> getAccountTransferPage(
@@ -65,7 +78,7 @@ public class ErpFundTransferServiceImpl implements ErpFundTransferService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long createAccountTransfer(FundAccountTransferSaveReqVO createReqVO) {
-        // 1. 转出/转入不能相同，金额必须大于 0
+        // 1. 转出/转入不能相同，金额必须大于 0，手续费不能为负
         if (Objects.equals(createReqVO.getFromAccountId(), createReqVO.getToAccountId())) {
             throw exception(FIN_ACCOUNT_TRANSFER_SAME_ACCOUNT);
         }
@@ -74,22 +87,46 @@ public class ErpFundTransferServiceImpl implements ErpFundTransferService {
         if (createReqVO.getAmount() == null || amount.signum() <= 0) {
             throw exception(FIN_ACCOUNT_TRANSFER_AMOUNT_INVALID);
         }
-        // 2. 两个账户均存在且启用
+        if (createReqVO.getFeeAmount() != null && createReqVO.getFeeAmount().signum() < 0) {
+            throw exception(FIN_ACCOUNT_TRANSFER_FEE_INVALID);
+        }
+        BigDecimal feeAmount = normalizeAmount(createReqVO.getFeeAmount());
+        // 2. 两个账户均存在且启用；公户余额校验包含手续费
         erpAdapter.validateAccount(createReqVO.getFromAccountId());
         erpAdapter.validateAccount(createReqVO.getToAccountId());
-        fundBalanceGuard.validateSufficient(createReqVO.getFromAccountId(), amount,
+        fundBalanceGuard.validateSufficient(createReqVO.getFromAccountId(), amount.add(feeAmount),
                 createReqVO.getTransferDate());
-        // 3. 插入转账，保存即生效
+        ErpAccountDO fromAccount = erpAdapter.getAccount(createReqVO.getFromAccountId());
+        ErpAccountDO toAccount = erpAdapter.getAccount(createReqVO.getToAccountId());
+        // 3. 插入转账，保存即生效（固化双方银行信息快照）
         ErpFinAccountTransferDO transfer = new ErpFinAccountTransferDO();
         transfer.setNo(noRedisDAO.generate(ErpNoRedisDAO.ACCOUNT_TRANSFER_NO_PREFIX));
         transfer.setFromAccountId(createReqVO.getFromAccountId());
         transfer.setToAccountId(createReqVO.getToAccountId());
         transfer.setTransferDate(createReqVO.getTransferDate());
         transfer.setAmount(amount);
+        transfer.setFeeAmount(feeAmount);
+        transfer.setPurpose(StrUtil.trimToNull(createReqVO.getPurpose()));
+        transfer.setBankTxnNo(StrUtil.trimToNull(createReqVO.getBankTxnNo()));
+        transfer.setCrossBank(resolveCrossBank(createReqVO.getCrossBank(), fromAccount, toAccount));
+        applyFromBankSnapshot(transfer, fromAccount);
+        applyToBankSnapshot(transfer, toAccount);
         transfer.setStatus(ErpFinAccountTransferMapper.STATUS_ACTIVE);
-        transfer.setRemark(createReqVO.getRemark());
+        transfer.setRemark(StrUtil.trimToNull(createReqVO.getRemark()));
         accountTransferMapper.insert(transfer);
-        // 4. 记录单据事件
+        // 4. 电子回单附件统一写入 erp_fin_attachment（遵守 STO-2 单写者）
+        if (CollUtil.isNotEmpty(createReqVO.getReceiptUrls())) {
+            List<DocumentAttachmentCreateReq> reqs = createReqVO.getReceiptUrls().stream()
+                    .map(StrUtil::trimToNull)
+                    .filter(Objects::nonNull)
+                    .map(url -> DocumentAttachmentCreateReq.from(null, url, null, null, null))
+                    .toList();
+            if (CollUtil.isNotEmpty(reqs)) {
+                documentAttachmentService.appendAll(
+                        DocumentBizTypeConstants.ACCOUNT_TRANSFER, transfer.getId(), reqs);
+            }
+        }
+        // 5. 记录单据事件
         documentEventService.record(DocumentBizTypeConstants.ACCOUNT_TRANSFER, transfer.getId(), "CREATE",
                 null, ErpFinAccountTransferMapper.STATUS_ACTIVE, null, null, null);
         return transfer.getId();
@@ -107,7 +144,8 @@ public class ErpFundTransferServiceImpl implements ErpFundTransferService {
         if (!Objects.equals(fromStatus, ErpFinAccountTransferMapper.STATUS_ACTIVE)) {
             throw exception(FIN_ACCOUNT_TRANSFER_VOID_FAIL_STATUS, id);
         }
-        // 2. 撤回并软删除转账（不保留作废状态）
+        // 2. 同步清理回单附件并软删除转账（不保留作废状态）
+        documentAttachmentService.deleteByBiz(DocumentBizTypeConstants.ACCOUNT_TRANSFER, id);
         accountTransferMapper.deleteById(id);
         // 3. 记录单据事件
         documentEventService.record(DocumentBizTypeConstants.ACCOUNT_TRANSFER, id, "DELETE",
@@ -120,16 +158,64 @@ public class ErpFundTransferServiceImpl implements ErpFundTransferService {
             return Collections.emptyList();
         }
         Map<Long, ErpAccountDO> accountMap = erpAdapter.getAccountMap(buildAccountIds(list));
+        Set<Long> transferIds = convertSet(list, ErpFinAccountTransferDO::getId);
+        Map<Long, List<String>> receiptUrlsMap = documentAttachmentService.listUrlsByBizIds(
+                DocumentBizTypeConstants.ACCOUNT_TRANSFER, transferIds);
         return BeanUtils.toBean(list, FundAccountTransferRespVO.class, vo -> {
             ErpAccountDO fromAccount = accountMap.get(vo.getFromAccountId());
             if (fromAccount != null) {
                 vo.setFromAccountName(fromAccount.getName());
+                vo.setFromAccountType(fromAccount.getAccountType());
             }
             ErpAccountDO toAccount = accountMap.get(vo.getToAccountId());
             if (toAccount != null) {
                 vo.setToAccountName(toAccount.getName());
+                vo.setToAccountType(toAccount.getAccountType());
             }
+            if (vo.getFeeAmount() == null) {
+                vo.setFeeAmount(BigDecimal.ZERO.setScale(AMOUNT_SCALE, RoundingMode.HALF_UP));
+            }
+            List<String> urls = receiptUrlsMap != null ? receiptUrlsMap.get(vo.getId()) : null;
+            vo.setReceiptUrls(urls != null ? urls : Collections.emptyList());
         });
+    }
+
+    private static Boolean resolveCrossBank(Boolean requested, ErpAccountDO fromAccount, ErpAccountDO toAccount) {
+        if (requested != null) {
+            return requested;
+        }
+        String fromBank = fromAccount != null ? StrUtil.trimToNull(fromAccount.getBankName()) : null;
+        String toBank = toAccount != null ? StrUtil.trimToNull(toAccount.getBankName()) : null;
+        if (fromBank == null || toBank == null) {
+            return null;
+        }
+        return !fromBank.equals(toBank);
+    }
+
+    private static void applyFromBankSnapshot(ErpFinAccountTransferDO transfer, ErpAccountDO account) {
+        if (account == null) {
+            return;
+        }
+        transfer.setFromAccountHolderName(account.getAccountHolderName());
+        transfer.setFromBankAccountNo(account.getBankAccountNo());
+        transfer.setFromBankName(account.getBankName());
+        transfer.setFromBankBranchName(account.getBankBranchName());
+        transfer.setFromBankProvince(account.getBankProvince());
+        transfer.setFromBankCity(account.getBankCity());
+        transfer.setFromBankUnionNo(account.getBankUnionNo());
+    }
+
+    private static void applyToBankSnapshot(ErpFinAccountTransferDO transfer, ErpAccountDO account) {
+        if (account == null) {
+            return;
+        }
+        transfer.setToAccountHolderName(account.getAccountHolderName());
+        transfer.setToBankAccountNo(account.getBankAccountNo());
+        transfer.setToBankName(account.getBankName());
+        transfer.setToBankBranchName(account.getBankBranchName());
+        transfer.setToBankProvince(account.getBankProvince());
+        transfer.setToBankCity(account.getBankCity());
+        transfer.setToBankUnionNo(account.getBankUnionNo());
     }
 
     private static Set<Long> buildAccountIds(List<ErpFinAccountTransferDO> list) {

@@ -166,21 +166,20 @@ public class ErpWorkLogServiceImpl implements ErpWorkLogService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteWorkLog(Long id) {
-        // 1. 校验存在且为草稿
-        ErpWorkLogDO workLog = validateWorkLogExists(id);
+        // 1. 行锁校验存在且为草稿，避免并发确认后仍删除明细
+        ErpWorkLogDO workLog = validateWorkLogExistsForUpdate(id);
         if (!Objects.equals(workLog.getStatus(), WorkLogStatusEnum.DRAFT.getStatus())) {
             throw exception(WORK_LOG_DELETE_FAIL_NOT_DRAFT, id);
         }
-        // 2. 带状态条件逻辑删除单头，避免并发确认后仍删除
+        // 2. 先逻辑删除明细与附件（满足 V74 复合外键 fk_wlog_item_hdr_live），再带状态条件删除单头；并发下 deleted == 0 触发事务回滚
+        workLogItemMapper.deleteByLogId(id);
+        documentAttachmentService.deleteByBiz(DocumentBizTypeConstants.WORK_LOG, id);
         int deleted = workLogMapper.delete(new LambdaQueryWrapper<ErpWorkLogDO>()
                 .eq(ErpWorkLogDO::getId, id)
                 .eq(ErpWorkLogDO::getStatus, WorkLogStatusEnum.DRAFT.getStatus()));
         if (deleted == 0) {
             throw exception(WORK_LOG_DELETE_FAIL_NOT_DRAFT, id);
         }
-        // 3. 逻辑删除明细与附件
-        workLogItemMapper.deleteByLogId(id);
-        documentAttachmentService.deleteByBiz(DocumentBizTypeConstants.WORK_LOG, id);
     }
 
     @Override

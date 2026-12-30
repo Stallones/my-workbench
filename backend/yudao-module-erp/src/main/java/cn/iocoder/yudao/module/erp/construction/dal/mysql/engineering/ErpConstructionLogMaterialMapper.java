@@ -41,4 +41,19 @@ public interface ErpConstructionLogMaterialMapper extends BaseMapperX<ErpConstru
         return delete(ErpConstructionLogMaterialDO::getLogId, logId);
     }
 
+    default long selectCountBySourceStockInId(Long stockInId) {
+        if (stockInId == null) {
+            return 0L;
+        }
+        return selectCount(ErpConstructionLogMaterialDO::getSourceStockInId, stockInId);
+    }
+
+    default long selectCountBySourceStockInItemIds(Collection<Long> stockInItemIds) {
+        if (CollUtil.isEmpty(stockInItemIds)) {
+            return 0L;
+        }
+        return selectCount(new LambdaQueryWrapperX<ErpConstructionLogMaterialDO>()
+                .in(ErpConstructionLogMaterialDO::getSourceStockInItemId, stockInItemIds));
+    }
+
 }

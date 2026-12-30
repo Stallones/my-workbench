@@ -21,6 +21,7 @@ import {
 } from '#/api/erp/purchase/return';
 import { applyDefaultProjectToForm } from '#/views/erp/construction/shared/use-default-project';
 
+import ProofImageUpload from '../../shared/proof-image-upload.vue';
 import { useFormSchema } from '../data';
 import ItemForm from './item-form.vue';
 import PurchaseInSelect from './purchase-in-select.vue';
@@ -31,6 +32,7 @@ const formData = ref<
     accountId?: number;
     discountPercent?: number;
     fileUrl?: string;
+    proofImages?: string[];
     purchaseIn?: ErpPurchaseInApi.PurchaseIn;
     orderId?: number;
     orderNo?: string;
@@ -43,6 +45,7 @@ const formData = ref<
   returnTime: undefined,
   remark: undefined,
   fileUrl: undefined,
+  proofImages: [],
   discountPercent: 0,
   supplierId: undefined,
   discountPrice: 0,
@@ -130,6 +133,12 @@ function handleUpdatePurchaseIn(purchaseIn: ErpPurchaseInApi.PurchaseIn) {
     remark: purchaseIn.remark!,
     discountPercent: purchaseIn.discountPercent!,
     fileUrl: purchaseIn.fileUrl!,
+    proofImages:
+      purchaseIn.proofImages && purchaseIn.proofImages.length > 0
+        ? [...purchaseIn.proofImages]
+        : purchaseIn.fileUrl
+          ? [purchaseIn.fileUrl]
+          : [],
   };
   // 将以原采购入库行为基础生成退货行（需指定 sourcePurchaseInItemId）
   formData.value.items = (purchaseIn.items || [])
@@ -175,6 +184,8 @@ const [Modal, modalApi] = useVbenModal({
     // 提交表单
     const data =
       (await formApi.getValues()) as ErpPurchaseReturnApi.PurchaseReturn;
+    data.proofImages = [...(formData.value.proofImages ?? [])];
+    data.fileUrl = data.proofImages[0] || undefined;
     try {
       await (formType.value === 'create'
         ? createPurchaseReturn(data)
@@ -209,7 +220,16 @@ const [Modal, modalApi] = useVbenModal({
     }
     modalApi.lock();
     try {
-      formData.value = await getPurchaseReturn(data.id);
+      const detail = await getPurchaseReturn(data.id);
+      formData.value = {
+        ...detail,
+        proofImages:
+          detail.proofImages && detail.proofImages.length > 0
+            ? [...detail.proofImages]
+            : detail.fileUrl
+              ? [detail.fileUrl]
+              : [],
+      };
       // 设置到 values
       await formApi.setValues(formData.value, false);
     } finally {
@@ -245,6 +265,18 @@ const [Modal, modalApi] = useVbenModal({
           :in-no="formData?.orderNo"
           :disabled="formType === 'detail'"
           @update:in="handleUpdatePurchaseIn"
+        />
+      </template>
+      <template #fileUrl>
+        <ProofImageUpload
+          :model-value="formData?.proofImages ?? []"
+          :disabled="formType === 'detail'"
+          @update:model-value="
+            (urls) => {
+              formData.proofImages = urls;
+              formData.fileUrl = urls[0] || undefined;
+            }
+          "
         />
       </template>
     </Form>

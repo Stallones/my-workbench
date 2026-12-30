@@ -33,6 +33,7 @@ import {
   getCategoryOptions,
   MATERIAL_CATEGORY_FALLBACK,
 } from '../../catalog/data';
+import ProofImagePreview from '../../shared/proof-image-preview.vue';
 import { formatPurchaseCount, getInvoiceTypeOptions } from '../data';
 
 const emit = defineEmits<{
@@ -87,6 +88,7 @@ const header = reactive<{
   no?: string;
   orderTime?: Date | string;
   projectId?: number;
+  proofImages: string[];
   remark: string;
   status?: number;
   supplierName?: string;
@@ -100,6 +102,7 @@ const header = reactive<{
   truckNo: '',
   remark: '',
   fileUrl: '',
+  proofImages: [],
 });
 
 const projectOptions = ref<SelectOptionItem[]>([]);
@@ -173,14 +176,17 @@ const orderTotals = computed(() => {
     totalTax = round2(totalTax + tax);
   }
   const totalGross = round2(totalNet + totalTax);
-  const discountPrice = round2(
-    totalGross * (Number(header.discountPercent || 0) / 100),
-  );
+  const discountPrice =
+    detailRecord.value?.discountPrice !== undefined &&
+    detailRecord.value?.discountPrice !== null
+      ? round2(Number(detailRecord.value.discountPrice))
+      : round2(totalGross * (Number(header.discountPercent || 0) / 100));
   const payable = round2(totalGross - discountPrice);
   return {
     totalNet,
     totalTax,
     totalGross,
+    discountPrice,
     payable,
   };
 });
@@ -254,6 +260,7 @@ function resetState() {
   header.truckNo = '';
   header.remark = '';
   header.fileUrl = '';
+  header.proofImages = [];
   contractOptions.value = [];
   warehouseOptions.value = [];
 }
@@ -320,6 +327,12 @@ const [Drawer, drawerApi] = useVbenDrawer({
       header.truckNo = order.truckNo || '';
       header.remark = order.remark || '';
       header.fileUrl = order.fileUrl || '';
+      header.proofImages =
+        order.proofImages && order.proofImages.length > 0
+          ? [...order.proofImages]
+          : order.fileUrl
+            ? [order.fileUrl]
+            : [];
 
       if (order.projectId) {
         const [contracts, warehouseRes] = await Promise.all([
@@ -367,7 +380,7 @@ defineExpose({ drawerApi });
             {{ header.status === 20 ? '已审批' : '草稿' }}
           </Tag>
         </Descriptions.Item>
-        <Descriptions.Item label="价税合计（折后应付）">
+        <Descriptions.Item label="实付总额（折后应付）">
           <span class="font-semibold text-primary">
             ¥{{
               erpNumberFormatter(
@@ -417,12 +430,25 @@ defineExpose({ drawerApi });
             )
           }}
         </Descriptions.Item>
-        <Descriptions.Item label="优惠率 / 定金">
-          {{ header.discountPercent }}% / ¥{{
-            erpNumberFormatter(header.depositPrice, 2)
-          }}
+        <Descriptions.Item label="含税原价 / 抹零优惠">
+          ¥{{ erpNumberFormatter(orderTotals.totalGross, 2) }} /
+          <span
+            :class="
+              Number(detailRecord?.discountPrice ?? 0) > 0
+                ? 'font-medium text-amber-600'
+                : ''
+            "
+          >
+            ¥{{
+              erpNumberFormatter(
+                detailRecord?.discountPrice ?? orderTotals.discountPrice,
+                2,
+              )
+            }}
+          </span>
         </Descriptions.Item>
-        <Descriptions.Item label="结算账户">
+        <Descriptions.Item label="定金 / 结算账户">
+          ¥{{ erpNumberFormatter(header.depositPrice, 2) }} /
           {{ resolveOptionLabel(accountOptions, header.accountId) }}
         </Descriptions.Item>
         <Descriptions.Item label="到场日 / 车号">
@@ -431,15 +457,24 @@ defineExpose({ drawerApi });
         <Descriptions.Item label="备注">
           {{ header.remark || '-' }}
         </Descriptions.Item>
-        <Descriptions.Item v-if="header.fileUrl" label="附件" :span="2">
-          <a
-            :href="header.fileUrl"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="text-primary underline"
-          >
-            查看 / 下载附件
-          </a>
+        <Descriptions.Item label="支付截图" :span="2">
+          <ProofImagePreview
+            v-if="detailRecord?.paymentProofImages?.length"
+            :urls="detailRecord.paymentProofImages"
+            :size="72"
+          />
+          <Tag v-else color="warning">未上传</Tag>
+        </Descriptions.Item>
+        <Descriptions.Item
+          v-if="header.proofImages.length > 0 || header.fileUrl"
+          label="收据 / 货单"
+          :span="2"
+        >
+          <ProofImagePreview
+            :urls="header.proofImages"
+            :fallback-url="header.fileUrl"
+            :size="72"
+          />
         </Descriptions.Item>
       </Descriptions>
 

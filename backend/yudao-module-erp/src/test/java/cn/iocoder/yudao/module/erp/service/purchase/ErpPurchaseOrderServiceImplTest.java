@@ -4,6 +4,8 @@ import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectWarehouseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
+import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpDocumentAttachmentService;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.order.ErpPurchaseOrderItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.order.ErpPurchaseOrderSaveReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseCatalogDO;
@@ -40,6 +42,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.PURCHASE_CATALOG_DISABLED;
 import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.PURCHASE_ORDER_DELETE_FAIL_EXISTS_IN;
 import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.PURCHASE_ORDER_DELETE_FAIL_EXISTS_RETURN;
+import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.PURCHASE_ORDER_DISCOUNT_PRICE_INVALID;
+import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.PURCHASE_ORDER_PAYMENT_PROOF_REQUIRED;
 import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.PURCHASE_ORDER_PROCESS_FAIL_IN_APPROVED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -87,6 +91,8 @@ class ErpPurchaseOrderServiceImplTest {
     private ErpProjectWarehouseMapper projectWarehouseMapper;
     @Mock
     private ErpPurchaseCatalogService purchaseCatalogService;
+    @Mock
+    private ErpDocumentAttachmentService documentAttachmentService;
     @Mock
     private ErpPurchaseInService purchaseInService;
 
@@ -249,6 +255,8 @@ class ErpPurchaseOrderServiceImplTest {
                 .setTotalPrice(new BigDecimal("55.00")).setTaxPrice(new BigDecimal("7.15"));
         when(purchaseOrderMapper.selectByIdForUpdate(ORDER_ID)).thenReturn(order);
         when(purchaseOrderItemMapper.selectListByOrderId(ORDER_ID)).thenReturn(List.of(item));
+        when(documentAttachmentService.hasAttachments(
+                DocumentBizTypeConstants.PURCHASE_ORDER_PAYMENT_PROOF, ORDER_ID)).thenReturn(true);
         when(purchaseOrderMapper.updateByIdAndStatus(eq(ORDER_ID),
                 eq(ErpAuditStatus.PROCESS.getStatus()), any())).thenReturn(1);
 
@@ -595,6 +603,115 @@ class ErpPurchaseOrderServiceImplTest {
                 .hasFieldOrPropertyWithValue("code", PURCHASE_ORDER_DELETE_FAIL_EXISTS_RETURN.getCode());
         verify(purchaseOrderItemMapper, never()).deleteByOrderId(ORDER_ID);
         verify(purchaseOrderMapper, never()).deleteById(ORDER_ID);
+    }
+
+    @Test
+    void approve_withoutPaymentProof_rejected() {
+        ErpPurchaseOrderDO order = buildOrder(10, "CGDD0013");
+        ErpPurchaseOrderItemDO item = new ErpPurchaseOrderItemDO().setId(1L)
+                .setCatalogId(55L).setPurchasePrice(new BigDecimal("100.00"))
+                .setTaxPercent(BigDecimal.ZERO).setCount(BigDecimal.ONE)
+                .setTotalPrice(new BigDecimal("100.00")).setTaxPrice(BigDecimal.ZERO);
+        when(purchaseOrderMapper.selectByIdForUpdate(ORDER_ID)).thenReturn(order);
+        when(purchaseOrderItemMapper.selectListByOrderId(ORDER_ID)).thenReturn(List.of(item));
+        when(documentAttachmentService.hasAttachments(
+                DocumentBizTypeConstants.PURCHASE_ORDER_PAYMENT_PROOF, ORDER_ID)).thenReturn(false);
+
+        assertThatThrownBy(() -> purchaseOrderService.updatePurchaseOrderStatus(
+                ORDER_ID, ErpAuditStatus.APPROVE.getStatus()))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PURCHASE_ORDER_PAYMENT_PROOF_REQUIRED.getCode());
+        verify(purchaseOrderMapper, never()).updateByIdAndStatus(any(), any(), any());
+    }
+
+    @Test
+    void create_withExplicitDiscountPrice_preservesExactAmount() {
+        when(noRedisDAO.generate(ErpNoRedisDAO.PURCHASE_ORDER_NO_PREFIX)).thenReturn("CGDD0014");
+        when(projectWarehouseMapper.selectByProjectIdAndWarehouseId(PROJECT_ID, WAREHOUSE_ID))
+                .thenReturn(new ErpProjectWarehouseDO());
+        ErpPurchaseCatalogDO catalog = new ErpPurchaseCatalogDO().setId(CATALOG_ID).setCode("CGQD0014")
+                .setCategory("OTHER").setName("水阀").setSpec("DN50").setUnit("个")
+                .setSupplierId(SUPPLIER_ID).setRefUnitPrice(new BigDecimal("1238.50"))
+                .setDefaultInvoiceType("NONE").setDefaultTaxPercent(BigDecimal.ZERO).setStatus(0);
+        when(purchaseCatalogService.validatePurchaseCatalogUsable(CATALOG_ID)).thenReturn(catalog);
+
+        ErpPurchaseOrderSaveReqVO reqVO = buildOrderReqVO();
+        reqVO.setInvoiceType("NONE");
+        reqVO.setDefaultTaxPercent(BigDecimal.ZERO);
+        reqVO.setDiscountPrice(new BigDecimal("38.50"));
+        ErpPurchaseOrderSaveReqVO.Item item = new ErpPurchaseOrderSaveReqVO.Item();
+        item.setCatalogId(CATALOG_ID);
+        item.setCount(BigDecimal.ONE);
+        item.setPurchasePrice(new BigDecimal("1238.50"));
+        item.setTaxPercent(BigDecimal.ZERO);
+        reqVO.setItems(List.of(item));
+
+        purchaseOrderService.createPurchaseOrder(reqVO);
+
+        ArgumentCaptor<ErpPurchaseOrderDO> captor = ArgumentCaptor.forClass(ErpPurchaseOrderDO.class);
+        verify(purchaseOrderMapper).insert(captor.capture());
+        ErpPurchaseOrderDO saved = captor.getValue();
+        assertThat(saved.getTotalProductPrice()).isEqualByComparingTo("1238.50");
+        assertThat(saved.getDiscountPrice()).isEqualByComparingTo("38.50");
+        assertThat(saved.getTotalPrice()).isEqualByComparingTo("1200.00");
+        assertThat(saved.getDiscountPercent()).isEqualByComparingTo("3.11");
+    }
+
+    @Test
+    void create_withInvalidDiscountPrice_rejected() {
+        when(noRedisDAO.generate(ErpNoRedisDAO.PURCHASE_ORDER_NO_PREFIX)).thenReturn("CGDD0015");
+        when(projectWarehouseMapper.selectByProjectIdAndWarehouseId(PROJECT_ID, WAREHOUSE_ID))
+                .thenReturn(new ErpProjectWarehouseDO());
+        ErpPurchaseCatalogDO catalog = new ErpPurchaseCatalogDO().setId(CATALOG_ID).setCode("CGQD0015")
+                .setCategory("OTHER").setName("水阀").setSpec("DN50").setUnit("个")
+                .setSupplierId(SUPPLIER_ID).setRefUnitPrice(new BigDecimal("100.00"))
+                .setDefaultInvoiceType("NONE").setDefaultTaxPercent(BigDecimal.ZERO).setStatus(0);
+        when(purchaseCatalogService.validatePurchaseCatalogUsable(CATALOG_ID)).thenReturn(catalog);
+
+        ErpPurchaseOrderSaveReqVO reqVO = buildOrderReqVO();
+        reqVO.setInvoiceType("NONE");
+        reqVO.setDefaultTaxPercent(BigDecimal.ZERO);
+        reqVO.setDiscountPrice(new BigDecimal("120.00"));
+        ErpPurchaseOrderSaveReqVO.Item item = new ErpPurchaseOrderSaveReqVO.Item();
+        item.setCatalogId(CATALOG_ID);
+        item.setCount(BigDecimal.ONE);
+        item.setPurchasePrice(new BigDecimal("100.00"));
+        item.setTaxPercent(BigDecimal.ZERO);
+        reqVO.setItems(List.of(item));
+
+        assertThatThrownBy(() -> purchaseOrderService.createPurchaseOrder(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PURCHASE_ORDER_DISCOUNT_PRICE_INVALID.getCode());
+        verify(purchaseOrderMapper, never()).insert(any(ErpPurchaseOrderDO.class));
+    }
+
+    @Test
+    void createAndDelete_persistsAndDeletesSeparateAttachmentBizTypes() {
+        when(noRedisDAO.generate(ErpNoRedisDAO.PURCHASE_ORDER_NO_PREFIX)).thenReturn("CGDD0016");
+        when(projectWarehouseMapper.selectByProjectIdAndWarehouseId(PROJECT_ID, WAREHOUSE_ID))
+                .thenReturn(new ErpProjectWarehouseDO());
+        when(purchaseOrderMapper.insert(any(ErpPurchaseOrderDO.class))).thenAnswer(invocation -> {
+            ErpPurchaseOrderDO order = invocation.getArgument(0);
+            order.setId(ORDER_ID);
+            return 1;
+        });
+
+        ErpPurchaseOrderSaveReqVO reqVO = buildOrderReqVO();
+        reqVO.setProofImages(List.of("https://oss.example.com/receipt.png"));
+        reqVO.setPaymentProofImages(List.of("https://oss.example.com/pay.png"));
+        purchaseOrderService.createPurchaseOrder(reqVO);
+
+        verify(documentAttachmentService).replaceAll(eq(DocumentBizTypeConstants.PURCHASE_ORDER),
+                eq(ORDER_ID), anyList());
+        verify(documentAttachmentService).replaceAll(eq(DocumentBizTypeConstants.PURCHASE_ORDER_PAYMENT_PROOF),
+                eq(ORDER_ID), anyList());
+
+        ErpPurchaseOrderDO existing = buildOrder(ErpAuditStatus.PROCESS.getStatus(), "CGDD0016");
+        when(purchaseOrderMapper.selectByIds(List.of(ORDER_ID))).thenReturn(List.of(existing));
+        purchaseOrderService.deletePurchaseOrder(List.of(ORDER_ID));
+
+        verify(documentAttachmentService).deleteByBiz(DocumentBizTypeConstants.PURCHASE_ORDER, ORDER_ID);
+        verify(documentAttachmentService).deleteByBiz(DocumentBizTypeConstants.PURCHASE_ORDER_PAYMENT_PROOF, ORDER_ID);
     }
 
     // ==================== helper ====================

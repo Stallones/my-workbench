@@ -243,6 +243,20 @@ class RepositoryInvariantsTest {
         assertThat(findGitignoreSecretBoundaryViolations(gitignore)).isEmpty();
     }
 
+    @Test
+    void aiOperatorRedline_v78RevokesAndSubsequentMigrationsDoNotRegrantForbiddenPermissions() throws IOException {
+        Path repoRoot = resolveRepoRoot();
+        Path migrationDir = repoRoot.resolve("backend/yudao-server/src/main/resources/db/migration");
+        Map<String, String> migrations = new TreeMap<>();
+        try (Stream<Path> files = Files.list(migrationDir)) {
+            for (Path file : files.filter(p -> Files.isRegularFile(p) && p.getFileName().toString().endsWith(".sql")).sorted().toList()) {
+                migrations.put(file.getFileName().toString(), Files.readString(file, StandardCharsets.UTF_8));
+            }
+        }
+
+        assertThat(findAiOperatorRedlineViolations(migrations)).isEmpty();
+    }
+
     // ========== 2. Negative Self-Tests (Proving Each Enforcer Catches Real Violations) ==========
 
     @Test
@@ -554,6 +568,41 @@ class RepositoryInvariantsTest {
                 .hasSize(2)
                 .anyMatch(msg -> msg.contains(".local"))
                 .anyMatch(msg -> msg.contains("_ref"));
+    }
+
+    @Test
+    void negativeSelfTest_aiOperatorRedline_catchesMissingV78RevokeOrRegrant() {
+        Map<String, String> missingRevoke = Map.of(
+                "V78__erp_ai_operator_permission_tighten.sql",
+                "UPDATE system_role_menu rm SET deleted = 1 FROM system_role r, system_menu m WHERE r.code = 'ai_operator' AND m.permission IN ('erp:meal-record:confirm');"
+        );
+        assertThat(findAiOperatorRedlineViolations(missingRevoke))
+                .hasSize(5)
+                .anyMatch(msg -> msg.contains("erp:meal-record:unconfirm"))
+                .anyMatch(msg -> msg.contains("erp:purchase-in:update-status"));
+
+        Map<String, String> regrant = Map.of(
+                "V78__erp_ai_operator_permission_tighten.sql",
+                """
+                        UPDATE system_role_menu rm SET deleted = 1
+                        FROM system_role r, system_menu m
+                        WHERE r.code = 'ai_operator' AND m.permission IN (
+                            'erp:meal-record:confirm', 'erp:meal-record:unconfirm', 'erp:meal-record:delete',
+                            'erp:construction-log:delete', 'erp:purchase-order:update-status', 'erp:purchase-in:update-status'
+                        );
+                        """,
+                "V79__bad_regrant.sql",
+                """
+                        INSERT INTO system_role_menu (role_id, menu_id)
+                        SELECT r.id, m.id FROM system_role r, system_menu m
+                        WHERE r.code = 'ai_operator' AND m.permission = 'erp:meal-record:confirm';
+                        """
+        );
+        assertThat(findAiOperatorRedlineViolations(regrant))
+                .singleElement()
+                .satisfies(msg -> assertThat(msg)
+                        .contains("V79__bad_regrant.sql")
+                        .contains("erp:meal-record:confirm"));
     }
 
     // ========== 3. Pure Check Implementations ==========
@@ -1134,6 +1183,56 @@ class RepositoryInvariantsTest {
         }
         if (!activeEntries.contains("/_ref/") && !activeEntries.contains("_ref/")) {
             violations.add(".gitignore must ignore /_ref/ to keep upstream reference directory out of git.");
+        }
+        return violations;
+    }
+
+    static List<String> findAiOperatorRedlineViolations(Map<String, String> migrations) {
+        List<String> forbiddenPermissions = List.of(
+                "erp:meal-record:confirm",
+                "erp:meal-record:unconfirm",
+                "erp:meal-record:delete",
+                "erp:construction-log:delete",
+                "erp:purchase-order:update-status",
+                "erp:purchase-in:update-status"
+        );
+        List<String> violations = new ArrayList<>();
+        String v78File = "V78__erp_ai_operator_permission_tighten.sql";
+        String v78Sql = migrations.get(v78File);
+        if (v78Sql == null) {
+            violations.add("Missing required permission-tightening migration " + v78File + " (V78).");
+        } else {
+            for (String permission : forbiddenPermissions) {
+                if (!v78Sql.contains("'" + permission + "'")) {
+                    violations.add(v78File + " must revoke forbidden ai_operator permission '" + permission + "'.");
+                }
+            }
+        }
+
+        for (Map.Entry<String, String> entry : migrations.entrySet()) {
+            String filename = entry.getKey();
+            Matcher matcher = MIGRATION_NAME_PATTERN.matcher(filename);
+            if (!matcher.matches()) {
+                continue;
+            }
+            int version = Integer.parseInt(matcher.group(1));
+            if (version <= 78) {
+                continue;
+            }
+            String sql = entry.getValue();
+            String lower = sql.toLowerCase();
+            if (!lower.contains("system_role_menu") || !lower.contains("ai_operator")) {
+                continue;
+            }
+            if (!Pattern.compile("(?is)insert\\s+into\\s+system_role_menu\\b").matcher(sql).find()) {
+                continue;
+            }
+            for (String permission : forbiddenPermissions) {
+                if (sql.contains("'" + permission + "'")) {
+                    violations.add(filename + " must not re-grant forbidden ai_operator permission '"
+                            + permission + "' revoked by V78.");
+                }
+            }
         }
         return violations;
     }

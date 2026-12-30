@@ -191,9 +191,21 @@ defineExpose({ refresh: loadItems });
           <span>数量：{{ formatPurchaseCount(summaries.count) }}</span>
           <span>未税：¥{{ erpNumberFormatter(summaries.net, 2) }}</span>
           <span>税额：¥{{ erpNumberFormatter(summaries.tax, 2) }}</span>
-          <span class="font-medium text-foreground">
-            含税：¥{{ erpNumberFormatter(summaries.gross, 2) }}
-          </span>
+          <span>含税原价：¥{{ erpNumberFormatter(summaries.gross, 2) }}</span>
+          <template v-if="Number(order?.discountPrice ?? 0) > 0">
+            <span class="text-amber-600">
+              抹零：-¥{{ erpNumberFormatter(order?.discountPrice ?? 0, 2) }}
+            </span>
+            <span class="font-medium text-foreground">
+              实付：¥{{
+                erpNumberFormatter(
+                  order?.totalPrice ??
+                    summaries.gross - Number(order?.discountPrice ?? 0),
+                  2,
+                )
+              }}
+            </span>
+          </template>
         </div>
       </div>
     </div>

@@ -87,6 +87,9 @@ public class ErpPurchaseReturnRespVO {
     @ExcelProperty("附件地址")
     private String fileUrl;
 
+    @Schema(description = "单据图片附件列表")
+    private List<String> proofImages;
+
     @Schema(description = "备注", example = "你猜")
     @ExcelProperty("备注")
     private String remark;

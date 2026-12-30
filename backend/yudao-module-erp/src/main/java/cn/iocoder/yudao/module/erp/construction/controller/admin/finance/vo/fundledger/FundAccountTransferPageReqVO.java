@@ -20,6 +20,12 @@ public class FundAccountTransferPageReqVO extends PageParam {
     @Schema(description = "转账单号，模糊匹配", example = "ZZ20261119")
     private String no;
 
+    @Schema(description = "转账用途，模糊匹配", example = "劳务费")
+    private String purpose;
+
+    @Schema(description = "银行/客户方流水号，模糊匹配", example = "CCB2026")
+    private String bankTxnNo;
+
     @Schema(description = "转出账户编号", example = "2048")
     private Long fromAccountId;
 

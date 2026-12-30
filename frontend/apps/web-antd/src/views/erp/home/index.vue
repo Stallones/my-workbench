@@ -13,8 +13,6 @@ import { IconifyIcon } from '@vben/icons';
 import { Button, Card, Select, Spin, Table, Tag, Tooltip } from 'ant-design-vue';
 
 import { getErpOverview } from '#/api/erp/statistics/overview';
-import { useErpProjectStore } from '#/store/erp-project';
-import { useProjectSync } from '#/views/erp/construction/shared/use-project-sync';
 
 import AttendanceTrendChart from './modules/attendance-trend-chart.vue';
 import TimeSummaryChart from './modules/time-summary-chart.vue';
@@ -246,7 +244,6 @@ const PROJECT_COLUMNS: TableColumnsType<ErpOverviewApi.ProjectItem> = [
 
 const router = useRouter();
 const { hasAccessByCodes } = useAccess();
-const erpProjectStore = useErpProjectStore();
 
 const loading = ref(false);
 const showZeroTodos = ref(false);
@@ -257,23 +254,12 @@ const canViewProjects = computed(() => hasAccessByCodes(['erp:project:query']));
 const canViewWorkLog = computed(() => hasAccessByCodes(['erp:work-log:query']));
 const canViewStock = computed(() => hasAccessByCodes(['erp:stock:query']));
 
-const projectOptions = computed(() => {
-  const items = (overview.value?.projects ?? []).map((item) => ({
+const projectOptions = computed(() =>
+  (overview.value?.projects ?? []).map((item) => ({
     label: item.name,
     value: item.id,
-  }));
-  const currentId = erpProjectStore.currentProjectId;
-  if (
-    currentId !== undefined &&
-    !items.some((item) => item.value === currentId)
-  ) {
-    items.unshift({
-      label: erpProjectStore.currentProjectName || `#${currentId}`,
-      value: currentId,
-    });
-  }
-  return items;
-});
+  })),
+);
 
 const visibleTodos = computed<TodoDisplayItem[]>(() => {
   const todoMap = new Map<string, ErpOverviewApi.TodoItem>();
@@ -387,8 +373,6 @@ function handleProjectChange(val: number | undefined) {
       ? val
       : undefined;
   selectedProjectId.value = nextId;
-  erpProjectStore.setCurrentProject(nextId);
-  markSynced(erpProjectStore.currentProjectId);
   void loadOverview();
 }
 
@@ -398,20 +382,8 @@ function handleSelectProjectRow(projectId: number) {
   );
 }
 
-let projectReady = false;
-const { markSynced } = useProjectSync((nextId) => {
-  if (!projectReady) {
-    return;
-  }
-  selectedProjectId.value = nextId;
-  void loadOverview();
-});
-
 onMounted(async () => {
-  await erpProjectStore.init();
-  selectedProjectId.value = erpProjectStore.currentProjectId;
-  markSynced(erpProjectStore.currentProjectId);
-  projectReady = true;
+  selectedProjectId.value = undefined;
   await loadOverview();
 });
 </script>

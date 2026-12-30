@@ -63,5 +63,33 @@ public class ErpAccountDO extends BaseDO {
      * 持有人姓名（私户标注，如「老板微信」「财务备用金」「张三借支户」）
      */
     private String holderName;
+    /**
+     * 开户户名（公户必填，私户选填）
+     */
+    private String accountHolderName;
+    /**
+     * 银行账号/卡号（公户必填，私户选填）
+     */
+    private String bankAccountNo;
+    /**
+     * 开户银行名称（公户必填，私户选填）
+     */
+    private String bankName;
+    /**
+     * 开户支行全称
+     */
+    private String bankBranchName;
+    /**
+     * 开户省份
+     */
+    private String bankProvince;
+    /**
+     * 开户城市/区县
+     */
+    private String bankCity;
+    /**
+     * 联行号（CNAPS）
+     */
+    private String bankUnionNo;
 
 }

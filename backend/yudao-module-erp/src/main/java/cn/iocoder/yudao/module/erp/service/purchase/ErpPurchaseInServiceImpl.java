@@ -9,6 +9,7 @@ import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinInvoiceService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpDocumentAttachmentService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.payable.PaymentReservationQuery;
 import cn.iocoder.yudao.module.erp.construction.service.finance.payable.ReimbursePurchaseAdvanceService;
@@ -118,6 +119,8 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
     @Resource
     private ErpFinInvoiceService finInvoiceService;
     @Resource
+    private ErpDocumentAttachmentService documentAttachmentService;
+    @Resource
     private ErpProjectWarehouseMapper projectWarehouseMapper;
     @Autowired(required = false)
     private PaymentReservationQuery paymentReservationQuery;
@@ -151,12 +154,29 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
         assignAndValidateInKeys(no, purchaseInItems);
 
         // 2.1 插入入库
+        List<String> attachmentUrls = PurchaseAttachmentSupport.resolveIncomingUrls(
+                createReqVO.getProofImages(), createReqVO.getFileUrl());
+        List<String> paymentProofUrls = PurchaseAttachmentSupport.resolveIncomingPaymentProofUrls(
+                createReqVO.getPaymentProofImages());
+        if (paymentProofUrls == null && documentAttachmentService != null) {
+            paymentProofUrls = documentAttachmentService.listUrlsByBiz(
+                    DocumentBizTypeConstants.PURCHASE_ORDER_PAYMENT_PROOF, purchaseOrder.getId());
+        }
         ErpPurchaseInDO purchaseIn = BeanUtils.toBean(createReqVO, ErpPurchaseInDO.class, in -> in
                 .setNo(no).setStatus(ErpAuditStatus.PROCESS.getStatus()).setContractId(contractId))
-                .setOrderNo(purchaseOrder.getNo()).setSupplierId(purchaseOrder.getSupplierId());
+                .setOrderNo(purchaseOrder.getNo()).setSupplierId(purchaseOrder.getSupplierId())
+                .setFileUrl(PurchaseAttachmentSupport.firstUrlOrNull(attachmentUrls));
         applyInvoiceFields(purchaseIn, createReqVO, purchaseOrder);
-        calculateTotalPrice(purchaseIn, purchaseInItems);
+        calculateTotalPrice(purchaseIn, purchaseInItems, createReqVO.getDiscountPrice() != null);
         purchaseInMapper.insert(purchaseIn);
+        if (documentAttachmentService != null && CollUtil.isNotEmpty(attachmentUrls)) {
+            documentAttachmentService.replaceAll(DocumentBizTypeConstants.PURCHASE_IN,
+                    purchaseIn.getId(), PurchaseAttachmentSupport.toCreateReqs(attachmentUrls));
+        }
+        if (documentAttachmentService != null && CollUtil.isNotEmpty(paymentProofUrls)) {
+            documentAttachmentService.replaceAll(DocumentBizTypeConstants.PURCHASE_IN_PAYMENT_PROOF,
+                    purchaseIn.getId(), PurchaseAttachmentSupport.toCreateReqs(paymentProofUrls));
+        }
         // 2.2 插入入库项
         purchaseInItems.forEach(o -> o.setInId(purchaseIn.getId()));
         purchaseInItemMapper.insertBatch(purchaseInItems);
@@ -195,11 +215,18 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
         assignAndValidateInKeys(purchaseIn.getNo(), purchaseInItems);
 
         // 2.1 更新入库；可空字段显式置空，避免 updateById 忽略 null 导致清空失效
+        List<String> incomingAttachments = PurchaseAttachmentSupport.resolveIncomingUrls(
+                updateReqVO.getProofImages(), updateReqVO.getFileUrl());
+        List<String> incomingPaymentProofs = PurchaseAttachmentSupport.resolveIncomingPaymentProofUrls(
+                updateReqVO.getPaymentProofImages());
         ErpPurchaseInDO updateObj = BeanUtils.toBean(updateReqVO, ErpPurchaseInDO.class)
                 .setContractId(contractId)
                 .setOrderNo(purchaseOrder.getNo()).setSupplierId(purchaseOrder.getSupplierId());
+        if (incomingAttachments != null) {
+            updateObj.setFileUrl(PurchaseAttachmentSupport.firstUrlOrNull(incomingAttachments));
+        }
         applyInvoiceFields(updateObj, updateReqVO, purchaseOrder);
-        calculateTotalPrice(updateObj, purchaseInItems);
+        calculateTotalPrice(updateObj, purchaseInItems, updateReqVO.getDiscountPrice() != null);
         LambdaUpdateWrapper<ErpPurchaseInDO> updateWrapper = new LambdaUpdateWrapper<ErpPurchaseInDO>()
                 .eq(ErpPurchaseInDO::getId, updateReqVO.getId())
                 .set(updateObj.getAccountId() == null, ErpPurchaseInDO::getAccountId, null)
@@ -211,6 +238,19 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
                 .set(updateObj.getAdvancePayerName() == null, ErpPurchaseInDO::getAdvancePayerName, null)
                 .set(updateObj.getRemark() == null, ErpPurchaseInDO::getRemark, null);
         purchaseInMapper.update(updateObj, updateWrapper);
+        if (documentAttachmentService != null) {
+            if (incomingAttachments != null) {
+                documentAttachmentService.replaceAll(DocumentBizTypeConstants.PURCHASE_IN,
+                        updateReqVO.getId(), PurchaseAttachmentSupport.toCreateReqs(incomingAttachments));
+            } else if (updateObj.getFileUrl() == null) {
+                documentAttachmentService.deleteByBiz(DocumentBizTypeConstants.PURCHASE_IN,
+                        updateReqVO.getId());
+            }
+            if (incomingPaymentProofs != null) {
+                documentAttachmentService.replaceAll(DocumentBizTypeConstants.PURCHASE_IN_PAYMENT_PROOF,
+                        updateReqVO.getId(), PurchaseAttachmentSupport.toCreateReqs(incomingPaymentProofs));
+            }
+        }
         // 2.2 更新入库项
         updatePurchaseInItemList(updateReqVO.getId(), purchaseInItems);
 
@@ -256,17 +296,29 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
         target.setInvoiceFileUrl(StrUtil.trimToEmpty(reqVO.getInvoiceFileUrl()));
     }
 
-    private void calculateTotalPrice(ErpPurchaseInDO purchaseIn, List<ErpPurchaseInItemDO> purchaseInItems) {
+    private void calculateTotalPrice(ErpPurchaseInDO purchaseIn, List<ErpPurchaseInItemDO> purchaseInItems,
+                                     boolean useExplicitDiscountPrice) {
         purchaseIn.setTotalCount(getSumValue(purchaseInItems, ErpPurchaseInItemDO::getCount, BigDecimal::add));
         purchaseIn.setTotalProductPrice(getSumValue(purchaseInItems, ErpPurchaseInItemDO::getTotalPrice, BigDecimal::add, BigDecimal.ZERO));
         purchaseIn.setTotalTaxPrice(getSumValue(purchaseInItems, ErpPurchaseInItemDO::getTaxPrice, BigDecimal::add, BigDecimal.ZERO));
-        purchaseIn.setTotalPrice(purchaseIn.getTotalProductPrice().add(purchaseIn.getTotalTaxPrice()));
-        // 计算优惠价格
-        if (purchaseIn.getDiscountPercent() == null) {
-            purchaseIn.setDiscountPercent(BigDecimal.ZERO);
+        BigDecimal gross = purchaseIn.getTotalProductPrice().add(purchaseIn.getTotalTaxPrice());
+        // 计算优惠/抹零价格
+        if (useExplicitDiscountPrice) {
+            BigDecimal discountPrice = nullToZero(purchaseIn.getDiscountPrice()).setScale(2, RoundingMode.HALF_UP);
+            if (discountPrice.signum() < 0 || discountPrice.compareTo(gross) > 0) {
+                throw exception(PURCHASE_IN_DISCOUNT_PRICE_INVALID, discountPrice, gross);
+            }
+            purchaseIn.setDiscountPrice(discountPrice);
+            purchaseIn.setDiscountPercent(gross.signum() > 0 && discountPrice.signum() > 0
+                    ? discountPrice.multiply(BigDecimal.valueOf(100)).divide(gross, 2, RoundingMode.HALF_UP)
+                    : BigDecimal.ZERO);
+        } else {
+            if (purchaseIn.getDiscountPercent() == null) {
+                purchaseIn.setDiscountPercent(BigDecimal.ZERO);
+            }
+            purchaseIn.setDiscountPrice(MoneyUtils.priceMultiplyPercent(gross, purchaseIn.getDiscountPercent()));
         }
-        purchaseIn.setDiscountPrice(MoneyUtils.priceMultiplyPercent(purchaseIn.getTotalPrice(), purchaseIn.getDiscountPercent()));
-        purchaseIn.setTotalPrice(purchaseIn.getTotalPrice().subtract(purchaseIn.getDiscountPrice())
+        purchaseIn.setTotalPrice(gross.subtract(purchaseIn.getDiscountPrice())
                 .add(nullToZero(purchaseIn.getOtherPrice())));
     }
 
@@ -385,8 +437,12 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
             }
             validateNoActiveReimburseLink(id);
         }
-        // 2. 删除该入库单及其明细并同步订单入库数量
+        // 2. 删除该入库单及其明细/附件并同步订单入库数量
         purchaseInItemMapper.deleteByInId(id);
+        if (documentAttachmentService != null) {
+            documentAttachmentService.deleteByBiz(DocumentBizTypeConstants.PURCHASE_IN, id);
+            documentAttachmentService.deleteByBiz(DocumentBizTypeConstants.PURCHASE_IN_PAYMENT_PROOF, id);
+        }
         purchaseInMapper.deleteById(id);
         Long orderId = purchaseIn.getOrderId();
         if (orderId != null) {
@@ -768,8 +824,14 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
 
         // 2. 遍历删除，并记录操作日志
         purchaseIns.forEach(purchaseIn -> {
-            // 2.1 先删除订单项，避免活跃子项阻止表头软删
+            // 2.1 先删除订单项与附件，避免活跃子项阻止表头软删
             purchaseInItemMapper.deleteByInId(purchaseIn.getId());
+            if (documentAttachmentService != null) {
+                documentAttachmentService.deleteByBiz(DocumentBizTypeConstants.PURCHASE_IN,
+                        purchaseIn.getId());
+                documentAttachmentService.deleteByBiz(DocumentBizTypeConstants.PURCHASE_IN_PAYMENT_PROOF,
+                        purchaseIn.getId());
+            }
             // 2.2 删除订单
             purchaseInMapper.deleteById(purchaseIn.getId());
 
@@ -927,6 +989,14 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
         LocalDateTime inTime = purchaseOrder.getArrivalDate() != null
                 ? purchaseOrder.getArrivalDate().atStartOfDay()
                 : (purchaseOrder.getOrderTime() != null ? purchaseOrder.getOrderTime() : LocalDateTime.now());
+        List<String> orderAttachmentUrls = PurchaseAttachmentSupport.resolveDisplayUrls(
+                documentAttachmentService != null
+                        ? documentAttachmentService.listUrlsByBiz(DocumentBizTypeConstants.PURCHASE_ORDER, purchaseOrder.getId())
+                        : Collections.emptyList(),
+                purchaseOrder.getFileUrl());
+        List<String> orderPaymentProofUrls = documentAttachmentService != null
+                ? documentAttachmentService.listUrlsByBiz(DocumentBizTypeConstants.PURCHASE_ORDER_PAYMENT_PROOF, purchaseOrder.getId())
+                : Collections.emptyList();
         ErpPurchaseInDO purchaseIn = new ErpPurchaseInDO()
                 .setNo(no)
                 .setStatus(ErpAuditStatus.PROCESS.getStatus())
@@ -941,10 +1011,11 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
                 .setTruckNo(purchaseOrder.getTruckNo())
                 .setInTime(inTime)
                 .setDiscountPercent(nullToZero(purchaseOrder.getDiscountPercent()))
+                .setDiscountPrice(nullToZero(purchaseOrder.getDiscountPrice()))
                 .setOtherPrice(BigDecimal.ZERO)
                 .setPaymentPrice(BigDecimal.ZERO)
                 .setPostingVersion(0)
-                .setFileUrl(purchaseOrder.getFileUrl())
+                .setFileUrl(PurchaseAttachmentSupport.firstUrlOrNull(orderAttachmentUrls))
                 .setRemark(purchaseOrder.getRemark());
         applyInvoiceFields(purchaseIn, new ErpPurchaseInSaveReqVO(), purchaseOrder);
 
@@ -968,8 +1039,16 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
                     .setRemark(orderItem.getRemark()));
         }
         assignAndValidateInKeys(no, inItems);
-        calculateTotalPrice(purchaseIn, inItems);
+        calculateTotalPrice(purchaseIn, inItems, purchaseOrder.getDiscountPrice() != null);
         purchaseInMapper.insert(purchaseIn);
+        if (documentAttachmentService != null && CollUtil.isNotEmpty(orderAttachmentUrls)) {
+            documentAttachmentService.replaceAll(DocumentBizTypeConstants.PURCHASE_IN,
+                    purchaseIn.getId(), PurchaseAttachmentSupport.toCreateReqs(orderAttachmentUrls));
+        }
+        if (documentAttachmentService != null && CollUtil.isNotEmpty(orderPaymentProofUrls)) {
+            documentAttachmentService.replaceAll(DocumentBizTypeConstants.PURCHASE_IN_PAYMENT_PROOF,
+                    purchaseIn.getId(), PurchaseAttachmentSupport.toCreateReqs(orderPaymentProofUrls));
+        }
         inItems.forEach(item -> item.setInId(purchaseIn.getId()));
         purchaseInItemMapper.insertBatch(inItems);
         return purchaseIn.getId();
@@ -993,6 +1072,10 @@ public class ErpPurchaseInServiceImpl implements ErpPurchaseInService {
         }
         for (ErpPurchaseInDO in : list) {
             purchaseInItemMapper.deleteByInId(in.getId());
+            if (documentAttachmentService != null) {
+                documentAttachmentService.deleteByBiz(DocumentBizTypeConstants.PURCHASE_IN, in.getId());
+                documentAttachmentService.deleteByBiz(DocumentBizTypeConstants.PURCHASE_IN_PAYMENT_PROOF, in.getId());
+            }
             purchaseInMapper.deleteById(in.getId());
         }
         purchaseOrderService.updatePurchaseOrderInCount(orderId, Collections.emptyMap());

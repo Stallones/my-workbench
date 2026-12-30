@@ -54,6 +54,42 @@ public class ErpFinAccountTransferDO extends BaseDO {
      */
     private BigDecimal amount;
     /**
+     * 转账手续费，单位：元（默认 0，从转出账户另行扣减）
+     */
+    private BigDecimal feeAmount;
+    /**
+     * 转账用途（如：劳务费、备用金、内部调拨、补回私户垫付）
+     */
+    private String purpose;
+    /**
+     * 银行/客户方流水号
+     */
+    private String bankTxnNo;
+    /**
+     * 是否跨行：false 同行 / true 跨行
+     */
+    private Boolean crossBank;
+    /**
+     * 付款方银行信息快照
+     */
+    private String fromAccountHolderName;
+    private String fromBankAccountNo;
+    private String fromBankName;
+    private String fromBankBranchName;
+    private String fromBankProvince;
+    private String fromBankCity;
+    private String fromBankUnionNo;
+    /**
+     * 收款方银行信息快照
+     */
+    private String toAccountHolderName;
+    private String toBankAccountNo;
+    private String toBankName;
+    private String toBankBranchName;
+    private String toBankProvince;
+    private String toBankCity;
+    private String toBankUnionNo;
+    /**
      * 状态
      *
      * 10 已生效 / 40 已作废

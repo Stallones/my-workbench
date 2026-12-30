@@ -210,12 +210,13 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
         if (!EngChangeStatusEnum.DRAFT.getStatus().equals(order.getStatus())) {
             throw exception(CHANGE_ORDER_DELETE_FAIL_STATUS, id);
         }
-        changeOrderMapper.deleteById(id);
+        // 先删除明细与附件再软删单头，满足 V74 复合外键 fk_chg_item_hdr_live
         changeOrderItemMapper.deleteByChangeOrderId(id);
         if (changeOrderWorkerMapper != null) {
             changeOrderWorkerMapper.deleteByChangeOrderId(id);
         }
         documentAttachmentService.deleteByBiz(DocumentBizTypeConstants.CHANGE_ORDER, id);
+        changeOrderMapper.deleteById(id);
     }
 
     @Override

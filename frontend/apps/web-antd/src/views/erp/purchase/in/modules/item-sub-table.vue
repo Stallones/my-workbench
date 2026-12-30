@@ -14,6 +14,7 @@ import { DictTag } from '#/components/dict-tag';
 import { toDateString } from '#/views/erp/construction/shared/date';
 
 import { formatPurchaseCount } from '../../order/data';
+import ProofImagePreview from '../../shared/proof-image-preview.vue';
 import {
   PURCHASE_INVOICE_STATUS_DICT,
   PURCHASE_INVOICE_TYPE_DICT,
@@ -250,29 +251,51 @@ const columns: TableColumnsType<ErpPurchaseInApi.PurchaseInItem> = [
             }}</strong>
           </span>
           <span class="text-muted-foreground">
-            含税总额：
+            实付总额：
             <strong class="text-primary">
               ¥{{ erpNumberFormatter(totalGross, 2) }}
             </strong>
           </span>
-          <a
-            v-if="displayDoc?.fileUrl"
-            :href="displayDoc.fileUrl"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="text-primary underline"
+          <span
+            v-if="Number(displayDoc?.discountPrice ?? 0) > 0"
+            class="text-muted-foreground"
           >
-            查看单据附件
-          </a>
-          <a
+            抹零优惠：
+            <strong class="text-amber-600">
+              -¥{{ erpNumberFormatter(displayDoc?.discountPrice ?? 0, 2) }}
+            </strong>
+          </span>
+          <div
+            v-if="displayDoc?.paymentProofImages?.length"
+            class="flex items-center gap-1.5"
+          >
+            <span class="text-muted-foreground">支付截图：</span>
+            <ProofImagePreview
+              :urls="displayDoc.paymentProofImages"
+              :size="36"
+            />
+          </div>
+          <div
+            v-if="displayDoc?.proofImages?.length || displayDoc?.fileUrl"
+            class="flex items-center gap-1.5"
+          >
+            <span class="text-muted-foreground">收据/货单：</span>
+            <ProofImagePreview
+              :urls="displayDoc?.proofImages"
+              :fallback-url="displayDoc?.fileUrl"
+              :size="36"
+            />
+          </div>
+          <div
             v-if="displayDoc?.invoiceFileUrl"
-            :href="displayDoc.invoiceFileUrl"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="text-primary underline"
+            class="flex items-center gap-1.5"
           >
-            查看发票附件
-          </a>
+            <span class="text-muted-foreground">发票附件：</span>
+            <ProofImagePreview
+              :fallback-url="displayDoc?.invoiceFileUrl"
+              :size="36"
+            />
+          </div>
           <span v-if="displayDoc?.remark" class="text-muted-foreground">
             备注：<strong class="font-normal text-foreground">{{
               displayDoc.remark

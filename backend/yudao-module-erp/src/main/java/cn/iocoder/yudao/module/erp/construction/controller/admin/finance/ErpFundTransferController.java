@@ -31,6 +31,14 @@ public class ErpFundTransferController {
     @Resource
     private ErpFundTransferService fundTransferService;
 
+    @GetMapping("/get")
+    @Operation(summary = "获得账户转账详情")
+    @Parameter(name = "id", description = "转账编号", required = true, example = "1024")
+    @PreAuthorize("@ss.hasPermission('erp:account:transfer:query') or @ss.hasPermission('erp:fund-ledger:query')")
+    public CommonResult<FundAccountTransferRespVO> getAccountTransfer(@RequestParam("id") Long id) {
+        return success(fundTransferService.getAccountTransfer(id));
+    }
+
     @GetMapping("/page")
     @Operation(summary = "获得账户转账分页")
     @PreAuthorize("@ss.hasPermission('erp:account:transfer:query')")

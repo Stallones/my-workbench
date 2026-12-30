@@ -90,7 +90,14 @@ public class ErpAccountController {
         List<ErpAccountDO> list = accountService.getAccountListByStatus(CommonStatusEnum.ENABLE.getStatus());
         return success(convertList(list, account -> new ErpAccountRespVO().setId(account.getId())
                 .setName(account.getName()).setDefaultStatus(account.getDefaultStatus())
-                .setAccountType(account.getAccountType()).setHolderName(account.getHolderName())));
+                .setAccountType(account.getAccountType()).setHolderName(account.getHolderName())
+                .setAccountHolderName(account.getAccountHolderName())
+                .setBankAccountNo(account.getBankAccountNo())
+                .setBankName(account.getBankName())
+                .setBankBranchName(account.getBankBranchName())
+                .setBankProvince(account.getBankProvince())
+                .setBankCity(account.getBankCity())
+                .setBankUnionNo(account.getBankUnionNo())));
     }
 
     @GetMapping("/page")

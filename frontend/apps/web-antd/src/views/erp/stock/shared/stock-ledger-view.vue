@@ -25,6 +25,7 @@ import {
   getStockSummary,
 } from '#/api/erp/stock/ledger';
 import { getWarehouseSimpleList } from '#/api/erp/stock/warehouse';
+import { toDateString } from '#/views/erp/construction/shared/date';
 import { useResizablePane } from '#/views/erp/construction/shared/use-resizable-pane';
 
 interface Props {
@@ -283,7 +284,12 @@ function useGridColumns(): VxeTableGridOptions['columns'] {
 function buildBatchColumns(): VxeTableGridOptions['columns'] {
   const cols: NonNullable<VxeTableGridOptions['columns']> = [
     { field: 'batchNo', title: '批次号', minWidth: 160 },
-    { field: 'arrivalDate', title: '到场日', width: 110 },
+    {
+      field: 'arrivalDate',
+      title: '到场日',
+      width: 110,
+      formatter: ({ cellValue }) => toDateString(cellValue) || '-',
+    },
     { field: 'truckNo', title: '车号', minWidth: 100 },
     { field: 'sourceNo', title: '来源单号', minWidth: 160 },
     {

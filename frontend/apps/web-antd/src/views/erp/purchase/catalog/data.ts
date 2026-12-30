@@ -7,6 +7,7 @@ import { erpNumberFormatter } from '@vben/utils';
 
 import { z } from '#/adapter/form';
 import { getSupplierSimpleList } from '#/api/erp/purchase/supplier';
+import { toDateString } from '#/views/erp/construction/shared/date';
 
 /** 物料清单相关字典 */
 export const PURCHASE_CATALOG_DICT = {
@@ -344,6 +345,7 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
       field: 'lastPurchaseDate',
       title: '最近采购',
       width: 110,
+      formatter: ({ cellValue }) => toDateString(cellValue) || '-',
     },
     {
       field: 'status',
@@ -448,6 +450,7 @@ export function useSupplierCatalogColumns(): VxeTableGridOptions['columns'] {
       field: 'lastPurchaseDate',
       title: '最近采购',
       width: 110,
+      formatter: ({ cellValue }) => toDateString(cellValue) || '-',
     },
     {
       field: 'status',

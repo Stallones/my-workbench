@@ -210,9 +210,10 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
         if (normalizeAmount(rework.getDeductAmount()).signum() > 0) {
             throw exception(REWORK_HAS_DEDUCT_CANNOT_CHANGE, id);
         }
-        reworkMapper.deleteById(id);
+        // 先删除明细与附件再软删单头，满足 V74 复合外键 fk_rework_item_hdr_live
         reworkItemMapper.deleteByReworkId(id);
         documentAttachmentService.deleteByBiz(DocumentBizTypeConstants.REWORK, id);
+        reworkMapper.deleteById(id);
     }
 
     @Override

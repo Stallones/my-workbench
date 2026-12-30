@@ -9,6 +9,7 @@ import { getProjectSimpleList } from '#/api/erp/construction/project';
 import { getCustomerSimpleList } from '#/api/erp/customer';
 import { getWarehouseSimpleList } from '#/api/erp/stock/warehouse';
 import { getRangePickerDefaultProps } from '#/utils';
+import { toDateString } from '#/views/erp/construction/shared/date';
 
 /** 表单类型 */
 export type FormType = 'create' | 'detail' | 'edit';
@@ -116,6 +117,7 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
       field: 'arrivalDate',
       title: '到场日',
       width: 120,
+      formatter: ({ cellValue }) => toDateString(cellValue) || '-',
     },
     {
       field: 'truckNo',

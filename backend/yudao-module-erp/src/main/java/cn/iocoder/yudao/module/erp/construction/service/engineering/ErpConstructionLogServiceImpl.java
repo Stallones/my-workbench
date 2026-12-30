@@ -466,8 +466,9 @@ public class ErpConstructionLogServiceImpl implements ErpConstructionLogService 
     @Transactional(rollbackFor = Exception.class)
     public void deleteConstructionLog(Long id) {
         validateLogExists(id);
-        constructionLogMapper.deleteById(id);
+        // 先删除明细再软删单头，满足 V74 复合外键 fk_clog_mat_hdr_live
         constructionLogMaterialMapper.deleteByLogId(id);
+        constructionLogMapper.deleteById(id);
     }
 
     @Override

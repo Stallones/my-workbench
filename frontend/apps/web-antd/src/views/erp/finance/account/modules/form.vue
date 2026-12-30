@@ -30,9 +30,9 @@ const [Form, formApi] = useVbenForm({
     componentProps: {
       class: 'w-full',
     },
-    formItemClass: 'col-span-2',
-    labelWidth: 80,
+    labelWidth: 96,
   },
+  wrapperClass: 'grid-cols-2',
   layout: 'horizontal',
   schema: useFormSchema(),
   showDefaultActions: false,
@@ -62,6 +62,7 @@ const [Modal, modalApi] = useVbenModal({
       formData.value = undefined;
       return;
     }
+    await formApi.reset();
     // 加载数据
     const data = modalApi.getData() as ErpAccountApi.Account;
     if (!data || !data.id) {
@@ -80,7 +81,7 @@ const [Modal, modalApi] = useVbenModal({
 </script>
 
 <template>
-  <Modal class="w-1/3" :title="getTitle">
-    <Form class="mx-4" />
+  <Modal class="w-[680px] max-w-[92vw]" :title="getTitle">
+    <Form class="mx-2" />
   </Modal>
 </template>

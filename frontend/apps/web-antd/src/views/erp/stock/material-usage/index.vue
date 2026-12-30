@@ -14,6 +14,7 @@ import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
 import { getAuxConsumePage, voidAuxConsume } from '#/api/erp/stock/aux-consume';
 import { getWarehouseSimpleList } from '#/api/erp/stock/warehouse';
+import { toDateString } from '#/views/erp/construction/shared/date';
 import { useResizablePane } from '#/views/erp/construction/shared/use-resizable-pane';
 
 import UsageFormModal from './modules/usage-form-modal.vue';
@@ -168,7 +169,12 @@ const [Grid, gridApi] = useVbenVxeGrid({
   gridOptions: {
     columns: [
       { field: 'no', title: '盘点单号', minWidth: 165, fixed: 'left' },
-      { field: 'bizDate', title: '盘点日期', width: 110 },
+      {
+        field: 'bizDate',
+        title: '盘点日期',
+        width: 110,
+        formatter: ({ cellValue }) => toDateString(cellValue) || '-',
+      },
       { field: 'projectName', title: '项目', minWidth: 150 },
       { field: 'warehouseName', title: '现场仓', minWidth: 120 },
       {

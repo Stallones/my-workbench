@@ -11,11 +11,14 @@ import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseOrderItemD
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseCatalogMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseOrderItemMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseReturnItemMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockAuxConsumeItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.enums.purchase.ErpInvoiceTypeEnum;
 import cn.iocoder.yudao.module.erp.enums.stock.ErpStockItemSourceEnum;
 import jakarta.annotation.Resource;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,6 +26,7 @@ import org.springframework.validation.annotation.Validated;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
@@ -50,6 +54,10 @@ public class ErpPurchaseCatalogServiceImpl implements ErpPurchaseCatalogService 
     private ErpPurchaseOrderItemMapper purchaseOrderItemMapper;
     @Resource
     private ErpPurchaseInItemMapper purchaseInItemMapper;
+    @Resource
+    private ErpPurchaseReturnItemMapper purchaseReturnItemMapper;
+    @Resource
+    private ErpStockAuxConsumeItemMapper stockAuxConsumeItemMapper;
     @Resource
     private ErpStockMapper stockMapper;
     @Resource
@@ -141,14 +149,35 @@ public class ErpPurchaseCatalogServiceImpl implements ErpPurchaseCatalogService 
     @Override
     public void deletePurchaseCatalog(Long id) {
         validateExists(id);
-        Long referenced = purchaseOrderItemMapper.selectCount(ErpPurchaseOrderItemDO::getCatalogId, id);
-        if ((referenced != null && referenced > 0)
-                || purchaseInItemMapper.selectCountByCatalogId(id) > 0
-                || stockMapper.selectCountByItemKey(ErpStockItemSourceEnum.CATALOG.getSource(), id) > 0
-                || consumptionMapper.selectCountActiveByItemKey(ErpStockItemSourceEnum.CATALOG.getSource(), id) > 0) {
-            throw exception(PURCHASE_CATALOG_DELETE_FAIL_REFERENCED);
+        List<String> references = new ArrayList<>();
+        Long orderRef = purchaseOrderItemMapper.selectCount(ErpPurchaseOrderItemDO::getCatalogId, id);
+        if (orderRef != null && orderRef > 0) {
+            references.add("采购订单");
         }
-        purchaseCatalogMapper.deleteById(id);
+        if (purchaseInItemMapper.selectCountByCatalogId(id) > 0) {
+            references.add("采购入库单");
+        }
+        if (purchaseReturnItemMapper != null && purchaseReturnItemMapper.selectCountByCatalogId(id) > 0) {
+            references.add("采购退货单");
+        }
+        if (stockAuxConsumeItemMapper != null && stockAuxConsumeItemMapper.selectCountByCatalogId(id) > 0) {
+            references.add("辅材消耗单");
+        }
+        // 仅校验当前正向库存（count > 0），避免历史归零台账永久锁死删除
+        if (stockMapper.selectCountPositiveByItemKey(ErpStockItemSourceEnum.CATALOG.getSource(), id) > 0) {
+            references.add("当前库存");
+        }
+        if (consumptionMapper.selectCountActiveByItemKey(ErpStockItemSourceEnum.CATALOG.getSource(), id) > 0) {
+            references.add("工程消耗记录");
+        }
+        if (!references.isEmpty()) {
+            throw exception(PURCHASE_CATALOG_DELETE_FAIL_REFERENCED_DETAIL, String.join("、", references));
+        }
+        try {
+            purchaseCatalogMapper.deleteById(id);
+        } catch (DataIntegrityViolationException ex) {
+            throw exception(PURCHASE_CATALOG_DELETE_FAIL_REFERENCED_DETAIL, "业务单据");
+        }
     }
 
     @Override

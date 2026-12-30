@@ -6,7 +6,10 @@ import { CommonStatusEnum, DICT_TYPE } from '@vben/constants';
 import { getDictOptions } from '@vben/hooks';
 
 import { z } from '#/adapter/form';
+import { createNumericColumnOptions } from '#/adapter/vxe-table';
 import { formatMoney } from '#/views/erp/construction/finance/constants';
+
+import { COMMON_BANK_OPTIONS, formatBankAccountNo } from './bank-helpers';
 
 /** 新增/修改的表单 */
 export function useFormSchema(): VbenFormSchema[] {
@@ -22,10 +25,10 @@ export function useFormSchema(): VbenFormSchema[] {
     {
       component: 'Input',
       fieldName: 'name',
-      label: '名称',
+      label: '账户简称',
       rules: 'required',
       componentProps: {
-        placeholder: '请输入名称',
+        placeholder: '如：建行基本户 / 张三农行卡',
       },
     },
     {
@@ -47,6 +50,7 @@ export function useFormSchema(): VbenFormSchema[] {
       fieldName: 'holderName',
       label: '持有人',
       component: 'Input',
+      formItemClass: 'col-span-2',
       dependencies: {
         triggerFields: ['accountType'],
         show: (values) => values.accountType === 'PRIVATE',
@@ -55,6 +59,98 @@ export function useFormSchema(): VbenFormSchema[] {
       },
       componentProps: {
         placeholder: '如：老板微信 / 财务备用金 / 张三借支户',
+        allowClear: true,
+      },
+    },
+    {
+      fieldName: 'accountHolderName',
+      label: '开户户名',
+      component: 'Input',
+      dependencies: {
+        triggerFields: ['accountType'],
+        rules: (values) =>
+          values.accountType === 'PRIVATE' ? null : 'required',
+      },
+      componentProps: {
+        placeholder: '公户必填：与银行开户名一致',
+        allowClear: true,
+      },
+    },
+    {
+      fieldName: 'bankAccountNo',
+      label: '银行账号',
+      component: 'Input',
+      dependencies: {
+        triggerFields: ['accountType'],
+        rules: (values) =>
+          values.accountType === 'PRIVATE' ? null : 'required',
+      },
+      componentProps: {
+        placeholder: '公户必填，私户银行卡选填',
+        allowClear: true,
+      },
+    },
+    {
+      fieldName: 'bankName',
+      label: '开户银行',
+      component: 'AutoComplete',
+      dependencies: {
+        triggerFields: ['accountType'],
+        rules: (values) =>
+          values.accountType === 'PRIVATE' ? null : 'required',
+      },
+      componentProps: {
+        options: COMMON_BANK_OPTIONS,
+        filterOption: (input: string, option: any) =>
+          String(option?.value ?? '')
+            .toLowerCase()
+            .includes(input.toLowerCase()),
+        placeholder: '公户必填，可选择或输入银行名',
+        allowClear: true,
+      },
+    },
+    {
+      fieldName: 'bankBranchName',
+      label: '开户支行',
+      component: 'Input',
+      componentProps: {
+        placeholder: '如：中国建设银行股份有限公司沙洋支行',
+        allowClear: true,
+      },
+    },
+    {
+      fieldName: 'bankProvince',
+      label: '开户省份',
+      component: 'Input',
+      componentProps: {
+        placeholder: '如：湖北省',
+        allowClear: true,
+      },
+    },
+    {
+      fieldName: 'bankCity',
+      label: '开户城市',
+      component: 'Input',
+      componentProps: {
+        placeholder: '如：沙洋县 / 武汉市',
+        allowClear: true,
+      },
+    },
+    {
+      fieldName: 'bankUnionNo',
+      label: '联行号',
+      component: 'Input',
+      componentProps: {
+        placeholder: '12 位 CNAPS 联行号（选填）',
+        allowClear: true,
+      },
+    },
+    {
+      fieldName: 'no',
+      label: '编码',
+      component: 'Input',
+      componentProps: {
+        placeholder: '内部编码（选填）',
         allowClear: true,
       },
     },
@@ -68,19 +164,6 @@ export function useFormSchema(): VbenFormSchema[] {
         optionType: 'button',
       },
       rules: z.number().default(CommonStatusEnum.ENABLE),
-    },
-
-    {
-      fieldName: 'sort',
-      label: '排序',
-      component: 'InputNumber',
-      componentProps: {
-        class: '!w-full',
-        placeholder: '请输入排序',
-        precision: 0,
-      },
-      rules: 'required',
-      defaultValue: 0,
     },
     {
       fieldName: 'defaultStatus',
@@ -103,20 +186,25 @@ export function useFormSchema(): VbenFormSchema[] {
       rules: z.boolean().default(false).optional(),
     },
     {
-      fieldName: 'no',
-      label: '编码',
-      component: 'Input',
+      fieldName: 'sort',
+      label: '排序',
+      component: 'InputNumber',
       componentProps: {
-        placeholder: '请输入编码',
+        class: '!w-full',
+        placeholder: '请输入排序',
+        precision: 0,
       },
+      rules: 'required',
+      defaultValue: 0,
     },
     {
       fieldName: 'remark',
       label: '备注',
       component: 'Textarea',
+      formItemClass: 'col-span-2',
       componentProps: {
-        placeholder: '请输入备注',
-        rows: 3,
+        placeholder: '私户微信/现金可不填银行字段，仅填写持有人即可',
+        rows: 2,
       },
     },
   ];
@@ -130,16 +218,25 @@ export function useGridFormSchema(): VbenFormSchema[] {
       label: '名称',
       component: 'Input',
       componentProps: {
-        placeholder: '请输入名称',
+        placeholder: '请输入账户简称',
         allowClear: true,
       },
     },
     {
-      fieldName: 'no',
-      label: '编码',
+      fieldName: 'bankName',
+      label: '开户银行',
       component: 'Input',
       componentProps: {
-        placeholder: '请输入编码',
+        placeholder: '请输入开户银行',
+        allowClear: true,
+      },
+    },
+    {
+      fieldName: 'bankAccountNo',
+      label: '银行账号',
+      component: 'Input',
+      componentProps: {
+        placeholder: '请输入银行账号',
         allowClear: true,
       },
     },
@@ -169,69 +266,77 @@ export function useGridColumns(
   return [
     {
       field: 'name',
-      title: '名称',
-      minWidth: 150,
-    },
-    {
-      field: 'no',
-      title: '编码',
-      minWidth: 120,
+      title: '账户简称',
+      minWidth: 140,
     },
     {
       field: 'accountType',
       title: '账户类型',
-      minWidth: 110,
+      minWidth: 100,
       formatter: ({ cellValue }) =>
         cellValue === 'PRIVATE' ? '私户/借支户' : '公户',
     },
     {
+      field: 'accountHolderName',
+      title: '开户户名',
+      minWidth: 160,
+      showOverflow: 'tooltip',
+    },
+    {
+      field: 'bankName',
+      title: '开户银行',
+      minWidth: 130,
+      showOverflow: 'tooltip',
+    },
+    {
+      field: 'bankAccountNo',
+      title: '银行账号',
+      minWidth: 200,
+      formatter: ({ cellValue }) => formatBankAccountNo(cellValue) || '-',
+    },
+    {
+      field: 'bankBranchName',
+      title: '开户支行',
+      minWidth: 180,
+      showOverflow: 'tooltip',
+    },
+    {
       field: 'holderName',
       title: '持有人',
-      minWidth: 110,
+      minWidth: 100,
     },
     {
       field: 'openingBalance',
-      title: '期初余额',
-      minWidth: 120,
-      align: 'right',
+      title: '期初余额（元）',
+      minWidth: 130,
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
       field: 'incomeAmount',
-      title: '累计流入',
-      minWidth: 120,
-      align: 'right',
+      title: '累计流入（元）',
+      minWidth: 130,
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
       field: 'expenseAmount',
-      title: '累计流出',
-      minWidth: 120,
-      align: 'right',
+      title: '累计流出（元）',
+      minWidth: 130,
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoney(cellValue),
     },
     {
       field: 'balance',
-      title: '当前余额',
-      minWidth: 120,
-      align: 'right',
+      title: '当前余额（元）',
+      minWidth: 130,
+      ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => formatMoney(cellValue),
-    },
-    {
-      field: 'remark',
-      title: '备注',
-      minWidth: 150,
-      showOverflow: 'tooltip',
-    },
-    {
-      field: 'sort',
-      title: '排序',
-      minWidth: 80,
     },
     {
       field: 'status',
       title: '状态',
-      minWidth: 100,
+      minWidth: 90,
       cellRender: {
         name: 'CellDict',
         props: { type: DICT_TYPE.COMMON_STATUS },
@@ -239,8 +344,8 @@ export function useGridColumns(
     },
     {
       field: 'defaultStatus',
-      title: '是否默认',
-      minWidth: 100,
+      title: '默认',
+      minWidth: 80,
       cellRender: {
         attrs: { beforeChange: onDefaultStatusChange },
         name: 'CellSwitch',
@@ -251,10 +356,10 @@ export function useGridColumns(
       },
     },
     {
-      field: 'createTime',
-      title: '创建时间',
-      minWidth: 180,
-      formatter: 'formatDateTime',
+      field: 'remark',
+      title: '备注',
+      minWidth: 140,
+      showOverflow: 'tooltip',
     },
     {
       title: '操作',

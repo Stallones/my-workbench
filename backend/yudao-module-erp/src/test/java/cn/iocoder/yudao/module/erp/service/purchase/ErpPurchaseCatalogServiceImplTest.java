@@ -7,6 +7,8 @@ import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseCatalogDO;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseCatalogMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseOrderItemMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseReturnItemMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockAuxConsumeItemMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockMapper;
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.enums.purchase.ErpInvoiceTypeEnum;
@@ -24,6 +26,7 @@ import java.time.LocalDate;
 import java.util.List;
 
 import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.PURCHASE_CATALOG_CATEGORY_INVALID;
+import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.PURCHASE_CATALOG_DELETE_FAIL_REFERENCED_DETAIL;
 import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.PURCHASE_CATALOG_DISABLED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -45,6 +48,10 @@ class ErpPurchaseCatalogServiceImplTest {
     private ErpPurchaseOrderItemMapper purchaseOrderItemMapper;
     @Mock
     private ErpPurchaseInItemMapper purchaseInItemMapper;
+    @Mock
+    private ErpPurchaseReturnItemMapper purchaseReturnItemMapper;
+    @Mock
+    private ErpStockAuxConsumeItemMapper stockAuxConsumeItemMapper;
     @Mock
     private ErpStockMapper stockMapper;
     @Mock
@@ -120,10 +127,35 @@ class ErpPurchaseCatalogServiceImplTest {
     void delete_unreferenced_deletes() {
         when(purchaseCatalogMapper.selectById(100L)).thenReturn(new ErpPurchaseCatalogDO().setId(100L));
         when(purchaseOrderItemMapper.selectCount(any(SFunction.class), eq(100L))).thenReturn(0L);
+        when(purchaseInItemMapper.selectCountByCatalogId(100L)).thenReturn(0L);
+        when(purchaseReturnItemMapper.selectCountByCatalogId(100L)).thenReturn(0L);
+        when(stockAuxConsumeItemMapper.selectCountByCatalogId(100L)).thenReturn(0L);
+        when(stockMapper.selectCountPositiveByItemKey("CATALOG", 100L)).thenReturn(0L);
+        when(consumptionMapper.selectCountActiveByItemKey("CATALOG", 100L)).thenReturn(0L);
 
         catalogService.deletePurchaseCatalog(100L);
 
         verify(purchaseCatalogMapper).deleteById(100L);
+        verify(stockMapper, never()).selectCountByItemKey("CATALOG", 100L);
+    }
+
+    @Test
+    void delete_referencedByPositiveStockReturnOrAuxConsume_throwsDetailedMessage() {
+        when(purchaseCatalogMapper.selectById(101L)).thenReturn(new ErpPurchaseCatalogDO().setId(101L));
+        when(purchaseOrderItemMapper.selectCount(any(SFunction.class), eq(101L))).thenReturn(0L);
+        when(purchaseInItemMapper.selectCountByCatalogId(101L)).thenReturn(0L);
+        when(purchaseReturnItemMapper.selectCountByCatalogId(101L)).thenReturn(1L);
+        when(stockAuxConsumeItemMapper.selectCountByCatalogId(101L)).thenReturn(1L);
+        when(stockMapper.selectCountPositiveByItemKey("CATALOG", 101L)).thenReturn(1L);
+        when(consumptionMapper.selectCountActiveByItemKey("CATALOG", 101L)).thenReturn(0L);
+
+        assertThatThrownBy(() -> catalogService.deletePurchaseCatalog(101L))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", PURCHASE_CATALOG_DELETE_FAIL_REFERENCED_DETAIL.getCode())
+                .hasMessageContaining("采购退货单")
+                .hasMessageContaining("辅材消耗单")
+                .hasMessageContaining("当前库存");
+        verify(purchaseCatalogMapper, never()).deleteById(101L);
     }
 
     @Test

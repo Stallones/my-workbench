@@ -31,6 +31,8 @@ export namespace ErpPurchaseOrderApi {
     discountPrice?: number; // 优惠金额
     depositPrice?: number; // 定金金额
     fileUrl?: string; // 附件地址
+    proofImages?: string[]; // 收据/货单图片附件地址列表（选填）
+    paymentProofImages?: string[]; // 支付截图 URL 列表（审批必填）
     remark?: string; // 备注
     creator?: string;
     creatorName?: string; // 创建人名称

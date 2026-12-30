@@ -40,7 +40,9 @@ import {
   getAccountPage,
 } from '#/api/erp/finance/account';
 import { $t } from '#/locales';
+import TransferDetailModal from '#/views/erp/finance/account/modules/transfer-detail-modal.vue';
 import TransferList from '#/views/erp/finance/account/modules/transfer-list.vue';
+import { formatAccountBankSubtitle } from '#/views/erp/finance/account/bank-helpers';
 
 import { formatMoney } from '../constants';
 import OtherEntryForm from '../fund-ledger/modules/other-entry-form.vue';
@@ -90,6 +92,7 @@ const SOURCE_TYPE_LABEL_MAP: Record<string, string> = {
   PROJECT_PAYMENT: '项目付款',
   TRANSFER_IN: '账户转入',
   TRANSFER_OUT: '账户转出',
+  TRANSFER_FEE: '转账手续费',
   OTHER_INCOME: '其他收入',
   OTHER_EXPENSE: '其他支出',
 };
@@ -153,6 +156,15 @@ const selectedTitle = computed(() => selectedAccountName.value ?? '全部账户'
 function isOtherEntry(row: ErpConstructionFinanceApi.FundLedgerLine) {
   return (
     row.sourceType === 'OTHER_INCOME' || row.sourceType === 'OTHER_EXPENSE'
+  );
+}
+
+/** 是否为转账相关流水行（可查看转账详情与回单） */
+function isTransferLine(row: ErpConstructionFinanceApi.FundLedgerLine) {
+  return (
+    row.sourceType === 'TRANSFER_IN' ||
+    row.sourceType === 'TRANSFER_OUT' ||
+    row.sourceType === 'TRANSFER_FEE'
   );
 }
 
@@ -286,6 +298,11 @@ const summary = ref<ErpConstructionFinanceApi.FundLedgerPage>();
 
 const [TransferListModal, transferListModalApi] = useVbenModal({
   connectedComponent: TransferList,
+  destroyOnClose: true,
+});
+
+const [TransferDetail, transferDetailModalApi] = useVbenModal({
+  connectedComponent: TransferDetailModal,
   destroyOnClose: true,
 });
 
@@ -446,6 +463,14 @@ function handleTransfer() {
   transferListModalApi.open();
 }
 
+/** 查看转账详情 */
+function handleTransferDetail(row: ErpConstructionFinanceApi.FundLedgerLine) {
+  if (!row.sourceId) {
+    return;
+  }
+  transferDetailModalApi.setData({ id: row.sourceId }).open();
+}
+
 /** 前往账户管理 */
 function handleManageAccounts() {
   router.push('/erp/finance/account');
@@ -538,6 +563,7 @@ async function handleExport() {
 <template>
   <Page auto-content-height>
     <TransferListModal @success="handleRefresh" />
+    <TransferDetail />
     <OtherEntryModal @success="handleRefresh" />
     <div class="flex h-full min-h-0 gap-4">
       <!-- 左侧账户主表 -->
@@ -684,21 +710,10 @@ async function handleExport() {
                 </span>
               </div>
               <div
-                v-if="
-                  (account.holderName && account.holderName !== account.name) ||
-                  account.no
-                "
-                class="mt-0.5 flex items-center gap-2 pl-4 text-xs text-muted-foreground"
+                v-if="formatAccountBankSubtitle(account)"
+                class="mt-0.5 truncate pl-4 text-xs text-muted-foreground"
               >
-                <span
-                  v-if="
-                    account.holderName && account.holderName !== account.name
-                  "
-                  class="truncate"
-                >
-                  {{ account.holderName }}
-                </span>
-                <span v-if="account.no" class="truncate">{{ account.no }}</span>
+                {{ formatAccountBankSubtitle(account) }}
               </div>
             </div>
 
@@ -740,21 +755,10 @@ async function handleExport() {
                 </span>
               </div>
               <div
-                v-if="
-                  (account.holderName && account.holderName !== account.name) ||
-                  account.no
-                "
-                class="mt-0.5 flex items-center gap-2 pl-4 text-xs text-muted-foreground"
+                v-if="formatAccountBankSubtitle(account)"
+                class="mt-0.5 truncate pl-4 text-xs text-muted-foreground"
               >
-                <span
-                  v-if="
-                    account.holderName && account.holderName !== account.name
-                  "
-                  class="truncate"
-                >
-                  {{ account.holderName }}
-                </span>
-                <span v-if="account.no" class="truncate">{{ account.no }}</span>
+                {{ formatAccountBankSubtitle(account) }}
               </div>
             </div>
           </div>
@@ -853,6 +857,13 @@ async function handleExport() {
             <template #actions="{ row }">
               <TableAction
                 :actions="[
+                  {
+                    label: '详情',
+                    type: 'link',
+                    auth: ['erp:account:transfer:query'],
+                    ifShow: () => isTransferLine(row),
+                    onClick: handleTransferDetail.bind(null, row),
+                  },
                   {
                     label: '撤回删除',
                     type: 'link',

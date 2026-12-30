@@ -23,6 +23,7 @@ import {
 } from '#/views/erp/stock/shared/owner-workbench';
 
 import { formatPurchaseCount } from '../../order/data';
+import ProofImagePreview from '../../shared/proof-image-preview.vue';
 import {
   PURCHASE_INVOICE_STATUS_DICT,
   PURCHASE_INVOICE_TYPE_DICT,
@@ -215,9 +216,15 @@ defineExpose({ drawerApi });
         <Descriptions.Item label="关联采购订单">
           <span class="font-mono">{{ detailRecord?.orderNo || '-' }}</span>
         </Descriptions.Item>
-        <Descriptions.Item label="含税总额">
+        <Descriptions.Item label="实付 / 含税总额">
           <span class="font-semibold text-primary">
             ¥{{ erpNumberFormatter(detailRecord?.totalPrice ?? 0, 2) }}
+          </span>
+          <span
+            v-if="Number(detailRecord?.discountPrice ?? 0) > 0"
+            class="ml-2 text-xs text-amber-600"
+          >
+            (已抹零 ¥{{ erpNumberFormatter(detailRecord?.discountPrice ?? 0, 2) }})
           </span>
         </Descriptions.Item>
         <Descriptions.Item label="所属项目">
@@ -274,25 +281,31 @@ defineExpose({ drawerApi });
         <Descriptions.Item label="备注">
           {{ detailRecord?.remark || '-' }}
         </Descriptions.Item>
-        <Descriptions.Item v-if="detailRecord?.fileUrl" label="单据附件">
-          <a
-            :href="detailRecord.fileUrl"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="text-primary underline"
-          >
-            查看单据附件
-          </a>
+        <Descriptions.Item
+          v-if="detailRecord?.paymentProofImages?.length"
+          label="支付截图"
+          :span="2"
+        >
+          <ProofImagePreview
+            :urls="detailRecord.paymentProofImages"
+            :size="72"
+          />
+        </Descriptions.Item>
+        <Descriptions.Item
+          v-if="detailRecord?.proofImages?.length || detailRecord?.fileUrl"
+          label="收据 / 货单"
+        >
+          <ProofImagePreview
+            :urls="detailRecord?.proofImages"
+            :fallback-url="detailRecord?.fileUrl"
+            :size="72"
+          />
         </Descriptions.Item>
         <Descriptions.Item v-if="detailRecord?.invoiceFileUrl" label="发票附件">
-          <a
-            :href="detailRecord.invoiceFileUrl"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="text-primary underline"
-          >
-            查看发票附件
-          </a>
+          <ProofImagePreview
+            :fallback-url="detailRecord?.invoiceFileUrl"
+            :size="72"
+          />
         </Descriptions.Item>
       </Descriptions>
 

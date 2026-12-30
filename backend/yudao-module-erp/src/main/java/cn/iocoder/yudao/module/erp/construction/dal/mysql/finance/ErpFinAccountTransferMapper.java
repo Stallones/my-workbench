@@ -32,6 +32,8 @@ public interface ErpFinAccountTransferMapper extends BaseMapperX<ErpFinAccountTr
     default PageResult<ErpFinAccountTransferDO> selectPage(FundAccountTransferPageReqVO reqVO) {
         return selectPage(reqVO, new LambdaQueryWrapperX<ErpFinAccountTransferDO>()
                 .likeIfPresent(ErpFinAccountTransferDO::getNo, reqVO.getNo())
+                .likeIfPresent(ErpFinAccountTransferDO::getPurpose, reqVO.getPurpose())
+                .likeIfPresent(ErpFinAccountTransferDO::getBankTxnNo, reqVO.getBankTxnNo())
                 .eqIfPresent(ErpFinAccountTransferDO::getFromAccountId, reqVO.getFromAccountId())
                 .eqIfPresent(ErpFinAccountTransferDO::getToAccountId, reqVO.getToAccountId())
                 .eqIfPresent(ErpFinAccountTransferDO::getStatus, reqVO.getStatus())

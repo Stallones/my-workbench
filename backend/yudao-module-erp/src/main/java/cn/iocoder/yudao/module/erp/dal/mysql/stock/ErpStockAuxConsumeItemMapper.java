@@ -30,4 +30,8 @@ public interface ErpStockAuxConsumeItemMapper extends BaseMapperX<ErpStockAuxCon
                 .orderByAsc(ErpStockAuxConsumeItemDO::getId));
     }
 
+    default long selectCountByCatalogId(Long catalogId) {
+        return selectCount(ErpStockAuxConsumeItemDO::getCatalogId, catalogId);
+    }
+
 }

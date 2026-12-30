@@ -138,25 +138,8 @@ export function useFormSchema(formType: FormType): VbenFormSchema[] {
     },
     {
       fieldName: 'fileUrl',
-      label: '附件',
-      component: 'FileUpload',
-      componentProps: {
-        maxNumber: 1,
-        maxSize: 10,
-        accept: [
-          'pdf',
-          'doc',
-          'docx',
-          'xls',
-          'xlsx',
-          'txt',
-          'jpg',
-          'jpeg',
-          'png',
-        ],
-        showDescription: !disabled,
-        disabled,
-      },
+      label: '附件图片（选填）',
+      component: 'Input',
       formItemClass: 'col-span-3',
     },
     {

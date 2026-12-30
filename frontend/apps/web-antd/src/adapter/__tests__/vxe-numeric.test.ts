@@ -45,14 +45,6 @@ vi.mock('#/locales', () => ({
   $t: (key: string) => key,
 }));
 
-vi.mock('#/store/erp-project', () => ({
-  useErpProjectStore: vi.fn(),
-}));
-
-vi.mock('#/views/erp/construction/shared/use-default-project', () => ({
-  getWorkspaceFilterProjectId: vi.fn(),
-}));
-
 vi.mock('../form', () => ({
   useVbenForm: vi.fn(),
 }));

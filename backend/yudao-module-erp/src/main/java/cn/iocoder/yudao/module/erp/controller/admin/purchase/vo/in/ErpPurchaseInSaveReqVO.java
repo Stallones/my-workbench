@@ -48,6 +48,9 @@ public class ErpPurchaseInSaveReqVO {
     @Schema(description = "优惠率，百分比", requiredMode = Schema.RequiredMode.REQUIRED, example = "99.88")
     private BigDecimal discountPercent;
 
+    @Schema(description = "优惠/抹零金额，单位：元", example = "38.50")
+    private BigDecimal discountPrice;
+
     @Schema(description = "发票类型：NONE/NORMAL/SPECIAL；为空继承采购订单", example = "SPECIAL")
     private String invoiceType;
 
@@ -68,6 +71,12 @@ public class ErpPurchaseInSaveReqVO {
 
     @Schema(description = "附件地址", example = "https://www.iocoder.cn")
     private String fileUrl;
+
+    @Schema(description = "收据/货单图片附件列表（选填）")
+    private List<String> proofImages;
+
+    @Schema(description = "支付截图 URL 列表（采购订单审批必填）")
+    private List<String> paymentProofImages;
 
     @Schema(description = "备注", example = "你猜")
     private String remark;

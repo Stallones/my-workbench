@@ -41,6 +41,8 @@ ErrorCode PURCHASE_ORDER_ITEM_RETURN_FAIL_IN_EXCEED = new ErrorCode(1_030_101_00
     ErrorCode PURCHASE_ORDER_PROCESS_FAIL_IN_APPROVED = new ErrorCode(1_030_101_022, "反审核失败，关联采购入库单({})已审核，请先反审核入库单");
     ErrorCode PURCHASE_ORDER_DELETE_FAIL_EXISTS_IN = new ErrorCode(1_030_101_023, "删除失败，采购订单存在关联的采购入库单，请先删除入库单");
     ErrorCode PURCHASE_ORDER_DELETE_FAIL_EXISTS_RETURN = new ErrorCode(1_030_101_024, "删除失败，采购订单存在关联的采购退货单，请先删除退货单");
+    ErrorCode PURCHASE_ORDER_PAYMENT_PROOF_REQUIRED = new ErrorCode(1_030_101_025, "请先上传支付截图后再审批");
+    ErrorCode PURCHASE_ORDER_DISCOUNT_PRICE_INVALID = new ErrorCode(1_030_101_026, "优惠/抹零金额({})不能小于 0 且不能超过含税原价合计({})");
 
     // ========== ERP 采购入库（1-030-102-000） ==========
     ErrorCode PURCHASE_IN_NOT_EXISTS = new ErrorCode(1_030_102_000, "采购入库单不存在");
@@ -66,6 +68,7 @@ ErrorCode PURCHASE_ORDER_ITEM_RETURN_FAIL_IN_EXCEED = new ErrorCode(1_030_101_00
     ErrorCode PURCHASE_IN_PROCESS_FAIL_EXISTS_REIMBURSE = new ErrorCode(1_030_102_020, "反审核失败，采购入库单({})已被报销单关联，请先作废或删除报销单");
     ErrorCode PURCHASE_IN_REFERENCED_BY_RETURN = new ErrorCode(1_030_102_021, "采购入库单({})存在关联的采购退货单({})，请先删除退货单");
     ErrorCode PURCHASE_IN_PROCESS_FAIL_PENDING_PAYMENT = new ErrorCode(1_030_102_022, "采购入库单({})存在待出纳确认付款单，请先在收付款管理退回");
+    ErrorCode PURCHASE_IN_DISCOUNT_PRICE_INVALID = new ErrorCode(1_030_102_023, "优惠/抹零金额({})不能小于 0 且不能超过含税原价合计({})");
 
     // ========== ERP 采购退货（1-030-103-000） ==========
     ErrorCode PURCHASE_RETURN_NOT_EXISTS = new ErrorCode(1_030_103_000, "采购退货单不存在");
@@ -96,6 +99,7 @@ ErrorCode PURCHASE_ORDER_ITEM_RETURN_FAIL_IN_EXCEED = new ErrorCode(1_030_101_00
     ErrorCode PURCHASE_CATALOG_INVOICE_TYPE_INVALID = new ErrorCode(1_030_104_009, "采购清单发票类型({})不合法");
     ErrorCode PURCHASE_CATALOG_DISABLED = new ErrorCode(1_030_104_010, "物料清单项({})已停用");
     ErrorCode PURCHASE_CATALOG_CATEGORY_INVALID = new ErrorCode(1_030_104_011, "物料清单分类({})长度不能超过 32 个字符");
+    ErrorCode PURCHASE_CATALOG_DELETE_FAIL_REFERENCED_DETAIL = new ErrorCode(1_030_104_012, "物料清单已被{}引用，无法删除（可改为停用）");
 
     // ========== ERP 客户（1-030-200-000）==========
     ErrorCode CUSTOMER_NOT_EXISTS = new ErrorCode(1_020_200_000, "客户不存在");
@@ -149,6 +153,7 @@ ErrorCode PURCHASE_ORDER_ITEM_RETURN_FAIL_IN_EXCEED = new ErrorCode(1_030_101_00
     ErrorCode STOCK_IN_APPROVE_FAIL = new ErrorCode(1_030_401_003, "审核失败，只有未审核的入库单才能审核");
     ErrorCode STOCK_IN_NO_EXISTS = new ErrorCode(1_030_401_004, "生成入库单失败，请重新提交");
     ErrorCode STOCK_IN_UPDATE_FAIL_APPROVE = new ErrorCode(1_030_401_005, "其它入库单({})已审核，无法修改");
+    ErrorCode STOCK_IN_DELETE_FAIL_USED_BY_CONSTRUCTION_LOG = new ErrorCode(1_030_401_006, "甲供入库单({})已被施工日志引用，无法删除");
 
     // ========== ERP 其它出库单 1-030-402-000 ==========
     ErrorCode STOCK_OUT_NOT_EXISTS = new ErrorCode(1_030_402_000, "其它出库单不存在");
@@ -237,6 +242,9 @@ ErrorCode PURCHASE_ORDER_ITEM_RETURN_FAIL_IN_EXCEED = new ErrorCode(1_030_101_00
     ErrorCode ACCOUNT_TYPE_INVALID = new ErrorCode(1_030_600_002, "账户类型({})不合法，仅支持 PUBLIC/PRIVATE");
     ErrorCode ACCOUNT_HOLDER_NAME_REQUIRED = new ErrorCode(1_030_600_003, "私户必须填写持有人姓名");
     ErrorCode ACCOUNT_DELETE_HAS_REFERENCE = new ErrorCode(1_030_600_004, "结算账户({})已被业务单据引用，无法删除，请改为停用");
+    ErrorCode ACCOUNT_PUBLIC_BANK_HOLDER_REQUIRED = new ErrorCode(1_030_600_005, "公户必须填写开户户名");
+    ErrorCode ACCOUNT_PUBLIC_BANK_ACCOUNT_NO_REQUIRED = new ErrorCode(1_030_600_006, "公户必须填写银行账号");
+    ErrorCode ACCOUNT_PUBLIC_BANK_NAME_REQUIRED = new ErrorCode(1_030_600_007, "公户必须填写开户银行");
 
     // ========== ERP 付款单 1-030-601-000 ==========
     ErrorCode FINANCE_PAYMENT_NOT_EXISTS = new ErrorCode(1_030_601_000, "付款单不存在");

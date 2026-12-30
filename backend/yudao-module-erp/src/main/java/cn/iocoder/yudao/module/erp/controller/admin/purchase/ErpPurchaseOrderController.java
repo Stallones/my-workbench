@@ -8,6 +8,8 @@ import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.collection.MapUtils;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.framework.excel.core.util.ExcelUtils;
+import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpDocumentAttachmentService;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.order.ErpPurchaseOrderItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.order.ErpPurchaseOrderPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.order.ErpPurchaseOrderRespVO;
@@ -17,6 +19,7 @@ import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseOrderItemD
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
 import cn.iocoder.yudao.module.erp.service.purchase.ErpPurchaseOrderService;
 import cn.iocoder.yudao.module.erp.service.purchase.ErpSupplierService;
+import cn.iocoder.yudao.module.erp.service.purchase.PurchaseAttachmentSupport;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import cn.iocoder.yudao.module.system.api.user.dto.AdminUserRespDTO;
 import io.swagger.v3.oas.annotations.Operation;
@@ -48,6 +51,8 @@ public class ErpPurchaseOrderController {
     private ErpPurchaseOrderService purchaseOrderService;
     @Resource
     private ErpSupplierService supplierService;
+    @Resource
+    private ErpDocumentAttachmentService documentAttachmentService;
 
     @Resource
     private AdminUserApi adminUserApi;
@@ -95,9 +100,23 @@ public class ErpPurchaseOrderController {
             return success(null);
         }
         List<ErpPurchaseOrderItemDO> purchaseOrderItemList = purchaseOrderService.getPurchaseOrderItemListByOrderId(id);
+        List<String> proofImages = PurchaseAttachmentSupport.resolveDisplayUrls(
+                documentAttachmentService != null
+                        ? documentAttachmentService.listUrlsByBiz(DocumentBizTypeConstants.PURCHASE_ORDER, id)
+                        : List.of(),
+                purchaseOrder.getFileUrl());
+        List<String> paymentProofImages = PurchaseAttachmentSupport.normalizeUrls(
+                documentAttachmentService != null
+                        ? documentAttachmentService.listUrlsByBiz(DocumentBizTypeConstants.PURCHASE_ORDER_PAYMENT_PROOF, id)
+                        : List.of());
         return success(BeanUtils.toBean(purchaseOrder, ErpPurchaseOrderRespVO.class, purchaseOrderVO -> {
             purchaseOrderVO.setItems(BeanUtils.toBean(purchaseOrderItemList, ErpPurchaseOrderRespVO.Item.class));
             purchaseOrderVO.setItemCount(purchaseOrderItemList.size());
+            purchaseOrderVO.setProofImages(proofImages);
+            purchaseOrderVO.setPaymentProofImages(paymentProofImages);
+            if (purchaseOrderVO.getFileUrl() == null && !proofImages.isEmpty()) {
+                purchaseOrderVO.setFileUrl(proofImages.get(0));
+            }
         }));
     }
 
@@ -170,11 +189,30 @@ public class ErpPurchaseOrderController {
         // 1.4 管理员信息
         Map<Long, AdminUserRespDTO> userMap = adminUserApi.getUserMap(
                 convertSet(pageResult.getList(), purchaseOrder -> Long.parseLong(purchaseOrder.getCreator())));
+        // 1.5 单据图片附件与支付截图
+        Map<Long, List<String>> proofImagesMap = documentAttachmentService != null
+                ? documentAttachmentService.listUrlsByBizIds(
+                        DocumentBizTypeConstants.PURCHASE_ORDER,
+                        convertSet(pageResult.getList(), ErpPurchaseOrderDO::getId))
+                : Map.of();
+        Map<Long, List<String>> paymentProofMap = documentAttachmentService != null
+                ? documentAttachmentService.listUrlsByBizIds(
+                        DocumentBizTypeConstants.PURCHASE_ORDER_PAYMENT_PROOF,
+                        convertSet(pageResult.getList(), ErpPurchaseOrderDO::getId))
+                : Map.of();
         // 2. 开始拼接
         return BeanUtils.toBean(pageResult, ErpPurchaseOrderRespVO.class, purchaseOrder -> {
             purchaseOrder.setItems(BeanUtils.toBean(purchaseOrderItemMap.get(purchaseOrder.getId()), ErpPurchaseOrderRespVO.Item.class));
             purchaseOrder.setItemCount(purchaseOrder.getItems() != null ? purchaseOrder.getItems().size() : 0);
             purchaseOrder.setItemNames(CollUtil.join(purchaseOrder.getItems(), "，", ErpPurchaseOrderRespVO.Item::getItemName));
+            List<String> proofImages = PurchaseAttachmentSupport.resolveDisplayUrls(
+                    proofImagesMap.get(purchaseOrder.getId()), purchaseOrder.getFileUrl());
+            purchaseOrder.setProofImages(proofImages);
+            purchaseOrder.setPaymentProofImages(PurchaseAttachmentSupport.normalizeUrls(
+                    paymentProofMap.get(purchaseOrder.getId())));
+            if (purchaseOrder.getFileUrl() == null && !proofImages.isEmpty()) {
+                purchaseOrder.setFileUrl(proofImages.get(0));
+            }
             MapUtils.findAndThen(supplierMap, purchaseOrder.getSupplierId(), supplier -> purchaseOrder.setSupplierName(supplier.getName()));
             MapUtils.findAndThen(userMap, Long.parseLong(purchaseOrder.getCreator()), user -> purchaseOrder.setCreatorName(user.getNickname()));
         });

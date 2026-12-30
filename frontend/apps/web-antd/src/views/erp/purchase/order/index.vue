@@ -124,6 +124,13 @@ async function handleUpdateStatus(
   row: ErpPurchaseOrderApi.PurchaseOrder,
   status: number,
 ) {
+  if (
+    status === 20 &&
+    (!row.paymentProofImages || row.paymentProofImages.length === 0)
+  ) {
+    message.warning('该采购订单尚未上传支付截图，请先编辑上传后再审批');
+    return;
+  }
   const hideLoading = message.loading({
     content: `${status === 20 ? '审批' : '退回'}中...`,
     duration: 0,

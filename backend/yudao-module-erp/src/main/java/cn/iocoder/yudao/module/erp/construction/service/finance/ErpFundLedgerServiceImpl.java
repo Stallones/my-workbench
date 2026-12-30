@@ -91,6 +91,7 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
     private static final String SOURCE_PROJECT_PAYMENT = "PROJECT_PAYMENT";
     private static final String SOURCE_TRANSFER_IN = "TRANSFER_IN";
     private static final String SOURCE_TRANSFER_OUT = "TRANSFER_OUT";
+    private static final String SOURCE_TRANSFER_FEE = "TRANSFER_FEE";
     private static final String SOURCE_OTHER_INCOME = "OTHER_INCOME";
     private static final String SOURCE_OTHER_EXPENSE = "OTHER_EXPENSE";
     /** 查询参数中的组合来源：匹配转入 + 转出 */
@@ -134,6 +135,7 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
             Map.entry(SOURCE_PROJECT_PAYMENT, "项目付款"),
             Map.entry(SOURCE_TRANSFER_IN, "转账转入"),
             Map.entry(SOURCE_TRANSFER_OUT, "转账转出"),
+            Map.entry(SOURCE_TRANSFER_FEE, "转账手续费"),
             Map.entry(SOURCE_OTHER_INCOME, "其他收入"),
             Map.entry(SOURCE_OTHER_EXPENSE, "其他支出"));
 
@@ -473,12 +475,14 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
             }
             lines.add(line);
         }
-        // 5. 账户转账：一条单据拆转出/转入两行
+        // 5. 账户转账：一条单据拆转出/转入两行；有手续费时额外拆出一条真实支出行（internal=false）
         List<ErpFinAccountTransferDO> transfers = accountTransferMapper.selectListForLedger(accountId, endDate);
         for (ErpFinAccountTransferDO transfer : transfers) {
             LocalDate bizDate = transfer.getTransferDate();
             LocalDateTime occurTime = bizDate != null ? bizDate.atStartOfDay() : null;
             BigDecimal amount = normalizeAmount(transfer.getAmount());
+            BigDecimal feeAmount = normalizeAmount(transfer.getFeeAmount());
+            String transferRemark = buildTransferLedgerRemark(transfer);
             if ((accountId == null || Objects.equals(accountId, transfer.getFromAccountId()))
                     && !isBeforeOpeningDate(bizDate, transfer.getFromAccountId(), openingDateByAccount)) {
                 lines.add(LedgerLine.builder()
@@ -493,10 +497,29 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
                         .amount(amount)
                         .counterpartyType(COUNTERPARTY_ACCOUNT)
                         .counterpartyId(transfer.getToAccountId())
-                        .remark(transfer.getRemark())
+                        .remark(transferRemark)
                         .internal(true)
                         .sourcePriority(SOURCE_PRIORITY_TRANSFER)
                         .build());
+                if (feeAmount.signum() > 0) {
+                    String feeCounterparty = StrUtil.isNotBlank(transfer.getFromBankName())
+                            ? transfer.getFromBankName() : "银行手续费";
+                    lines.add(LedgerLine.builder()
+                            .sourceType(SOURCE_TRANSFER_FEE)
+                            .sourceId(transfer.getId())
+                            .lineNo(3)
+                            .bizNo(transfer.getNo())
+                            .bizDate(bizDate)
+                            .occurTime(occurTime)
+                            .accountId(transfer.getFromAccountId())
+                            .direction(DIRECTION_OUT)
+                            .amount(feeAmount)
+                            .counterpartyName(feeCounterparty)
+                            .remark(transferRemark)
+                            .internal(false)
+                            .sourcePriority(SOURCE_PRIORITY_TRANSFER)
+                            .build());
+                }
             }
             if ((accountId == null || Objects.equals(accountId, transfer.getToAccountId()))
                     && !isBeforeOpeningDate(bizDate, transfer.getToAccountId(), openingDateByAccount)) {
@@ -512,7 +535,7 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
                         .amount(amount)
                         .counterpartyType(COUNTERPARTY_ACCOUNT)
                         .counterpartyId(transfer.getFromAccountId())
-                        .remark(transfer.getRemark())
+                        .remark(transferRemark)
                         .internal(true)
                         .sourcePriority(SOURCE_PRIORITY_TRANSFER)
                         .build());
@@ -708,12 +731,40 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
             return true;
         }
         if (SOURCE_TYPE_TRANSFER_FILTER.equals(requestedSourceType)) {
-            return SOURCE_TRANSFER_IN.equals(lineSourceType) || SOURCE_TRANSFER_OUT.equals(lineSourceType);
+            return SOURCE_TRANSFER_IN.equals(lineSourceType)
+                    || SOURCE_TRANSFER_OUT.equals(lineSourceType)
+                    || SOURCE_TRANSFER_FEE.equals(lineSourceType);
         }
         if (SOURCE_TYPE_OTHER_FILTER.equals(requestedSourceType)) {
             return SOURCE_OTHER_INCOME.equals(lineSourceType) || SOURCE_OTHER_EXPENSE.equals(lineSourceType);
         }
         return requestedSourceType.equals(lineSourceType);
+    }
+
+    private static String buildTransferLedgerRemark(ErpFinAccountTransferDO transfer) {
+        String purpose = StrUtil.trimToNull(transfer.getPurpose());
+        String bankTxnNo = StrUtil.trimToNull(transfer.getBankTxnNo());
+        String remark = StrUtil.trimToNull(transfer.getRemark());
+        if (purpose == null && bankTxnNo == null) {
+            return transfer.getRemark();
+        }
+        StringBuilder sb = new StringBuilder();
+        if (purpose != null) {
+            sb.append("用途：").append(purpose);
+        }
+        if (bankTxnNo != null) {
+            if (!sb.isEmpty()) {
+                sb.append("；");
+            }
+            sb.append("流水号：").append(bankTxnNo);
+        }
+        if (remark != null) {
+            if (!sb.isEmpty()) {
+                sb.append("；");
+            }
+            sb.append(remark);
+        }
+        return sb.toString();
     }
 
     private static boolean containsIgnoreCase(String value, String lowerCaseKeyword) {

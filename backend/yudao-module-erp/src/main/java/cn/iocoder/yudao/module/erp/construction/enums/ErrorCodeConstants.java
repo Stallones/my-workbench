@@ -262,6 +262,7 @@ public interface ErrorCodeConstants {
     ErrorCode FIN_OTHER_ENTRY_REFUND_BIZ_INVALID = new ErrorCode(1_031_080_016, "关联采购退货单({})不存在或未审核");
     ErrorCode FIN_PUBLIC_ACCOUNT_BALANCE_INSUFFICIENT = new ErrorCode(1_031_080_017,
             "公户「{}」余额不足：本次支出 {}，可用余额 {}");
+    ErrorCode FIN_ACCOUNT_TRANSFER_FEE_INVALID = new ErrorCode(1_031_080_018, "转账手续费不能为负");
 
     // ========== 成本科目（1-031-070-000） ==========
     ErrorCode COST_CODE_NOT_EXISTS = new ErrorCode(1_031_070_000, "成本科目不存在");

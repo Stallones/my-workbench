@@ -233,17 +233,16 @@ public class ErpFinReimburseServiceImpl implements ErpFinReimburseService {
         if (!Objects.equals(reimburse.getStatus(), ReimburseStatusEnum.DRAFT.getStatus())) {
             throw exception(REIMBURSE_DELETE_FAIL_NOT_DRAFT, id);
         }
-        // 2. 带状态条件逻辑删除，避免并发审批后仍删除
+        // 2. 先逻辑删除明细、附件与采购入库关联（满足 V74 复合外键 fk_reimb_item_hdr_live / fk_reimb_pin_hdr_live），再带状态条件删除单头；并发下 deleted == 0 触发事务回滚
+        reimburseItemMapper.deleteByReimburseId(id);
+        documentAttachmentService.deleteByBiz(DocumentBizTypeConstants.REIMBURSE, id);
+        purchaseAdvanceService.deleteLinksByReimburseId(id);
         int deleted = reimburseMapper.delete(new LambdaQueryWrapper<ErpFinReimburseDO>()
                 .eq(ErpFinReimburseDO::getId, id)
                 .eq(ErpFinReimburseDO::getStatus, ReimburseStatusEnum.DRAFT.getStatus()));
         if (deleted == 0) {
             throw exception(REIMBURSE_DELETE_FAIL_NOT_DRAFT, id);
         }
-        // 3. 逻辑删除明细、附件与采购入库关联
-        reimburseItemMapper.deleteByReimburseId(id);
-        documentAttachmentService.deleteByBiz(DocumentBizTypeConstants.REIMBURSE, id);
-        purchaseAdvanceService.deleteLinksByReimburseId(id);
     }
 
     @Override

@@ -8,6 +8,8 @@ import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.number.MoneyUtils;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
+import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpDocumentAttachmentService;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.order.ErpPurchaseOrderItemSaveReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.order.ErpPurchaseOrderPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.order.ErpPurchaseOrderSaveReqVO;
@@ -30,6 +32,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -80,6 +83,8 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
     @Resource
     private ErpPurchaseCatalogService purchaseCatalogService;
     @Resource
+    private ErpDocumentAttachmentService documentAttachmentService;
+    @Resource
     @Lazy
     private ErpPurchaseInService purchaseInService;
 
@@ -108,10 +113,15 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
             throw exception(PURCHASE_ORDER_NO_EXISTS);
         }
 
+        List<String> attachmentUrls = PurchaseAttachmentSupport.resolveIncomingUrls(
+                createReqVO.getProofImages(), createReqVO.getFileUrl());
+        List<String> paymentProofUrls = PurchaseAttachmentSupport.resolveIncomingPaymentProofUrls(
+                createReqVO.getPaymentProofImages());
         // 2.1 构建订单头（允许 0 明细）
         ErpPurchaseOrderDO purchaseOrder = BeanUtils.toBean(createReqVO, ErpPurchaseOrderDO.class, in -> in
                 .setNo(no).setStatus(ErpAuditStatus.PROCESS.getStatus()).setContractId(contractId)
-                .setInvoiceType(invoiceType).setDefaultTaxPercent(defaultTaxPercent));
+                .setInvoiceType(invoiceType).setDefaultTaxPercent(defaultTaxPercent)
+                .setFileUrl(PurchaseAttachmentSupport.firstUrlOrNull(attachmentUrls)));
         List<ErpPurchaseOrderItemDO> purchaseOrderItems = new ArrayList<>();
         if (CollUtil.isNotEmpty(createReqVO.getItems())) {
             Set<Long> usedCatalogIds = new HashSet<>();
@@ -123,8 +133,16 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
                         usedCatalogIds, Collections.emptySet(), deferCatalogFinancialSync));
             }
         }
-        calculateTotalPrice(purchaseOrder, purchaseOrderItems);
+        calculateTotalPrice(purchaseOrder, purchaseOrderItems, createReqVO.getDiscountPrice() != null);
         purchaseOrderMapper.insert(purchaseOrder);
+        if (documentAttachmentService != null && CollUtil.isNotEmpty(attachmentUrls)) {
+            documentAttachmentService.replaceAll(DocumentBizTypeConstants.PURCHASE_ORDER,
+                    purchaseOrder.getId(), PurchaseAttachmentSupport.toCreateReqs(attachmentUrls));
+        }
+        if (documentAttachmentService != null && CollUtil.isNotEmpty(paymentProofUrls)) {
+            documentAttachmentService.replaceAll(DocumentBizTypeConstants.PURCHASE_ORDER_PAYMENT_PROOF,
+                    purchaseOrder.getId(), PurchaseAttachmentSupport.toCreateReqs(paymentProofUrls));
+        }
         // 2.2 插入订单项
         if (CollUtil.isNotEmpty(purchaseOrderItems)) {
             purchaseOrderItems.forEach(o -> o.setOrderId(purchaseOrder.getId()));
@@ -168,9 +186,16 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
         BigDecimal defaultTaxPercent = normalizeTaxPercent(updateReqVO.getDefaultTaxPercent());
 
         // 2.1 构建主表更新对象；可空字段显式置空
+        List<String> incomingAttachments = PurchaseAttachmentSupport.resolveIncomingUrls(
+                updateReqVO.getProofImages(), updateReqVO.getFileUrl());
+        List<String> incomingPaymentProofs = PurchaseAttachmentSupport.resolveIncomingPaymentProofUrls(
+                updateReqVO.getPaymentProofImages());
         ErpPurchaseOrderDO updateObj = BeanUtils.toBean(updateReqVO, ErpPurchaseOrderDO.class)
                 .setContractId(contractId).setInvoiceType(invoiceType)
                 .setDefaultTaxPercent(defaultTaxPercent);
+        if (incomingAttachments != null) {
+            updateObj.setFileUrl(PurchaseAttachmentSupport.firstUrlOrNull(incomingAttachments));
+        }
         // 2.2 全单编辑（items != null）时按新表头重建明细，否则沿用既有明细重算合计
         List<ErpPurchaseOrderItemDO> finalItems;
         if (replaceItems) {
@@ -192,7 +217,7 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
         } else {
             finalItems = existingItems;
         }
-        calculateTotalPrice(updateObj, finalItems);
+        calculateTotalPrice(updateObj, finalItems, updateReqVO.getDiscountPrice() != null);
         LambdaUpdateWrapper<ErpPurchaseOrderDO> updateWrapper = new LambdaUpdateWrapper<ErpPurchaseOrderDO>()
                 .eq(ErpPurchaseOrderDO::getId, updateReqVO.getId())
                 .set(updateObj.getAccountId() == null, ErpPurchaseOrderDO::getAccountId, null)
@@ -202,19 +227,44 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
                 .set(updateObj.getFileUrl() == null, ErpPurchaseOrderDO::getFileUrl, null)
                 .set(updateObj.getRemark() == null, ErpPurchaseOrderDO::getRemark, null);
         purchaseOrderMapper.update(updateObj, updateWrapper);
+        if (documentAttachmentService != null) {
+            if (incomingAttachments != null) {
+                documentAttachmentService.replaceAll(DocumentBizTypeConstants.PURCHASE_ORDER,
+                        updateReqVO.getId(), PurchaseAttachmentSupport.toCreateReqs(incomingAttachments));
+            } else if (updateObj.getFileUrl() == null) {
+                documentAttachmentService.deleteByBiz(DocumentBizTypeConstants.PURCHASE_ORDER,
+                        updateReqVO.getId());
+            }
+            if (incomingPaymentProofs != null) {
+                documentAttachmentService.replaceAll(DocumentBizTypeConstants.PURCHASE_ORDER_PAYMENT_PROOF,
+                        updateReqVO.getId(), PurchaseAttachmentSupport.toCreateReqs(incomingPaymentProofs));
+            }
+        }
     }
 
-    private void calculateTotalPrice(ErpPurchaseOrderDO purchaseOrder, List<ErpPurchaseOrderItemDO> purchaseOrderItems) {
+    private void calculateTotalPrice(ErpPurchaseOrderDO purchaseOrder, List<ErpPurchaseOrderItemDO> purchaseOrderItems,
+                                     boolean useExplicitDiscountPrice) {
         List<ErpPurchaseOrderItemDO> items = purchaseOrderItems != null ? purchaseOrderItems : List.of();
         purchaseOrder.setTotalCount(getSumValue(items, ErpPurchaseOrderItemDO::getCount, BigDecimal::add, BigDecimal.ZERO));
         purchaseOrder.setTotalProductPrice(getSumValue(items, ErpPurchaseOrderItemDO::getTotalPrice, BigDecimal::add, BigDecimal.ZERO));
         purchaseOrder.setTotalTaxPrice(getSumValue(items, ErpPurchaseOrderItemDO::getTaxPrice, BigDecimal::add, BigDecimal.ZERO));
         BigDecimal gross = purchaseOrder.getTotalProductPrice().add(purchaseOrder.getTotalTaxPrice());
-        // 计算优惠价格
-        if (purchaseOrder.getDiscountPercent() == null) {
-            purchaseOrder.setDiscountPercent(BigDecimal.ZERO);
+        // 计算优惠/抹零价格
+        if (useExplicitDiscountPrice) {
+            BigDecimal discountPrice = nullToZero(purchaseOrder.getDiscountPrice()).setScale(2, RoundingMode.HALF_UP);
+            if (discountPrice.signum() < 0 || discountPrice.compareTo(gross) > 0) {
+                throw exception(PURCHASE_ORDER_DISCOUNT_PRICE_INVALID, discountPrice, gross);
+            }
+            purchaseOrder.setDiscountPrice(discountPrice);
+            purchaseOrder.setDiscountPercent(gross.signum() > 0 && discountPrice.signum() > 0
+                    ? discountPrice.multiply(BigDecimal.valueOf(100)).divide(gross, 2, RoundingMode.HALF_UP)
+                    : BigDecimal.ZERO);
+        } else {
+            if (purchaseOrder.getDiscountPercent() == null) {
+                purchaseOrder.setDiscountPercent(BigDecimal.ZERO);
+            }
+            purchaseOrder.setDiscountPrice(MoneyUtils.priceMultiplyPercent(gross, purchaseOrder.getDiscountPercent()));
         }
-        purchaseOrder.setDiscountPrice(MoneyUtils.priceMultiplyPercent(gross, purchaseOrder.getDiscountPercent()));
         purchaseOrder.setTotalPrice(gross.subtract(purchaseOrder.getDiscountPrice()));
     }
 
@@ -231,10 +281,15 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
         if (purchaseOrder.getStatus().equals(status)) {
             throw exception(approve ? PURCHASE_ORDER_APPROVE_FAIL : PURCHASE_ORDER_PROCESS_FAIL);
         }
-        // 1.3 审批前校验明细非空
+        // 1.3 审批前校验明细非空与支付截图必填
         List<ErpPurchaseOrderItemDO> items = purchaseOrderItemMapper.selectListByOrderId(id);
         if (approve && CollUtil.isEmpty(items)) {
             throw exception(PURCHASE_ORDER_ITEM_EMPTY);
+        }
+        if (approve && (documentAttachmentService == null
+                || !documentAttachmentService.hasAttachments(
+                        DocumentBizTypeConstants.PURCHASE_ORDER_PAYMENT_PROOF, id))) {
+            throw exception(PURCHASE_ORDER_PAYMENT_PROOF_REQUIRED);
         }
         // 1.4 存在采购退货单，无法反审核
         if (!approve && nullToZero(purchaseOrder.getReturnCount()).compareTo(BigDecimal.ZERO) > 0) {
@@ -452,7 +507,13 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
             return;
         }
         List<ErpPurchaseOrderItemDO> items = purchaseOrderItemMapper.selectListByOrderId(orderId);
-        calculateTotalPrice(order, items);
+        BigDecimal gross = getSumValue(items, ErpPurchaseOrderItemDO::getTotalPrice, BigDecimal::add, BigDecimal.ZERO)
+                .add(getSumValue(items, ErpPurchaseOrderItemDO::getTaxPrice, BigDecimal::add, BigDecimal.ZERO));
+        boolean useExplicitDiscountPrice = order.getDiscountPrice() != null && order.getDiscountPrice().signum() > 0;
+        if (useExplicitDiscountPrice && order.getDiscountPrice().compareTo(gross) > 0) {
+            order.setDiscountPrice(gross);
+        }
+        calculateTotalPrice(order, items, useExplicitDiscountPrice);
         purchaseOrderMapper.updateById(new ErpPurchaseOrderDO()
                 .setId(orderId)
                 .setTotalCount(order.getTotalCount())
@@ -525,8 +586,14 @@ public class ErpPurchaseOrderServiceImpl implements ErpPurchaseOrderService {
 
         // 2. 遍历删除，并记录操作日志
         purchaseOrders.forEach(purchaseOrder -> {
-            // 2.1 先删除订单项，避免活跃子项阻止表头软删
+            // 2.1 先删除订单项与附件，避免活跃子项阻止表头软删
             purchaseOrderItemMapper.deleteByOrderId(purchaseOrder.getId());
+            if (documentAttachmentService != null) {
+                documentAttachmentService.deleteByBiz(DocumentBizTypeConstants.PURCHASE_ORDER,
+                        purchaseOrder.getId());
+                documentAttachmentService.deleteByBiz(DocumentBizTypeConstants.PURCHASE_ORDER_PAYMENT_PROOF,
+                        purchaseOrder.getId());
+            }
             // 2.2 删除订单
             purchaseOrderMapper.deleteById(purchaseOrder.getId());
         });

@@ -366,23 +366,24 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
     public void deletePayroll(Long id) {
         // 与随工资报销审批的“可用草稿”判断串行化，避免审批时草稿被并发删除后失去归集入口
         reimburseService.lockPayWithSalary();
-        // 1. 校验存在且为草稿
-        ErpPayrollDO payroll = validatePayrollExists(id);
+        // 1. 行锁校验存在且为草稿，避免并发确认后仍删除子表
+        ErpPayrollDO payroll = payrollMapper.selectByIdForUpdate(id);
+        if (payroll == null) {
+            throw exception(PAYROLL_NOT_EXISTS);
+        }
         if (!Objects.equals(payroll.getStatus(), PayrollStatusEnum.DRAFT.getStatus())) {
             throw exception(PAYROLL_DELETE_FAIL_NOT_DRAFT, id);
         }
-        // 2. 带状态条件逻辑删除单头，避免并发确认后仍删除
+        // 2. 先释放记工明细、删除工资明细与释放随工资报销（满足 V74 复合外键），再带状态条件删除单头；并发下 deleted == 0 触发事务回滚
+        workLogItemMapper.clearPayrollId(id);
+        payrollItemMapper.deleteByPayrollId(id);
+        reimburseService.releasePayroll(id);
         int deleted = payrollMapper.delete(new LambdaQueryWrapper<ErpPayrollDO>()
                 .eq(ErpPayrollDO::getId, id)
                 .eq(ErpPayrollDO::getStatus, PayrollStatusEnum.DRAFT.getStatus()));
         if (deleted == 0) {
             throw exception(PAYROLL_DELETE_FAIL_NOT_DRAFT, id);
         }
-        // 3. 释放记工明细，逻辑删除明细
-        workLogItemMapper.clearPayrollId(id);
-        payrollItemMapper.deleteByPayrollId(id);
-        // 4. 释放随工资发放的报销，避免 payroll_id 悬挂
-        reimburseService.releasePayroll(id);
     }
 
     @Override

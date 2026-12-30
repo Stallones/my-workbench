@@ -7,6 +7,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjec
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectWarehouseMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.CostTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpDocumentAttachmentService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpFinInvoiceService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpProjectCostService;
 import cn.iocoder.yudao.module.erp.construction.service.finance.payable.ReimbursePurchaseAdvanceService;
@@ -112,6 +113,8 @@ class ErpPurchaseInServiceImplTest {
     private ErpStockAuxConsumeService stockAuxConsumeService;
     @Mock
     private ErpFinInvoiceService finInvoiceService;
+    @Mock
+    private ErpDocumentAttachmentService documentAttachmentService;
     @Mock
     private ReimbursePurchaseAdvanceService purchaseAdvanceService;
 
@@ -465,6 +468,8 @@ class ErpPurchaseInServiceImplTest {
         purchaseInService.deleteDraftByOrderIdOnOrderUnapprove(ORDER_ID);
 
         verify(purchaseInItemMapper).deleteByInId(IN_ID);
+        verify(documentAttachmentService).deleteByBiz(DocumentBizTypeConstants.PURCHASE_IN, IN_ID);
+        verify(documentAttachmentService).deleteByBiz(DocumentBizTypeConstants.PURCHASE_IN_PAYMENT_PROOF, IN_ID);
         verify(purchaseInMapper).deleteById(IN_ID);
         verify(purchaseOrderService).updatePurchaseOrderInCount(ORDER_ID, Collections.emptyMap());
     }
@@ -646,6 +651,8 @@ class ErpPurchaseInServiceImplTest {
         purchaseInService.returnPurchaseInToOrder(IN_ID);
 
         verify(purchaseInItemMapper).deleteByInId(IN_ID);
+        verify(documentAttachmentService).deleteByBiz(DocumentBizTypeConstants.PURCHASE_IN, IN_ID);
+        verify(documentAttachmentService).deleteByBiz(DocumentBizTypeConstants.PURCHASE_IN_PAYMENT_PROOF, IN_ID);
         verify(purchaseInMapper).deleteById(IN_ID);
         verify(stockLedgerService, never()).reverse(any());
         verify(purchaseOrderService).updatePurchaseOrderStatus(ORDER_ID, ErpAuditStatus.PROCESS.getStatus());
@@ -679,6 +686,8 @@ class ErpPurchaseInServiceImplTest {
         InOrder inOrder = inOrder(purchaseInItemMapper, purchaseInMapper);
         inOrder.verify(purchaseInItemMapper).deleteByInId(IN_ID);
         inOrder.verify(purchaseInMapper).deleteById(IN_ID);
+        verify(documentAttachmentService).deleteByBiz(DocumentBizTypeConstants.PURCHASE_IN, IN_ID);
+        verify(documentAttachmentService).deleteByBiz(DocumentBizTypeConstants.PURCHASE_IN_PAYMENT_PROOF, IN_ID);
     }
 
     @Test
@@ -778,6 +787,45 @@ class ErpPurchaseInServiceImplTest {
                 .thenReturn(Collections.emptyMap());
         when(purchaseOrderService.getPurchaseOrderItemListByOrderId(ORDER_ID))
                 .thenReturn(Collections.emptyList());
+    }
+
+    @Test
+    void createDraftFromApprovedOrder_propagatesExactDiscountPriceAndPaymentProofs() {
+        ErpPurchaseOrderDO order = ErpPurchaseOrderDO.builder()
+                .id(ORDER_ID).no("CGDD020").status(ErpAuditStatus.APPROVE.getStatus())
+                .projectId(PROJECT_ID).contractId(0L).warehouseId(3L).supplierId(5L)
+                .invoiceType(ErpInvoiceTypeEnum.NONE.getType())
+                .discountPrice(new BigDecimal("38.50"))
+                .discountPercent(new BigDecimal("3.11"))
+                .build();
+        ErpPurchaseOrderItemDO item = ErpPurchaseOrderItemDO.builder()
+                .id(11L).catalogId(1L).itemCode("MAT01").itemName("水阀").unit("个")
+                .purchasePrice(new BigDecimal("1238.50")).count(BigDecimal.ONE)
+                .totalPrice(new BigDecimal("1238.50")).taxPercent(BigDecimal.ZERO)
+                .taxPrice(BigDecimal.ZERO).build();
+        when(purchaseInMapper.selectListByOrderId(ORDER_ID)).thenReturn(Collections.emptyList());
+        when(noRedisDAO.generate(ErpNoRedisDAO.PURCHASE_IN_NO_PREFIX)).thenReturn("CGRK020");
+        when(documentAttachmentService.listUrlsByBiz(DocumentBizTypeConstants.PURCHASE_ORDER, ORDER_ID))
+                .thenReturn(List.of("https://oss.example.com/receipt.png"));
+        when(documentAttachmentService.listUrlsByBiz(DocumentBizTypeConstants.PURCHASE_ORDER_PAYMENT_PROOF, ORDER_ID))
+                .thenReturn(List.of("https://oss.example.com/pay.png"));
+        when(purchaseInMapper.insert(any(ErpPurchaseInDO.class))).thenAnswer(invocation -> {
+            ErpPurchaseInDO in = invocation.getArgument(0);
+            in.setId(IN_ID);
+            return 1;
+        });
+
+        Long inId = purchaseInService.createDraftFromApprovedOrder(order, List.of(item));
+
+        assertThat(inId).isEqualTo(IN_ID);
+        ArgumentCaptor<ErpPurchaseInDO> captor = ArgumentCaptor.forClass(ErpPurchaseInDO.class);
+        verify(purchaseInMapper).insert(captor.capture());
+        assertThat(captor.getValue().getDiscountPrice()).isEqualByComparingTo("38.50");
+        assertThat(captor.getValue().getTotalPrice()).isEqualByComparingTo("1200.00");
+        verify(documentAttachmentService).replaceAll(eq(DocumentBizTypeConstants.PURCHASE_IN),
+                eq(IN_ID), anyList());
+        verify(documentAttachmentService).replaceAll(eq(DocumentBizTypeConstants.PURCHASE_IN_PAYMENT_PROOF),
+                eq(IN_ID), anyList());
     }
 
     private static ErpPurchaseInDO buildPurchaseIn(Integer status, Integer postingVersion,

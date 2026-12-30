@@ -9,10 +9,11 @@ import { Descriptions, message } from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import { getPurchaseIn } from '#/api/erp/purchase/in';
+import ProofImagePreview from '#/views/erp/purchase/shared/proof-image-preview.vue';
 
 import { formatMoney } from '../../../constants';
 import { toDateString } from '../../../owner-constants';
-import { extractPurchaseFiles, purchaseGridColumns } from './purchase-columns';
+import { purchaseGridColumns } from './purchase-columns';
 import { buildStaticGridOptions, getErrorMessage, reloadGrid } from './types';
 
 const props = defineProps<{
@@ -25,7 +26,14 @@ const emit = defineEmits<{
 }>();
 
 const purchaseIn = ref<ErpPurchaseInApi.PurchaseIn>();
-const purchaseFiles = computed(() => extractPurchaseFiles(purchaseIn.value));
+const hasDocAttachments = computed(
+  () =>
+    Boolean(purchaseIn.value?.proofImages?.length) ||
+    Boolean(purchaseIn.value?.fileUrl),
+);
+const hasPaymentProofs = computed(() =>
+  Boolean(purchaseIn.value?.paymentProofImages?.length),
+);
 
 const [PurchaseItemGrid, purchaseItemGridApi] = useVbenVxeGrid({
   gridOptions: buildStaticGridOptions(purchaseGridColumns),
@@ -70,8 +78,14 @@ watch(
       <Descriptions.Item label="采购订单">
         {{ purchaseIn.orderNo || '-' }}
       </Descriptions.Item>
-      <Descriptions.Item label="含税金额">
+      <Descriptions.Item label="实付 / 含税金额">
         {{ formatMoney(purchaseIn.totalPrice) }}
+        <span
+          v-if="Number(purchaseIn.discountPrice ?? 0) > 0"
+          class="ml-1 text-xs text-amber-600"
+        >
+          (已抹零 {{ formatMoney(purchaseIn.discountPrice) }})
+        </span>
       </Descriptions.Item>
       <Descriptions.Item label="已付金额">
         {{ formatMoney(purchaseIn.paymentPrice) }}
@@ -97,18 +111,36 @@ watch(
       <Descriptions.Item label="备注" :span="3">
         {{ purchaseIn.remark || '-' }}
       </Descriptions.Item>
-      <Descriptions.Item v-if="purchaseFiles.length" label="发票/附件" :span="3">
-        <div class="flex flex-wrap gap-3">
-          <a
-            v-for="file in purchaseFiles"
-            :key="file.url"
-            :href="file.url"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="text-primary hover:underline"
-          >
-            {{ file.label }}
-          </a>
+      <Descriptions.Item
+        v-if="
+          hasPaymentProofs || hasDocAttachments || purchaseIn.invoiceFileUrl
+        "
+        label="凭证/附件"
+        :span="3"
+      >
+        <div class="flex flex-wrap items-start gap-4">
+          <div v-if="hasPaymentProofs" class="flex flex-col gap-1">
+            <span class="text-xs text-muted-foreground">支付截图</span>
+            <ProofImagePreview
+              :urls="purchaseIn.paymentProofImages"
+              :size="64"
+            />
+          </div>
+          <div v-if="hasDocAttachments" class="flex flex-col gap-1">
+            <span class="text-xs text-muted-foreground">收据/货单</span>
+            <ProofImagePreview
+              :urls="purchaseIn.proofImages"
+              :fallback-url="purchaseIn.fileUrl"
+              :size="64"
+            />
+          </div>
+          <div v-if="purchaseIn.invoiceFileUrl" class="flex flex-col gap-1">
+            <span class="text-xs text-muted-foreground">发票附件</span>
+            <ProofImagePreview
+              :fallback-url="purchaseIn.invoiceFileUrl"
+              :size="64"
+            />
+          </div>
         </div>
       </Descriptions.Item>
     </Descriptions>

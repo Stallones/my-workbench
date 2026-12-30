@@ -9,10 +9,11 @@ import { Descriptions, message } from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import { getPurchaseReturn } from '#/api/erp/purchase/return';
+import ProofImagePreview from '#/views/erp/purchase/shared/proof-image-preview.vue';
 
 import { formatMoney } from '../../../constants';
 import { toDateString } from '../../../owner-constants';
-import { extractPurchaseFiles, purchaseGridColumns } from './purchase-columns';
+import { purchaseGridColumns } from './purchase-columns';
 import { buildStaticGridOptions, getErrorMessage, reloadGrid } from './types';
 
 const props = defineProps<{
@@ -25,8 +26,10 @@ const emit = defineEmits<{
 }>();
 
 const purchaseReturn = ref<ErpPurchaseReturnApi.PurchaseReturn>();
-const purchaseFiles = computed(() =>
-  extractPurchaseFiles(purchaseReturn.value),
+const hasDocAttachments = computed(
+  () =>
+    Boolean(purchaseReturn.value?.proofImages?.length) ||
+    Boolean(purchaseReturn.value?.fileUrl),
 );
 
 const [PurchaseItemGrid, purchaseItemGridApi] = useVbenVxeGrid({
@@ -84,19 +87,12 @@ watch(
       <Descriptions.Item label="备注">
         {{ purchaseReturn.remark || '-' }}
       </Descriptions.Item>
-      <Descriptions.Item v-if="purchaseFiles.length" label="附件" :span="3">
-        <div class="flex flex-wrap gap-3">
-          <a
-            v-for="file in purchaseFiles"
-            :key="file.url"
-            :href="file.url"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="text-primary hover:underline"
-          >
-            {{ file.label }}
-          </a>
-        </div>
+      <Descriptions.Item v-if="hasDocAttachments" label="附件图片" :span="3">
+        <ProofImagePreview
+          :urls="purchaseReturn.proofImages"
+          :fallback-url="purchaseReturn.fileUrl"
+          :size="64"
+        />
       </Descriptions.Item>
     </Descriptions>
     <PurchaseItemGrid table-title="采购退货物料明细" />
