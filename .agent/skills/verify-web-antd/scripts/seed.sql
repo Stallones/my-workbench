@@ -5,6 +5,17 @@
 BEGIN;
 
 -- ----------------------------
+-- File storage config (switch id=4 DBFileClient to master with relative domain)
+-- ----------------------------
+UPDATE infra_file_config
+SET master = (id = 4),
+    config = CASE
+      WHEN id = 4 THEN '{"@class":"cn.iocoder.yudao.module.infra.framework.file.core.client.db.DBFileClientConfig","domain":""}'
+      ELSE config
+    END
+WHERE deleted = 0;
+
+-- ----------------------------
 -- Projects
 -- ----------------------------
 INSERT INTO erp_project (
@@ -339,5 +350,100 @@ SELECT setval('erp_work_log_item_seq', GREATEST(9002005, COALESCE((SELECT MAX(id
 SELECT setval('erp_meal_record_seq', GREATEST(9003004, COALESCE((SELECT MAX(id) FROM erp_meal_record), 0)), true);
 SELECT setval('erp_meal_record_item_seq', GREATEST(9004006, COALESCE((SELECT MAX(id) FROM erp_meal_record_item), 0)), true);
 SELECT setval('erp_meal_settlement_seq', GREATEST(1, COALESCE((SELECT MAX(id) FROM erp_meal_settlement), 1)), (SELECT COUNT(*) > 0 FROM erp_meal_settlement));
+
+-- ----------------------------
+-- Baseline master fixtures (warehouse, project warehouse, supplier, account)
+-- ----------------------------
+INSERT INTO erp_warehouse (
+  id, name, address, sort, remark, status, default_status,
+  creator, create_time, updater, update_time, deleted
+)
+VALUES (
+  900001, '验收一号现场仓', '验收工地仓库', 1, 'verify-web-antd warehouse fixture',
+  0, true, 'verify-web-antd', CURRENT_TIMESTAMP, 'verify-web-antd', CURRENT_TIMESTAMP, 0
+)
+ON CONFLICT (id) DO UPDATE
+SET name           = EXCLUDED.name,
+    address        = EXCLUDED.address,
+    sort           = EXCLUDED.sort,
+    remark         = EXCLUDED.remark,
+    status         = EXCLUDED.status,
+    default_status = EXCLUDED.default_status,
+    updater        = EXCLUDED.updater,
+    update_time    = CURRENT_TIMESTAMP,
+    deleted        = 0;
+
+INSERT INTO erp_project_warehouse (
+  id, project_id, warehouse_id, is_default, remark,
+  creator, create_time, updater, update_time, deleted
+)
+VALUES (
+  900001, 900001, 900001, true, 'verify-web-antd project warehouse fixture',
+  'verify-web-antd', CURRENT_TIMESTAMP, 'verify-web-antd', CURRENT_TIMESTAMP, 0
+)
+ON CONFLICT (id) DO UPDATE
+SET project_id   = EXCLUDED.project_id,
+    warehouse_id = EXCLUDED.warehouse_id,
+    is_default   = EXCLUDED.is_default,
+    remark       = EXCLUDED.remark,
+    updater      = EXCLUDED.updater,
+    update_time  = CURRENT_TIMESTAMP,
+    deleted      = 0;
+
+INSERT INTO erp_supplier (
+  id, name, supplier_type, status, sort, remark,
+  creator, create_time, updater, update_time, deleted
+)
+VALUES (
+  900001, '验收建材供应商', 'MATERIAL', 0, 1, 'verify-web-antd supplier fixture',
+  'verify-web-antd', CURRENT_TIMESTAMP, 'verify-web-antd', CURRENT_TIMESTAMP, 0
+)
+ON CONFLICT (id) DO UPDATE
+SET name          = EXCLUDED.name,
+    supplier_type = EXCLUDED.supplier_type,
+    status        = EXCLUDED.status,
+    sort          = EXCLUDED.sort,
+    remark        = EXCLUDED.remark,
+    updater       = EXCLUDED.updater,
+    update_time   = CURRENT_TIMESTAMP,
+    deleted       = 0;
+
+INSERT INTO erp_account (
+  id, name, no, status, sort, default_status,
+  account_type, holder_name, account_holder_name, bank_account_no,
+  bank_name, bank_branch_name, bank_province, bank_city, bank_union_no,
+  remark, creator, create_time, updater, update_time, deleted
+)
+VALUES (
+  900001, '验收建行基准户', 'ACC-VERIFY-001', 0, 1, true,
+  'PUBLIC', NULL, '验收建设工程有限公司', '6227000012345678901',
+  '中国建设银行', '中国建设银行股份有限公司验收支行', '湖北省', '武汉市', '105521000001',
+  'verify-web-antd public account fixture',
+  'verify-web-antd', CURRENT_TIMESTAMP, 'verify-web-antd', CURRENT_TIMESTAMP, 0
+)
+ON CONFLICT (id) DO UPDATE
+SET name                = EXCLUDED.name,
+    no                  = EXCLUDED.no,
+    status              = EXCLUDED.status,
+    sort                = EXCLUDED.sort,
+    default_status      = EXCLUDED.default_status,
+    account_type        = EXCLUDED.account_type,
+    holder_name         = EXCLUDED.holder_name,
+    account_holder_name = EXCLUDED.account_holder_name,
+    bank_account_no     = EXCLUDED.bank_account_no,
+    bank_name           = EXCLUDED.bank_name,
+    bank_branch_name    = EXCLUDED.bank_branch_name,
+    bank_province       = EXCLUDED.bank_province,
+    bank_city           = EXCLUDED.bank_city,
+    bank_union_no       = EXCLUDED.bank_union_no,
+    remark              = EXCLUDED.remark,
+    updater             = EXCLUDED.updater,
+    update_time         = CURRENT_TIMESTAMP,
+    deleted             = 0;
+
+SELECT setval('erp_warehouse_seq', GREATEST(900001, COALESCE((SELECT MAX(id) FROM erp_warehouse), 0)), true);
+SELECT setval('erp_project_warehouse_seq', GREATEST(900001, COALESCE((SELECT MAX(id) FROM erp_project_warehouse), 0)), true);
+SELECT setval('erp_supplier_seq', GREATEST(900001, COALESCE((SELECT MAX(id) FROM erp_supplier), 0)), true);
+SELECT setval('erp_account_seq', GREATEST(900001, COALESCE((SELECT MAX(id) FROM erp_account), 0)), true);
 
 COMMIT;

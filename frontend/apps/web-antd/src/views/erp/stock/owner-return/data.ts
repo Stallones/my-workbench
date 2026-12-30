@@ -95,34 +95,22 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
       fixed: 'left',
     },
     {
-      field: 'no',
-      title: '退回单号',
-      width: 200,
-      fixed: 'left',
-      slots: { default: 'no' },
-    },
-    {
-      field: 'customerName',
-      title: '甲方',
-      minWidth: 140,
-    },
-    {
       field: 'outTime',
       title: '退回时间',
-      width: 160,
+      width: 155,
       formatter: 'formatDate',
     },
     {
       field: 'totalCount',
       title: '合计数量',
-      minWidth: 120,
+      minWidth: 110,
       ...createNumericColumnOptions(),
       formatter: 'formatAmount3',
     },
     {
       field: 'status',
       title: '状态',
-      width: 100,
+      width: 95,
       cellRender: {
         name: 'CellDict',
         props: { type: DICT_TYPE.ERP_AUDIT_STATUS },
@@ -131,12 +119,24 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
     {
       field: 'remark',
       title: '备注',
-      minWidth: 150,
+      minWidth: 160,
+      showOverflow: 'tooltip',
+    },
+    {
+      field: 'no',
+      title: '退回单号',
+      width: 185,
+      slots: { default: 'no' },
+    },
+    {
+      field: 'customerName',
+      title: '甲方',
+      minWidth: 130,
     },
     {
       field: 'createTime',
       title: '创建时间',
-      minWidth: 160,
+      minWidth: 155,
       formatter: 'formatDate',
     },
     {

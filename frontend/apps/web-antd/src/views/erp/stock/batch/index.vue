@@ -124,11 +124,9 @@ function useGridFormSchema(): VbenFormSchema[] {
 function useGridColumns(): VxeTableGridOptions['columns'] {
   return [
     {
-      field: 'batchNo',
-      title: '批次号',
-      width: 160,
-      fixed: 'left',
-      slots: { default: 'batchNo' },
+      field: 'arrivalDate',
+      title: '到场日',
+      width: 115,
     },
     {
       field: 'ownerType',
@@ -140,38 +138,6 @@ function useGridColumns(): VxeTableGridOptions['columns'] {
       },
     },
     {
-      field: 'sourceType',
-      title: '来源类型',
-      minWidth: 120,
-    },
-    {
-      field: 'sourceNo',
-      title: '来源单号',
-      minWidth: 180,
-    },
-    {
-      field: 'projectId',
-      title: '项目',
-      minWidth: 160,
-      formatter: ({ row }) => projectNames.value[row.projectId] || '-',
-    },
-    {
-      field: 'warehouseId',
-      title: '现场仓',
-      minWidth: 140,
-      formatter: ({ row }) => warehouseNames.value[row.warehouseId] || '-',
-    },
-    {
-      field: 'arrivalDate',
-      title: '到场日',
-      width: 120,
-    },
-    {
-      field: 'truckNo',
-      title: '车号',
-      minWidth: 110,
-    },
-    {
       field: 'totalAmountTaxIncl',
       title: '含税总额（元）',
       minWidth: 120,
@@ -181,16 +147,51 @@ function useGridColumns(): VxeTableGridOptions['columns'] {
     {
       field: 'status',
       title: '状态',
-      width: 100,
+      width: 95,
       cellRender: {
         name: 'CellDict',
         props: { type: DICT_TYPE.ERP_STOCK_BATCH_STATUS },
       },
     },
     {
+      field: 'truckNo',
+      title: '车号',
+      minWidth: 100,
+    },
+    {
+      field: 'sourceType',
+      title: '来源类型',
+      minWidth: 120,
+    },
+    {
+      field: 'sourceNo',
+      title: '来源单号',
+      minWidth: 175,
+    },
+    {
+      field: 'batchNo',
+      title: '批次号',
+      width: 160,
+      slots: { default: 'batchNo' },
+    },
+    {
+      field: 'warehouseId',
+      title: '现场仓',
+      minWidth: 135,
+      showOverflow: 'tooltip',
+      formatter: ({ row }) => warehouseNames.value[row.warehouseId] || '-',
+    },
+    {
+      field: 'projectId',
+      title: '项目',
+      minWidth: 150,
+      showOverflow: 'tooltip',
+      formatter: ({ row }) => projectNames.value[row.projectId] || '-',
+    },
+    {
       field: 'createTime',
       title: '创建时间',
-      minWidth: 160,
+      minWidth: 155,
       formatter: 'formatDate',
     },
   ];

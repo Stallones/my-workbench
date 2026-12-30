@@ -148,7 +148,7 @@ function handleCancel() {
 <template>
   <Modal
     :open="open"
-    title="从入库单勾选导入材料（甲供入库 + 采购入库）"
+    title="从已审批入库单勾选导入材料（甲供入库 + 采购入库）"
     width="1020px"
     :mask-closable="false"
     @cancel="handleCancel"

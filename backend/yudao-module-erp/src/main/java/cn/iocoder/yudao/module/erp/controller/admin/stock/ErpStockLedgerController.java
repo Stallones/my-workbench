@@ -63,6 +63,8 @@ import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.
 @Validated
 public class ErpStockLedgerController {
 
+    private static final Set<Integer> INBOUND_BIZ_TYPES = Set.of(70, 71, 90, 91, 120, 121);
+
     @Resource
     private ErpStockLedgerService stockLedgerService;
     @Resource
@@ -260,7 +262,11 @@ public class ErpStockLedgerController {
         Set<Long> pricingIds = new java.util.HashSet<>();
         Set<Long> catalogIds = new java.util.HashSet<>();
         Set<Long> boqIds = new java.util.HashSet<>();
+        Set<Long> inboundBatchIds = new java.util.HashSet<>();
         for (ErpStockLedgerRecordRespVO record : pageResult.getList()) {
+            if (record.getBatchId() != null && INBOUND_BIZ_TYPES.contains(record.getBizType())) {
+                inboundBatchIds.add(record.getBatchId());
+            }
             Long itemId = record.getItemId() != null ? record.getItemId() : record.getBoqItemId();
             if (itemId == null) {
                 continue;
@@ -276,6 +282,10 @@ public class ErpStockLedgerController {
                 boqIds.add(itemId);
             }
         }
+        Map<Long, ErpStockBatchDO> inboundBatchMap = inboundBatchIds.isEmpty()
+                ? Collections.emptyMap()
+                : convertMap(stockLedgerService.getBatchList(inboundBatchIds),
+                ErpStockBatchDO::getId);
         Map<Long, ErpArchiveLookupMapper.ArchiveItemRow> pricingMap = pricingIds.isEmpty()
                 ? Collections.emptyMap()
                 : convertMap(archiveLookupMapper.selectPricingItemsIncludingDeleted(pricingIds),
@@ -289,6 +299,13 @@ public class ErpStockLedgerController {
                 : convertMap(archiveLookupMapper.selectBoqItemsIncludingDeleted(boqIds),
                 ErpArchiveLookupMapper.ArchiveItemRow::getId);
         pageResult.getList().forEach(record -> {
+            if (record.getBatchId() != null && INBOUND_BIZ_TYPES.contains(record.getBizType())) {
+                ErpStockBatchDO batch = inboundBatchMap.get(record.getBatchId());
+                if (batch != null) {
+                    record.setTruckNo(batch.getTruckNo());
+                    record.setRemark(batch.getRemark());
+                }
+            }
             Long itemId = record.getItemId() != null ? record.getItemId() : record.getBoqItemId();
             if (itemId == null) {
                 return;

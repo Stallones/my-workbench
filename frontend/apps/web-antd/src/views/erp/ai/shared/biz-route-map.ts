@@ -15,11 +15,11 @@ export const BIZ_ROUTE_MAP: Record<string, BizRouteTarget> = {
   },
   CHANGE_ORDER: { path: '/erp/engineering/change-order', label: '签证变更' },
   OWNER_SUPPLIED_IN: {
-    path: '/erp/engineering/owner-supplied-in',
+    path: '/erp/stock/owner-supplied-in',
     label: '甲供入库',
   },
   OWNER_RETURN: {
-    path: '/erp/engineering/owner-return',
+    path: '/erp/stock/owner-return',
     label: '甲供退回',
   },
   CONSTRUCTION_LOG: {
@@ -45,6 +45,7 @@ export const BIZ_ROUTE_MAP: Record<string, BizRouteTarget> = {
   CATALOG: { path: '/erp/purchase/catalog', label: '采购材料目录' },
   PRICING_ITEM: { path: '/erp/engineering/pricing', label: '计价清单' },
   PROJECT: { path: '/erp/project/list', label: '项目台账' },
+  CONTRACT: { path: '/erp/project/contract', label: '项目合同' },
   MEMORY: { path: '/ai/memory', label: '项目记忆' },
 };
 

@@ -15,7 +15,7 @@ import {
   formatMoney,
   formatPercent,
   toDateString,
-} from '../constants';
+} from '../../project/constants';
 import ContractFilePreview from './contract-file-preview.vue';
 
 const contract = ref<ErpConstructionProjectApi.Contract>();

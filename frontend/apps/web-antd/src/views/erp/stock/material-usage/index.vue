@@ -168,32 +168,29 @@ const [Grid, gridApi] = useVbenVxeGrid({
   },
   gridOptions: {
     columns: [
-      { field: 'no', title: '盘点单号', minWidth: 165, fixed: 'left' },
       {
         field: 'bizDate',
         title: '盘点日期',
         width: 110,
         formatter: ({ cellValue }) => toDateString(cellValue) || '-',
       },
-      { field: 'projectName', title: '项目', minWidth: 150 },
-      { field: 'warehouseName', title: '现场仓', minWidth: 120 },
       {
         field: 'opType',
         title: '登记方式',
-        width: 120,
+        width: 110,
         formatter: ({ cellValue }) => getOpTypeLabel(cellValue),
       },
       {
         field: 'items',
         title: '品种数',
-        width: 90,
+        width: 85,
         align: 'right',
         formatter: ({ row }) => `${row.items?.length ?? 0} 项`,
       },
       {
         field: 'consumeTotal',
         title: '推算消耗合计',
-        width: 125,
+        width: 120,
         align: 'right',
         formatter: ({ row }) =>
           erpCountInputFormatter(
@@ -203,11 +200,29 @@ const [Grid, gridApi] = useVbenVxeGrid({
             ),
           ) || '-',
       },
-      { field: 'remark', title: '备注', minWidth: 160 },
+      {
+        field: 'remark',
+        title: '备注',
+        minWidth: 160,
+        showOverflow: 'tooltip',
+      },
+      { field: 'no', title: '盘点单号', minWidth: 165 },
+      {
+        field: 'warehouseName',
+        title: '现场仓',
+        minWidth: 130,
+        showOverflow: 'tooltip',
+      },
+      {
+        field: 'projectName',
+        title: '项目',
+        minWidth: 150,
+        showOverflow: 'tooltip',
+      },
       {
         field: 'createTime',
         title: '创建时间',
-        minWidth: 160,
+        minWidth: 155,
         formatter: 'formatDate',
       },
       {

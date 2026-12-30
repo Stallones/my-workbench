@@ -166,6 +166,8 @@ export namespace ErpStockLedgerApi {
     unit?: string;
     unitCostTaxIncl?: number;
     amountTaxIncl?: number;
+    truckNo?: string;
+    remark?: string;
     createTime?: string;
   }
 

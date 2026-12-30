@@ -12,9 +12,13 @@ import {
 } from '../page-context';
 
 describe('resolveBizRoute', () => {
-  it('covers all 20 business route types with exact paths and labels', () => {
+  it('covers all 21 business route types with exact paths and labels', () => {
     const entries = Object.entries(BIZ_ROUTE_MAP);
-    expect(entries).toHaveLength(20);
+    expect(entries).toHaveLength(21);
+    expect(resolveBizRoute('CONTRACT')).toEqual({
+      path: '/erp/project/contract',
+      label: '项目合同',
+    });
 
     for (const [bizType, target] of entries) {
       expect(resolveBizRoute(bizType)).toEqual(target);
@@ -40,13 +44,13 @@ describe('resolveBizRoute', () => {
 });
 
 describe('getQuickPromptsForRoute', () => {
-  it('matches purchase and owner-supplied/return routes before generic /erp/engineering', () => {
+  it('matches purchase and owner-supplied/return routes', () => {
     for (const path of [
       '/erp/purchase',
       '/erp/purchase/in',
-      '/erp/engineering/owner-supplied-in',
-      '/erp/engineering/owner-supplied-in/create',
-      '/erp/engineering/owner-return',
+      '/erp/stock/owner-supplied-in',
+      '/erp/stock/owner-supplied-in-form',
+      '/erp/stock/owner-return',
     ]) {
       const prompts = getQuickPromptsForRoute(path);
       expect(prompts.map((p) => p.label)).toEqual([

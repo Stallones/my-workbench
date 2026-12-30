@@ -19,6 +19,7 @@ defineOptions({ name: 'ErpOwnerSuppliedInItemSubTable' });
 const props = defineProps<{
   doc?: ErpOwnerSuppliedInApi.OwnerSuppliedIn;
   projectName?: string;
+  refreshKey?: number;
   warehouseName?: string;
 }>();
 
@@ -60,14 +61,12 @@ async function loadDetail() {
 }
 
 watch(
-  () => props.doc?.id,
+  [() => props.doc?.id, () => props.refreshKey],
   () => {
     void loadDetail();
   },
   { immediate: true },
 );
-
-defineExpose({ refresh: loadDetail });
 
 const displayDoc = computed(() => detail.value ?? props.doc);
 const items = computed(() => detail.value?.items ?? []);
@@ -100,12 +99,6 @@ const columns: TableColumnsType<ErpOwnerSuppliedInApi.OwnerSuppliedInItem> = [
     align: 'center',
   },
   {
-    title: '材料编码',
-    dataIndex: 'itemCode',
-    key: 'itemCode',
-    width: 130,
-  },
-  {
     title: '材料名称',
     key: 'itemName',
     width: 220,
@@ -117,18 +110,6 @@ const columns: TableColumnsType<ErpOwnerSuppliedInApi.OwnerSuppliedInItem> = [
     key: 'spec',
     width: 170,
     ellipsis: true,
-  },
-  {
-    title: '材质',
-    dataIndex: 'material',
-    key: 'material',
-    width: 110,
-    ellipsis: true,
-  },
-  {
-    title: '专业分类',
-    key: 'category',
-    width: 110,
   },
   {
     title: '单位',
@@ -156,6 +137,18 @@ const columns: TableColumnsType<ErpOwnerSuppliedInApi.OwnerSuppliedInItem> = [
     align: 'center',
   },
   {
+    title: '材质',
+    dataIndex: 'material',
+    key: 'material',
+    width: 110,
+    ellipsis: true,
+  },
+  {
+    title: '专业分类',
+    key: 'category',
+    width: 110,
+  },
+  {
     title: '变更说明',
     dataIndex: 'changeNote',
     key: 'changeNote',
@@ -167,6 +160,12 @@ const columns: TableColumnsType<ErpOwnerSuppliedInApi.OwnerSuppliedInItem> = [
     key: 'remark',
     width: 180,
     ellipsis: true,
+  },
+  {
+    title: '材料编码',
+    dataIndex: 'itemCode',
+    key: 'itemCode',
+    width: 130,
   },
 ];
 </script>

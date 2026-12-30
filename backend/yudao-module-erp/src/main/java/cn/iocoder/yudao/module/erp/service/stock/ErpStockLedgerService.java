@@ -82,6 +82,8 @@ public interface ErpStockLedgerService {
 
     ErpStockBatchDO getBatch(Long id);
 
+    List<ErpStockBatchDO> getBatchList(Collection<Long> ids);
+
     List<ErpStockBatchItemDO> getBatchItemList(Long batchId);
 
     List<ErpStockBatchItemDO> getBatchItemList(Collection<Long> batchIds);

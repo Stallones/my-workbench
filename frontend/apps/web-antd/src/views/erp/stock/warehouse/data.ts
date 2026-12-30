@@ -6,6 +6,7 @@ import { CommonStatusEnum, DICT_TYPE } from '@vben/constants';
 import { getDictOptions } from '@vben/hooks';
 
 import { z } from '#/adapter/form';
+import { getProjectSimpleList } from '#/api/erp/construction/project';
 
 /** 新增/修改的表单 */
 export function useFormSchema(): VbenFormSchema[] {
@@ -26,6 +27,29 @@ export function useFormSchema(): VbenFormSchema[] {
         placeholder: '请输入仓库名称',
       },
       rules: 'required',
+    },
+    {
+      fieldName: 'projectId',
+      label: '所属项目',
+      component: 'ApiSelect',
+      componentProps: {
+        api: getProjectSimpleList,
+        labelField: 'name',
+        valueField: 'id',
+        allowClear: true,
+        showSearch: true,
+        placeholder: '请选择所属项目（可选）',
+      },
+    },
+    {
+      fieldName: 'projectDefault',
+      label: '项目默认仓',
+      component: 'Switch',
+      defaultValue: false,
+      dependencies: {
+        triggerFields: ['projectId'],
+        show: (values) => Boolean(values.projectId),
+      },
     },
     {
       fieldName: 'address',
@@ -111,6 +135,19 @@ export function useGridFormSchema(): VbenFormSchema[] {
       },
     },
     {
+      fieldName: 'projectId',
+      label: '所属项目',
+      component: 'ApiSelect',
+      componentProps: {
+        api: getProjectSimpleList,
+        labelField: 'name',
+        valueField: 'id',
+        allowClear: true,
+        showSearch: true,
+        placeholder: '请选择所属项目',
+      },
+    },
+    {
       fieldName: 'status',
       label: '仓库状态',
       component: 'Select',
@@ -135,6 +172,19 @@ export function useGridColumns(
       field: 'name',
       title: '仓库名称',
       minWidth: 150,
+    },
+    {
+      field: 'projectName',
+      title: '所属项目',
+      minWidth: 160,
+      showOverflow: 'tooltip',
+      formatter: ({ cellValue }) => cellValue || '-',
+    },
+    {
+      field: 'projectDefault',
+      title: '项目默认仓',
+      width: 110,
+      slots: { default: 'projectDefault' },
     },
     {
       field: 'address',

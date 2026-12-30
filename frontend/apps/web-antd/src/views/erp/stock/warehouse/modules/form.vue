@@ -36,6 +36,11 @@ const [Form, formApi] = useVbenForm({
   layout: 'horizontal',
   schema: useFormSchema(),
   showDefaultActions: false,
+  handleValuesChange: (values, changedFields) => {
+    if (changedFields.includes('projectId') && !values.projectId) {
+      formApi.setValues({ projectDefault: false });
+    }
+  },
 });
 
 const [Modal, modalApi] = useVbenModal({
@@ -46,7 +51,12 @@ const [Modal, modalApi] = useVbenModal({
     }
     modalApi.lock();
     // 提交表单
-    const data = (await formApi.getValues()) as ErpWarehouseApi.Warehouse;
+    const values = (await formApi.getValues()) as ErpWarehouseApi.Warehouse;
+    const data: ErpWarehouseApi.Warehouse = {
+      ...values,
+      projectId: values.projectId || undefined,
+      projectDefault: values.projectId ? Boolean(values.projectDefault) : false,
+    };
     try {
       await (formData.value?.id
         ? updateWarehouse(data)
@@ -67,13 +77,17 @@ const [Modal, modalApi] = useVbenModal({
     // 加载数据
     const data = modalApi.getData() as ErpWarehouseApi.Warehouse;
     if (!data || !data.id) {
+      await formApi.reset();
       return;
     }
     modalApi.lock();
     try {
       formData.value = await getWarehouse(data.id);
       // 设置到 values
-      await formApi.setValues(formData.value);
+      await formApi.setValues({
+        ...formData.value,
+        projectDefault: Boolean(formData.value.projectDefault),
+      });
     } finally {
       modalApi.unlock();
     }

@@ -3,6 +3,7 @@ import {
   apiGet,
   apiLogin,
   captureScreenshot,
+  fetchJson,
   launchBrowser,
   loginViaUi,
   newBrowserContext,
@@ -17,16 +18,37 @@ const SUPPORTED_FEATURES = [
   'meal-record',
   'daily-record',
   'work-log-detail',
+  'finance-account',
+  'purchase-proof',
+  'ai-backup',
 ];
 
 const ROUTES = {
+  'ai-backup': '/ai/backup',
   'attendance-meal-matrix': '/erp/labor/attendance-meal-matrix',
   'daily-record': '/erp/labor/daily-record',
   'erp-home': '/erp/home',
+  'finance-account': '/erp/finance/account',
+  'finance-account-ledger': '/erp/finance/account-ledger',
   'meal-record': '/erp/labor/meal-record',
   'payable-hub': '/erp/finance/payable-hub',
+  'purchase-in': '/erp/purchase/in',
+  'purchase-order': '/erp/purchase/order',
+  'purchase-order-form': '/erp/purchase/order-form',
+  'purchase-return': '/erp/purchase/return',
   'work-log-detail': '/erp/labor/work-log-detail',
 };
+
+const TEST_PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+function createTestPngFile(name) {
+  return {
+    buffer: Buffer.from(TEST_PNG_BASE64, 'base64'),
+    mimeType: 'image/png',
+    name,
+  };
+}
 
 const FIXTURE_MEAL_RECORD_ID = 9003003;
 const FIXTURE_MEAL_RECORD_NO = 'WGVERIFY-CF-20261110-L';
@@ -52,7 +74,12 @@ function compactText(value) {
 }
 
 function shorten(value, maxLength = 400) {
-  const text = typeof value === 'string' ? value : JSON.stringify(value);
+  const text =
+    value === undefined
+      ? 'undefined'
+      : typeof value === 'string'
+        ? value
+        : JSON.stringify(value);
   return text.length > maxLength ? `${text.slice(0, maxLength)}…` : text;
 }
 
@@ -249,7 +276,14 @@ async function navigateViaSidebar(page, route, { keepAiDock = false } = {}) {
   await sidebar.waitFor({ state: 'visible', timeout: 15000 });
   const link = sidebar.locator(`a[href="${route}"]:visible`).first();
   if ((await link.count()) === 0) {
-    if (route === ROUTES['erp-home']) {
+    if (route.startsWith('/ai/')) {
+      const aiMenu = sidebar
+        .locator('.vben-sub-menu-content__title:visible')
+        .filter({ hasText: /^\s*AI\s*管理\s*$/ })
+        .first();
+      await aiMenu.waitFor({ state: 'visible', timeout: 10000 });
+      await aiMenu.click();
+    } else if (route === ROUTES['erp-home']) {
       const erp = sidebar
         .locator('.vben-sub-menu-content__title:visible')
         .filter({ hasText: /^\s*ERP\s*系统\s*$/ })
@@ -258,12 +292,17 @@ async function navigateViaSidebar(page, route, { keepAiDock = false } = {}) {
         await erp.click();
       }
     } else {
-      const labor = sidebar
+      const subMenuPattern = route.startsWith('/erp/finance/')
+        ? /^\s*财务管理\s*$/
+        : route.startsWith('/erp/purchase/')
+          ? /^\s*采购管理\s*$/
+          : /^\s*劳务管理\s*$/;
+      const subMenu = sidebar
         .locator('.vben-sub-menu-content__title:visible')
-        .filter({ hasText: /^\s*劳务管理\s*$/ })
+        .filter({ hasText: subMenuPattern })
         .first();
-      if ((await labor.count()) > 0) {
-        await labor.click();
+      if ((await subMenu.count()) > 0) {
+        await subMenu.click();
       } else {
         const erp = sidebar
           .locator('.vben-sub-menu-content__title:visible')
@@ -272,8 +311,8 @@ async function navigateViaSidebar(page, route, { keepAiDock = false } = {}) {
         if ((await erp.count()) > 0) {
           await erp.click();
         }
-        await labor.waitFor({ state: 'visible', timeout: 10000 });
-        await labor.click();
+        await subMenu.waitFor({ state: 'visible', timeout: 10000 });
+        await subMenu.click();
       }
     }
   }
@@ -392,8 +431,33 @@ function vxeMainRows(page, root) {
   return page.locator(`${root} .vxe-table--main-wrapper .vxe-body--row`);
 }
 
+function vxeFixedLeftRows(page, root) {
+  return page.locator(`${root} .vxe-table--fixed-left-wrapper .vxe-body--row`);
+}
+
 function vxeFixedRightRows(page, root) {
   return page.locator(`${root} .vxe-table--fixed-right-wrapper .vxe-body--row`);
+}
+
+async function waitForVxeFixedLeftRow(page, root, rowText, timeout = 15000) {
+  const deadline = Date.now() + timeout;
+  let seen = [];
+  while (Date.now() < deadline) {
+    const rows = vxeFixedLeftRows(page, root);
+    const count = await rows.count();
+    seen = [];
+    for (let index = 0; index < count; index += 1) {
+      const text = compactText(await rows.nth(index).innerText());
+      seen.push(text);
+      if (text.includes(rowText)) {
+        return { index, text };
+      }
+    }
+    await page.waitForTimeout(150);
+  }
+  throw new Error(
+    `VXE fixed-left row containing "${rowText}" not found within ${timeout}ms; rows=${shorten(seen, 500)}`,
+  );
 }
 
 async function waitForVxeRow(page, root, rowText, timeout = 15000) {
@@ -843,11 +907,12 @@ async function driveAttendanceMealMatrix(env) {
     '全天',
     '正常工时 9.00 小时',
     '加班工时 0.00 小时',
-    '中餐',
     '1 人次',
-    '晚餐',
     '2 人次',
+    '已确认',
+    '待确认',
     '已确认全勤',
+    '中餐已确认',
     '晚餐草稿',
     '点击外部或按 Esc 收起',
   ]) {
@@ -1598,6 +1663,70 @@ async function driveMealRecord(env) {
     '¥66.00',
     'settlement unpaid amount ¥66.00',
   );
+
+  // Numeric column convention check on 应付总额（元） in 餐费汇总单
+  const settlementNumericAudit = await page.evaluate((tabSelector) => {
+    const root = document.querySelector(tabSelector);
+    if (!root) {
+      return { ok: false, reason: 'active settlement tab not found' };
+    }
+    const headers = [...root.querySelectorAll('.vxe-table--header-wrapper th')];
+    const targetTh = headers.find(
+      (th) => th.innerText.replace(/\s+/g, ' ').trim() === '应付总额（元）',
+    );
+    if (!targetTh) {
+      return { ok: false, reason: 'header 应付总额（元） not found' };
+    }
+    const colid = targetTh.getAttribute('colid');
+    const headerAlign = getComputedStyle(targetTh).textAlign;
+    const cells = [
+      ...root.querySelectorAll(
+        `.vxe-table--main-wrapper .vxe-body--row td[colid="${colid}"]`,
+      ),
+    ];
+    const cellStats = cells.map((td) => {
+      const style = getComputedStyle(td);
+      return {
+        fontVariantNumeric: style.fontVariantNumeric,
+        text: td.innerText.trim(),
+        textAlign: style.textAlign,
+      };
+    });
+    return { cellStats, colid, headerAlign, ok: true };
+  }, MEAL_ACTIVE_TAB);
+  checker.assert(
+    settlementNumericAudit.ok,
+    'meal settlement numeric column 应付总额（元） found',
+    settlementNumericAudit.reason || settlementNumericAudit.colid,
+  );
+  checker.equal(
+    settlementNumericAudit.headerAlign,
+    'right',
+    'meal settlement 应付总额（元） header right-aligned',
+  );
+  checker.assert(
+    Array.isArray(settlementNumericAudit.cellStats) &&
+      settlementNumericAudit.cellStats.length >= 1,
+    'meal settlement 应付总额（元） body cells present',
+    settlementNumericAudit.cellStats?.length,
+  );
+  for (const [idx, cell] of (settlementNumericAudit.cellStats ?? []).entries()) {
+    checker.equal(
+      cell.textAlign,
+      'right',
+      `meal settlement amount cell ${idx} right-aligned`,
+    );
+    checker.includes(
+      cell.fontVariantNumeric,
+      'tabular-nums',
+      `meal settlement amount cell ${idx} uses tabular-nums`,
+    );
+    checker.assert(
+      !cell.text.includes('¥') && !cell.text.includes('￥'),
+      `meal settlement amount cell ${idx} omits ¥ prefix`,
+      cell.text,
+    );
+  }
 
   const settlementRowInfo = await waitForVxeRow(
     page,
@@ -2560,10 +2689,12 @@ async function driveWorkLogDetail(env) {
     target.no,
     'confirm target detail shows its 记工单号',
   );
+  const expectedPreConfirmStatus =
+    Number(target.status) === 0 ? '草稿' : '待确认';
   checker.equal(
     targetDetail['状态'],
-    '待确认',
-    'confirm target starts in 待确认',
+    expectedPreConfirmStatus,
+    'confirm target starts in expected pre-confirm status',
   );
   checker.equal(
     targetDetail['合计金额'],
@@ -2880,17 +3011,18 @@ async function driveErpHome(env) {
     .filter({ hasText: exactMatcher('概览') })
     .waitFor({ state: 'visible', timeout: 15000 });
   await page
-    .locator('button')
+    .locator('table button')
     .filter({ hasText: FIXTURE.project.name })
     .first()
     .waitFor({ state: 'visible', timeout: 15000 });
   await waitFor(
-    'erp-home default project overview loaded',
+    'erp-home all-projects overview loaded',
     async () => {
       const text = compactText(await page.locator('body').innerText());
       return (
-        text.includes('(已筛选)') &&
-        text.includes('近 6 个月采购入库（全部项目）') &&
+        !text.includes('(已筛选)') &&
+        !text.includes('近 6 个月采购入库（全部项目）') &&
+        text.includes('近 6 个月采购入库') &&
         text.includes('记工单待确认')
       );
     },
@@ -2903,7 +3035,7 @@ async function driveErpHome(env) {
   );
 
   const pageText = compactText(await page.locator('body').innerText());
-  const kpi = overviewDefault?.kpi ?? {};
+  const kpi = overviewAll?.kpi ?? {};
   const expectedAttendance = Number(kpi.todayAttendance ?? 0);
   const expectedActiveWorkers = Number(kpi.workerActive ?? 0);
   checker.includes(pageText, '在建项目 3', 'KPI active projects 3');
@@ -2945,14 +3077,14 @@ async function driveErpHome(env) {
     'business/AI todo column visible',
   );
   const financeSection = page
-    .locator('div')
-    .filter({ hasText: '待人工确认（财务红线）' })
-    .filter({ hasText: '当前无待处理项' })
-    .first();
-  checker.assert(
-    (await financeSection.count()) > 0,
+    .locator('h3')
+    .filter({ hasText: exactMatcher('待人工确认（财务红线）') })
+    .first()
+    .locator('xpath=ancestor::div[2]');
+  checker.includes(
+    compactText(await financeSection.innerText()),
+    '当前无待处理项',
     'finance redline column shows 当前无待处理项 on clean seed',
-    'visible',
   );
   const workLogTodoBtn = page
     .locator('button')
@@ -2995,7 +3127,7 @@ async function driveErpHome(env) {
     .filter({ hasText: '展开全部（' })
     .waitFor({ state: 'visible', timeout: 5000 });
 
-  // Projects table & default project marker
+  // Projects table & initial all-projects state
   for (const projectName of [
     FIXTURE.project.name,
     FIXTURE.emptyProject.name,
@@ -3007,26 +3139,58 @@ async function driveErpHome(env) {
       `overview projects table lists ${projectName}`,
     );
   }
-  checker.includes(
-    compactText(
-      await page
-        .locator('button')
-        .filter({ hasText: FIXTURE.project.name })
-        .first()
-        .innerText(),
-    ),
-    '(已筛选)',
-    'default project marked (已筛选) on entry',
+  checker.assert(
+    !pageText.includes('(已筛选)'),
+    'no project marked (已筛选) on initial all-projects entry',
+    pageText,
+  );
+  checker.assert(
+    !pageText.includes('近 6 个月采购入库（全部项目）'),
+    'chart title omits （全部项目） on initial all-projects entry',
+    pageText,
   );
   checker.includes(
     pageText,
-    '近 6 个月采购入库（全部项目）',
-    'chart title notes 全部项目 when filtered to single project',
+    '近 6 个月采购入库',
+    'purchase chart title visible on entry',
   );
   checker.includes(pageText, '甲供有货品项', 'owner A stock card visible');
   checker.includes(pageText, '自购有货品项', 'owner B stock card visible');
   checker.includes(pageText, '快捷入口', 'quick entries section visible');
   await snap(page, evidenceDir, 'screenshots/erp-home-overview.png', checker);
+
+  // Filter to active default project via table click
+  const defaultProjectBtn = page
+    .locator('table button')
+    .filter({ hasText: FIXTURE.project.name })
+    .first();
+  await defaultProjectBtn.click();
+  await waitFor(
+    'overview filtered to 900001',
+    async () => {
+      const btnText = compactText(await defaultProjectBtn.innerText());
+      const bodyText = compactText(await page.locator('body').innerText());
+      return (
+        btnText.includes('(已筛选)') &&
+        bodyText.includes('近 6 个月采购入库（全部项目）') &&
+        bodyText.includes('记工单待确认')
+      );
+    },
+    { timeoutMs: 10000 },
+  );
+  const defaultWorkLogPending = (overviewDefault?.todos ?? []).find(
+    (item) => item.key === 'WORK_LOG_PENDING',
+  )?.count;
+  checker.equal(
+    Number(defaultWorkLogPending ?? -1),
+    1,
+    'API WORK_LOG_PENDING is 1 for project 900001',
+  );
+  checker.assert(
+    true,
+    'selecting project 900001 adds (已筛选), chart suffix, and keeps WORK_LOG_PENDING',
+    FIXTURE.project.name,
+  );
 
   // Filter to empty project via table click
   const emptyOverview = await apiGet(
@@ -3066,7 +3230,7 @@ async function driveErpHome(env) {
     FIXTURE.emptyProject.name,
   );
 
-  // Click empty project again to clear filter (all projects)
+  // Click empty project again to clear filter back to all-projects default
   await emptyProjectBtn.click();
   await waitFor(
     'overview cleared to all projects',
@@ -3084,27 +3248,6 @@ async function driveErpHome(env) {
     true,
     'clearing project filter restores all-projects chart title and todo',
     'all projects',
-  );
-
-  // Restore default project filter
-  await page
-    .locator('table button')
-    .filter({ hasText: FIXTURE.project.name })
-    .first()
-    .click();
-  await waitFor(
-    'overview restored to default project',
-    async () => {
-      const btnText = compactText(
-        await page
-          .locator('table button')
-          .filter({ hasText: FIXTURE.project.name })
-          .first()
-          .innerText(),
-      );
-      return btnText.includes('(已筛选)');
-    },
-    { timeoutMs: 10000 },
   );
 
   // PR 4: AI assistant context bar & route-aware quick prompts (no LLM required)
@@ -3188,11 +3331,1369 @@ async function driveErpHome(env) {
   await ensureAiDockState(page, false);
 }
 
+async function waitForImagesLoaded(locator, expectedCount, label) {
+  await waitFor(
+    label,
+    async () => {
+      const stats = await locator.evaluateAll((imgs) =>
+        imgs.map((img) => ({
+          complete: img.complete,
+          naturalWidth: img.naturalWidth,
+          src: img.getAttribute('src') || '',
+        })),
+      );
+      return (
+        stats.length === expectedCount &&
+        stats.every((item) => item.complete && item.naturalWidth > 0)
+      );
+    },
+    { timeoutMs: 15000 },
+  );
+  return locator.evaluateAll((imgs) =>
+    imgs.map((img) => ({
+      naturalWidth: img.naturalWidth,
+      src: img.getAttribute('src') || '',
+    })),
+  );
+}
+
+async function clickModalPrimary(modal) {
+  const okButton = modal.locator('button.ant-btn-primary').last();
+  await okButton.waitFor({ state: 'visible', timeout: 10000 });
+  await okButton.click();
+}
+
+async function closeModal(modal) {
+  const footerClose = modal
+    .locator('button:visible')
+    .filter({ hasText: /^(?:关\s*闭|取\s*消)$/ })
+    .last();
+  if ((await footerClose.count()) > 0) {
+    await footerClose.click();
+  } else {
+    await modal
+      .locator('button[aria-label="Close"]:visible, .ant-modal-close:visible')
+      .first()
+      .click();
+  }
+  await modal.waitFor({ state: 'hidden', timeout: 10000 });
+}
+
+async function driveFinanceAccount(env) {
+  const { backendUrl, checker, dbQuery, evidenceDir, page, token } = env;
+
+  await navigateViaSidebar(page, ROUTES['finance-account-ledger']);
+  await page.waitForURL(
+    (url) => url.pathname === ROUTES['finance-account-ledger'],
+    { timeout: 15000 },
+  );
+  await waitFor(
+    'account-ledger shows seeded CCB base account',
+    async () => {
+      const text = compactText(await page.locator('body').innerText());
+      return (
+        text.includes(FIXTURE.account.name) &&
+        text.includes('中国建设银行 · 尾号 8901')
+      );
+    },
+    { timeoutMs: 15000 },
+  );
+  checker.includes(
+    compactText(await page.locator('body').innerText()),
+    '中国建设银行 · 尾号 8901',
+    'account-ledger shows bank subtitle for seeded public account',
+  );
+
+  // Navigate to hidden /erp/finance/account via 管理 button
+  await page
+    .locator('button')
+    .filter({ hasText: exactMatcher('管理') })
+    .first()
+    .click();
+  await page.waitForURL((url) => url.pathname === ROUTES['finance-account'], {
+    timeout: 15000,
+  });
+  const baseRow = await waitForVxeRow(page, 'body', FIXTURE.account.name);
+  checker.includes(
+    baseRow.text,
+    '6227 0000 1234 5678 901',
+    'account grid formats bank account number in 4-char groups',
+  );
+
+  // Create cross-bank public account with validation check first
+  await page
+    .locator('button')
+    .filter({ hasText: '新增结算账户' })
+    .first()
+    .click();
+  const accountModal = page
+    .locator('div[role="dialog"]')
+    .filter({ hasText: '新增结算账户' })
+    .last();
+  await accountModal.waitFor({ state: 'visible', timeout: 10000 });
+  await clickModalPrimary(accountModal);
+  await waitFor(
+    'public account required validation errors visible',
+    async () => {
+      const errorCount = await accountModal
+        .locator('[data-slot="form-message"]')
+        .count();
+      const text = compactText(await accountModal.innerText());
+      return (
+        errorCount >= 3 &&
+        text.includes('开户户名') &&
+        text.includes('银行账号') &&
+        text.includes('开户银行')
+      );
+    },
+    { timeoutMs: 5000 },
+  );
+  const validationErrors = await accountModal
+    .locator('[data-slot="form-message"]')
+    .allInnerTexts();
+  checker.assert(
+    validationErrors.length >= 3,
+    'public account requires accountHolderName, bankAccountNo, bankName',
+    validationErrors,
+  );
+
+  await accountModal
+    .locator('input[placeholder="如：建行基本户 / 张三农行卡"]')
+    .fill('验收工行公户');
+  await accountModal
+    .locator('input[placeholder="公户必填：与银行开户名一致"]')
+    .fill('验收收款有限公司');
+  await accountModal
+    .locator('input[placeholder="公户必填，私户银行卡选填"]')
+    .fill('6222 0200 9876 5432 109');
+  const bankInput = accountModal
+    .locator('[data-slot="form-item"]')
+    .filter({ hasText: '开户银行' })
+    .locator('input')
+    .first();
+  await bankInput.click();
+  await bankInput.fill('中国工商银行');
+  await bankInput.press('Tab');
+  await accountModal
+    .locator('input[placeholder="如：中国建设银行股份有限公司沙洋支行"]')
+    .fill('中国工商银行验收支行');
+  await accountModal
+    .locator('input[placeholder="如：湖北省"]')
+    .fill('湖北省');
+  await accountModal
+    .locator('input[placeholder="如：沙洋县 / 武汉市"]')
+    .fill('武汉市');
+  await accountModal
+    .locator('input[placeholder="12 位 CNAPS 联行号（选填）"]')
+    .fill('102521000002');
+  await clickModalPrimary(accountModal);
+  await expectToast(page, '操作成功', checker, 'created public ICBC account');
+  await accountModal.waitFor({ state: 'hidden', timeout: 10000 });
+
+  const accountsPage = await apiGet(
+    backendUrl,
+    '/admin-api/erp/account/page?pageNo=1&pageSize=20',
+    token,
+  );
+  const icbcAccount = (accountsPage?.list ?? []).find(
+    (item) => item.name === '验收工行公户',
+  );
+  checker.assert(
+    Boolean(icbcAccount?.id),
+    'ICBC public account returned by API',
+    icbcAccount?.id,
+  );
+  checker.equal(
+    icbcAccount?.bankAccountNo,
+    '6222020098765432109',
+    'backend strips whitespace from bankAccountNo',
+  );
+
+  // Create private account without bank fields
+  await page
+    .locator('button')
+    .filter({ hasText: '新增结算账户' })
+    .first()
+    .click();
+  await accountModal.waitFor({ state: 'visible', timeout: 10000 });
+  await accountModal
+    .locator('.ant-radio-button-wrapper')
+    .filter({ hasText: '私户/借支户' })
+    .first()
+    .click();
+  const holderInput = accountModal.locator(
+    'input[placeholder="如：老板微信 / 财务备用金 / 张三借支户"]',
+  );
+  await holderInput.waitFor({ state: 'visible', timeout: 5000 });
+  await accountModal
+    .locator('input[placeholder="如：建行基本户 / 张三农行卡"]')
+    .fill('验收备用金私户');
+  await holderInput.fill('验收出纳');
+  await clickModalPrimary(accountModal);
+  await expectToast(page, '操作成功', checker, 'created private cash account');
+  await accountModal.waitFor({ state: 'hidden', timeout: 10000 });
+  await waitForVxeRow(page, 'body', '验收备用金私户');
+  await waitForVxeRow(page, 'body', '验收工行公户');
+  await snap(page, evidenceDir, 'screenshots/finance-account-list.png', checker);
+
+  // Add opening balance 10000 for 验收建行基准户
+  await page
+    .locator('button')
+    .filter({ hasText: exactMatcher('期初维护') })
+    .first()
+    .click();
+  const openingListModal = page
+    .locator('div[role="dialog"]')
+    .filter({ hasText: '账户期初维护' })
+    .last();
+  await openingListModal.waitFor({ state: 'visible', timeout: 10000 });
+  await openingListModal
+    .locator('button')
+    .filter({ hasText: '新增期初' })
+    .first()
+    .click();
+  const openingFormModal = page
+    .locator('div[role="dialog"]')
+    .filter({ hasText: '新增账户期初' })
+    .last();
+  await openingFormModal.waitFor({ state: 'visible', timeout: 10000 });
+  await selectAntOption(
+    openingFormModal.locator('.ant-select').first(),
+    FIXTURE.account.name,
+  );
+  const openingDateInput = openingFormModal.locator(
+    'input[placeholder="请选择期初日期"]',
+  );
+  await openingDateInput.waitFor({ state: 'visible', timeout: 5000 });
+  checker.assert(
+    Boolean(await openingDateInput.inputValue()),
+    'opening date defaults to a non-empty date',
+    await openingDateInput.inputValue(),
+  );
+  const openingBalInput = openingFormModal.locator(
+    'input[placeholder="请输入期初余额，单位：元"]',
+  );
+  await openingBalInput.fill('10000');
+  await openingBalInput.press('Tab');
+  await clickModalPrimary(openingFormModal);
+  await expectToast(
+    page,
+    '账户期初保存成功',
+    checker,
+    'opening balance saved for CCB base account',
+  );
+  await openingFormModal.waitFor({ state: 'hidden', timeout: 10000 });
+  await closeModal(openingListModal);
+  await waitForVxeRowText(page, 'body', FIXTURE.account.name, ['10000.00']);
+
+  // Open 账户转账 -> 新增转账
+  await page
+    .locator('button')
+    .filter({ hasText: exactMatcher('账户转账') })
+    .first()
+    .click();
+  const transferListModal = page
+    .locator('div[role="dialog"]')
+    .filter({ hasText: '账户转账' })
+    .last();
+  await transferListModal.waitFor({ state: 'visible', timeout: 10000 });
+  await transferListModal
+    .locator('button')
+    .filter({ hasText: '新增转账' })
+    .first()
+    .click();
+  const transferFormModal = page
+    .locator('div[role="dialog"]')
+    .filter({ hasText: '新增账户转账' })
+    .last();
+  await transferFormModal.waitFor({ state: 'visible', timeout: 10000 });
+  await waitFor(
+    'transfer form defaults fromAccount to CCB with 10000.00 balance',
+    async () => {
+      const text = compactText(await transferFormModal.innerText());
+      return (
+        text.includes(FIXTURE.account.name) &&
+        text.includes('当前可用余额：10000.00 元')
+      );
+    },
+    { timeoutMs: 10000 },
+  );
+  checker.includes(
+    compactText(await transferFormModal.innerText()),
+    '当前可用余额：10000.00 元',
+    'transfer form displays available balance 10000.00',
+  );
+
+  // Select toAccount = 验收工行公户
+  const toAccountSelect = transferFormModal
+    .locator('.ant-form-item')
+    .filter({ hasText: '转入账户' })
+    .locator('.ant-select')
+    .first();
+  await selectAntOption(
+    toAccountSelect,
+    '验收工行公户（公户 · 中国工商银行 · 尾号 2109）',
+  );
+  await waitFor(
+    'transfer form infers 公转公 and 跨行',
+    async () => {
+      const text = compactText(await transferFormModal.innerText());
+      const crossBankChecked = await transferFormModal
+        .locator('.ant-radio-button-wrapper-checked')
+        .filter({ hasText: '跨行' })
+        .count();
+      return (
+        text.includes('公转公') &&
+        text.includes('已按双方开户行自动识别') &&
+        crossBankChecked > 0
+      );
+    },
+    { timeoutMs: 5000 },
+  );
+  checker.assert(true, 'auto-inferred 公转公 and 跨行', 'crossBank=true');
+
+  const amtInput = transferFormModal.locator('input[placeholder="单位：元"]');
+  await amtInput.fill('1000');
+  await amtInput.press('Tab');
+  const feeInput = transferFormModal.locator(
+    'input[placeholder="选填，默认 0"]',
+  );
+  await feeInput.fill('5');
+  await feeInput.press('Tab');
+  await waitFor(
+    'transfer form displays uppercase amount and total deduct',
+    async () => {
+      const text = compactText(await transferFormModal.innerText());
+      return (
+        text.includes('大写金额：壹仟元整') &&
+        text.includes('转出账户实扣合计：1005.00 元')
+      );
+    },
+    { timeoutMs: 5000 },
+  );
+  checker.includes(
+    compactText(await transferFormModal.innerText()),
+    '大写金额：壹仟元整',
+    'transfer form renders Chinese uppercase amount',
+  );
+  checker.includes(
+    compactText(await transferFormModal.innerText()),
+    '转出账户实扣合计：1005.00 元',
+    'transfer form renders total deduct including fee',
+  );
+
+  const purposeInput = transferFormModal
+    .locator('.ant-form-item')
+    .filter({ hasText: '用途' })
+    .locator('input')
+    .first();
+  await purposeInput.click();
+  await purposeInput.fill('内部调拨');
+  await purposeInput.press('Tab');
+  await transferFormModal
+    .locator('input[placeholder="选填：企业网银回单号或客户方流水号"]')
+    .fill('TXN-VERIFY-001');
+  await transferFormModal
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles(createTestPngFile('transfer-receipt-1.png'));
+  await expectToast(
+    page,
+    '回单上传成功',
+    checker,
+    'uploaded electronic receipt PNG',
+  );
+  await waitForImagesLoaded(
+    transferFormModal.locator('.ant-form-item').filter({ hasText: '电子回单' }).locator('img'),
+    1,
+    'transfer receipt preview thumbnail loaded',
+  );
+  await transferFormModal.locator('textarea').first().fill('验收跨行转账');
+  await clickModalPrimary(transferFormModal);
+  await expectToast(page, '转账登记成功', checker, 'created bank transfer');
+  await transferFormModal.waitFor({ state: 'hidden', timeout: 10000 });
+
+  // Verify transfer list modal row
+  await waitFor(
+    'transfer list shows TXN-VERIFY-001 row',
+    async () => {
+      const text = compactText(await transferListModal.innerText());
+      return text.includes('TXN-VERIFY-001') && text.includes('1000.00');
+    },
+    { timeoutMs: 10000 },
+  );
+  const transferRow = transferListModal
+    .locator('.ant-table-tbody tr')
+    .filter({ hasText: 'TXN-VERIFY-001' })
+    .first();
+  const transferRowText = compactText(await transferRow.innerText());
+  for (const expected of [
+    '公转公',
+    '跨行',
+    '1000.00',
+    '5.00',
+    '内部调拨',
+    'TXN-VERIFY-001',
+    '1 张',
+  ]) {
+    checker.includes(
+      transferRowText,
+      expected,
+      `transfer list row shows ${expected}`,
+    );
+  }
+  await snap(
+    page,
+    evidenceDir,
+    'screenshots/finance-account-transfer-list.png',
+    checker,
+  );
+
+  // Open 转账详情 modal
+  await transferRow
+    .locator('button, a')
+    .filter({ hasText: exactMatcher('详情') })
+    .first()
+    .click();
+  const transferDetailModal = page
+    .locator('div[role="dialog"]')
+    .filter({ hasText: '转账详情' })
+    .last();
+  await transferDetailModal.waitFor({ state: 'visible', timeout: 10000 });
+  await waitFor(
+    'transfer detail modal loaded',
+    async () => {
+      const text = compactText(await transferDetailModal.innerText());
+      return (
+        text.includes('付款方（转出）') &&
+        text.includes('收款方（转入）') &&
+        text.includes('TXN-VERIFY-001')
+      );
+    },
+    { timeoutMs: 10000 },
+  );
+  const detailText = compactText(await transferDetailModal.innerText());
+  for (const expected of [
+    '付款方（转出）',
+    '收款方（转入）',
+    '中国建设银行',
+    '验收建设工程有限公司',
+    '中国工商银行',
+    '验收收款有限公司',
+    '壹仟元整',
+    'TXN-VERIFY-001',
+    '电子回单 / 转账凭证',
+  ]) {
+    checker.includes(
+      detailText,
+      expected,
+      `transfer detail modal shows ${expected}`,
+    );
+  }
+  const detailImgs = await waitForImagesLoaded(
+    transferDetailModal.locator('.ant-image img'),
+    1,
+    'transfer detail receipt image loaded',
+  );
+  checker.recordApi('transferDetailImages', detailImgs);
+  await snap(
+    page,
+    evidenceDir,
+    'screenshots/finance-account-transfer-detail.png',
+    checker,
+  );
+  await closeModal(transferDetailModal);
+  await closeModal(transferListModal);
+
+  // API & DB checks for transfer & snapshots & attachment
+  const transferPage = await apiGet(
+    backendUrl,
+    '/admin-api/erp/account-transfer/page?pageNo=1&pageSize=20&bankTxnNo=TXN-VERIFY-001',
+    token,
+  );
+  checker.equal(
+    transferPage?.list?.length,
+    1,
+    'API transfer page returns 1 row for TXN-VERIFY-001',
+  );
+  const transferId = transferPage.list[0].id;
+  const transferNo = transferPage.list[0].no;
+  const transferApi = await apiGet(
+    backendUrl,
+    `/admin-api/erp/account-transfer/get?id=${transferId}`,
+    token,
+  );
+  checker.recordApi('accountTransfer', {
+    id: transferId,
+    no: transferNo,
+    amount: transferApi.amount,
+    feeAmount: transferApi.feeAmount,
+    crossBank: transferApi.crossBank,
+    receiptUrls: transferApi.receiptUrls,
+  });
+  const transferDb = parseDbJson(
+    await dbQuery(
+      `SELECT COALESCE(json_agg(json_build_object('id', id, 'feeAmount', fee_amount, 'crossBank', cross_bank, 'fromBankName', from_bank_name, 'toBankName', to_bank_name, 'deleted', deleted)), '[]'::json) FROM erp_fin_account_transfer WHERE id = ${Number(transferId)}`,
+    ),
+    'transferDb',
+  );
+  checker.recordDb('transferAfterCreate', transferDb);
+  checker.equal(Number(transferDb[0]?.feeAmount), 5, 'DB fee_amount = 5');
+  checker.equal(transferDb[0]?.crossBank, true, 'DB cross_bank = true');
+  checker.equal(
+    transferDb[0]?.fromBankName,
+    '中国建设银行',
+    'DB from_bank_name snapshot',
+  );
+  checker.equal(
+    transferDb[0]?.toBankName,
+    '中国工商银行',
+    'DB to_bank_name snapshot',
+  );
+  checker.equal(Number(transferDb[0]?.deleted), 0, 'DB transfer deleted = 0');
+
+  const attachmentDb = parseDbJson(
+    await dbQuery(
+      `SELECT COALESCE(json_agg(json_build_object('id', id, 'bizType', biz_type, 'bizId', biz_id, 'deleted', deleted)), '[]'::json) FROM erp_fin_attachment WHERE biz_type = 'ACCOUNT_TRANSFER' AND biz_id = ${Number(transferId)}`,
+    ),
+    'transferAttachmentDb',
+  );
+  checker.recordDb('transferAttachmentsAfterCreate', attachmentDb);
+  checker.equal(
+    attachmentDb.filter((r) => Number(r.deleted) === 0).length,
+    1,
+    'DB has 1 active ACCOUNT_TRANSFER attachment',
+  );
+
+  // Return to account ledger and reload for fresh state
+  await page
+    .locator('button')
+    .filter({ hasText: '返回账户与收支' })
+    .first()
+    .click();
+  await page.waitForURL(
+    (url) => url.pathname === ROUTES['finance-account-ledger'],
+    { timeout: 15000 },
+  );
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await collapseAiDock(page);
+  await waitFor(
+    'account-ledger refreshed balances after transfer',
+    async () => {
+      const text = compactText(await page.locator('body').innerText());
+      return (
+        text.includes('余额校验一致') &&
+        text.includes('8995.00') &&
+        text.includes('1000.00')
+      );
+    },
+    { timeoutMs: 15000 },
+  );
+  checker.includes(
+    compactText(await page.locator('body').innerText()),
+    '余额校验一致',
+    'account-ledger balance check passes',
+  );
+
+  // Click CCB base account card to inspect transfer lines
+  await page
+    .locator('aside .cursor-pointer')
+    .filter({ hasText: FIXTURE.account.name })
+    .first()
+    .click();
+  await waitForVxeRowText(page, 'body', '转账转出', ['1000.00']);
+  await waitForVxeRowText(page, 'body', '转账手续费', ['5.00']);
+  await clickVxeAction(page, 'body', '转账转出', '详情');
+  await transferDetailModal.waitFor({ state: 'visible', timeout: 10000 });
+  await waitFor(
+    'ledger 转账详情 modal loaded transferNo',
+    async () =>
+      compactText(await transferDetailModal.innerText()).includes(transferNo),
+    { timeoutMs: 10000 },
+  );
+  checker.includes(
+    compactText(await transferDetailModal.innerText()),
+    transferNo,
+    'ledger 详情 opens matching 转账详情 modal',
+  );
+  await snap(
+    page,
+    evidenceDir,
+    'screenshots/finance-account-ledger.png',
+    checker,
+  );
+  await closeModal(transferDetailModal);
+
+  // Withdraw transfer from ledger -> 转账
+  await page
+    .locator('button')
+    .filter({ hasText: exactMatcher('转账') })
+    .first()
+    .click();
+  await transferListModal.waitFor({ state: 'visible', timeout: 10000 });
+  const ledgerTransferRow = transferListModal
+    .locator('.ant-table-tbody tr')
+    .filter({ hasText: transferNo })
+    .first();
+  await ledgerTransferRow.waitFor({ state: 'visible', timeout: 10000 });
+  await ledgerTransferRow
+    .locator('button, a')
+    .filter({ hasText: exactMatcher('撤回') })
+    .first()
+    .click();
+  await confirmPopconfirm(
+    page,
+    `确认要撤回删除转账单 ${transferNo} 吗？将恢复双方账户余额。`,
+    checker,
+    'transfer withdraw popconfirm',
+  );
+  await expectToast(
+    page,
+    '已撤回删除，账户余额已恢复',
+    checker,
+    'transfer withdrawn toast',
+  );
+  await closeModal(transferListModal);
+
+  const transferAfterVoid = parseDbJson(
+    await dbQuery(
+      `SELECT COALESCE(json_agg(json_build_object('id', id, 'deleted', deleted)), '[]'::json) FROM erp_fin_account_transfer WHERE id = ${Number(transferId)}`,
+    ),
+    'transferAfterVoid',
+  );
+  const attachAfterVoid = parseDbJson(
+    await dbQuery(
+      `SELECT COALESCE(json_agg(json_build_object('id', id, 'deleted', deleted)), '[]'::json) FROM erp_fin_attachment WHERE biz_type = 'ACCOUNT_TRANSFER' AND biz_id = ${Number(transferId)}`,
+    ),
+    'attachAfterVoid',
+  );
+  checker.recordDb('transferAfterVoid', transferAfterVoid);
+  checker.recordDb('transferAttachmentsAfterVoid', attachAfterVoid);
+  checker.equal(
+    Number(transferAfterVoid[0]?.deleted),
+    1,
+    'DB transfer soft-deleted after withdraw',
+  );
+  checker.equal(
+    attachAfterVoid.filter((r) => Number(r.deleted) === 0).length,
+    0,
+    'DB ACCOUNT_TRANSFER attachments soft-deleted after withdraw',
+  );
+  const balancesAfterVoid = await apiGet(
+    backendUrl,
+    '/admin-api/erp/fund-ledger/account-balances',
+    token,
+  );
+  const ccbAfter = (balancesAfterVoid ?? []).find(
+    (item) => item.accountName === FIXTURE.account.name || item.name === FIXTURE.account.name,
+  );
+  const icbcAfter = (balancesAfterVoid ?? []).find(
+    (item) => item.accountName === '验收工行公户' || item.name === '验收工行公户',
+  );
+  const icbcSingleAfter = await apiGet(
+    backendUrl,
+    `/admin-api/erp/fund-ledger/account-balances?accountId=${icbcAccount.id}`,
+    token,
+  );
+  checker.equal(
+    Number(ccbAfter?.balance ?? -1),
+    10000,
+    'CCB balance restored to 10000 after withdraw',
+  );
+  checker.assert(
+    icbcAfter === undefined,
+    'ICBC has no active ledger lines in unfiltered account-balances after withdraw',
+    icbcAfter,
+  );
+  checker.equal(
+    Number(icbcSingleAfter?.[0]?.balance ?? -1),
+    0,
+    'ICBC balance restored to 0 after withdraw',
+  );
+  await snap(
+    page,
+    evidenceDir,
+    'screenshots/finance-account-transfer-withdrawn.png',
+    checker,
+  );
+}
+
+async function drivePurchaseProof(env) {
+  const { backendUrl, checker, dbQuery, evidenceDir, page, token } = env;
+
+  await navigateViaSidebar(page, ROUTES['purchase-order']);
+  await page
+    .locator('button')
+    .filter({ hasText: '新增采购订单' })
+    .first()
+    .click();
+  await page.waitForURL(
+    (url) => url.pathname === ROUTES['purchase-order-form'],
+    { timeout: 15000 },
+  );
+  await waitFor(
+    'purchase order form auto-selected project and warehouse',
+    async () => {
+      const text = compactText(await page.locator('body').innerText());
+      return (
+        text.includes(FIXTURE.project.name) &&
+        text.includes(FIXTURE.warehouse.name)
+      );
+    },
+    { timeoutMs: 15000 },
+  );
+  checker.assert(
+    true,
+    'purchase order form auto-populated project and warehouse',
+    `${FIXTURE.project.name} / ${FIXTURE.warehouse.name}`,
+  );
+
+  // Select supplier
+  const supplierSelect = page
+    .locator('div.col-span-2')
+    .filter({ hasText: '供应商' })
+    .locator('.ant-select')
+    .first();
+  await selectAntOption(supplierSelect, FIXTURE.supplier.name);
+
+  // Add manual item
+  await page
+    .locator('button')
+    .filter({ hasText: '手填新辅材' })
+    .first()
+    .click();
+  const manualModal = page
+    .locator('div[role="dialog"]')
+    .filter({ hasText: '手填新辅材' })
+    .last();
+  await manualModal.waitFor({ state: 'visible', timeout: 10000 });
+  await manualModal.locator('input[placeholder="例如：焊条 J422"]').fill('验收焊条 J422');
+  await manualModal.locator('input[placeholder="例如：kg、个、m"]').fill('kg');
+  const countInput = manualModal
+    .locator('label')
+    .filter({ hasText: '采购数量' })
+    .first()
+    .locator('xpath=..')
+    .locator('input')
+    .first();
+  await countInput.fill('10');
+  const priceInput = manualModal
+    .locator('label')
+    .filter({ hasText: '未税单价' })
+    .first()
+    .locator('xpath=..')
+    .locator('input')
+    .first();
+  await priceInput.fill('15');
+  await priceInput.press('Tab');
+  await manualModal
+    .locator('button')
+    .filter({ hasText: exactMatcher('确认加入') })
+    .first()
+    .click();
+  await manualModal.waitFor({ state: 'hidden', timeout: 10000 });
+  await waitFor(
+    'manual item 验收焊条 J422 added to order form',
+    async () =>
+      compactText(await page.locator('body').innerText()).includes(
+        '验收焊条 J422',
+      ),
+    { timeoutMs: 5000 },
+  );
+
+  // Verify guard: approve with 0 payment proofs blocked
+  await page
+    .locator('button')
+    .filter({ hasText: exactMatcher('保存并审批') })
+    .first()
+    .click();
+  await expectToast(
+    page,
+    '审批前请先上传至少 1 张支付截图',
+    checker,
+    'order approval blocked without payment proof',
+  );
+  checker.equal(
+    new URL(page.url()).pathname,
+    ROUTES['purchase-order-form'],
+    'stays on order form when payment proof missing',
+  );
+
+  // Upload 2 unique PNGs to 支付截图 and 2 unique PNGs to 收据 / 货单
+  const paySection = page
+    .locator('div.col-span-6')
+    .filter({ hasText: '支付截图' })
+    .first();
+  const receiptSection = page
+    .locator('div.col-span-6')
+    .filter({ hasText: '收据 / 货单' })
+    .first();
+  await paySection
+    .locator('input[type="file"]')
+    .setInputFiles(createTestPngFile('order-pay-1.png'));
+  await waitForImagesLoaded(
+    paySection.locator('.ant-image img'),
+    1,
+    'order payment proof 1 loaded',
+  );
+  await paySection
+    .locator('input[type="file"]')
+    .setInputFiles(createTestPngFile('order-pay-2.png'));
+  const orderPayImgs = await waitForImagesLoaded(
+    paySection.locator('.ant-image img'),
+    2,
+    'order payment proof 2 loaded',
+  );
+
+  await receiptSection
+    .locator('input[type="file"]')
+    .setInputFiles(createTestPngFile('order-receipt-1.png'));
+  await waitForImagesLoaded(
+    receiptSection.locator('.ant-image img'),
+    1,
+    'order receipt proof 1 loaded',
+  );
+  await receiptSection
+    .locator('input[type="file"]')
+    .setInputFiles(createTestPngFile('order-receipt-2.png'));
+  const orderReceiptImgs = await waitForImagesLoaded(
+    receiptSection.locator('.ant-image img'),
+    2,
+    'order receipt proof 2 loaded',
+  );
+  checker.recordApi('orderUploadedImgs', {
+    payment: orderPayImgs,
+    receipt: orderReceiptImgs,
+  });
+  await snap(
+    page,
+    evidenceDir,
+    'screenshots/purchase-proof-order-form.png',
+    checker,
+  );
+
+  // Save and approve order
+  await page
+    .locator('button')
+    .filter({ hasText: exactMatcher('保存并审批') })
+    .first()
+    .click();
+  await expectToast(
+    page,
+    '审批成功，已自动生成对应采购入库单',
+    checker,
+    'purchase order saved and approved',
+  );
+  await page.waitForURL((url) => url.pathname === ROUTES['purchase-order'], {
+    timeout: 15000,
+  });
+
+  const orderPage = await apiGet(
+    backendUrl,
+    '/admin-api/erp/purchase-order/page?pageNo=1&pageSize=20',
+    token,
+  );
+  const createdOrder = (orderPage?.list ?? []).find(
+    (item) => item.supplierId === FIXTURE.supplier.id && item.no?.startsWith('CGDD'),
+  );
+  checker.assert(Boolean(createdOrder?.id), 'created CGDD order exists', createdOrder?.no);
+  const orderDetailApi = await apiGet(
+    backendUrl,
+    `/admin-api/erp/purchase-order/get?id=${createdOrder.id}`,
+    token,
+  );
+  checker.equal(orderDetailApi.status, 20, 'order API status = 20 (approved)');
+  checker.equal(
+    orderDetailApi.paymentProofImages?.length,
+    2,
+    'order API has 2 paymentProofImages',
+  );
+  checker.equal(
+    orderDetailApi.proofImages?.length,
+    2,
+    'order API has 2 proofImages',
+  );
+
+  const orderRowInfo = await waitForVxeFixedLeftRow(page, 'body', createdOrder.no);
+  await vxeFixedLeftRows(page, 'body')
+    .nth(orderRowInfo.index)
+    .locator('button')
+    .filter({ hasText: exactMatcher(createdOrder.no) })
+    .first()
+    .click();
+  const orderDrawer = page
+    .locator('div[role="dialog"].z-popup')
+    .filter({ hasText: `采购订单详情（${createdOrder.no}）` })
+    .first();
+  await orderDrawer.waitFor({ state: 'visible', timeout: 10000 });
+  await waitForImagesLoaded(
+    orderDrawer.locator('.ant-image img'),
+    4,
+    'order detail drawer shows 4 proof images (2 pay + 2 receipt)',
+  );
+  await snap(
+    page,
+    evidenceDir,
+    'screenshots/purchase-proof-order-detail.png',
+    checker,
+  );
+  await orderDrawer
+    .locator('button')
+    .filter({ hasText: /关\s*闭/ })
+    .first()
+    .click();
+  await orderDrawer.waitFor({ state: 'hidden', timeout: 5000 });
+
+  const orderAttachDb = parseDbJson(
+    await dbQuery(
+      `SELECT COALESCE(json_agg(json_build_object('bizType', biz_type, 'cnt', cnt) ORDER BY biz_type), '[]'::json) FROM (SELECT biz_type, COUNT(*)::int AS cnt FROM erp_fin_attachment WHERE biz_id = ${Number(createdOrder.id)} AND biz_type IN ('PURCHASE_ORDER', 'PURCHASE_ORDER_PAYMENT_PROOF') AND deleted = 0 GROUP BY biz_type) t`,
+    ),
+    'orderAttachDb',
+  );
+  checker.recordDb('orderAttachments', orderAttachDb);
+  const orderAttachMap = Object.fromEntries(
+    orderAttachDb.map((r) => [r.bizType, Number(r.cnt)]),
+  );
+  checker.equal(orderAttachMap.PURCHASE_ORDER, 2, 'DB PURCHASE_ORDER count = 2');
+  checker.equal(
+    orderAttachMap.PURCHASE_ORDER_PAYMENT_PROOF,
+    2,
+    'DB PURCHASE_ORDER_PAYMENT_PROOF count = 2',
+  );
+
+  // Navigate to Purchase In -> verify inherited proof images -> approve
+  await navigateViaSidebar(page, ROUTES['purchase-in']);
+  const inPage = await apiGet(
+    backendUrl,
+    '/admin-api/erp/purchase-in/page?pageNo=1&pageSize=20&status=10',
+    token,
+  );
+  const createdIn = (inPage?.list ?? []).find(
+    (item) => item.orderId === createdOrder.id,
+  );
+  checker.assert(Boolean(createdIn?.id), 'auto-generated CGRK draft exists', createdIn?.no);
+  const inRowInfo = await waitForVxeFixedLeftRow(page, 'body', createdIn.no);
+  await vxeFixedLeftRows(page, 'body')
+    .nth(inRowInfo.index)
+    .locator('button')
+    .filter({ hasText: exactMatcher(createdIn.no) })
+    .first()
+    .click();
+  const inDrawer = page
+    .locator('div[role="dialog"].z-popup')
+    .filter({ hasText: `采购入库详情（${createdIn.no}）` })
+    .first();
+  await inDrawer.waitFor({ state: 'visible', timeout: 10000 });
+  await waitForImagesLoaded(
+    inDrawer.locator('.ant-image img'),
+    4,
+    'purchase-in detail drawer renders 4 inherited proof images',
+  );
+  await snap(
+    page,
+    evidenceDir,
+    'screenshots/purchase-proof-in-detail.png',
+    checker,
+  );
+  await inDrawer
+    .locator('button')
+    .filter({ hasText: /关\s*闭/ })
+    .first()
+    .click();
+  await inDrawer.waitFor({ state: 'hidden', timeout: 5000 });
+
+  const inActionRowInfo = await waitForVxeFixedLeftRow(page, 'body', createdIn.no);
+  const approveInBtn = vxeFixedRightRows(page, 'body')
+    .nth(inActionRowInfo.index)
+    .locator('button, a')
+    .filter({ hasText: exactMatcher('入库') })
+    .first();
+  await approveInBtn.waitFor({ state: 'visible', timeout: 5000 });
+  await approveInBtn.click();
+  const approveInModal = page
+    .locator('div[role="dialog"]')
+    .filter({ hasText: '审批采购入库' })
+    .last();
+  await approveInModal.waitFor({ state: 'visible', timeout: 10000 });
+  await waitFor(
+    'approve purchase-in modal loaded B-stock check',
+    async () =>
+      compactText(await approveInModal.innerText()).includes(
+        '当前没有需要清空的 B 料旧结存，可直接审批。',
+      ),
+    { timeoutMs: 10000 },
+  );
+  checker.includes(
+    compactText(await approveInModal.innerText()),
+    '当前没有需要清空的 B 料旧结存，可直接审批。',
+    'approve purchase-in modal shows clean B-stock hint',
+  );
+  await clickModalPrimary(approveInModal);
+  await expectToast(page, '审批成功', checker, 'purchase-in approved');
+  await approveInModal.waitFor({ state: 'hidden', timeout: 10000 });
+
+  const inDetailApi = await apiGet(
+    backendUrl,
+    `/admin-api/erp/purchase-in/get?id=${createdIn.id}`,
+    token,
+  );
+  checker.equal(inDetailApi.status, 20, 'purchase-in API status = 20');
+  const inAttachDb = parseDbJson(
+    await dbQuery(
+      `SELECT COALESCE(json_agg(json_build_object('bizType', biz_type, 'cnt', cnt) ORDER BY biz_type), '[]'::json) FROM (SELECT biz_type, COUNT(*)::int AS cnt FROM erp_fin_attachment WHERE biz_id = ${Number(createdIn.id)} AND biz_type IN ('PURCHASE_IN', 'PURCHASE_IN_PAYMENT_PROOF') AND deleted = 0 GROUP BY biz_type) t`,
+    ),
+    'inAttachDb',
+  );
+  checker.recordDb('inAttachments', inAttachDb);
+  const inAttachMap = Object.fromEntries(
+    inAttachDb.map((r) => [r.bizType, Number(r.cnt)]),
+  );
+  checker.equal(inAttachMap.PURCHASE_IN, 2, 'DB PURCHASE_IN count = 2');
+  checker.equal(
+    inAttachMap.PURCHASE_IN_PAYMENT_PROOF,
+    2,
+    'DB PURCHASE_IN_PAYMENT_PROOF count = 2',
+  );
+
+  // Navigate to Purchase Return -> inherit 2 receipt proofs + upload 3rd -> save -> verify detail
+  await navigateViaSidebar(page, ROUTES['purchase-return']);
+  await page
+    .locator('button')
+    .filter({ hasText: '新增采购退货' })
+    .first()
+    .click();
+  const returnModal = page
+    .locator('div[role="dialog"]')
+    .filter({ hasText: '新增采购退货' })
+    .last();
+  await returnModal.waitFor({ state: 'visible', timeout: 10000 });
+  await returnModal
+    .locator('[data-slot="form-item"]')
+    .filter({ hasText: '原采购入库单' })
+    .locator('input')
+    .first()
+    .click();
+  const selectInModal = page
+    .locator('div[role="dialog"]')
+    .filter({ hasText: '选择原采购入库单' })
+    .last();
+  await selectInModal.waitFor({ state: 'visible', timeout: 10000 });
+  const selectInRow = selectInModal
+    .locator('.vxe-body--row')
+    .filter({ hasText: createdIn.no })
+    .first();
+  await selectInRow.waitFor({ state: 'visible', timeout: 15000 });
+  await selectInRow.locator('td').filter({ hasText: createdIn.no }).first().click();
+  await page.waitForTimeout(300);
+  await clickModalPrimary(selectInModal);
+  await selectInModal.waitFor({ state: 'hidden', timeout: 10000 });
+
+  const returnTimeInput = returnModal
+    .locator('input[placeholder="选择退货时间"]')
+    .first();
+  await returnTimeInput.click();
+  const pickerNowBtn = page
+    .locator('.ant-picker-dropdown:visible .ant-picker-now-btn')
+    .first();
+  await pickerNowBtn.waitFor({ state: 'visible', timeout: 5000 });
+  await pickerNowBtn.click();
+
+  const returnAttachItem = returnModal
+    .locator('[data-slot="form-item"]')
+    .filter({ hasText: '附件图片（选填）' })
+    .first();
+  await waitForImagesLoaded(
+    returnAttachItem.locator('.ant-image img'),
+    2,
+    'purchase return inherited 2 proof images',
+  );
+  await returnAttachItem
+    .locator('input[type="file"]')
+    .setInputFiles(createTestPngFile('return-proof-3.png'));
+  await waitForImagesLoaded(
+    returnAttachItem.locator('.ant-image img'),
+    3,
+    'purchase return now shows 3 proof images',
+  );
+  await snap(
+    page,
+    evidenceDir,
+    'screenshots/purchase-proof-return-form.png',
+    checker,
+  );
+  await clickModalPrimary(returnModal);
+  await expectToast(page, '操作成功', checker, 'purchase return created');
+  await returnModal.waitFor({ state: 'hidden', timeout: 10000 });
+
+  const returnPage = await apiGet(
+    backendUrl,
+    '/admin-api/erp/purchase-return/page?pageNo=1&pageSize=20',
+    token,
+  );
+  const createdReturn = (returnPage?.list ?? []).find(
+    (item) => item.orderId === createdOrder.id,
+  );
+  checker.assert(
+    Boolean(createdReturn?.id),
+    'created CGTH return exists',
+    createdReturn?.no,
+  );
+  const returnDetailApi = await apiGet(
+    backendUrl,
+    `/admin-api/erp/purchase-return/get?id=${createdReturn.id}`,
+    token,
+  );
+  checker.equal(
+    returnDetailApi.proofImages?.length,
+    3,
+    'purchase return API has 3 proofImages',
+  );
+  const returnAttachDb = parseDbJson(
+    await dbQuery(
+      `SELECT COALESCE(json_agg(json_build_object('bizType', biz_type, 'cnt', cnt) ORDER BY biz_type), '[]'::json) FROM (SELECT biz_type, COUNT(*)::int AS cnt FROM erp_fin_attachment WHERE biz_id = ${Number(createdReturn.id)} AND biz_type = 'PURCHASE_RETURN' AND deleted = 0 GROUP BY biz_type) t`,
+    ),
+    'returnAttachDb',
+  );
+  checker.recordDb('returnAttachments', returnAttachDb);
+  checker.equal(
+    Number(returnAttachDb[0]?.cnt ?? 0),
+    3,
+    'DB PURCHASE_RETURN count = 3',
+  );
+
+  // Open detail mode on created return row
+  const retLink = page
+    .locator('.vxe-body--row button, .vxe-body--row a')
+    .filter({ hasText: exactMatcher(createdReturn.no) })
+    .first();
+  await retLink.waitFor({ state: 'visible', timeout: 15000 });
+  await retLink.click();
+  const returnDetailModal = page
+    .locator('div[role="dialog"]')
+    .filter({ hasText: '采购退货详情' })
+    .last();
+  await returnDetailModal.waitFor({ state: 'visible', timeout: 10000 });
+  await waitForImagesLoaded(
+    returnDetailModal.locator('.ant-image img'),
+    3,
+    'purchase return detail modal shows 3 proof images',
+  );
+  await snap(
+    page,
+    evidenceDir,
+    'screenshots/purchase-proof-return-detail.png',
+    checker,
+  );
+  await closeModal(returnDetailModal);
+}
+
+async function driveAiBackup(env) {
+  const { backendUrl, checker, dbQuery, evidenceDir, page, token } = env;
+
+  const backupRequests = [];
+  const onRequest = (req) => {
+    const url = req.url();
+    if (url.includes('/admin-api/erp/ai/backup/')) {
+      backupRequests.push({
+        method: req.method(),
+        path: new URL(url).pathname,
+      });
+    }
+  };
+  page.on('request', onRequest);
+  try {
+    await navigateViaSidebar(page, ROUTES['ai-backup']);
+    await waitFor(
+      'ai-backup status card rendered',
+      async () =>
+        compactText(await page.locator('body').innerText()).includes(
+          '数据备份与镜像同步',
+        ),
+      { timeoutMs: 15000 },
+    );
+    await page.waitForTimeout(400);
+  } finally {
+    page.off('request', onRequest);
+  }
+
+  checker.equal(
+    backupRequests.map((r) => r.path),
+    ['/admin-api/erp/ai/backup/status'],
+    'ai-backup mount requests only /status when disabled',
+  );
+  checker.equal(
+    await page.locator('.ant-message-error').count(),
+    0,
+    'ai-backup mount triggers zero error toasts',
+  );
+
+  const statusApi = await apiGet(
+    backendUrl,
+    '/admin-api/erp/ai/backup/status',
+    token,
+  );
+  checker.recordApi('backupStatus', statusApi);
+  checker.equal(statusApi.featureEnabled, false, 'backup featureEnabled = false');
+  checker.equal(statusApi.environment, 'DEV', 'backup environment = DEV');
+  checker.equal(statusApi.allowDevRefresh, false, 'backup allowDevRefresh = false');
+  checker.equal(statusApi.runnerOnline, false, 'backup runnerOnline = false');
+  checker.equal(statusApi.config?.scheduleTime, '02:00', 'default scheduleTime 02:00');
+  checker.equal(
+    statusApi.config?.staleThresholdHours,
+    36,
+    'default staleThresholdHours 36',
+  );
+  checker.equal(
+    statusApi.config?.windowsArchiveKeepCount,
+    7,
+    'default windowsArchiveKeepCount 7',
+  );
+  checker.equal(
+    statusApi.config?.removableSubdir,
+    'my-workbench-backups',
+    'default removableSubdir',
+  );
+
+  const bodyText = compactText(await page.locator('body').innerText());
+  for (const expected of [
+    '数据备份与镜像同步',
+    'DEV',
+    '默认关闭',
+    'WSL Runner 离线',
+    '备份功能当前处于关闭状态，所有写入与触发操作已锁定',
+    '未初始化',
+    'my_workbench_prod_mirror',
+    'my-workbench-prod-mirror',
+    '仅手动/未启用',
+    '仅手动触发 · 不参与定时',
+    '暂无备份运行记录',
+  ]) {
+    checker.includes(bodyText, expected, `ai-backup page shows ${expected}`);
+  }
+  checker.assert(
+    !bodyText.includes('当前任务进度'),
+    'active run card hidden when disabled',
+    'hidden',
+  );
+  checker.assert(
+    !bodyText.includes('从镜像库刷新 dev 主库'),
+    'refresh-dev button hidden when allowDevRefresh=false',
+    'hidden',
+  );
+
+  for (const label of [
+    '立即执行已启用定时目标',
+    '保存策略',
+    '立即同步镜像',
+    '立即归档到 Windows 目录',
+    '同步到移动介质',
+  ]) {
+    const btn = page
+      .locator('button')
+      .filter({ hasText: exactMatcher(label) })
+      .first();
+    await btn.waitFor({ state: 'visible', timeout: 5000 });
+    checker.assert(
+      await btn.isDisabled(),
+      `ai-backup button "${label}" is disabled when locked`,
+      'disabled',
+    );
+  }
+
+  // Click 刷新状态 cleanly
+  await page
+    .locator('button')
+    .filter({ hasText: exactMatcher('刷新状态') })
+    .first()
+    .click();
+  await page.waitForTimeout(300);
+  checker.equal(
+    await page.locator('.ant-message-error').count(),
+    0,
+    '刷新状态 produces zero error toasts',
+  );
+  await snap(page, evidenceDir, 'screenshots/ai-backup-disabled.png', checker);
+
+  // Fail-closed API checks
+  const failClosedChecks = [
+    ['GET', '/admin-api/erp/ai/backup/drives'],
+    ['GET', '/admin-api/erp/ai/backup/runs'],
+    ['PUT', '/admin-api/erp/ai/backup/config', {}],
+    ['POST', '/admin-api/erp/ai/backup/run', { targets: ['COMMON_MIRROR'] }],
+    [
+      'POST',
+      '/admin-api/erp/ai/backup/refresh-dev',
+      { confirmText: 'REFRESH_DEV' },
+    ],
+    [
+      'POST',
+      '/admin-api/erp/ai/backup/verify',
+      { snapshotPath: '/tmp/verify-dummy-snapshot' },
+    ],
+  ];
+  const failClosedResults = {};
+  for (const [method, apiPath, body] of failClosedChecks) {
+    const { json } = await fetchJson(`${backendUrl}${apiPath}`, {
+      body: body ? JSON.stringify(body) : undefined,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(body ? { 'content-type': 'application/json' } : {}),
+      },
+      method,
+    });
+    failClosedResults[`${method} ${apiPath}`] = json?.code;
+    checker.equal(
+      json?.code,
+      1031123000,
+      `fail-closed ${method} ${apiPath} returns BACKUP_FEATURE_DISABLED (1031123000)`,
+    );
+  }
+  checker.recordApi('failClosedCodes', failClosedResults);
+
+  // PostgreSQL RBAC check
+  const rbacMenus = parseDbJson(
+    await dbQuery(
+      'SELECT COALESCE(json_agg(id ORDER BY id), \'[]\'::json) FROM system_menu WHERE id IN (31704, 31750, 31751, 31752, 31753) AND deleted = 0',
+    ),
+    'backupMenus',
+  );
+  const rbacGrants = parseDbJson(
+    await dbQuery(
+      `SELECT COALESCE(json_agg(json_build_object('roleCode', role_code, 'roleId', role_id, 'cnt', cnt) ORDER BY role_id), '[]'::json) FROM (SELECT r.code AS role_code, rm.role_id, COUNT(*)::int AS cnt FROM system_role_menu rm JOIN system_role r ON r.id = rm.role_id WHERE rm.menu_id IN (31704, 31750, 31751, 31752, 31753) AND rm.deleted = 0 AND r.deleted = 0 GROUP BY r.code, rm.role_id) t`,
+    ),
+    'backupGrants',
+  );
+  checker.recordDb('backupRbac', { grants: rbacGrants, menus: rbacMenus });
+  checker.equal(
+    rbacMenus,
+    [31704, 31750, 31751, 31752, 31753],
+    'DB contains all 5 backup menu/permission rows',
+  );
+  checker.equal(
+    rbacGrants.length,
+    1,
+    'backup permissions granted only to a single role',
+  );
+  checker.equal(
+    Number(rbacGrants[0]?.roleId),
+    1,
+    'backup permissions granted strictly to role_id=1 (super_admin)',
+  );
+  checker.equal(
+    Number(rbacGrants[0]?.cnt),
+    5,
+    'super_admin holds all 5 backup menu/permission grants',
+  );
+}
+
 const FEATURE_DRIVERS = {
+  'ai-backup': driveAiBackup,
   'attendance-meal-matrix': driveAttendanceMealMatrix,
   'daily-record': driveDailyRecord,
   'erp-home': driveErpHome,
+  'finance-account': driveFinanceAccount,
   'meal-record': driveMealRecord,
+  'purchase-proof': drivePurchaseProof,
   'work-log-detail': driveWorkLogDetail,
 };
 

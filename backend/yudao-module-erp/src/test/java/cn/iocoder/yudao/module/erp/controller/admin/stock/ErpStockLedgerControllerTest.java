@@ -5,6 +5,7 @@ import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpArchiveLookupMapper;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpStockLedgerRecordPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.ledger.ErpStockLedgerRecordRespVO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockBatchDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockRecordDO;
 import cn.iocoder.yudao.module.erp.service.stock.ErpStockLedgerService;
 import org.junit.jupiter.api.Test;
@@ -53,6 +54,45 @@ class ErpStockLedgerControllerTest {
         assertThat(result.getData().getList())
                 .extracting(ErpStockLedgerRecordRespVO::getItemName)
                 .containsExactly("新计价", "新物料", "新清单");
+    }
+
+    @Test
+    void getRecordPage_populatesTruckNoAndRemarkOnlyForInboundRecords() {
+        ErpStockLedgerRecordPageReqVO reqVO = new ErpStockLedgerRecordPageReqVO();
+        ErpStockRecordDO inbound = record(1L, "PRICING", 11L, "P-1", "钢管");
+        inbound.setBizType(90);
+        inbound.setBatchId(101L);
+        ErpStockRecordDO consume = record(2L, "PRICING", 11L, "P-1", "钢管");
+        consume.setBizType(140);
+        consume.setBatchId(101L);
+        ErpStockRecordDO ownerReturn = record(3L, "PRICING", 11L, "P-1", "钢管");
+        ownerReturn.setBizType(110);
+        ownerReturn.setBatchId(101L);
+
+        when(stockLedgerService.getRecordPage(reqVO))
+                .thenReturn(new PageResult<>(List.of(inbound, consume, ownerReturn), 3L));
+        when(archiveLookupMapper.selectPricingItemsIncludingDeleted(anyCollection()))
+                .thenReturn(List.of(item(11L, "P-1", "钢管")));
+        ErpStockBatchDO batch = new ErpStockBatchDO();
+        batch.setId(101L);
+        batch.setTruckNo("鄂A-12345");
+        batch.setRemark("夜班到货");
+        when(stockLedgerService.getBatchList(anyCollection())).thenReturn(List.of(batch));
+
+        CommonResult<PageResult<ErpStockLedgerRecordRespVO>> result =
+                controller.getRecordPage(reqVO);
+
+        assertThat(result.getData().getList()).hasSize(3);
+        ErpStockLedgerRecordRespVO inResp = result.getData().getList().get(0);
+        ErpStockLedgerRecordRespVO consumeResp = result.getData().getList().get(1);
+        ErpStockLedgerRecordRespVO returnResp = result.getData().getList().get(2);
+
+        assertThat(inResp.getTruckNo()).isEqualTo("鄂A-12345");
+        assertThat(inResp.getRemark()).isEqualTo("夜班到货");
+        assertThat(consumeResp.getTruckNo()).isNull();
+        assertThat(consumeResp.getRemark()).isNull();
+        assertThat(returnResp.getTruckNo()).isNull();
+        assertThat(returnResp.getRemark()).isNull();
     }
 
     private static ErpStockRecordDO record(Long id, String source, Long itemId,

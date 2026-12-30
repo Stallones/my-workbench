@@ -5,10 +5,13 @@ import type { VbenFormSchema } from '#/adapter/form';
 import { getDictOptions } from '@vben/hooks';
 
 import { z } from '#/adapter/form';
-import { getContractListByProjectId } from '#/api/erp/construction/project';
+import {
+  getContractListByProjectId,
+  getProjectSimpleList,
+} from '#/api/erp/construction/project';
 import { getSupplierSimpleList } from '#/api/erp/purchase/supplier';
 
-import { ERP_PROJECT_DICT } from '../constants';
+import { ERP_PROJECT_DICT } from '../../project/constants';
 
 /** 新增/修改合同的表单 */
 export function useContractFormSchema(
@@ -21,6 +24,20 @@ export function useContractFormSchema(
       dependencies: {
         triggerFields: [''],
         show: () => false,
+      },
+    },
+    {
+      fieldName: 'projectId',
+      label: '所属项目',
+      component: 'ApiSelect',
+      rules: 'required',
+      componentProps: {
+        api: getProjectSimpleList,
+        labelField: 'name',
+        valueField: 'id',
+        showSearch: true,
+        allowClear: true,
+        placeholder: '请选择所属项目',
       },
     },
     {

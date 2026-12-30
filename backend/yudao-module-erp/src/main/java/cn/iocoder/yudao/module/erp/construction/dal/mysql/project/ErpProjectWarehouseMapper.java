@@ -7,6 +7,9 @@ import cn.iocoder.yudao.module.erp.construction.controller.admin.project.vo.ware
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectWarehouseDO;
 import org.apache.ibatis.annotations.Mapper;
 
+import cn.hutool.core.collection.CollUtil;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -26,6 +29,13 @@ public interface ErpProjectWarehouseMapper extends BaseMapperX<ErpProjectWarehou
 
     default List<ErpProjectWarehouseDO> selectListByProjectId(Long projectId) {
         return selectList(ErpProjectWarehouseDO::getProjectId, projectId);
+    }
+
+    default List<ErpProjectWarehouseDO> selectListByWarehouseIds(Collection<Long> warehouseIds) {
+        if (CollUtil.isEmpty(warehouseIds)) {
+            return Collections.emptyList();
+        }
+        return selectList(ErpProjectWarehouseDO::getWarehouseId, warehouseIds);
     }
 
     default ErpProjectWarehouseDO selectByProjectIdAndWarehouseId(Long projectId, Long warehouseId) {

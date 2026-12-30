@@ -5,7 +5,7 @@ import type { ErpWarehouseApi } from '#/api/erp/stock/warehouse';
 import { confirm, DocAlert, Page, useVbenModal } from '@vben/common-ui';
 import { downloadFileFromBlobPart } from '@vben/utils';
 
-import { message } from 'ant-design-vue';
+import { message, Tag } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -143,6 +143,11 @@ const [Grid, gridApi] = useVbenVxeGrid({
             },
           ]"
         />
+      </template>
+
+      <template #projectDefault="{ row }">
+        <Tag v-if="row.projectId && row.projectDefault" color="blue">默认</Tag>
+        <span v-else>-</span>
       </template>
 
       <template #actions="{ row }">

@@ -153,12 +153,14 @@ interface RoutePromptRule {
   prompts: AiQuickPrompt[];
 }
 
-// 最长/最具体的路由前缀必须排在前面（如 /erp/engineering/owner-* 必须在 /erp/engineering 之前）
+// 最长/最具体的路由前缀必须排在前面
 const ROUTE_PROMPT_RULES: RoutePromptRule[] = [
   {
     prefixes: [
-      '/erp/engineering/owner-supplied-in',
-      '/erp/engineering/owner-return',
+      '/erp/stock/owner-supplied-in',
+      '/erp/stock/owner-supplied-in-form',
+      '/erp/stock/owner-return',
+      '/erp/stock/owner-return-form',
       '/erp/purchase',
     ],
     prompts: [

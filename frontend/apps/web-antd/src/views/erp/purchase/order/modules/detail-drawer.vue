@@ -219,18 +219,18 @@ const detailItems = computed(() => {
 
 const detailColumns: TableColumnsType<ErpPurchaseOrderApi.PurchaseOrderItem> = [
   { title: '序号', key: 'seq', width: 55, align: 'center' },
-  { title: '材料编码', dataIndex: 'itemCode', key: 'itemCode', width: 140 },
   { title: '材料名称', dataIndex: 'itemName', key: 'itemName', width: 180 },
   { title: '规格型号', dataIndex: 'spec', key: 'spec', width: 150 },
-  { title: '分类', key: 'category', width: 100 },
-  { title: '单位', dataIndex: 'unit', key: 'unit', width: 75, align: 'center' },
+  { title: '单位', dataIndex: 'unit', key: 'unit', width: 70, align: 'center' },
   { title: '数量', key: 'count', width: 95, align: 'right' },
-  { title: '未税单价', key: 'purchasePrice', width: 105, align: 'right' },
   { title: '含税单价', key: 'grossUnitPrice', width: 105, align: 'right' },
-  { title: '税率(%)', key: 'taxPercent', width: 85, align: 'right' },
-  { title: '未税金额', key: 'totalProductPrice', width: 110, align: 'right' },
-  { title: '税额', key: 'taxPrice', width: 100, align: 'right' },
   { title: '含税金额', key: 'totalPriceTaxIncl', width: 110, align: 'right' },
+  { title: '未税单价', key: 'purchasePrice', width: 105, align: 'right' },
+  { title: '未税金额', key: 'totalProductPrice', width: 110, align: 'right' },
+  { title: '税率(%)', key: 'taxPercent', width: 85, align: 'right' },
+  { title: '税额', key: 'taxPrice', width: 100, align: 'right' },
+  { title: '分类', key: 'category', width: 100 },
+  { title: '材料编码', dataIndex: 'itemCode', key: 'itemCode', width: 140 },
   { title: '备注', dataIndex: 'remark', key: 'remark', width: 140 },
 ];
 

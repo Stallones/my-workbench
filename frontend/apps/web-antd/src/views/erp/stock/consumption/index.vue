@@ -102,33 +102,30 @@ function useGridFormSchema(): VbenFormSchema[] {
 function useGridColumns(): VxeTableGridOptions['columns'] {
   return [
     {
-      field: 'sourceType',
-      title: '来源类型',
-      width: 110,
-      cellRender: {
-        name: 'CellDict',
-        props: { type: DICT_TYPE.ERP_STOCK_SOURCE_TYPE },
-      },
-    },
-    {
-      field: 'sourceId',
-      title: '来源单据',
-      width: 110,
-    },
-    {
-      field: 'sourceItemId',
-      title: '来源行',
-      width: 100,
-    },
-    {
-      field: 'itemCode',
-      title: '材料编码',
-      minWidth: 120,
-    },
-    {
       field: 'itemName',
       title: '材料名称',
       minWidth: 180,
+    },
+    {
+      field: 'quantity',
+      title: '消耗数量',
+      minWidth: 110,
+      ...createNumericColumnOptions(),
+      formatter: 'formatAmount3',
+    },
+    {
+      field: 'unit',
+      title: '单位',
+      width: 72,
+    },
+    {
+      field: 'status',
+      title: '状态',
+      width: 95,
+      cellRender: {
+        name: 'CellDict',
+        props: { type: DICT_TYPE.ERP_CONSUMPTION_STATUS },
+      },
     },
     {
       field: 'ownerType',
@@ -140,52 +137,58 @@ function useGridColumns(): VxeTableGridOptions['columns'] {
       },
     },
     {
-      field: 'projectId',
-      title: '项目',
-      minWidth: 160,
-      formatter: ({ row }) => projectNames.value[row.projectId] || '-',
-    },
-    {
-      field: 'warehouseId',
-      title: '现场仓',
-      minWidth: 140,
-      formatter: ({ row }) => warehouseNames.value[row.warehouseId] || '-',
-    },
-    {
-      field: 'quantity',
-      title: '消耗数量',
-      minWidth: 120,
-      ...createNumericColumnOptions(),
-      formatter: 'formatAmount3',
-    },
-    {
-      field: 'unit',
-      title: '单位',
-      width: 80,
-    },
-    {
-      field: 'status',
-      title: '状态',
-      width: 100,
+      field: 'sourceType',
+      title: '来源类型',
+      width: 110,
       cellRender: {
         name: 'CellDict',
-        props: { type: DICT_TYPE.ERP_CONSUMPTION_STATUS },
+        props: { type: DICT_TYPE.ERP_STOCK_SOURCE_TYPE },
       },
-    },
-    {
-      field: 'postingVersion',
-      title: '过账版本',
-      width: 100,
     },
     {
       field: 'remark',
       title: '备注',
       minWidth: 150,
+      showOverflow: 'tooltip',
+    },
+    {
+      field: 'itemCode',
+      title: '材料编码',
+      minWidth: 120,
+    },
+    {
+      field: 'sourceId',
+      title: '来源单据',
+      width: 105,
+    },
+    {
+      field: 'sourceItemId',
+      title: '来源行',
+      width: 95,
+    },
+    {
+      field: 'warehouseId',
+      title: '现场仓',
+      minWidth: 135,
+      showOverflow: 'tooltip',
+      formatter: ({ row }) => warehouseNames.value[row.warehouseId] || '-',
+    },
+    {
+      field: 'projectId',
+      title: '项目',
+      minWidth: 150,
+      showOverflow: 'tooltip',
+      formatter: ({ row }) => projectNames.value[row.projectId] || '-',
+    },
+    {
+      field: 'postingVersion',
+      title: '过账版本',
+      width: 90,
     },
     {
       field: 'createTime',
       title: '创建时间',
-      minWidth: 160,
+      minWidth: 155,
       formatter: 'formatDate',
     },
     {

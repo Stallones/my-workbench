@@ -7,6 +7,7 @@ import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.warehouse.ErpWareho
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpWarehouseDO;
 import org.apache.ibatis.annotations.Mapper;
 
+import java.util.Collection;
 import java.util.List;
 
 /**
@@ -18,7 +19,12 @@ import java.util.List;
 public interface ErpWarehouseMapper extends BaseMapperX<ErpWarehouseDO> {
 
     default PageResult<ErpWarehouseDO> selectPage(ErpWarehousePageReqVO reqVO) {
+        return selectPage(reqVO, (Collection<Long>) null);
+    }
+
+    default PageResult<ErpWarehouseDO> selectPage(ErpWarehousePageReqVO reqVO, Collection<Long> ids) {
         return selectPage(reqVO, new LambdaQueryWrapperX<ErpWarehouseDO>()
+                .inIfPresent(ErpWarehouseDO::getId, ids)
                 .likeIfPresent(ErpWarehouseDO::getName, reqVO.getName())
                 .eqIfPresent(ErpWarehouseDO::getStatus, reqVO.getStatus())
                 .orderByDesc(ErpWarehouseDO::getId));

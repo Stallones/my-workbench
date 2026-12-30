@@ -45,7 +45,9 @@ public interface ErpConstructionLogMaterialMapper extends BaseMapperX<ErpConstru
         if (stockInId == null) {
             return 0L;
         }
-        return selectCount(ErpConstructionLogMaterialDO::getSourceStockInId, stockInId);
+        return selectCount(new LambdaQueryWrapperX<ErpConstructionLogMaterialDO>()
+                .eq(ErpConstructionLogMaterialDO::getSourceBillType, "OWNER_SUPPLIED_IN")
+                .eq(ErpConstructionLogMaterialDO::getSourceStockInId, stockInId));
     }
 
     default long selectCountBySourceStockInItemIds(Collection<Long> stockInItemIds) {
@@ -53,6 +55,7 @@ public interface ErpConstructionLogMaterialMapper extends BaseMapperX<ErpConstru
             return 0L;
         }
         return selectCount(new LambdaQueryWrapperX<ErpConstructionLogMaterialDO>()
+                .eq(ErpConstructionLogMaterialDO::getSourceBillType, "OWNER_SUPPLIED_IN")
                 .in(ErpConstructionLogMaterialDO::getSourceStockInItemId, stockInItemIds));
     }
 

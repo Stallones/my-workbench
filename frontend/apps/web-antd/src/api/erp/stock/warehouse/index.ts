@@ -15,6 +15,9 @@ export namespace ErpWarehouseApi {
     truckagePrice: number; // 搬运费，单位：元
     status: number; // 开启状态
     defaultStatus: boolean; // 是否默认
+    projectId?: number; // 所属项目编号
+    projectName?: string; // 所属项目名称
+    projectDefault?: boolean; // 是否为所属项目默认仓
   }
 }
 

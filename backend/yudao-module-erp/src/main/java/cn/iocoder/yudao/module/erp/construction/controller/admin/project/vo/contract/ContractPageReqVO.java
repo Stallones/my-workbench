@@ -18,6 +18,9 @@ public class ContractPageReqVO extends PageParam {
     @Schema(description = "合同编码", example = "HT20261118001")
     private String no;
 
+    @Schema(description = "合同名称", example = "某某工程业主合同")
+    private String name;
+
     @Schema(description = "项目编号", example = "1024")
     private Long projectId;
 

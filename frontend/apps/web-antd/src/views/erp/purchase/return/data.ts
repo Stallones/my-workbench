@@ -254,11 +254,6 @@ export function useFormItemColumns(
       slots: { default: 'boqItemId' },
     },
     {
-      field: 'itemCode',
-      title: '材料编码',
-      minWidth: 120,
-    },
-    {
       field: 'spec',
       title: '规格型号',
       minWidth: 130,
@@ -274,6 +269,11 @@ export function useFormItemColumns(
       title: '备注',
       minWidth: 150,
       slots: { default: 'remark' },
+    },
+    {
+      field: 'itemCode',
+      title: '材料编码',
+      minWidth: 120,
     },
     {
       field: 'inCount',
@@ -410,39 +410,22 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
       fixed: 'left',
     },
     {
-      field: 'no',
-      title: '退货单号',
-      width: 200,
-      fixed: 'left',
-      slots: { default: 'no' },
-    },
-    {
       field: 'itemNames',
       title: '材料信息',
       showOverflow: 'tooltip',
-      minWidth: 160,
+      minWidth: 200,
     },
     {
       field: 'supplierName',
       title: '供应商',
-      minWidth: 120,
-    },
-    {
-      field: 'returnTime',
-      title: '退货时间',
-      width: 160,
-      formatter: 'formatDate',
-    },
-    {
-      field: 'creatorName',
-      title: '创建人',
-      minWidth: 120,
+      showOverflow: 'tooltip',
+      minWidth: 130,
     },
     {
       field: 'totalCount',
       title: '总数量',
       formatter: 'formatAmount3',
-      minWidth: 120,
+      minWidth: 100,
       ...createNumericColumnOptions(),
     },
     {
@@ -462,11 +445,28 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
     {
       field: 'status',
       title: '审批状态',
-      minWidth: 120,
+      width: 95,
       cellRender: {
         name: 'CellDict',
         props: { type: DICT_TYPE.ERP_AUDIT_STATUS },
       },
+    },
+    {
+      field: 'returnTime',
+      title: '退货时间',
+      width: 155,
+      formatter: 'formatDate',
+    },
+    {
+      field: 'no',
+      title: '退货单号',
+      width: 185,
+      slots: { default: 'no' },
+    },
+    {
+      field: 'creatorName',
+      title: '创建人',
+      minWidth: 100,
     },
     {
       title: '操作',
@@ -523,39 +523,16 @@ export function useInGridColumns(): VxeTableGridOptions['columns'] {
       fixed: 'left',
     },
     {
-      field: 'no',
-      title: '入库单号',
-      width: 200,
-      fixed: 'left',
-    },
-    {
       field: 'itemNames',
       title: '材料信息',
       showOverflow: 'tooltip',
-      minWidth: 160,
+      minWidth: 200,
     },
     {
       field: 'supplierName',
       title: '供应商',
-      minWidth: 120,
-    },
-    {
-      field: 'inTime',
-      title: '入库时间',
-      width: 160,
-      formatter: 'formatDate',
-    },
-    {
-      field: 'creatorName',
-      title: '创建人',
-      minWidth: 120,
-    },
-    {
-      field: 'totalCount',
-      title: '总数量',
-      formatter: 'formatAmount3',
-      minWidth: 120,
-      ...createNumericColumnOptions(),
+      showOverflow: 'tooltip',
+      minWidth: 130,
     },
     {
       field: 'totalPrice',
@@ -563,6 +540,29 @@ export function useInGridColumns(): VxeTableGridOptions['columns'] {
       formatter: 'formatAmount2',
       minWidth: 120,
       ...createNumericColumnOptions(),
+    },
+    {
+      field: 'totalCount',
+      title: '总数量',
+      formatter: 'formatAmount3',
+      minWidth: 100,
+      ...createNumericColumnOptions(),
+    },
+    {
+      field: 'inTime',
+      title: '入库时间',
+      width: 155,
+      formatter: 'formatDate',
+    },
+    {
+      field: 'no',
+      title: '入库单号',
+      width: 185,
+    },
+    {
+      field: 'creatorName',
+      title: '创建人',
+      minWidth: 100,
     },
   ];
 }

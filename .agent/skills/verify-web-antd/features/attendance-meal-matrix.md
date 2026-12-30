@@ -5,7 +5,7 @@
 ## Sub-features
 
 - `matrix-summary` shows five cards: `出勤人次`, `正常工时`, `加班工时`, `中餐人次` and `晚餐人次`, each with `已确认` and `待确认` splits. Leave time is shown as a note and excluded from attendance person-times.
-- `matrix-cells` renders one row per active worker and one column per displayed date. Attendance uses `班` (or two equal halves `班`/`加` when overtime is present; leave uses `假`), and meals use equal `中`/`晚` halves. Confirmed sub-blocks use type colors (`班`/`假` green, `加` red, `中`/`晚` blue); pending sub-blocks use gray, with no visible state text inside the cell.
+- `matrix-cells` renders one row per active worker, a fixed per-worker `月合计` column, and one column per displayed date. Attendance uses `班` (or two equal halves `班`/`加` when overtime is present; leave uses `假`), and meals use equal `中`/`晚` halves. Confirmed sub-blocks use type colors (`班`/`假` green, `加` red, `中`/`晚` blue); pending sub-blocks use gray, with no visible state text inside the cell. Out-of-range dates show hatched `非在岗` cells.
 - `matrix-detail` opens on hover or click, pins on click, closes on outside pointer or `Escape`, and shows attendance type, normal/overtime hours, meal person-times, remarks and per-record confirmation labels. It never shows an amount or unit price.
 - `matrix-search` narrows rows by worker name and shows an explicit no-match message.
 - `matrix-filters` applies `范围` (`全部`/`出勤`/`餐次`), recomputes summary cards, hides non-matching recorded cells without placeholder text, and adds `当前筛选`. There is no status filter.
@@ -17,8 +17,8 @@
 ## How to get to it (user POV)
 
 - Log in, expand `ERP 系统` → `劳务管理`, and choose `考勤就餐汇总` (`/erp/labor/attendance-meal-matrix`).
-- The default fixture project `验收项目 2026年11月` is selected on entry; the month is `2026-11`.
-- Switch projects with the project selector. The default project covers `2026-11-01` to `2026-11-30`; `验收整月项目 2026年12月` covers all 31 days of December. Use the search box and range segmented control above the grid.
+- On entry, the page resolves the workspace project filter first, then the default project (`验收项目 2026年11月` when `default_status = true`), and shows month `2026-11`.
+- Switch projects with the project selector in `.amm-topbar`. The default project covers `2026-11-01` to `2026-11-30`; `验收整月项目 2026年12月` covers all 31 days of December. The `范围` segmented control sits in `.amm-topbar` (above the summary cards), and the worker search box sits in `.amm-matrix-toolbar` (below the summary cards, above the grid).
 
 ## Driving it with Playwright
 
@@ -30,6 +30,7 @@ Preconditions:
 - Full-month fixture: project `验收整月项目 2026年12月`, range `2026-12-01` to `2026-12-31`, 31 days, 4 active workers, and one recorded cell for `验收全月` on `2026-12-31`.
 - Run with `node .agent/skills/verify-web-antd/scripts/verify.mjs drive --run-id <run-id> --feature attendance-meal-matrix` (or `--feature all`).
 
+- **Coverage boundary.** Drives click-pin + `Escape` (not hover-open or outside-pointer-close) and `范围` `出勤` → `全部` (not `餐次`). The fresh seed has no confirmed overtime cell, so overtime tone is verified against the pending (`unconfirmed`/gray) overtime block plus the distinct legend swatch.
 - **Open the page.** Navigate through the sidebar to `/erp/labor/attendance-meal-matrix`; `.amm-page` and 5 `.amm-summary-card` elements become visible.
 - **Check header and meta.** Title is `考勤就餐汇总`. `.amm-meta` contains project name, project period, `记录范围：2026-11-01 ~ 2026-11-30`, and `全月 30 天 · 4 人`.
 - **Check worker rows.** Read `tbody .amm-name-cell`; the names are exactly `验收甲`, `验收乙`, `验收丙`, `验收戊` in any order.
@@ -44,9 +45,9 @@ Preconditions:
   | `dinner` | `晚餐人次` | `4 人次` | `2` | `2` |
 
   The attendance note is `全天 2 · 半天 1 · 请假 1 不计`. Assert that the page contains no `¥`, `￥`, `金额`, `单价`, `确认态` or `非确认态`.
-- **Check cell marks and type colors.** Exactly five `.amm-cell-button` elements are recorded. Their visible text after removing whitespace is the set `班中晚`, `班加中`, `假晚`, `班中`, `晚`; no status word appears inside a cell. In the mixed `验收甲 2026-11-02` cell, the ordered sub-blocks are `班`/`confirmed`/green, `中`/`confirmed`/blue, `晚`/`unconfirmed`/gray; confirmed `加` uses red.
+- **Check cell marks and type colors.** Exactly five `.amm-cell-button` elements are recorded, matching the five exact `aria-label` strings. Their visible text after removing whitespace is the set `班中晚`, `班加中`, `假晚`, `班中`, `晚`; no status word appears inside a cell. Verify `.amm-legend-swatch[data-tone]` exposes 4 distinct colors (`attendance`, `overtime`, `meal`, `unconfirmed`). In the mixed `验收甲 2026-11-02` cell, the ordered sub-blocks are `班`/`confirmed`/`attendance`, `中`/`confirmed`/`meal`, `晚`/`unconfirmed`/`unconfirmed`, matching the legend swatch colors. On `验收甲 2026-11-10`, the pending `.amm-cell-half--overtime` block uses `data-tone="unconfirmed"` and matches `legendColors.unconfirmed` (gray).
 - **Capture baseline.** Screenshot `screenshots/attendance-meal-matrix.png`.
-- **Open the mixed detail.** Locate a button whose ARIA label starts with `验收甲 2026-11-02`, scroll it below the sticky header, confirm `elementFromPoint` hits it, and click. The dialog has `aria-label="验收甲 2026-11-02 出勤餐次详情"` and shows attendance type, hours, meal person-times, remarks and confirmation labels. It contains no currency, amount, unit price or `混合态`. Capture `screenshots/attendance-meal-matrix-detail.png`, press `Escape`, and verify it closes.
+- **Open the mixed detail.** Locate a button whose ARIA label starts with `验收甲 2026-11-02`, scroll it below the sticky header, confirm `elementFromPoint` hits it, and click. The dialog has `aria-label="验收甲 2026-11-02 出勤餐次详情"` and shows attendance type, hours, meal person-times, remarks (`已确认全勤`, `中餐已确认`, `晚餐草稿`), and confirmation labels (`已确认`, `待确认`). It contains no currency, amount, unit price or `混合态`. Capture `screenshots/attendance-meal-matrix-detail.png`, press `Escape`, and verify it closes.
 - **Search workers.** Fill `input[aria-label="搜索工人姓名"]` with `验收乙`; one `tbody tr` remains and `.amm-matrix-count` says `1 / 4 人`. A non-matching query shows `未找到匹配“不存在的工人”的工人`; clearing restores 4 rows.
 - **Apply and reset the range filter.** Confirm there is no `状态` filter. Under `范围` choose `出勤`; three cards remain (`出勤人次`, `正常工时`, `加班工时`), all marked `当前筛选`; the attendance card totals `3 人次`. Four recorded cells remain; the meal-only cell is blank with no placeholder or status text. Reset `范围` to `全部`; 5 cards, 5 recorded cells and 0 filter badges return.
 - **Check the empty project.** Select `验收空项目 2026年11月`; `该项目暂无考勤或就餐记录` appears. Restore `验收项目 2026年11月`.

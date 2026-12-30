@@ -57,6 +57,17 @@ public class ErpWarehouseRespVO {
     @ExcelProperty("是否默认")
     private Boolean defaultStatus;
 
+    @Schema(description = "所属项目编号", example = "1024")
+    private Long projectId;
+
+    @Schema(description = "所属项目名称", example = "某某工程")
+    @ExcelProperty("所属项目")
+    private String projectName;
+
+    @Schema(description = "是否为所属项目默认现场仓", example = "false")
+    @ExcelProperty("项目默认仓")
+    private Boolean projectDefault;
+
     @Schema(description = "创建时间", requiredMode = Schema.RequiredMode.REQUIRED)
     @ExcelProperty("创建时间")
     private LocalDateTime createTime;

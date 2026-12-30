@@ -18,6 +18,7 @@ import {
 import { formatMoney } from '../../constants';
 import {
   getMealPaymentStatusTag,
+  MEAL_PAYMENT_STATUS_PAID,
   useMealSettlementColumns,
   useMealSettlementFormSchema,
 } from '../data';
@@ -163,7 +164,9 @@ defineExpose({ refresh });
               {
                 label: '去应付台账',
                 type: 'link',
-                ifShow: () => !hasPendingPayment(row) && row.paymentStatus !== 2,
+                ifShow: () =>
+                  !hasPendingPayment(row) &&
+                  row.paymentStatus !== MEAL_PAYMENT_STATUS_PAID,
                 onClick: goPayableHub,
               },
             ]"

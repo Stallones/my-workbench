@@ -5,25 +5,18 @@ import type { ErpPurchaseInApi } from '#/api/erp/purchase/in';
 
 import { computed, ref, watch } from 'vue';
 
-import { erpNumberFormatter } from '@vben/utils';
-
-import { Empty, Table, Tag } from 'ant-design-vue';
+import { Checkbox, Empty, Table, Tag } from 'ant-design-vue';
 
 import { getPurchaseIn } from '#/api/erp/purchase/in';
-import { DictTag } from '#/components/dict-tag';
 import { toDateString } from '#/views/erp/construction/shared/date';
 
 import { formatPurchaseCount } from '../../order/data';
-import ProofImagePreview from '../../shared/proof-image-preview.vue';
-import {
-  PURCHASE_INVOICE_STATUS_DICT,
-  PURCHASE_INVOICE_TYPE_DICT,
-} from '../data';
 
 defineOptions({ name: 'ErpPurchaseInItemSubTable' });
 
 const props = defineProps<{
   doc?: ErpPurchaseInApi.PurchaseIn;
+  refreshKey?: number;
 }>();
 
 const loading = ref(false);
@@ -58,37 +51,16 @@ async function loadDetail() {
 }
 
 watch(
-  () => props.doc?.id,
+  [() => props.doc?.id, () => props.refreshKey],
   () => {
     void loadDetail();
   },
   { immediate: true },
 );
 
-defineExpose({ refresh: loadDetail });
-
 const displayDoc = computed(() => detail.value ?? props.doc);
 const items = computed(() => detail.value?.items ?? []);
 const isApproved = computed(() => displayDoc.value?.status === 20);
-
-function round2(value: number) {
-  return Number(value.toFixed(2));
-}
-
-function resolveItemGross(record: ErpPurchaseInApi.PurchaseInItem): number {
-  if (record.totalPrice !== undefined && record.totalPrice !== null) {
-    return Number(record.totalPrice);
-  }
-  const net =
-    record.totalProductPrice !== undefined && record.totalProductPrice !== null
-      ? Number(record.totalProductPrice)
-      : round2(Number(record.purchasePrice ?? 0) * Number(record.count ?? 0));
-  const tax =
-    record.taxPrice !== undefined && record.taxPrice !== null
-      ? Number(record.taxPrice)
-      : round2(net * (Number(record.taxPercent ?? 0) / 100));
-  return round2(net + tax);
-}
 
 function resolveInKey(record: ErpPurchaseInApi.PurchaseInItem): string {
   if (record.inKey) {
@@ -100,94 +72,68 @@ function resolveInKey(record: ErpPurchaseInApi.PurchaseInItem): string {
   return '-';
 }
 
-const totalGross = computed(() => {
-  if (
-    displayDoc.value?.totalPrice !== undefined &&
-    displayDoc.value?.totalPrice !== null
-  ) {
-    return Number(displayDoc.value.totalPrice);
-  }
-  return items.value.reduce((sum, item) => sum + resolveItemGross(item), 0);
-});
+const showInKey = ref(false);
 
-const columns: TableColumnsType<ErpPurchaseInApi.PurchaseInItem> = [
-  {
-    title: '入库唯一Key',
-    key: 'inKey',
-    width: 215,
-    fixed: 'left',
+const columns = computed<TableColumnsType<ErpPurchaseInApi.PurchaseInItem>>(
+  () => {
+    const cols: TableColumnsType<ErpPurchaseInApi.PurchaseInItem> = [
+      {
+        title: '序号',
+        key: 'seq',
+        width: 55,
+        align: 'center',
+      },
+      {
+        title: '材料名称',
+        dataIndex: 'itemName',
+        key: 'itemName',
+        width: 210,
+        ellipsis: true,
+      },
+      {
+        title: '规格型号',
+        dataIndex: 'spec',
+        key: 'spec',
+        width: 170,
+        ellipsis: true,
+      },
+      {
+        title: '单位',
+        dataIndex: 'unit',
+        key: 'unit',
+        width: 75,
+        align: 'center',
+      },
+      {
+        title: '入库数量',
+        key: 'count',
+        width: 110,
+        align: 'right',
+      },
+      {
+        title: '备注',
+        dataIndex: 'remark',
+        key: 'remark',
+        width: 180,
+        ellipsis: true,
+      },
+      {
+        title: '物料编码',
+        dataIndex: 'itemCode',
+        key: 'itemCode',
+        width: 150,
+      },
+    ];
+    if (showInKey.value) {
+      cols.push({
+        title: '入库唯一Key',
+        key: 'inKey',
+        width: 215,
+      });
+    }
+    return cols;
   },
-  {
-    title: '序号',
-    key: 'seq',
-    width: 55,
-    align: 'center',
-  },
-  {
-    title: '物料编码',
-    dataIndex: 'itemCode',
-    key: 'itemCode',
-    width: 140,
-  },
-  {
-    title: '材料名称',
-    dataIndex: 'itemName',
-    key: 'itemName',
-    width: 190,
-    ellipsis: true,
-  },
-  {
-    title: '规格型号',
-    dataIndex: 'spec',
-    key: 'spec',
-    width: 150,
-    ellipsis: true,
-  },
-  {
-    title: '单位',
-    dataIndex: 'unit',
-    key: 'unit',
-    width: 75,
-    align: 'center',
-  },
-  {
-    title: '入库数量',
-    key: 'count',
-    width: 105,
-    align: 'right',
-  },
-  {
-    title: '未税单价',
-    key: 'purchasePrice',
-    width: 110,
-    align: 'right',
-  },
-  {
-    title: '税率(%)',
-    key: 'taxPercent',
-    width: 85,
-    align: 'right',
-  },
-  {
-    title: '税额',
-    key: 'taxPrice',
-    width: 105,
-    align: 'right',
-  },
-  {
-    title: '含税小计',
-    key: 'totalPrice',
-    width: 115,
-    align: 'right',
-  },
-  {
-    title: '备注',
-    dataIndex: 'remark',
-    key: 'remark',
-    width: 160,
-    ellipsis: true,
-  },
-];
+);
 </script>
 
 <template>
@@ -197,11 +143,11 @@ const columns: TableColumnsType<ErpPurchaseInApi.PurchaseInItem> = [
     <Empty
       v-if="!doc?.id"
       class="my-auto py-8"
-      description="请在上方列表点击一条采购入库单查看明细与入库唯一Key"
+      description="请在上方列表点击一条采购入库单查看明细"
     />
 
     <template v-else>
-      <!-- 顶部单据摘要栏 -->
+      <!-- 顶部单据摘要栏（仅保留实物收货信息） -->
       <div
         class="mb-2.5 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border pb-2"
       >
@@ -210,30 +156,12 @@ const columns: TableColumnsType<ErpPurchaseInApi.PurchaseInItem> = [
             入库明细 · {{ displayDoc?.no || '-' }}
           </span>
           <Tag :color="isApproved ? 'success' : 'default'" class="!mr-0">
-            {{ isApproved ? '已审核' : '待审核' }}
+            {{ isApproved ? '已入库' : '待入库' }}
           </Tag>
           <span class="text-muted-foreground">
             关联采购订单：<strong
               class="font-mono font-normal text-foreground"
               >{{ displayDoc?.orderNo || '-' }}</strong>
-          </span>
-          <span class="inline-flex items-center gap-1 text-muted-foreground">
-            发票：
-            <DictTag
-              v-if="displayDoc?.invoiceType"
-              :type="PURCHASE_INVOICE_TYPE_DICT"
-              :value="displayDoc.invoiceType"
-            />
-            <span v-else>-</span>
-          </span>
-          <span class="inline-flex items-center gap-1 text-muted-foreground">
-            收票状态：
-            <DictTag
-              v-if="displayDoc?.invoiceStatus"
-              :type="PURCHASE_INVOICE_STATUS_DICT"
-              :value="displayDoc.invoiceStatus"
-            />
-            <span v-else>-</span>
           </span>
           <span class="text-muted-foreground">
             供应商：<strong class="font-normal text-foreground">{{
@@ -251,57 +179,20 @@ const columns: TableColumnsType<ErpPurchaseInApi.PurchaseInItem> = [
             }}</strong>
           </span>
           <span class="text-muted-foreground">
-            实付总额：
-            <strong class="text-primary">
-              ¥{{ erpNumberFormatter(totalGross, 2) }}
+            合计数量：
+            <strong class="font-medium text-foreground tabular-nums">
+              {{ formatPurchaseCount(displayDoc?.totalCount ?? 0) }}
             </strong>
           </span>
-          <span
-            v-if="Number(displayDoc?.discountPrice ?? 0) > 0"
-            class="text-muted-foreground"
-          >
-            抹零优惠：
-            <strong class="text-amber-600">
-              -¥{{ erpNumberFormatter(displayDoc?.discountPrice ?? 0, 2) }}
-            </strong>
-          </span>
-          <div
-            v-if="displayDoc?.paymentProofImages?.length"
-            class="flex items-center gap-1.5"
-          >
-            <span class="text-muted-foreground">支付截图：</span>
-            <ProofImagePreview
-              :urls="displayDoc.paymentProofImages"
-              :size="36"
-            />
-          </div>
-          <div
-            v-if="displayDoc?.proofImages?.length || displayDoc?.fileUrl"
-            class="flex items-center gap-1.5"
-          >
-            <span class="text-muted-foreground">收据/货单：</span>
-            <ProofImagePreview
-              :urls="displayDoc?.proofImages"
-              :fallback-url="displayDoc?.fileUrl"
-              :size="36"
-            />
-          </div>
-          <div
-            v-if="displayDoc?.invoiceFileUrl"
-            class="flex items-center gap-1.5"
-          >
-            <span class="text-muted-foreground">发票附件：</span>
-            <ProofImagePreview
-              :fallback-url="displayDoc?.invoiceFileUrl"
-              :size="36"
-            />
-          </div>
           <span v-if="displayDoc?.remark" class="text-muted-foreground">
             备注：<strong class="font-normal text-foreground">{{
               displayDoc.remark
             }}</strong>
           </span>
         </div>
+        <Checkbox v-model:checked="showInKey" class="shrink-0 text-xs">
+          显示入库唯一Key
+        </Checkbox>
       </div>
 
       <!-- 只读明细表 -->
@@ -338,20 +229,6 @@ const columns: TableColumnsType<ErpPurchaseInApi.PurchaseInItem> = [
             </template>
             <template v-else-if="column.key === 'count'">
               {{ formatPurchaseCount(record.count) }}
-            </template>
-            <template v-else-if="column.key === 'purchasePrice'">
-              ¥{{ erpNumberFormatter(record.purchasePrice ?? 0, 2) }}
-            </template>
-            <template v-else-if="column.key === 'taxPercent'">
-              {{ Number(record.taxPercent ?? 0) }}%
-            </template>
-            <template v-else-if="column.key === 'taxPrice'">
-              ¥{{ erpNumberFormatter(record.taxPrice ?? 0, 2) }}
-            </template>
-            <template v-else-if="column.key === 'totalPrice'">
-              <span class="font-medium">
-                ¥{{ erpNumberFormatter(resolveItemGross(record), 2) }}
-              </span>
             </template>
             <template v-else-if="column.key === 'remark'">
               {{ record.remark || '-' }}

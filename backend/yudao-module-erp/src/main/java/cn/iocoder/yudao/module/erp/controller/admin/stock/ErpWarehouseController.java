@@ -24,6 +24,7 @@ import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import java.io.IOException;
+import java.util.Collections;
 import java.util.List;
 
 import static cn.iocoder.yudao.framework.apilog.core.enums.OperateTypeEnum.EXPORT;
@@ -81,7 +82,12 @@ public class ErpWarehouseController {
     @PreAuthorize("@ss.hasPermission('erp:warehouse:query')")
     public CommonResult<ErpWarehouseRespVO> getWarehouse(@RequestParam("id") Long id) {
         ErpWarehouseDO warehouse = warehouseService.getWarehouse(id);
-        return success(BeanUtils.toBean(warehouse, ErpWarehouseRespVO.class));
+        if (warehouse == null) {
+            return success(null);
+        }
+        ErpWarehouseRespVO vo = BeanUtils.toBean(warehouse, ErpWarehouseRespVO.class);
+        warehouseService.enrichWarehouseRespVOList(Collections.singletonList(vo));
+        return success(vo);
     }
 
     @GetMapping("/page")
@@ -89,7 +95,9 @@ public class ErpWarehouseController {
     @PreAuthorize("@ss.hasPermission('erp:warehouse:query')")
     public CommonResult<PageResult<ErpWarehouseRespVO>> getWarehousePage(@Valid ErpWarehousePageReqVO pageReqVO) {
         PageResult<ErpWarehouseDO> pageResult = warehouseService.getWarehousePage(pageReqVO);
-        return success(BeanUtils.toBean(pageResult, ErpWarehouseRespVO.class));
+        PageResult<ErpWarehouseRespVO> voPage = BeanUtils.toBean(pageResult, ErpWarehouseRespVO.class);
+        warehouseService.enrichWarehouseRespVOList(voPage.getList());
+        return success(voPage);
     }
 
     @GetMapping("/simple-list")
@@ -108,9 +116,10 @@ public class ErpWarehouseController {
               HttpServletResponse response) throws IOException {
         pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
         List<ErpWarehouseDO> list = warehouseService.getWarehousePage(pageReqVO).getList();
+        List<ErpWarehouseRespVO> voList = BeanUtils.toBean(list, ErpWarehouseRespVO.class);
+        warehouseService.enrichWarehouseRespVOList(voList);
         // 导出 Excel
-        ExcelUtils.write(response, "仓库.xls", "数据", ErpWarehouseRespVO.class,
-                        BeanUtils.toBean(list, ErpWarehouseRespVO.class));
+        ExcelUtils.write(response, "仓库.xls", "数据", ErpWarehouseRespVO.class, voList);
     }
 
 }

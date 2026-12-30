@@ -2,59 +2,86 @@
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpPurchaseInApi } from '#/api/erp/purchase/in';
 
-import { nextTick, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { onMounted, ref } from 'vue';
 
 import { useAccess } from '@vben/access';
 import { DocAlert, Page, useVbenDrawer, useVbenModal } from '@vben/common-ui';
-import { downloadFileFromBlobPart, erpNumberFormatter } from '@vben/utils';
+import { downloadFileFromBlobPart } from '@vben/utils';
 
 import { Button, message, Segmented } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
+import { getProjectSimpleList } from '#/api/erp/construction/project';
 import {
   exportPurchaseIn,
   getPurchaseInPage,
-  getPurchaseInSummary,
   returnPurchaseInToOrder,
 } from '#/api/erp/purchase/in';
+import { getWarehouseSimpleList } from '#/api/erp/stock/warehouse';
 import { $t } from '#/locales';
+import { useMasterDetailSelection } from '#/views/erp/construction/shared/use-master-detail-selection';
 import { useResizablePane } from '#/views/erp/construction/shared/use-resizable-pane';
 
 import { useGridColumns, useGridFormSchema } from './data';
 import ClearPreviousStockModal from './modules/clear-previous-stock-modal.vue';
 import DetailDrawer from './modules/detail-drawer.vue';
 import ItemSubTable from './modules/item-sub-table.vue';
-import RegisterInvoiceForm from './modules/register-invoice-modal.vue';
 
-/** ERP 采购入库列表（1:1 关联采购订单，主表 + 可拖拽入库明细子表） */
+/** ERP 采购入库列表（聚焦材料、数量与入仓，主表 + 可拖拽入库明细子表） */
 defineOptions({ name: 'ErpPurchaseIn' });
 
-type StageKey = 'ALL' | 'PENDING_AUDIT' | 'SETTLED' | 'TRANSFERRED';
+type StageKey = 'ALL' | 'APPROVED' | 'PENDING_AUDIT';
 
-const router = useRouter();
 const { hasAccessByCodes } = useAccess();
-const selectedDoc = ref<ErpPurchaseInApi.PurchaseIn>();
-const itemSubTableRef = ref<InstanceType<typeof ItemSubTable>>();
+const {
+  selectedRow: selectedDoc,
+  detailVersion,
+  selectRow,
+  clearIfDeleted,
+  syncFromRows,
+} = useMasterDetailSelection<ErpPurchaseInApi.PurchaseIn>();
 const activeStage = ref<StageKey>('PENDING_AUDIT');
+const projectNameMap = ref<Record<number, string>>({});
+const warehouseNameMap = ref<Record<number, string>>({});
 
 const STAGE_OPTIONS = [
-  { label: '待审批', value: 'PENDING_AUDIT' },
-  { label: '已流转', value: 'TRANSFERRED' },
-  { label: '已结清', value: 'SETTLED' },
+  { label: '待入库', value: 'PENDING_AUDIT' },
+  { label: '已入库', value: 'APPROVED' },
   { label: '全部', value: 'ALL' },
 ];
 
+function resolveName(map: Record<number, string>, id?: number): string {
+  if (!id) {
+    return '-';
+  }
+  return map[id] || `#${id}`;
+}
+
+async function loadReferenceMaps() {
+  const [projects, warehouses] = await Promise.all([
+    getProjectSimpleList().catch(() => []),
+    getWarehouseSimpleList().catch(() => []),
+  ]);
+  projectNameMap.value = Object.fromEntries(
+    projects.flatMap((p) => (p.id ? [[p.id, p.name]] : [])),
+  );
+  warehouseNameMap.value = Object.fromEntries(
+    warehouses.flatMap((w) => (w.id ? [[w.id, w.name]] : [])),
+  );
+  gridApi.grid?.refreshColumn?.();
+}
+
+onMounted(() => {
+  void loadReferenceMaps();
+});
+
 function buildStageParams(): Partial<ErpPurchaseInApi.PurchaseInPageParam> {
   switch (activeStage.value) {
+    case 'APPROVED': {
+      return { status: 20 };
+    }
     case 'PENDING_AUDIT': {
       return { status: 10 };
-    }
-    case 'SETTLED': {
-      return { status: 20, paymentStatus: 2 };
-    }
-    case 'TRANSFERRED': {
-      return { status: 20, paymentEnable: true };
     }
     default: {
       return {};
@@ -66,11 +93,6 @@ function handleStageChange(value: number | string) {
   activeStage.value =
     typeof value === 'string' ? (value as StageKey) : 'PENDING_AUDIT';
   void gridApi.reload();
-  void loadSummary();
-}
-
-function goPayableHub() {
-  void router.push('/erp/finance/payable-hub?tab=payable');
 }
 
 const {
@@ -89,11 +111,6 @@ const [DetailDrawerComp, detailDrawerApi] = useVbenDrawer({
   destroyOnClose: true,
 });
 
-const [RegisterInvoiceModal, registerInvoiceModalApi] = useVbenModal({
-  connectedComponent: RegisterInvoiceForm,
-  destroyOnClose: true,
-});
-
 /** 审批前置校验：B 料前批结存默认不勾选 */
 const [ClearPreviousStockCheckModal, clearPreviousStockModalApi] = useVbenModal(
   {
@@ -102,43 +119,9 @@ const [ClearPreviousStockCheckModal, clearPreviousStockModalApi] = useVbenModal(
   },
 );
 
-/** 票税汇总 */
-const summary = ref({
-  totalAmount: 0,
-  deductibleTax: 0,
-  pendingInvoiceAmount: 0,
-});
-
-async function loadSummary() {
-  try {
-    const formValues = (await gridApi.formApi.getValues()) as Record<
-      string,
-      any
-    >;
-    const result = await getPurchaseInSummary({
-      ...formValues,
-      ...buildStageParams(),
-    });
-    summary.value = {
-      totalAmount: Number(result.totalAmount ?? 0),
-      deductibleTax: Number(result.deductibleTax ?? 0),
-      pendingInvoiceAmount: Number(result.pendingInvoiceAmount ?? 0),
-    };
-  } catch {
-    // 汇总失败不影响列表主流程
-  }
-}
-
-/** 刷新表格与下方明细子表 */
+/** 刷新表格 */
 function handleRefresh() {
   gridApi.query();
-  void loadSummary();
-  void itemSubTableRef.value?.refresh();
-}
-
-/** 登记收票 */
-function handleRegisterInvoice(row: ErpPurchaseInApi.PurchaseIn) {
-  registerInvoiceModalApi.setData(row).open();
 }
 
 /** 导出表格 */
@@ -174,6 +157,7 @@ async function handleReturnToOrder(row: ErpPurchaseInApi.PurchaseIn) {
         ? '已反冲入库并退回采购订单，可前往采购订单重新修改'
         : '已退回采购订单，可前往采购订单修改后重新确认',
     );
+    clearIfDeleted([row.id!]);
     handleRefresh();
   } finally {
     hideLoading();
@@ -185,7 +169,10 @@ const [Grid, gridApi] = useVbenVxeGrid({
     schema: useGridFormSchema(),
   },
   gridOptions: {
-    columns: useGridColumns(),
+    columns: useGridColumns({
+      resolveProjectName: (id) => resolveName(projectNameMap.value, id),
+      resolveWarehouseName: (id) => resolveName(warehouseNameMap.value, id),
+    }),
     height: 'auto',
     keepSource: true,
     proxyConfig: {
@@ -197,20 +184,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
             ...formValues,
             ...buildStageParams(),
           });
-          const rows = result.list ?? [];
-          const selectedId = selectedDoc.value?.id;
-          const matched = selectedId
-            ? rows.find((row) => row.id === selectedId)
-            : undefined;
-          const nextSelected = matched ?? rows[0];
-          selectedDoc.value = nextSelected;
-          void nextTick(() => {
-            if (nextSelected) {
-              gridApi.grid?.setCurrentRow?.(nextSelected);
-            } else {
-              gridApi.grid?.clearCurrentRow?.();
-            }
-          });
+          syncFromRows(result.list ?? [], gridApi.grid);
           return result;
         },
       },
@@ -226,19 +200,8 @@ const [Grid, gridApi] = useVbenVxeGrid({
     },
   } as VxeTableGridOptions<ErpPurchaseInApi.PurchaseIn>,
   gridEvents: {
-    cellClick: ({
-      row,
-      column,
-    }: {
-      column?: { type?: string };
-      row: ErpPurchaseInApi.PurchaseIn;
-    }) => {
-      if (column?.type !== 'checkbox') {
-        selectedDoc.value = row;
-      }
-    },
-    dataChange: () => {
-      void loadSummary();
+    cellClick: ({ row }: { row: ErpPurchaseInApi.PurchaseIn }) => {
+      selectRow(row);
     },
   },
 });
@@ -253,145 +216,99 @@ const [Grid, gridApi] = useVbenVxeGrid({
       />
     </template>
 
-    <DetailDrawerComp @register-invoice="handleRegisterInvoice" />
-    <RegisterInvoiceModal @success="handleRefresh" />
+    <DetailDrawerComp />
     <ClearPreviousStockCheckModal @success="handleRefresh" />
 
-    <div class="flex h-full min-h-0 flex-col">
-      <!-- 票税汇总卡片 -->
-      <div class="mb-3 grid shrink-0 grid-cols-3 gap-3">
-        <div class="rounded-lg border border-border bg-card px-4 py-3">
-          <div class="text-xs text-muted-foreground">已审核含税总额</div>
-          <div class="mt-1 text-lg font-semibold tabular-nums">
-            ¥{{ erpNumberFormatter(summary.totalAmount, 2) }}
-          </div>
-        </div>
-        <div class="rounded-lg border border-border bg-card px-4 py-3">
-          <div class="text-xs text-muted-foreground">专票可抵扣进项税</div>
-          <div
-            class="mt-1 text-lg font-semibold text-emerald-600 tabular-nums dark:text-emerald-400"
-          >
-            ¥{{ erpNumberFormatter(summary.deductibleTax, 2) }}
-          </div>
-        </div>
-        <div class="rounded-lg border border-border bg-card px-4 py-3">
-          <div class="text-xs text-muted-foreground">待收票金额</div>
-          <div
-            class="mt-1 text-lg font-semibold text-amber-600 tabular-nums dark:text-amber-400"
-          >
-            ¥{{ erpNumberFormatter(summary.pendingInvoiceAmount, 2) }}
-          </div>
-        </div>
+    <div :ref="setSplitContainer" class="flex h-full min-h-0 flex-col">
+      <!-- 主表 + 可拖拽明细子表 -->
+      <div
+        class="shrink-0"
+        :style="{
+          height: `${masterHeight}px`,
+          minHeight: '220px',
+          maxHeight: 'calc(100% - 220px)',
+        }"
+      >
+        <Grid table-title="采购入库列表">
+          <template #toolbar-actions>
+            <div class="ml-3 flex flex-wrap items-center gap-3">
+              <Segmented
+                :options="STAGE_OPTIONS"
+                :value="activeStage"
+                size="small"
+                @change="handleStageChange"
+              />
+            </div>
+          </template>
+          <template #no="{ row }">
+            <Button
+              v-if="hasAccessByCodes(['erp:purchase-in:query'])"
+              class="!px-0"
+              size="small"
+              type="link"
+              @click.stop="handleDetail(row)"
+            >
+              {{ row.no }}
+            </Button>
+            <span v-else>{{ row.no }}</span>
+          </template>
+          <template #toolbar-tools>
+            <TableAction
+              :actions="[
+                {
+                  label: $t('ui.actionTitle.export'),
+                  type: 'primary',
+                  icon: ACTION_ICON.DOWNLOAD,
+                  auth: ['erp:purchase-in:export'],
+                  onClick: handleExport,
+                },
+              ]"
+            />
+          </template>
+          <template #actions="{ row }">
+            <TableAction
+              :actions="[
+                {
+                  label: '入库',
+                  type: 'link',
+                  icon: ACTION_ICON.AUDIT,
+                  auth: ['erp:purchase-in:update-status'],
+                  ifShow: () => row.status === 10,
+                  onClick: handleApproveIn.bind(null, row),
+                },
+                {
+                  label: '退回采购订单',
+                  type: 'link',
+                  danger: true,
+                  auth: ['erp:purchase-in:update-status'],
+                  ifShow: () => row.status === 10,
+                  popConfirm: {
+                    title: `确认删除待入库单 ${row.no} 并退回采购订单修改吗？`,
+                    confirm: handleReturnToOrder.bind(null, row),
+                  },
+                },
+              ]"
+            />
+          </template>
+        </Grid>
       </div>
 
-      <!-- 主表 + 可拖拽明细子表 -->
-      <div :ref="setSplitContainer" class="flex min-h-0 flex-1 flex-col">
-        <div
-          class="shrink-0"
-          :style="{
-            height: `${masterHeight}px`,
-            minHeight: '220px',
-            maxHeight: 'calc(100% - 220px)',
-          }"
-        >
-          <Grid table-title="采购入库列表">
-            <template #toolbar-actions>
-              <div class="ml-3 flex flex-wrap items-center gap-3">
-                <Segmented
-                  :options="STAGE_OPTIONS"
-                  :value="activeStage"
-                  size="small"
-                  @change="handleStageChange"
-                />
-                <span class="text-xs font-normal text-muted-foreground">
-                  审批后流转至
-                  <Button
-                    class="!h-auto !px-1 text-xs"
-                    size="small"
-                    type="link"
-                    @click="goPayableHub"
-                  >
-                    应付管理
-                  </Button>
-                </span>
-              </div>
-            </template>
-            <template #no="{ row }">
-              <Button
-                v-if="hasAccessByCodes(['erp:purchase-in:query'])"
-                class="!px-0"
-                size="small"
-                type="link"
-                @click.stop="handleDetail(row)"
-              >
-                {{ row.no }}
-              </Button>
-              <span v-else>{{ row.no }}</span>
-            </template>
-            <template #toolbar-tools>
-              <TableAction
-                :actions="[
-                  {
-                    label: $t('ui.actionTitle.export'),
-                    type: 'primary',
-                    icon: ACTION_ICON.DOWNLOAD,
-                    auth: ['erp:purchase-in:export'],
-                    onClick: handleExport,
-                  },
-                ]"
-              />
-            </template>
-            <template #actions="{ row }">
-              <TableAction
-                :actions="[
-                  {
-                    label: '入库',
-                    type: 'link',
-                    icon: ACTION_ICON.AUDIT,
-                    auth: ['erp:purchase-in:update-status'],
-                    ifShow: () => row.status === 10,
-                    onClick: handleApproveIn.bind(null, row),
-                  },
-                  {
-                    label: '退回采购订单',
-                    type: 'link',
-                    danger: true,
-                    auth: ['erp:purchase-in:update-status'],
-                    ifShow: () => row.status === 10,
-                    popConfirm: {
-                      title: `确认删除待入库单 ${row.no} 并退回采购订单修改吗？`,
-                      confirm: handleReturnToOrder.bind(null, row),
-                    },
-                  },
-                  {
-                    label: '去应付台账',
-                    type: 'link',
-                    ifShow: () => row.status === 20,
-                    onClick: goPayableHub,
-                  },
-                ]"
-              />
-            </template>
-          </Grid>
-        </div>
+      <!-- 拖拽分隔条 -->
+      <div
+        class="group flex h-3 shrink-0 cursor-row-resize items-center justify-center"
+        role="separator"
+        aria-orientation="horizontal"
+        title="拖动调整主表高度"
+        @pointerdown="handleDividerPointerDown"
+      >
+        <span
+          class="h-1 w-16 rounded-full bg-muted transition-colors group-hover:bg-primary"
+        ></span>
+      </div>
 
-        <!-- 拖拽分隔条 -->
-        <div
-          class="group flex h-3 shrink-0 cursor-row-resize items-center justify-center"
-          role="separator"
-          aria-orientation="horizontal"
-          title="拖动调整主表高度"
-          @pointerdown="handleDividerPointerDown"
-        >
-          <span
-            class="h-1 w-16 rounded-full bg-muted transition-colors group-hover:bg-primary"
-          ></span>
-        </div>
-
-        <!-- 明细子表 -->
-        <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <ItemSubTable ref="itemSubTableRef" :doc="selectedDoc" />
-        </div>
+      <!-- 明细子表 -->
+      <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <ItemSubTable :doc="selectedDoc" :refresh-key="detailVersion" />
       </div>
     </div>
   </Page>

@@ -139,7 +139,7 @@ function printUsage() {
       '  cleanup --run-id <id>',
       '  prove [--run-id <id>] [--feature <name|all>] [--skip-build]',
       '',
-      'Supported feature drivers: erp-home, attendance-meal-matrix, daily-record, meal-record, work-log-detail',
+      'Supported feature drivers: erp-home, attendance-meal-matrix, meal-record, daily-record, work-log-detail, finance-account, purchase-proof, ai-backup',
       '',
     ].join('\n'),
   );
@@ -565,6 +565,7 @@ async function startBackend(runId, manifest) {
     '--spring.quartz.auto-startup=false',
     '--spring.boot.admin.client.enabled=false',
     '--yudao.security.mock-enable=false',
+    '--yudao.backup.runner-base-url=http://127.0.0.1:1',
     `--logging.file.name=${path.join(rawDir, 'backend-app.log')}`,
   ];
 
@@ -885,7 +886,8 @@ async function runSeed(runId) {
 
   logStep('seeding deterministic attendance and meal fixtures');
   await psqlFile(runId, manifest, SEED_SQL, 60000);
-  const { actual, defaultProjectCount } = await readSeedState(runId, manifest);
+  const { actual, dbFileConfigMaster, defaultProjectCount } =
+    await readSeedState(runId, manifest);
   if (JSON.stringify(actual) !== JSON.stringify(EXPECTED_SEED_COUNTS)) {
     throw new Error(
       `Seed row-count mismatch: expected ${JSON.stringify(EXPECTED_SEED_COUNTS)}, got ${JSON.stringify(actual)}.`,
@@ -896,10 +898,16 @@ async function runSeed(runId) {
       `Expected exactly one default project after seeding, found ${defaultProjectCount}.`,
     );
   }
+  if (dbFileConfigMaster !== 1) {
+    throw new Error(
+      `Expected DB file storage config (id=4) to be master after seeding, found ${dbFileConfigMaster}.`,
+    );
+  }
 
   const summary = {
     command: 'seed',
     counts: actual,
+    dbFileConfigMaster,
     defaultProjectCount,
     fixture: FIXTURE,
     runId,
@@ -915,9 +923,13 @@ async function runSeed(runId) {
 }
 
 const EXPECTED_SEED_COUNTS = Object.freeze({
+  accounts: 1,
   mealItems: 6,
   mealRecords: 4,
+  projectWarehouses: 1,
   projects: 3,
+  suppliers: 1,
+  warehouses: 1,
   workers: 6,
   workLogItems: 5,
   workLogs: 4,
@@ -934,15 +946,33 @@ async function readSeedState(runId, manifest) {
       "  '|' || (SELECT COUNT(*) FROM erp_work_log WHERE id BETWEEN 9001001 AND 9001004) ||",
       "  '|' || (SELECT COUNT(*) FROM erp_work_log_item WHERE id BETWEEN 9002001 AND 9002005) ||",
       "  '|' || (SELECT COUNT(*) FROM erp_meal_record WHERE id BETWEEN 9003001 AND 9003004) ||",
-      "  '|' || (SELECT COUNT(*) FROM erp_meal_record_item WHERE id BETWEEN 9004001 AND 9004006)",
+      "  '|' || (SELECT COUNT(*) FROM erp_meal_record_item WHERE id BETWEEN 9004001 AND 9004006) ||",
+      "  '|' || (SELECT COUNT(*) FROM erp_warehouse WHERE id = 900001 AND deleted = 0) ||",
+      "  '|' || (SELECT COUNT(*) FROM erp_project_warehouse WHERE id = 900001 AND deleted = 0) ||",
+      "  '|' || (SELECT COUNT(*) FROM erp_supplier WHERE id = 900001 AND deleted = 0) ||",
+      "  '|' || (SELECT COUNT(*) FROM erp_account WHERE id = 900001 AND deleted = 0)",
     ].join('\n'),
   );
-  const [projects, workers, workLogs, workLogItems, mealRecords, mealItems] =
-    counts.split('|').map(Number);
+  const [
+    projects,
+    workers,
+    workLogs,
+    workLogItems,
+    mealRecords,
+    mealItems,
+    warehouses,
+    projectWarehouses,
+    suppliers,
+    accounts,
+  ] = counts.split('|').map(Number);
   const actual = {
+    accounts,
     mealItems,
     mealRecords,
+    projectWarehouses,
     projects,
+    suppliers,
+    warehouses,
     workers,
     workLogItems,
     workLogs,
@@ -954,7 +984,14 @@ async function readSeedState(runId, manifest) {
       'SELECT COUNT(*) FROM erp_project WHERE default_status = true AND deleted = 0',
     ),
   );
-  return { actual, defaultProjectCount };
+  const dbFileConfigMaster = Number(
+    await dbQuery(
+      runId,
+      manifest,
+      'SELECT COUNT(*) FROM infra_file_config WHERE id = 4 AND master = true AND deleted = 0',
+    ),
+  );
+  return { actual, dbFileConfigMaster, defaultProjectCount };
 }
 
 function checkProcessRecord(record, runId, role) {
@@ -1109,10 +1146,8 @@ async function runDoctor(runId) {
   });
 
   await record('fixtureSeed', async () => {
-    const { actual, defaultProjectCount } = await readSeedState(
-      runId,
-      manifest,
-    );
+    const { actual, dbFileConfigMaster, defaultProjectCount } =
+      await readSeedState(runId, manifest);
     if (JSON.stringify(actual) !== JSON.stringify(EXPECTED_SEED_COUNTS)) {
       throw new Error(
         `Fixture row counts ${JSON.stringify(actual)} do not match ${JSON.stringify(EXPECTED_SEED_COUNTS)}. Run seed or launch a fresh run.`,
@@ -1123,7 +1158,12 @@ async function runDoctor(runId) {
         `Expected one default project, found ${defaultProjectCount}.`,
       );
     }
-    return { counts: actual, defaultProjectCount };
+    if (dbFileConfigMaster !== 1) {
+      throw new Error(
+        `Expected DB file storage config (id=4) to be master, found ${dbFileConfigMaster}.`,
+      );
+    }
+    return { counts: actual, dbFileConfigMaster, defaultProjectCount };
   });
 
   await record('redis', async () => {
@@ -1653,6 +1693,9 @@ function featureListFromOptions(options) {
       'meal-record',
       'daily-record',
       'work-log-detail',
+      'finance-account',
+      'purchase-proof',
+      'ai-backup',
     ];
   }
   return requested

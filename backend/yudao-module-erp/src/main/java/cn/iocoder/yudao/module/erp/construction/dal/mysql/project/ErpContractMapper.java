@@ -18,6 +18,7 @@ public interface ErpContractMapper extends BaseMapperX<ErpContractDO> {
     default PageResult<ErpContractDO> selectPage(ContractPageReqVO reqVO) {
         return selectPage(reqVO, new LambdaQueryWrapperX<ErpContractDO>()
                 .likeIfPresent(ErpContractDO::getNo, reqVO.getNo())
+                .likeIfPresent(ErpContractDO::getName, reqVO.getName())
                 .eqIfPresent(ErpContractDO::getProjectId, reqVO.getProjectId())
                 .eqIfPresent(ErpContractDO::getContractType, reqVO.getContractType())
                 .eqIfPresent(ErpContractDO::getPartyType, reqVO.getPartyType())

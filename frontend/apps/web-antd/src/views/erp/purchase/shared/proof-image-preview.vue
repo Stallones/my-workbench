@@ -8,11 +8,13 @@ defineOptions({ name: 'PurchaseProofImagePreview' });
 const props = withDefaults(
   defineProps<{
     fallbackUrl?: string;
+    maxVisible?: number;
     size?: number;
     urls?: string[];
   }>(),
   {
     fallbackUrl: undefined,
+    maxVisible: undefined,
     size: 72,
     urls: () => [],
   },
@@ -48,21 +50,53 @@ const mergedUrls = computed(() => {
 });
 
 const imageUrls = computed(() => mergedUrls.value.filter((url) => isImageUrl(url)));
+const visibleImageUrls = computed(() => {
+  if (
+    props.maxVisible !== undefined &&
+    props.maxVisible >= 0 &&
+    imageUrls.value.length > props.maxVisible
+  ) {
+    return imageUrls.value.slice(0, props.maxVisible);
+  }
+  return imageUrls.value;
+});
+const hiddenImageUrls = computed(() => {
+  if (
+    props.maxVisible !== undefined &&
+    props.maxVisible >= 0 &&
+    imageUrls.value.length > props.maxVisible
+  ) {
+    return imageUrls.value.slice(props.maxVisible);
+  }
+  return [];
+});
 const fileUrls = computed(() => mergedUrls.value.filter((url) => !isImageUrl(url)));
 </script>
 
 <template>
-  <div v-if="mergedUrls.length > 0" class="flex flex-wrap items-center gap-2">
+  <div v-if="mergedUrls.length > 0" class="flex flex-wrap items-center gap-1.5">
     <Image.PreviewGroup v-if="imageUrls.length > 0">
       <Image
-        v-for="url in imageUrls"
+        v-for="url in visibleImageUrls"
         :key="url"
         :src="url"
         :width="size"
         :height="size"
         class="rounded-md border border-border object-cover"
       />
+      <Image
+        v-for="url in hiddenImageUrls"
+        :key="url"
+        :src="url"
+        class="hidden"
+      />
     </Image.PreviewGroup>
+    <span
+      v-if="hiddenImageUrls.length > 0"
+      class="text-xs text-muted-foreground tabular-nums"
+    >
+      +{{ hiddenImageUrls.length }}
+    </span>
     <a
       v-for="url in fileUrls"
       :key="url"

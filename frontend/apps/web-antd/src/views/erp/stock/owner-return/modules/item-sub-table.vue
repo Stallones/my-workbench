@@ -21,6 +21,7 @@ defineOptions({ name: 'ErpOwnerReturnItemSubTable' });
 const props = defineProps<{
   doc?: ErpOwnerReturnApi.OwnerReturn;
   projectName?: string;
+  refreshKey?: number;
   warehouseName?: string;
 }>();
 
@@ -62,14 +63,12 @@ async function loadDetail() {
 }
 
 watch(
-  () => props.doc?.id,
+  [() => props.doc?.id, () => props.refreshKey],
   () => {
     void loadDetail();
   },
   { immediate: true },
 );
-
-defineExpose({ refresh: loadDetail });
 
 const displayDoc = computed(() => detail.value ?? props.doc);
 const items = computed(() => detail.value?.items ?? []);
@@ -102,12 +101,6 @@ const columns: TableColumnsType<ErpOwnerReturnApi.OwnerReturnItem> = [
     align: 'center',
   },
   {
-    title: '材料编码',
-    dataIndex: 'itemCode',
-    key: 'itemCode',
-    width: 130,
-  },
-  {
     title: '材料名称',
     dataIndex: 'itemName',
     key: 'itemName',
@@ -120,18 +113,6 @@ const columns: TableColumnsType<ErpOwnerReturnApi.OwnerReturnItem> = [
     key: 'spec',
     width: 170,
     ellipsis: true,
-  },
-  {
-    title: '材质',
-    dataIndex: 'material',
-    key: 'material',
-    width: 110,
-    ellipsis: true,
-  },
-  {
-    title: '专业分类',
-    key: 'category',
-    width: 110,
   },
   {
     title: '单位',
@@ -147,11 +128,29 @@ const columns: TableColumnsType<ErpOwnerReturnApi.OwnerReturnItem> = [
     align: 'right',
   },
   {
+    title: '材质',
+    dataIndex: 'material',
+    key: 'material',
+    width: 110,
+    ellipsis: true,
+  },
+  {
+    title: '专业分类',
+    key: 'category',
+    width: 110,
+  },
+  {
     title: '备注',
     dataIndex: 'remark',
     key: 'remark',
     width: 180,
     ellipsis: true,
+  },
+  {
+    title: '材料编码',
+    dataIndex: 'itemCode',
+    key: 'itemCode',
+    width: 130,
   },
 ];
 </script>

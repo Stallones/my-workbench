@@ -36,13 +36,21 @@ public class ErpConstructionLogMaterialDO extends BaseDO {
      */
     private String sourceBillType;
     /**
-     * 来源入库单编号（手工行可空）
+     * 来源甲供入库单编号（仅 OWNER_SUPPLIED_IN 使用，手工行可空）
      */
     private Long sourceStockInId;
     /**
-     * 来源甲供入库明细编号（手工行可空）
+     * 来源甲供入库明细编号（仅 OWNER_SUPPLIED_IN 使用，手工行可空）
      */
     private Long sourceStockInItemId;
+    /**
+     * 来源采购入库单编号（仅 PURCHASE_IN 使用，手工行可空）
+     */
+    private Long sourcePurchaseInId;
+    /**
+     * 来源采购入库明细编号（仅 PURCHASE_IN 使用，手工行可空）
+     */
+    private Long sourcePurchaseInItemId;
     /**
      * 名称
      */

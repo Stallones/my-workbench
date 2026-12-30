@@ -7,13 +7,16 @@ description: "Launch, inspect, and drive the web-antd ERP application (Vue 3 + A
 
 `verify-web-antd` is the project-local, agent-agnostic control skill for the primary surface of this repo: the single front end at `frontend/apps/web-antd`, talking to the real Spring Boot backend, PostgreSQL, and Redis. It runs an isolated local stack per run ID, seeds deterministic ERP labor fixtures, drives real browser journeys with Playwright, records UI/API/DB evidence, and cleans up without deleting evidence.
 
-Use it for changes in the ERP overview and labor flows covered by the feature map:
+Use it for changes in the ERP overview, labor, finance account/transfer, purchase multi-proof, and backup console flows covered by the feature map:
 
 - 概览与 AI 助手上下文 (`/erp/home`)
 - 考勤就餐汇总 (`/erp/labor/attendance-meal-matrix`)
 - 餐费台账 (`/erp/labor/meal-record`)
 - 每日考勤餐费 (`/erp/labor/daily-record`)
 - 工单详情 (`/erp/labor/work-log-detail`)
+- 结算账户与账户转账（V79）(`/erp/finance/account-ledger`、`/erp/finance/account`)
+- 采购多图凭证（订单 / 入库 / 退货）(`/erp/purchase/order`、`/erp/purchase/in`、`/erp/purchase/return`)
+- 数据备份控制台（`/ai/backup`，fail-closed 隔离态）
 
 Do not point it at production, `prod-*`, `common`, or shared local containers. Every resource it creates is labeled `verify-web-antd.owner=verify-web-antd-skill` and `verify-web-antd.run-id=<run-id>`. The skill proves runtime and user-facing behavior; it does not replace the repo's Maven tests, frontend typecheck, or production build.
 
@@ -44,7 +47,7 @@ Launch sequence from an empty run directory:
 
 1. Build `backend/yudao-server/target/yudao-server.jar` from current source with `mvn -B -pl yudao-server -am -Dmaven.test.skip=true -Dmaven.compiler.release=17 package` unless `--skip-build` is supplied. `--skip-build` requires an existing jar and records `skipped: true`; it does not prove the jar matches current backend source.
 2. Start isolated PostgreSQL (`pgvector/pgvector:pg16`) and Redis (`redis:7`) containers on dynamically allocated `127.0.0.1` ports. Names: `verify-web-antd-<run-id>-pg` and `verify-web-antd-<run-id>-redis`; volume: `verify-web-antd-<run-id>-pgdata`.
-3. Import `backend/sql/postgresql/ruoyi-vue-pro.sql` and `backend/sql/postgresql/quartz.sql`, then start the backend jar on `127.0.0.1:<free-port>` with `--spring.profiles.active=local`, isolated datasource and Redis URLs, `--yudao.security.mock-enable=false`, Quartz disabled, and a fresh per-run database password stored only under the run's system temporary directory.
+3. Import `backend/sql/postgresql/ruoyi-vue-pro.sql` and `backend/sql/postgresql/quartz.sql`, then start the backend jar on `127.0.0.1:<free-port>` with `--spring.profiles.active=local`, isolated datasource and Redis URLs, `--yudao.security.mock-enable=false`, `--yudao.backup.runner-base-url=http://127.0.0.1:1` (isolates `/ai/backup` from any host WSL runner), Quartz disabled, and a fresh per-run database password stored only under the run's system temporary directory.
 4. Start Vite for `frontend/apps/web-antd` on `127.0.0.1:<free-port>` through `.agent/skills/verify-web-antd/scripts/vite.verify.config.ts`, proxying `/admin-api` to the backend, with `VITE_APP_CAPTCHA_ENABLE=false` and isolated Vite cache/home directories.
 5. Verify real API login and all required ERP permissions, verify the highest applied Flyway version equals the latest `V<number>__*.sql` file in `backend/yudao-server/src/main/resources/db/migration/`, verify the rendered login page in headless Chromium, then run `.agent/skills/verify-web-antd/scripts/seed.sql` and assert fixture counts.
 
@@ -66,7 +69,7 @@ node .agent/skills/verify-web-antd/scripts/verify.mjs doctor --run-id <run-id>
 | `redisContainer` | The run's Redis container exists, is running, and carries the owner + run-id labels. |
 | `postgres` | `SELECT 1` succeeds through the run's database connection path. |
 | `migration` | Applied Flyway max version equals the latest `V*__*.sql` migration file. |
-| `fixtureSeed` | Read-only verification of exact fixture rows (`projects: 3`, `workers: 6`, `workLogs: 4`, `workLogItems: 5`, `mealRecords: 4`, `mealItems: 6`) and exactly one default project. |
+| `fixtureSeed` | Read-only verification of exact fixture rows (`projects: 3`, `workers: 6`, `workLogs: 4`, `workLogItems: 5`, `mealRecords: 4`, `mealItems: 6`, `warehouses: 1`, `projectWarehouses: 1`, `suppliers: 1`, `accounts: 1`), exactly one default project, and `infra_file_config` `id=4` (`DBFileClientConfig`) set as master. |
 | `redis` | `redis-cli ping` returns `PONG`. |
 | `backendProcess` | Recorded backend PID is alive, start time and PGID match, and cmdline includes `-Dverify.run.id=<run-id>`. |
 | `frontendProcess` | Recorded frontend PID is alive, start time and PGID match, and env includes `VERIFY_RUN_ID=<run-id>`. |
@@ -98,13 +101,16 @@ node .agent/skills/verify-web-antd/scripts/verify.mjs drive --run-id <run-id> --
 3. `meal-record`
 4. `daily-record`
 5. `work-log-detail`
+6. `finance-account`
+7. `purchase-proof`
+8. `ai-backup`
 
 The order matters: `daily-record` creates the `2026-11-09` work log (status 5, total 435) and draft lunch meal (status 0, total 66); `work-log-detail` prefers that `2026-11-09` log when present and otherwise falls back to seed fixture `WGVERIFY-WL-20261110` (`2026-11-10`, total 470). Thus `work-log-detail` run alone proves the seed-fixture path, while `daily-record` followed by `work-log-detail` proves the cross-feature unlock path.
 
 The driver:
 
 - Logs in through the real login page (`input[placeholder="请输入用户名"]`, `input[placeholder="请输入密码"]`, `button[aria-label="login"]`) and also obtains a token through `POST /admin-api/system/auth/login` for read-only API checks.
-- Uses a real headless Chromium context (1440×900, `zh-CN`, `Asia/Shanghai`) and navigates through the sidebar (`[data-layout-region="sidebar"]`): expand `ERP 系统` → `劳务管理`, then click the route link (`/erp/labor/...`). It collapses the right-hand AI dock via `button[aria-label="收起"]`.
+- Uses a real headless Chromium context (1440×900, `zh-CN`, `Asia/Shanghai`) and navigates through the sidebar (`[data-layout-region="sidebar"]`): expands `ERP 系统` → `劳务管理` / `财务管理` / `采购管理`, or top-level `AI 管理`, then clicks the target route link. It collapses the right-hand AI dock via `button[aria-label="收起"]`.
 - Uses stable selectors: ARIA labels, exact button text, `.ant-segmented-item`, `.ant-select-dropdown:visible`, `.ant-popconfirm:not(.ant-popover-hidden)`, `.ant-message-notice`, `div[role="dialog"]`, and VXE `.vxe-table--main-wrapper .vxe-body--row` / `.vxe-table--fixed-right-wrapper .vxe-body--row`.
 - Performs all mutations through UI clicks, typing, and keyboard input; API requests and SQL queries are read-only readbacks.
 - Writes evidence incrementally to `.local/verification/<run-id>/drive.json` so partial checks and screenshots survive a failure.
@@ -116,6 +122,9 @@ Feature recipes:
 - [Meal ledger](./features/meal-record.md) — two-tab ledger (`餐费明细` + `餐费汇总单`), numeric column alignment/`tabular-nums`/no-`¥` check, item/settlement drawers, `编辑` cross-link, confirm into `CFHZ` meal settlement + `MEAL_SETTLEMENT` project cost, `去应付台账` handoff to `/erp/finance/payable-hub?tab=payable` for reason-required return reversal and soft-delete.
 - [Daily attendance and meal record](./features/daily-record.md) — attendance capture/lock, `前往工单详情` cross-link, draft meal save (0 cost rows), `前往餐费台账` cross-link.
 - [Work log detail](./features/work-log-detail.md) — stage list, fixture inspection, confirm into draft project payroll, return to draft, payroll removal, daily-record unlock.
+- [Settlement accounts and bank transfers](./features/finance-account.md) — V79 bank archive validation, opening balance, cross-bank transfer with fee and PNG receipt upload, bank snapshots, ledger decomposition, transfer withdrawal.
+- [Purchase multi-image proof attachments](./features/purchase-proof.md) — order payment-proof guard, 2+2 multi-image upload, purchase-in proof inheritance & approval, purchase-return inheritance + 3rd upload & detail preview.
+- [Data backup and mirror sync](./features/ai-backup.md) — `/ai/backup` fail-closed isolated state, lazy `/status` mount, disabled controls, `1031123000` API checks, super-admin-only RBAC.
 
 ## Evidence
 
@@ -178,8 +187,8 @@ Run `/maintain-verification-skill` when routes, menus, selectors, status transit
 | :--- | :--- | :--- |
 | `scripts/verify.mjs` | Executable CLI for `launch`, `seed`, `doctor`, `drive`, `cleanup`, and `prove`. Parses options, owns run isolation, builds backend, launches containers/processes, runs doctor, invokes feature drivers, writes evidence, and sanitizes logs. | `node .agent/skills/verify-web-antd/scripts/verify.mjs <command> [options]`; use `--help` for usage. |
 | `scripts/lib.mjs` | Shared ES module: paths, image names, fixture constants, required permissions, tool discovery, run-key/evidence paths, credentials loading, API/login helpers, headless Chromium launch, screenshot capture, redaction, and retry helper. | Imported by `verify.mjs` and `drive.mjs`; not a CLI. |
-| `scripts/drive.mjs` | ES module exporting `driveFeatures`; implements the four Playwright feature journeys, exact selector helpers, checks, API readbacks, DB checks, and per-feature screenshots. | Invoked through `verify.mjs drive --run-id <id> --feature <name|all>` or `prove`; not a standalone CLI. |
-| `scripts/seed.sql` | Idempotent fixture seed for this run's disposable PostgreSQL container: projects, workers, work logs/items, meal records/items, and sequence bumps. | Runs during `launch`/`prove`, or explicitly via `node .agent/skills/verify-web-antd/scripts/verify.mjs seed --run-id <id>`. Never run outside the run's isolated container. |
+| `scripts/drive.mjs` | ES module exporting `driveFeatures`; implements the eight Playwright feature journeys, exact selector helpers, checks, API readbacks, DB checks, and per-feature screenshots. | Invoked through `verify.mjs drive --run-id <id> --feature <name|all>` or `prove`; not a standalone CLI. |
+| `scripts/seed.sql` | Idempotent fixture seed for this run's disposable PostgreSQL container: `infra_file_config` DB master switch (`id=4`), projects, workers, work logs/items, meal records/items, baseline warehouse/project-warehouse/supplier/account, and sequence bumps. | Runs during `launch`/`prove`, or explicitly via `node .agent/skills/verify-web-antd/scripts/verify.mjs seed --run-id <id>`. Never run outside the run's isolated container. |
 | `scripts/vite.verify.config.ts` | Wraps `frontend/apps/web-antd/vite.config` and sets an isolated cache directory via `VERIFY_VITE_CACHE_DIR`. | Used by `verify.mjs launch`; not invoked directly. |
 
 Useful verification and environment controls:

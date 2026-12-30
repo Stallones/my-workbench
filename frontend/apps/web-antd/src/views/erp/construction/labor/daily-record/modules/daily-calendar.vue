@@ -55,7 +55,7 @@ const attendanceLegend = [
 const mealLegend = [
   { className: getStatusToneClass('neutral'), label: '未登记' },
   { className: getStatusToneClass('draft'), label: '草稿' },
-  { className: getStatusToneClass('confirmed'), label: '已确认' },
+  { className: getStatusToneClass('confirmed'), label: '已入应付' },
 ];
 
 function getAttendanceStatus(date: Dayjs) {

@@ -9,7 +9,7 @@
 
 ## 需人工判断的不变量
 
-机械约束由 `RepositoryInvariantsTest`（含 V77/V78 冻结与 `ai_operator` 权限红线）、`ErpResourceCatalogSyncTest`、`prod-origin-invariant.test.ts` 与 `deploy/backup-runner/tests` 守卫；以下需人工判断：
+机械约束由 `RepositoryInvariantsTest`（含 V77/V78 冻结与 `ai_operator` 权限红线）、`ErpResourceCatalogSyncTest`、`prod-origin-invariant.test.ts`、`master-detail-refresh-invariant.test.ts` 与 `deploy/backup-runner/tests` 守卫；以下需人工判断：
 
 | ID | 触发场景 | 必须保持 |
 | :--- | :--- | :--- |

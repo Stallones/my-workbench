@@ -230,7 +230,7 @@ function resetState() {
 
 async function closeToList() {
   await tabs.closeCurrentTab();
-  await router.push('/erp/engineering/owner-supplied-in');
+  await router.push('/erp/stock/owner-supplied-in');
 }
 
 async function initFromRoute() {

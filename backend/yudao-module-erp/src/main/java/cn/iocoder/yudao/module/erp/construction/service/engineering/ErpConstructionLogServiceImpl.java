@@ -22,8 +22,15 @@ import cn.iocoder.yudao.module.erp.construction.enums.ConstructionLogMaterialCol
 import cn.iocoder.yudao.module.erp.construction.enums.ConstructionLogSourceTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ConstructionLogWeatherEnum;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockInDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockInItemDO;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInItemMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockInItemMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockInMapper;
+import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
+import cn.iocoder.yudao.module.erp.enums.stock.ErpStockSceneEnum;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -71,7 +78,11 @@ public class ErpConstructionLogServiceImpl implements ErpConstructionLogService 
     @Resource
     private ErpProjectService projectService;
     @Resource
+    private ErpStockInMapper stockInMapper;
+    @Resource
     private ErpStockInItemMapper stockInItemMapper;
+    @Resource
+    private ErpPurchaseInMapper purchaseInMapper;
     @Resource
     private ErpPurchaseInItemMapper purchaseInItemMapper;
 
@@ -338,18 +349,8 @@ public class ErpConstructionLogServiceImpl implements ErpConstructionLogService 
                 ? serializeMaterialOptionalColumns(createReqVO.getMaterialOptionalColumns())
                 : (latest != null ? latest.getMaterialOptionalColumns() : null);
 
-        ConstructionLogMaterialPullRespVO pulled = null;
-        if (createReqVO.getMaterials() == null || createReqVO.getDailyArrivalText() == null) {
-            pulled = buildPulledMaterials(createReqVO.getProjectId(), logDate);
-        }
-
-        String dailyArrivalText;
-        if (createReqVO.getDailyArrivalText() != null) {
-            dailyArrivalText = StrUtil.isBlank(createReqVO.getDailyArrivalText())
-                    ? "/" : createReqVO.getDailyArrivalText().trim();
-        } else {
-            dailyArrivalText = pulled != null ? pulled.getDailyArrivalText() : "/";
-        }
+        String dailyArrivalText = StrUtil.isBlank(createReqVO.getDailyArrivalText())
+                ? "/" : createReqVO.getDailyArrivalText().trim();
 
         String sourceType = ConstructionLogSourceTypeEnum.AI.getType().equalsIgnoreCase(
                 StrUtil.trimToEmpty(createReqVO.getSourceType()))
@@ -381,7 +382,7 @@ public class ErpConstructionLogServiceImpl implements ErpConstructionLogService 
 
         List<ErpConstructionLogMaterialDO> materialDOs = createReqVO.getMaterials() != null
                 ? buildMaterialDOsFromReq(logDO.getId(), createReqVO.getMaterials())
-                : buildMaterialDOsFromPulled(logDO.getId(), pulled != null ? pulled.getMaterials() : Collections.emptyList());
+                : Collections.emptyList();
         if (CollUtil.isNotEmpty(materialDOs)) {
             constructionLogMaterialMapper.insertBatch(materialDOs);
         }
@@ -593,16 +594,93 @@ public class ErpConstructionLogServiceImpl implements ErpConstructionLogService 
         if (CollUtil.isEmpty(reqs)) {
             return Collections.emptyList();
         }
+        // 仅允许绑定已审批（status = 20）的入库单，且甲供入库与采购入库分列存储，避免跨表污染 V74 外键
+        Set<Long> ownerInIds = new LinkedHashSet<>();
+        Set<Long> ownerInItemIds = new LinkedHashSet<>();
+        Set<Long> purchaseInIds = new LinkedHashSet<>();
+        for (ConstructionLogMaterialSaveReqVO req : reqs) {
+            String billType = normalizeSourceBillType(
+                    req.getSourceBillType(), req.getSourceStockInId(), req.getSourceStockInItemId());
+            if (SOURCE_BILL_OWNER_SUPPLIED_IN.equals(billType)) {
+                if (req.getSourceStockInId() != null) {
+                    ownerInIds.add(req.getSourceStockInId());
+                } else if (req.getSourceStockInItemId() != null) {
+                    ownerInItemIds.add(req.getSourceStockInItemId());
+                }
+            } else if (SOURCE_BILL_PURCHASE_IN.equals(billType) && req.getSourceStockInId() != null) {
+                purchaseInIds.add(req.getSourceStockInId());
+            }
+        }
+        Map<Long, Long> itemToOwnerInId = new LinkedHashMap<>();
+        if (CollUtil.isNotEmpty(ownerInItemIds) && stockInItemMapper != null) {
+            List<ErpStockInItemDO> stockInItems = stockInItemMapper.selectByIds(ownerInItemIds);
+            if (CollUtil.isNotEmpty(stockInItems)) {
+                for (ErpStockInItemDO itemDO : stockInItems) {
+                    if (itemDO.getId() != null && itemDO.getInId() != null) {
+                        itemToOwnerInId.put(itemDO.getId(), itemDO.getInId());
+                        ownerInIds.add(itemDO.getInId());
+                    }
+                }
+            }
+        }
+        Set<Long> approvedOwnerInIds = new LinkedHashSet<>();
+        if (CollUtil.isNotEmpty(ownerInIds) && stockInMapper != null) {
+            List<ErpStockInDO> stockIns = stockInMapper.selectByIds(ownerInIds);
+            if (CollUtil.isNotEmpty(stockIns)) {
+                for (ErpStockInDO doc : stockIns) {
+                    if (doc != null
+                            && ErpStockSceneEnum.OWNER_SUPPLIED.getScene().equals(doc.getScene())
+                            && ErpAuditStatus.APPROVE.getStatus().equals(doc.getStatus())) {
+                        approvedOwnerInIds.add(doc.getId());
+                    }
+                }
+            }
+        }
+        Set<Long> approvedPurchaseInIds = new LinkedHashSet<>();
+        if (CollUtil.isNotEmpty(purchaseInIds) && purchaseInMapper != null) {
+            List<ErpPurchaseInDO> purchaseIns = purchaseInMapper.selectByIds(purchaseInIds);
+            if (CollUtil.isNotEmpty(purchaseIns)) {
+                for (ErpPurchaseInDO doc : purchaseIns) {
+                    if (doc != null && ErpAuditStatus.APPROVE.getStatus().equals(doc.getStatus())) {
+                        approvedPurchaseInIds.add(doc.getId());
+                    }
+                }
+            }
+        }
+
         List<ErpConstructionLogMaterialDO> list = new ArrayList<>(reqs.size());
         for (int i = 0; i < reqs.size(); i++) {
             ConstructionLogMaterialSaveReqVO req = reqs.get(i);
+            String billType = normalizeSourceBillType(
+                    req.getSourceBillType(), req.getSourceStockInId(), req.getSourceStockInItemId());
+            Long boundOwnerInId = null;
+            Long boundOwnerInItemId = null;
+            Long boundPurchaseInId = null;
+            Long boundPurchaseInItemId = null;
+
+            if (SOURCE_BILL_OWNER_SUPPLIED_IN.equals(billType)) {
+                Long candidateInId = req.getSourceStockInId() != null
+                        ? req.getSourceStockInId()
+                        : itemToOwnerInId.get(req.getSourceStockInItemId());
+                if (candidateInId != null && approvedOwnerInIds.contains(candidateInId)) {
+                    boundOwnerInId = candidateInId;
+                    boundOwnerInItemId = req.getSourceStockInItemId();
+                }
+            } else if (SOURCE_BILL_PURCHASE_IN.equals(billType)) {
+                if (req.getSourceStockInId() != null && approvedPurchaseInIds.contains(req.getSourceStockInId())) {
+                    boundPurchaseInId = req.getSourceStockInId();
+                    boundPurchaseInItemId = req.getSourceStockInItemId();
+                }
+            }
+
             list.add(ErpConstructionLogMaterialDO.builder()
                     .logId(logId)
                     .sortOrder(i + 1)
-                    .sourceBillType(normalizeSourceBillType(
-                            req.getSourceBillType(), req.getSourceStockInId(), req.getSourceStockInItemId()))
-                    .sourceStockInId(req.getSourceStockInId())
-                    .sourceStockInItemId(req.getSourceStockInItemId())
+                    .sourceBillType(billType)
+                    .sourceStockInId(boundOwnerInId)
+                    .sourceStockInItemId(boundOwnerInItemId)
+                    .sourcePurchaseInId(boundPurchaseInId)
+                    .sourcePurchaseInItemId(boundPurchaseInItemId)
                     .materialName(StrUtil.trimToEmpty(req.getMaterialName()))
                     .positionNo(StrUtil.trimToEmpty(req.getPositionNo()))
                     .unit(StrUtil.trimToEmpty(req.getUnit()))
@@ -613,36 +691,6 @@ public class ErpConstructionLogServiceImpl implements ErpConstructionLogService 
                     .strikethrough(Boolean.TRUE.equals(req.getStrikethrough()))
                     .remark(StrUtil.trimToEmpty(req.getRemark()))
                     .extraFields(serializeExtraFields(req.getExtraFields()))
-                    .build());
-        }
-        return list;
-    }
-
-    private List<ErpConstructionLogMaterialDO> buildMaterialDOsFromPulled(Long logId,
-                                                                           List<ConstructionLogMaterialRespVO> pulled) {
-        if (CollUtil.isEmpty(pulled)) {
-            return Collections.emptyList();
-        }
-        List<ErpConstructionLogMaterialDO> list = new ArrayList<>(pulled.size());
-        for (int i = 0; i < pulled.size(); i++) {
-            ConstructionLogMaterialRespVO item = pulled.get(i);
-            list.add(ErpConstructionLogMaterialDO.builder()
-                    .logId(logId)
-                    .sortOrder(i + 1)
-                    .sourceBillType(normalizeSourceBillType(
-                            item.getSourceBillType(), item.getSourceStockInId(), item.getSourceStockInItemId()))
-                    .sourceStockInId(item.getSourceStockInId())
-                    .sourceStockInItemId(item.getSourceStockInItemId())
-                    .materialName(StrUtil.nullToEmpty(item.getMaterialName()))
-                    .positionNo(StrUtil.nullToEmpty(item.getPositionNo()))
-                    .unit(StrUtil.nullToEmpty(item.getUnit()))
-                    .quantity(item.getQuantity())
-                    .qualityCertStatus(StrUtil.nullToEmpty(item.getQualityCertStatus()))
-                    .arrivalDateText(StrUtil.nullToEmpty(item.getArrivalDateText()))
-                    .isDailyArrival(Boolean.TRUE.equals(item.getIsDailyArrival()))
-                    .strikethrough(Boolean.TRUE.equals(item.getStrikethrough()))
-                    .remark(StrUtil.nullToEmpty(item.getRemark()))
-                    .extraFields(serializeExtraFields(item.getExtraFields()))
                     .build());
         }
         return list;
@@ -731,10 +779,22 @@ public class ErpConstructionLogServiceImpl implements ErpConstructionLogService 
         vo.setId(item.getId());
         vo.setLogId(item.getLogId());
         vo.setSortOrder(seqOrder);
-        vo.setSourceBillType(normalizeSourceBillType(
-                item.getSourceBillType(), item.getSourceStockInId(), item.getSourceStockInItemId()));
-        vo.setSourceStockInId(item.getSourceStockInId());
-        vo.setSourceStockInItemId(item.getSourceStockInItemId());
+        String billType = normalizeSourceBillType(
+                item.getSourceBillType(), item.getSourceStockInId(), item.getSourceStockInItemId());
+        if (SOURCE_BILL_MANUAL.equals(billType)
+                && (item.getSourcePurchaseInId() != null || item.getSourcePurchaseInItemId() != null)) {
+            billType = SOURCE_BILL_PURCHASE_IN;
+        }
+        vo.setSourceBillType(billType);
+        if (SOURCE_BILL_PURCHASE_IN.equals(billType)) {
+            vo.setSourceStockInId(item.getSourcePurchaseInId() != null
+                    ? item.getSourcePurchaseInId() : item.getSourceStockInId());
+            vo.setSourceStockInItemId(item.getSourcePurchaseInItemId() != null
+                    ? item.getSourcePurchaseInItemId() : item.getSourceStockInItemId());
+        } else {
+            vo.setSourceStockInId(item.getSourceStockInId());
+            vo.setSourceStockInItemId(item.getSourceStockInItemId());
+        }
         vo.setMaterialName(item.getMaterialName());
         vo.setPositionNo(item.getPositionNo());
         vo.setUnit(item.getUnit());

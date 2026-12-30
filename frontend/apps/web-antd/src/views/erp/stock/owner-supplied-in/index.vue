@@ -2,7 +2,7 @@
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpOwnerSuppliedInApi } from '#/api/erp/stock/owner-supplied-in';
 
-import { nextTick, onActivated, onMounted, ref } from 'vue';
+import { onActivated, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { useAccess } from '@vben/access';
@@ -20,6 +20,7 @@ import {
 } from '#/api/erp/stock/owner-supplied-in';
 import { getWarehouseSimpleList } from '#/api/erp/stock/warehouse';
 import { $t } from '#/locales';
+import { useMasterDetailSelection } from '#/views/erp/construction/shared/use-master-detail-selection';
 import { useResizablePane } from '#/views/erp/construction/shared/use-resizable-pane';
 
 import { useGridColumns, useGridFormSchema } from './data';
@@ -34,8 +35,13 @@ const { hasAccessByCodes } = useAccess();
 
 const projectNames = ref<Record<number, string>>({});
 const warehouseNames = ref<Record<number, string>>({});
-const selectedDoc = ref<ErpOwnerSuppliedInApi.OwnerSuppliedIn>();
-const itemSubTableRef = ref<InstanceType<typeof ItemSubTable>>();
+const {
+  selectedRow: selectedDoc,
+  detailVersion,
+  selectRow,
+  clearIfDeleted,
+  syncFromRows,
+} = useMasterDetailSelection<ErpOwnerSuppliedInApi.OwnerSuppliedIn>();
 const hasMounted = ref(false);
 
 /** 主表高度（可拖拽调整），默认约占可视区 45% */
@@ -78,12 +84,11 @@ const [DetailDrawerComp, detailDrawerApi] = useVbenDrawer({
 /** 刷新表格 */
 function handleRefresh() {
   gridApi.query();
-  void itemSubTableRef.value?.refresh();
 }
 
 /** 新增（独立隐藏菜单页面） */
 function handleCreate() {
-  void router.push('/erp/engineering/owner-supplied-in-form');
+  void router.push('/erp/stock/owner-supplied-in-form');
 }
 
 /** 查看详情（半宽右侧抽屉） */
@@ -98,7 +103,7 @@ function handleEdit(row: ErpOwnerSuppliedInApi.OwnerSuppliedIn) {
     return;
   }
   void router.push({
-    path: '/erp/engineering/owner-supplied-in-form',
+    path: '/erp/stock/owner-supplied-in-form',
     query: { id: String(row.id) },
   });
 }
@@ -112,6 +117,9 @@ async function handleDelete(ids: number[]) {
   try {
     await deleteOwnerSuppliedIn(ids);
     message.success($t('ui.actionMessage.deleteSuccess'));
+    clearIfDeleted(ids);
+    checkedIds.value = [];
+    void gridApi.grid?.clearCheckboxRow?.();
     handleRefresh();
   } finally {
     hideLoading();
@@ -145,21 +153,29 @@ function handleRowCheckboxChange({
   checkedIds.value = records.map((item) => item.id!);
 }
 
-/** 列表字段（补充项目/仓库名称） */
+/** 列表字段（补充项目/仓库名称，后置到创建时间前） */
 function buildGridColumns(): VxeTableGridOptions['columns'] {
   const columns = useGridColumns() || [];
-  columns.splice(2, 0, {
-    field: 'projectId',
-    title: '项目',
-    minWidth: 160,
-    formatter: ({ row }) => projectNames.value[row.projectId] || '-',
-  });
-  columns.splice(3, 0, {
-    field: 'warehouseId',
-    title: '现场仓',
-    minWidth: 140,
-    formatter: ({ row }) => warehouseNames.value[row.warehouseId] || '-',
-  });
+  const createTimeIdx = columns.findIndex((col) => col.field === 'createTime');
+  const insertIdx = createTimeIdx >= 0 ? createTimeIdx : columns.length;
+  columns.splice(
+    insertIdx,
+    0,
+    {
+      field: 'warehouseId',
+      title: '现场仓',
+      minWidth: 135,
+      showOverflow: 'tooltip',
+      formatter: ({ row }) => warehouseNames.value[row.warehouseId] || '-',
+    },
+    {
+      field: 'projectId',
+      title: '项目',
+      minWidth: 150,
+      showOverflow: 'tooltip',
+      formatter: ({ row }) => projectNames.value[row.projectId] || '-',
+    },
+  );
   return columns;
 }
 
@@ -179,20 +195,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
             pageSize: page.pageSize,
             ...formValues,
           });
-          const rows = result.list ?? [];
-          const selectedId = selectedDoc.value?.id;
-          const matched = selectedId
-            ? rows.find((row) => row.id === selectedId)
-            : undefined;
-          const nextSelected = matched ?? rows[0];
-          selectedDoc.value = nextSelected;
-          void nextTick(() => {
-            if (nextSelected) {
-              gridApi.grid?.setCurrentRow?.(nextSelected);
-            } else {
-              gridApi.grid?.clearCurrentRow?.();
-            }
-          });
+          syncFromRows(result.list ?? [], gridApi.grid);
           return result;
         },
       },
@@ -218,7 +221,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
       row: ErpOwnerSuppliedInApi.OwnerSuppliedIn;
     }) => {
       if (column?.type !== 'checkbox') {
-        selectedDoc.value = row;
+        selectRow(row);
       }
     },
   },
@@ -346,8 +349,8 @@ const [Grid, gridApi] = useVbenVxeGrid({
       <!-- 明细子表 -->
       <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
         <ItemSubTable
-          ref="itemSubTableRef"
           :doc="selectedDoc"
+          :refresh-key="detailVersion"
           :project-name="
             selectedDoc?.projectId
               ? projectNames[selectedDoc.projectId]

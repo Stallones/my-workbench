@@ -80,12 +80,6 @@ const detailColumns: TableColumnsType<ErpOwnerSuppliedInApi.OwnerSuppliedInItem>
       align: 'center',
     },
     {
-      title: '编码',
-      dataIndex: 'itemCode',
-      key: 'itemCode',
-      width: 130,
-    },
-    {
       title: '名称',
       key: 'name',
       width: 200,
@@ -95,17 +89,6 @@ const detailColumns: TableColumnsType<ErpOwnerSuppliedInApi.OwnerSuppliedInItem>
       dataIndex: 'spec',
       key: 'spec',
       width: 160,
-    },
-    {
-      title: '材质',
-      dataIndex: 'material',
-      key: 'material',
-      width: 110,
-    },
-    {
-      title: '专业分类',
-      key: 'category',
-      width: 110,
     },
     {
       title: '单位',
@@ -133,6 +116,17 @@ const detailColumns: TableColumnsType<ErpOwnerSuppliedInApi.OwnerSuppliedInItem>
       align: 'center',
     },
     {
+      title: '材质',
+      dataIndex: 'material',
+      key: 'material',
+      width: 110,
+    },
+    {
+      title: '专业分类',
+      key: 'category',
+      width: 110,
+    },
+    {
       title: '变更说明',
       dataIndex: 'changeNote',
       key: 'changeNote',
@@ -143,6 +137,12 @@ const detailColumns: TableColumnsType<ErpOwnerSuppliedInApi.OwnerSuppliedInItem>
       dataIndex: 'remark',
       key: 'remark',
       width: 160,
+    },
+    {
+      title: '编码',
+      dataIndex: 'itemCode',
+      key: 'itemCode',
+      width: 130,
     },
   ];
 

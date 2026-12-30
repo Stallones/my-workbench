@@ -426,10 +426,9 @@ const [Grid, gridApi] = useVbenVxeGrid({
             </Popconfirm>
             <Popconfirm
               v-if="
-                (selectedLog.status === WORK_LOG_STATUS_SUBMITTED &&
-                  canConfirm) ||
-                (selectedLog.status === WORK_LOG_STATUS_CONFIRMED &&
-                  canReturnConfirmed)
+                canReturnConfirmed &&
+                (selectedLog.status === WORK_LOG_STATUS_SUBMITTED ||
+                  selectedLog.status === WORK_LOG_STATUS_CONFIRMED)
               "
               :title="
                 selectedLog.status === WORK_LOG_STATUS_CONFIRMED

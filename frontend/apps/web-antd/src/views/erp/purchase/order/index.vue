@@ -2,7 +2,7 @@
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpPurchaseOrderApi } from '#/api/erp/purchase/order';
 
-import { nextTick, onActivated, onMounted, ref } from 'vue';
+import { onActivated, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { useAccess } from '@vben/access';
@@ -19,9 +19,11 @@ import {
   updatePurchaseOrderStatus,
 } from '#/api/erp/purchase/order';
 import { $t } from '#/locales';
+import { useMasterDetailSelection } from '#/views/erp/construction/shared/use-master-detail-selection';
 import { useResizablePane } from '#/views/erp/construction/shared/use-resizable-pane';
 
 import { useGridColumns, useGridFormSchema } from './data';
+import ProofImagePreview from '../shared/proof-image-preview.vue';
 import DetailDrawer from './modules/detail-drawer.vue';
 import OrderItemSubTable from './modules/order-item-sub-table.vue';
 
@@ -32,8 +34,13 @@ const router = useRouter();
 const { hasAccessByCodes } = useAccess();
 
 const hasMounted = ref(false);
-const selectedOrder = ref<ErpPurchaseOrderApi.PurchaseOrder>();
-const itemSubTableRef = ref<InstanceType<typeof OrderItemSubTable>>();
+const {
+  selectedRow: selectedOrder,
+  detailVersion,
+  selectRow,
+  clearIfDeleted,
+  syncFromRows,
+} = useMasterDetailSelection<ErpPurchaseOrderApi.PurchaseOrder>();
 
 const {
   paneHeight: masterHeight,
@@ -54,7 +61,6 @@ const [DetailDrawerComp, detailDrawerApi] = useVbenDrawer({
 /** 刷新表格 */
 function handleRefresh() {
   gridApi.query();
-  void itemSubTableRef.value?.refresh();
 }
 
 onMounted(() => {
@@ -104,6 +110,9 @@ async function handleDelete(ids: number[]) {
   try {
     await deletePurchaseOrder(ids);
     message.success($t('ui.actionMessage.deleteSuccess'));
+    clearIfDeleted(ids);
+    checkedIds.value = [];
+    void gridApi.grid?.clearCheckboxRow?.();
     handleRefresh();
   } catch (error: unknown) {
     const text =
@@ -180,20 +189,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
             pageSize: page.pageSize,
             ...formValues,
           });
-          const rows = result.list ?? [];
-          const selectedId = selectedOrder.value?.id;
-          const matched = selectedId
-            ? rows.find((row) => row.id === selectedId)
-            : undefined;
-          const nextSelected = matched ?? rows[0];
-          selectedOrder.value = nextSelected;
-          void nextTick(() => {
-            if (nextSelected) {
-              gridApi.grid?.setCurrentRow?.(nextSelected);
-            } else {
-              gridApi.grid?.clearCurrentRow?.();
-            }
-          });
+          syncFromRows(result.list ?? [], gridApi.grid);
           return result;
         },
       },
@@ -219,7 +215,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
       row: ErpPurchaseOrderApi.PurchaseOrder;
     }) => {
       if (column?.type !== 'checkbox') {
-        selectedOrder.value = row;
+        selectRow(row);
       }
     },
   },
@@ -258,6 +254,25 @@ const [Grid, gridApi] = useVbenVxeGrid({
               {{ row.no }}
             </Button>
             <span v-else>{{ row.no }}</span>
+          </template>
+          <template #paymentProofImages="{ row }">
+            <div class="inline-flex items-center" @click.stop>
+              <ProofImagePreview
+                :urls="row.paymentProofImages"
+                :size="28"
+                :max-visible="2"
+              />
+            </div>
+          </template>
+          <template #proofImages="{ row }">
+            <div class="inline-flex items-center" @click.stop>
+              <ProofImagePreview
+                :urls="row.proofImages"
+                :fallback-url="row.fileUrl"
+                :size="28"
+                :max-visible="2"
+              />
+            </div>
           </template>
           <template #toolbar-tools>
             <TableAction
@@ -341,8 +356,8 @@ const [Grid, gridApi] = useVbenVxeGrid({
       <!-- 明细子表 -->
       <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
         <OrderItemSubTable
-          ref="itemSubTableRef"
           :order="selectedOrder"
+          :refresh-key="detailVersion"
           @edit-order="handleEdit"
           @refresh="handleRefresh"
         />

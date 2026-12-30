@@ -34,6 +34,8 @@ public class ErpStockLedgerRecordRespVO {
     private String unit;
     private BigDecimal unitCostTaxIncl;
     private BigDecimal amountTaxIncl;
+    private String truckNo;
+    private String remark;
     private LocalDateTime createTime;
 
 }

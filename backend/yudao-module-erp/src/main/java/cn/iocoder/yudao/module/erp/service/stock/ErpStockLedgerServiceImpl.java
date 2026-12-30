@@ -683,6 +683,12 @@ public class ErpStockLedgerServiceImpl implements ErpStockLedgerService {
     }
 
     @Override
+    public List<ErpStockBatchDO> getBatchList(Collection<Long> ids) {
+        return CollUtil.isEmpty(ids) ? Collections.emptyList()
+                : batchMapper.selectByIds(ids);
+    }
+
+    @Override
     public List<ErpStockBatchItemDO> getBatchItemList(Long batchId) {
         return batchItemMapper.selectListByBatchId(batchId);
     }

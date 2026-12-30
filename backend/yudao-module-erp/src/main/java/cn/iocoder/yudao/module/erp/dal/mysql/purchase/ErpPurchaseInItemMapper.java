@@ -76,7 +76,7 @@ public interface ErpPurchaseInItemMapper extends BaseMapperX<ErpPurchaseInItemDO
             + "FROM erp_purchase_in_items i "
             + "INNER JOIN erp_purchase_in h ON h.id = i.in_id "
             + "WHERE i.deleted = 0 AND h.deleted = 0 "
-            + "  AND h.status IN (10, 20) "
+            + "  AND h.status = 20 "
             + "  AND h.project_id = #{projectId} "
             + "  AND COALESCE(h.arrival_date, CAST(h.in_time AS date)) <= #{logDate} "
             + "ORDER BY COALESCE(h.arrival_date, CAST(h.in_time AS date)) DESC, h.id DESC, i.id ASC")

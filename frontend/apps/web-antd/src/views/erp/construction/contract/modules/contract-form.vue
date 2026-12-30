@@ -15,11 +15,15 @@ import {
 } from '#/api/erp/construction/project';
 import { $t } from '#/locales';
 
-import { fromPercentValue, toDateString, toPercentValue } from '../constants';
+import {
+  fromPercentValue,
+  toDateString,
+  toPercentValue,
+} from '../../project/constants';
 import { useContractFormSchema } from './contract-data';
 
 interface ContractFormData {
-  projectId: number;
+  projectId?: number;
   contract?: ErpConstructionProjectApi.Contract;
 }
 
@@ -49,6 +53,10 @@ const [Form, formApi] = useVbenForm({
     if (initializing.value) {
       return;
     }
+    if (changedFields.includes('projectId')) {
+      projectId.value = values.projectId;
+      formApi.setValues({ parentContractId: undefined });
+    }
     // 仅采购/机械租赁合同保留供应商，切换合同类型时清空旧的相对方
     if (
       changedFields.includes('contractType') &&
@@ -72,7 +80,7 @@ const [Modal, modalApi] = useVbenModal({
         (await formApi.getValues()) as ErpConstructionProjectApi.Contract;
       const data: ErpConstructionProjectApi.Contract = {
         ...values,
-        projectId: projectId.value as number,
+        projectId: values.projectId as number,
         retentionRate: fromPercentValue(values.retentionRate) ?? 0,
         advanceRate: fromPercentValue(values.advanceRate),
         invoiceRequired: Boolean(values.invoiceRequired),
@@ -106,15 +114,21 @@ const [Modal, modalApi] = useVbenModal({
       projectId.value = undefined;
       return;
     }
-    const data = modalApi.getData() as ContractFormData;
+    const data = modalApi.getData() as ContractFormData | undefined;
     projectId.value = data?.projectId;
     if (!data?.contract?.id) {
+      initializing.value = true;
       await formApi.reset();
+      if (data?.projectId) {
+        await formApi.setValues({ projectId: data.projectId });
+      }
+      initializing.value = false;
       return;
     }
     modalApi.lock();
     try {
       formData.value = await getContract(data.contract.id);
+      projectId.value = formData.value.projectId;
       initializing.value = true;
       await formApi.setValues({
         ...formData.value,

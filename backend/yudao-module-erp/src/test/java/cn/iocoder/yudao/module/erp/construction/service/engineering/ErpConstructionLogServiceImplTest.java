@@ -12,8 +12,14 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjec
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpConstructionLogMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.engineering.ErpConstructionLogMaterialMapper;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpProjectService;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpStockInDO;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInItemMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockInItemMapper;
+import cn.iocoder.yudao.module.erp.dal.mysql.stock.ErpStockInMapper;
+import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
+import cn.iocoder.yudao.module.erp.enums.stock.ErpStockSceneEnum;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -52,7 +58,11 @@ class ErpConstructionLogServiceImplTest {
     @Mock
     private ErpProjectService projectService;
     @Mock
+    private ErpStockInMapper stockInMapper;
+    @Mock
     private ErpStockInItemMapper stockInItemMapper;
+    @Mock
+    private ErpPurchaseInMapper purchaseInMapper;
     @Mock
     private ErpPurchaseInItemMapper purchaseInItemMapper;
 
@@ -254,22 +264,11 @@ class ErpConstructionLogServiceImplTest {
     }
 
     @Test
-    void createConstructionLog_aiWithoutMaterials_autoSnapshotsOwnerSuppliedItems() {
+    void createConstructionLog_withoutMaterials_doesNotAutoBindOwnerSuppliedItems() {
         LocalDate logDate = LocalDate.of(2026, 12, 9);
         when(projectService.validateProjectExists(PROJECT_ID))
                 .thenReturn(ErpProjectDO.builder().id(PROJECT_ID).name("亨峰隆 车间钢架平台").build());
         when(constructionLogMapper.selectLatestByProjectId(PROJECT_ID)).thenReturn(null);
-
-        ErpStockInItemMapper.OwnerSuppliedArrivalItem item = new ErpStockInItemMapper.OwnerSuppliedArrivalItem();
-        item.setStockInId(12L);
-        item.setStockInItemId(105L);
-        item.setArrivalDate(logDate);
-        item.setItemName("阀门");
-        item.setUnit("台");
-        item.setCount(new BigDecimal("3"));
-        item.setQualityCertStatus("有");
-        when(stockInItemMapper.selectOwnerSuppliedArrivalItemsUpToDate(PROJECT_ID, logDate))
-                .thenReturn(List.of(item));
 
         doAnswer(inv -> {
             ErpConstructionLogDO arg = inv.getArgument(0);
@@ -293,14 +292,97 @@ class ErpConstructionLogServiceImplTest {
         assertThat(logCaptor.getValue().getLogNo()).isEqualTo("HFL-WX-2026-001");
         assertThat(logCaptor.getValue().getWeatherTypes()).isEqualTo("SUNNY,CLOUDY");
         assertThat(logCaptor.getValue().getSourceType()).isEqualTo("AI");
-        assertThat(logCaptor.getValue().getDailyArrivalText()).contains("1. 阀门 3 台");
+        assertThat(logCaptor.getValue().getDailyArrivalText()).isEqualTo("/");
+        verify(stockInItemMapper, never()).selectOwnerSuppliedArrivalItemsUpToDate(any(), any());
+        verify(constructionLogMaterialMapper, never()).insertBatch(anyList());
+    }
+
+    @Test
+    void createConstructionLog_withApprovedOwnerSuppliedMaterial_bindsSourceStockIn() {
+        LocalDate logDate = LocalDate.of(2026, 12, 9);
+        when(projectService.validateProjectExists(PROJECT_ID))
+                .thenReturn(ErpProjectDO.builder().id(PROJECT_ID).name("项目A").build());
+        when(constructionLogMapper.selectLatestByProjectId(PROJECT_ID)).thenReturn(null);
+        when(stockInMapper.selectByIds(any())).thenReturn(List.of(
+                new ErpStockInDO().setId(12L)
+                        .setScene(ErpStockSceneEnum.OWNER_SUPPLIED.getScene())
+                        .setStatus(ErpAuditStatus.APPROVE.getStatus())));
+
+        doAnswer(inv -> {
+            ErpConstructionLogDO arg = inv.getArgument(0);
+            arg.setId(502L);
+            return 1;
+        }).when(constructionLogMapper).insert(any(ErpConstructionLogDO.class));
+
+        ConstructionLogMaterialSaveReqVO mat = new ConstructionLogMaterialSaveReqVO();
+        mat.setSourceBillType("OWNER_SUPPLIED_IN");
+        mat.setSourceStockInId(12L);
+        mat.setSourceStockInItemId(105L);
+        mat.setMaterialName("阀门");
+        mat.setUnit("台");
+        mat.setQuantity(new BigDecimal("3"));
+        mat.setArrivalDateText("2026.12.9");
+
+        ConstructionLogSaveReqVO reqVO = new ConstructionLogSaveReqVO();
+        reqVO.setProjectId(PROJECT_ID);
+        reqVO.setLogDate(logDate);
+        reqVO.setMaterials(List.of(mat));
+
+        service.createConstructionLog(reqVO);
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<ErpConstructionLogMaterialDO>> matCaptor = ArgumentCaptor.forClass(List.class);
         verify(constructionLogMaterialMapper).insertBatch(matCaptor.capture());
-        assertThat(matCaptor.getValue()).hasSize(1);
-        assertThat(matCaptor.getValue().get(0).getLogId()).isEqualTo(501L);
-        assertThat(matCaptor.getValue().get(0).getMaterialName()).isEqualTo("阀门");
+        ErpConstructionLogMaterialDO saved = matCaptor.getValue().get(0);
+        assertThat(saved.getSourceBillType()).isEqualTo("OWNER_SUPPLIED_IN");
+        assertThat(saved.getSourceStockInId()).isEqualTo(12L);
+        assertThat(saved.getSourceStockInItemId()).isEqualTo(105L);
+        assertThat(saved.getSourcePurchaseInId()).isNull();
+        assertThat(saved.getSourcePurchaseInItemId()).isNull();
+    }
+
+    @Test
+    void createConstructionLog_withUnapprovedOwnerSuppliedMaterial_doesNotBindSourceStockIn() {
+        LocalDate logDate = LocalDate.of(2026, 12, 9);
+        when(projectService.validateProjectExists(PROJECT_ID))
+                .thenReturn(ErpProjectDO.builder().id(PROJECT_ID).name("项目A").build());
+        when(constructionLogMapper.selectLatestByProjectId(PROJECT_ID)).thenReturn(null);
+        when(stockInMapper.selectByIds(any())).thenReturn(List.of(
+                new ErpStockInDO().setId(12L)
+                        .setScene(ErpStockSceneEnum.OWNER_SUPPLIED.getScene())
+                        .setStatus(ErpAuditStatus.PROCESS.getStatus())));
+
+        doAnswer(inv -> {
+            ErpConstructionLogDO arg = inv.getArgument(0);
+            arg.setId(503L);
+            return 1;
+        }).when(constructionLogMapper).insert(any(ErpConstructionLogDO.class));
+
+        ConstructionLogMaterialSaveReqVO mat = new ConstructionLogMaterialSaveReqVO();
+        mat.setSourceBillType("OWNER_SUPPLIED_IN");
+        mat.setSourceStockInId(12L);
+        mat.setSourceStockInItemId(105L);
+        mat.setMaterialName("阀门");
+        mat.setUnit("台");
+        mat.setQuantity(new BigDecimal("3"));
+        mat.setArrivalDateText("2026.12.9");
+
+        ConstructionLogSaveReqVO reqVO = new ConstructionLogSaveReqVO();
+        reqVO.setProjectId(PROJECT_ID);
+        reqVO.setLogDate(logDate);
+        reqVO.setMaterials(List.of(mat));
+
+        service.createConstructionLog(reqVO);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<ErpConstructionLogMaterialDO>> matCaptor = ArgumentCaptor.forClass(List.class);
+        verify(constructionLogMaterialMapper).insertBatch(matCaptor.capture());
+        ErpConstructionLogMaterialDO saved = matCaptor.getValue().get(0);
+        assertThat(saved.getSourceBillType()).isEqualTo("OWNER_SUPPLIED_IN");
+        assertThat(saved.getSourceStockInId()).isNull();
+        assertThat(saved.getSourceStockInItemId()).isNull();
+        assertThat(saved.getSourcePurchaseInId()).isNull();
+        assertThat(saved.getSourcePurchaseInItemId()).isNull();
     }
 
     @Test
@@ -391,6 +473,8 @@ class ErpConstructionLogServiceImplTest {
         when(constructionLogMapper.selectById(801L)).thenReturn(existing);
         when(projectService.validateProjectExists(PROJECT_ID))
                 .thenReturn(ErpProjectDO.builder().id(PROJECT_ID).name("工程").build());
+        when(purchaseInMapper.selectByIds(any())).thenReturn(List.of(
+                new ErpPurchaseInDO().setId(20L).setStatus(ErpAuditStatus.APPROVE.getStatus())));
 
         ConstructionLogMaterialSaveReqVO matReq = new ConstructionLogMaterialSaveReqVO();
         matReq.setSortOrder(999);
@@ -418,9 +502,23 @@ class ErpConstructionLogServiceImplTest {
         ArgumentCaptor<List<ErpConstructionLogMaterialDO>> matCaptor = ArgumentCaptor.forClass(List.class);
         verify(constructionLogMaterialMapper).insertBatch(matCaptor.capture());
         assertThat(matCaptor.getValue()).hasSize(1);
-        assertThat(matCaptor.getValue().get(0).getSortOrder()).isEqualTo(1);
-        assertThat(matCaptor.getValue().get(0).getSourceBillType()).isEqualTo("PURCHASE_IN");
-        assertThat(matCaptor.getValue().get(0).getExtraFields()).contains("EQ-801").contains("10m3");
+        ErpConstructionLogMaterialDO saved = matCaptor.getValue().get(0);
+        assertThat(saved.getSortOrder()).isEqualTo(1);
+        assertThat(saved.getSourceBillType()).isEqualTo("PURCHASE_IN");
+        assertThat(saved.getSourceStockInId()).isNull();
+        assertThat(saved.getSourceStockInItemId()).isNull();
+        assertThat(saved.getSourcePurchaseInId()).isEqualTo(20L);
+        assertThat(saved.getSourcePurchaseInItemId()).isEqualTo(201L);
+        assertThat(saved.getExtraFields()).contains("EQ-801").contains("10m3");
+
+        // 验证读回 VO 时保持前后端契约兼容，将 sourcePurchaseIn* 映射回 sourceStockIn*
+        when(projectService.getProjectList(Collections.singleton(PROJECT_ID)))
+                .thenReturn(List.of(ErpProjectDO.builder().id(PROJECT_ID).name("工程").build()));
+        when(constructionLogMaterialMapper.selectListByLogId(801L)).thenReturn(List.of(saved));
+        ConstructionLogRespVO detail = service.getConstructionLog(801L);
+        assertThat(detail.getMaterials().get(0).getSourceBillType()).isEqualTo("PURCHASE_IN");
+        assertThat(detail.getMaterials().get(0).getSourceStockInId()).isEqualTo(20L);
+        assertThat(detail.getMaterials().get(0).getSourceStockInItemId()).isEqualTo(201L);
     }
 
     @Test

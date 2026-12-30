@@ -714,7 +714,7 @@ const mealActionHint = computed(() => {
   if (currentMealState.value.dirty) {
     return '有未保存修改；保存草稿后可前往餐费台账批量汇总入应付';
   }
-  return '保存草稿后不直接进入应付，请前往「餐费统计」台账批量勾选汇总入应付';
+  return '保存草稿后不直接进入应付，请前往「餐费台账」批量勾选汇总入应付';
 });
 
 const mealActionHintTone = computed(() =>

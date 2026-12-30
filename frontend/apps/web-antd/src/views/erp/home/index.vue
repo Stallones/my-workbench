@@ -111,14 +111,14 @@ const TODO_META: TodoMeta[] = [
   {
     group: 'business',
     key: 'OWNER_SUPPLIED_IN_UNAUDITED',
-    path: '/erp/engineering/owner-supplied-in',
+    path: '/erp/stock/owner-supplied-in',
     permission: 'erp:owner-supplied:query',
     title: '甲供入库待审核',
   },
   {
     group: 'business',
     key: 'OWNER_RETURN_UNAUDITED',
-    path: '/erp/engineering/owner-return',
+    path: '/erp/stock/owner-return',
     permission: 'erp:owner-return:query',
     title: '甲供退回待审核',
   },

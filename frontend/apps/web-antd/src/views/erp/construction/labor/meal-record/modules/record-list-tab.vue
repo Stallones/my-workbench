@@ -23,6 +23,7 @@ import {
   getMealPaymentStatusTag,
   getMealRecordStatusTag,
   getMealTypeTag,
+  MEAL_PAYMENT_STATUS_PAID,
   MEAL_RECORD_STATUS_CONFIRMED,
   MEAL_RECORD_STATUS_DRAFT,
   useMealRecordColumns,
@@ -314,7 +315,7 @@ defineExpose({ refresh });
                 type: 'link',
                 ifShow: () =>
                   row.status === MEAL_RECORD_STATUS_CONFIRMED &&
-                  row.paymentStatus !== 2,
+                  row.paymentStatus !== MEAL_PAYMENT_STATUS_PAID,
                 onClick: goPayableHub,
               },
             ]"

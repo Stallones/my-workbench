@@ -1,8 +1,9 @@
 package cn.iocoder.yudao.module.erp.service.stock;
 
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
-import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.warehouse.ErpWarehouseSaveReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.warehouse.ErpWarehousePageReqVO;
+import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.warehouse.ErpWarehouseRespVO;
+import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.warehouse.ErpWarehouseSaveReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpWarehouseDO;
 import jakarta.validation.Valid;
 
@@ -98,5 +99,13 @@ public interface ErpWarehouseService {
      * @return 仓库分页
      */
     PageResult<ErpWarehouseDO> getWarehousePage(ErpWarehousePageReqVO pageReqVO);
+
+    /**
+     * 批量补齐仓库所属项目与项目默认仓信息
+     *
+     * @param list 仓库 VO 列表
+     * @return 补齐后的仓库 VO 列表
+     */
+    List<ErpWarehouseRespVO> enrichWarehouseRespVOList(List<ErpWarehouseRespVO> list);
 
 }

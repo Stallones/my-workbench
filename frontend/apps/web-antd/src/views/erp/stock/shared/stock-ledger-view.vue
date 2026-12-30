@@ -3,8 +3,12 @@ import type { VbenFormSchema } from '#/adapter/form';
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpStockLedgerApi } from '#/api/erp/stock/ledger';
 
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import type { OwnerMovementCategory } from './stock-ledger-records';
 
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
+
+import { useAccess } from '@vben/access';
 import { Page } from '@vben/common-ui';
 import { DICT_TYPE } from '@vben/constants';
 import {
@@ -13,7 +17,7 @@ import {
   erpPriceInputFormatter,
 } from '@vben/utils';
 
-import { Tabs } from 'ant-design-vue';
+import { Button, Tabs } from 'ant-design-vue';
 
 import { createNumericColumnOptions, useVbenVxeGrid } from '#/adapter/vxe-table';
 import { getProjectSimpleList } from '#/api/erp/construction/project';
@@ -28,12 +32,21 @@ import { getWarehouseSimpleList } from '#/api/erp/stock/warehouse';
 import { toDateString } from '#/views/erp/construction/shared/date';
 import { useResizablePane } from '#/views/erp/construction/shared/use-resizable-pane';
 
+import {
+  buildMaterialRecordRows,
+  buildOwnerMovementRows,
+  countOwnerMovementByCategory,
+  resolveStockSourceRoute,
+} from './stock-ledger-records';
+
 interface Props {
   ownerType: 'A' | 'B';
   title: string;
 }
 
 const props = defineProps<Props>();
+const router = useRouter();
+const { hasAccessByCodes } = useAccess();
 
 interface BatchRow {
   arrivalDate?: string;
@@ -42,10 +55,20 @@ interface BatchRow {
   inCount?: number;
   remainCount?: number;
   sourceNo?: string;
-  truckNo?: string;
+  sourceType?: string;
   unitCostTaxIncl?: number;
   valuation?: number;
 }
+
+const OWNER_CATEGORY_OPTIONS: Array<{
+  label: string;
+  value: OwnerMovementCategory;
+}> = [
+  { value: 'ALL', label: '全部' },
+  { value: 'IN', label: '到货入库' },
+  { value: 'CONSUME', label: '计量消耗' },
+  { value: 'RETURN', label: '甲供退回' },
+];
 
 const projectNames = ref<Record<number, string>>({});
 const warehouseNames = ref<Record<number, string>>({});
@@ -53,8 +76,12 @@ const selectedStock = ref<ErpStockLedgerApi.ProjectStock>();
 const summary = ref<ErpStockLedgerApi.StockSummary>({});
 const activeDetailTab = ref('batches');
 const batchOnlyPositive = ref(true);
+const showCancelledRecords = ref(false);
+const ownerCategory = ref<OwnerMovementCategory>('ALL');
 const allBatchRows = ref<BatchRow[]>([]);
-const recordRows = ref<ErpStockLedgerApi.StockRecord[]>([]);
+const rawRecordRows = ref<ErpStockLedgerApi.StockRecord[]>([]);
+
+let detailRequestSeq = 0;
 
 const {
   paneHeight: masterHeight,
@@ -80,6 +107,10 @@ onMounted(async () => {
   );
 });
 
+const ownerCategoryCounts = computed(() =>
+  countOwnerMovementByCategory(rawRecordRows.value, showCancelledRecords.value),
+);
+
 function getSourceLabel(row: ErpStockLedgerApi.ProjectStock) {
   if (row.itemSource === 'PRICING') {
     if (row.scopeType === 'CONTRACT_OUT') {
@@ -103,6 +134,13 @@ function getSourceLabel(row: ErpStockLedgerApi.ProjectStock) {
     return '合同外甲供';
   }
   return '-';
+}
+
+function handleNavigateSource(sourceType?: string, bizType?: number) {
+  const target = resolveStockSourceRoute(sourceType, bizType);
+  if (target) {
+    void router.push(target);
+  }
 }
 
 /** 搜索表单（仅保留只读台账检索字段） */
@@ -154,56 +192,70 @@ function useGridFormSchema(): VbenFormSchema[] {
 
 /** 主表只读列（按 A 料甲供 / B 料自购分离列结构） */
 function useGridColumns(): VxeTableGridOptions['columns'] {
-  const baseCols: NonNullable<VxeTableGridOptions['columns']> = [
-    {
-      field: 'projectName',
-      title: '项目',
-      minWidth: 150,
-      formatter: ({ row }) =>
-        row.projectName || projectNames.value[row.projectId] || '-',
-    },
-    {
-      field: 'warehouseName',
-      title: '现场仓',
-      minWidth: 120,
-      formatter: ({ row }) =>
-        row.warehouseName || warehouseNames.value[row.warehouseId] || '-',
-    },
-    {
-      field: 'itemSource',
-      title: '物料来源',
-      minWidth: 140,
-      formatter: ({ row }) => getSourceLabel(row),
-    },
-    {
-      field: 'itemCode',
-      title: '编码',
-      minWidth: 120,
-    },
+  const leadCols: NonNullable<VxeTableGridOptions['columns']> = [
     {
       field: 'itemName',
       title: '材料名称',
-      minWidth: 180,
+      minWidth: 170,
     },
     {
       field: 'spec',
       title: '规格型号',
-      minWidth: 140,
+      minWidth: 130,
+      showOverflow: 'tooltip',
     },
     {
       field: 'unit',
       title: '单位',
-      width: 80,
+      width: 72,
+    },
+    {
+      field: 'count',
+      title: '当前结存',
+      minWidth: 105,
+      ...createNumericColumnOptions(),
+      formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
+    },
+  ];
+
+  const tailCols: NonNullable<VxeTableGridOptions['columns']> = [
+    {
+      field: 'itemCode',
+      title: '编码',
+      minWidth: 140,
+    },
+    {
+      field: 'itemSource',
+      title: '物料来源',
+      minWidth: props.ownerType === 'A' ? 140 : 150,
+      showOverflow: 'tooltip',
+      formatter: ({ row }) => getSourceLabel(row),
+    },
+    {
+      field: 'warehouseName',
+      title: '现场仓',
+      minWidth: 130,
+      showOverflow: 'tooltip',
+      formatter: ({ row }) =>
+        row.warehouseName || warehouseNames.value[row.warehouseId] || '-',
+    },
+    {
+      field: 'projectName',
+      title: '项目',
+      minWidth: 140,
+      showOverflow: 'tooltip',
+      formatter: ({ row }) =>
+        row.projectName || projectNames.value[row.projectId] || '-',
     },
   ];
 
   if (props.ownerType === 'A') {
     return [
-      ...baseCols,
+      ...leadCols,
       {
         field: 'contractQuantity',
         title: '合同清单量',
-        minWidth: 110,
+        minWidth: 105,
         ...createNumericColumnOptions(),
         formatter: ({ row }) =>
           row.itemSource === 'PRICING' || row.materialSource === 'CONTRACT'
@@ -213,64 +265,30 @@ function useGridColumns(): VxeTableGridOptions['columns'] {
       {
         field: 'totalInCount',
         title: '累计到场',
-        minWidth: 110,
-        ...createNumericColumnOptions(),
-        formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
-      },
-      {
-        field: 'totalReturnCount',
-        title: '已退回',
-        minWidth: 110,
+        minWidth: 100,
         ...createNumericColumnOptions(),
         formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
       },
       {
         field: 'totalConsumeCount',
         title: '累计消耗',
-        minWidth: 110,
+        minWidth: 100,
         ...createNumericColumnOptions(),
         formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
       },
       {
-        field: 'count',
-        title: '当前结存',
-        minWidth: 110,
+        field: 'totalReturnCount',
+        title: '已退回',
+        minWidth: 100,
         ...createNumericColumnOptions(),
         formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
       },
+      ...tailCols,
     ];
   }
 
   return [
-    ...baseCols,
-    {
-      field: 'totalInCount',
-      title: '累计入库',
-      minWidth: 110,
-      ...createNumericColumnOptions(),
-      formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
-    },
-    {
-      field: 'totalReturnCount',
-      title: '累计退货',
-      minWidth: 110,
-      ...createNumericColumnOptions(),
-      formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
-    },
-    {
-      field: 'totalConsumeCount',
-      title: '累计消耗',
-      minWidth: 110,
-      ...createNumericColumnOptions(),
-      formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
-    },
-    {
-      field: 'count',
-      title: '当前结存',
-      minWidth: 110,
-      ...createNumericColumnOptions(),
-      formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
-    },
+    ...leadCols,
     {
       field: 'valuationAmount',
       title: '结存估值（元）',
@@ -278,128 +296,244 @@ function useGridColumns(): VxeTableGridOptions['columns'] {
       ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => erpPriceInputFormatter(cellValue) || '-',
     },
+    {
+      field: 'totalInCount',
+      title: '累计入库',
+      minWidth: 100,
+      ...createNumericColumnOptions(),
+      formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
+    },
+    {
+      field: 'totalConsumeCount',
+      title: '累计消耗',
+      minWidth: 100,
+      ...createNumericColumnOptions(),
+      formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
+    },
+    {
+      field: 'totalReturnCount',
+      title: '累计退货',
+      minWidth: 100,
+      ...createNumericColumnOptions(),
+      formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
+    },
+    ...tailCols,
   ];
 }
 
 function buildBatchColumns(): VxeTableGridOptions['columns'] {
-  const cols: NonNullable<VxeTableGridOptions['columns']> = [
-    { field: 'batchNo', title: '批次号', minWidth: 160 },
+  return [
     {
       field: 'arrivalDate',
       title: '到场日',
       width: 110,
       formatter: ({ cellValue }) => toDateString(cellValue) || '-',
     },
-    { field: 'truckNo', title: '车号', minWidth: 100 },
-    { field: 'sourceNo', title: '来源单号', minWidth: 160 },
     {
       field: 'inCount',
       title: '入库数量',
-      minWidth: 110,
+      minWidth: 105,
       ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
     },
     {
       field: 'remainCount',
       title: '当前剩余',
-      minWidth: 110,
+      minWidth: 105,
       ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
     },
+    {
+      field: 'unitCostTaxIncl',
+      title: '含税单价（元）',
+      minWidth: 115,
+      ...createNumericColumnOptions(),
+      formatter: ({ cellValue }) =>
+        cellValue === undefined ? '-' : erpPriceInputFormatter(cellValue),
+    },
+    {
+      field: 'valuation',
+      title: '剩余估值（元）',
+      minWidth: 120,
+      ...createNumericColumnOptions(),
+      formatter: ({ cellValue }) =>
+        cellValue === undefined ? '-' : erpPriceInputFormatter(cellValue),
+    },
+    {
+      field: 'sourceNo',
+      title: '来源单号',
+      minWidth: 165,
+      slots: { default: 'batchSourceNo' },
+    },
+    { field: 'batchNo', title: '批次号', minWidth: 150 },
   ];
-  if (props.ownerType === 'B') {
-    cols.push(
-      {
-        field: 'unitCostTaxIncl',
-        title: '含税单价（元）',
-        minWidth: 110,
-        ...createNumericColumnOptions(),
-        formatter: ({ cellValue }) =>
-          cellValue === undefined ? '-' : erpPriceInputFormatter(cellValue),
-      },
-      {
-        field: 'valuation',
-        title: '剩余估值（元）',
-        minWidth: 120,
-        ...createNumericColumnOptions(),
-        formatter: ({ cellValue }) =>
-          cellValue === undefined ? '-' : erpPriceInputFormatter(cellValue),
-      },
-    );
-  }
-  return cols;
 }
 
 function buildRecordColumns(): VxeTableGridOptions['columns'] {
-  const cols: NonNullable<VxeTableGridOptions['columns']> = [
+  if (props.ownerType === 'A') {
+    return [
+      {
+        field: 'bizTime',
+        title: '业务时间',
+        minWidth: 155,
+        formatter: 'formatDate',
+      },
+      {
+        field: 'bizType',
+        title: '业务类型',
+        width: 135,
+        cellRender: {
+          name: 'CellDict',
+          props: { type: DICT_TYPE.ERP_STOCK_BIZ_TYPE },
+        },
+      },
+      {
+        field: 'count',
+        title: '变动数量',
+        minWidth: 105,
+        ...createNumericColumnOptions({ positiveColor: true }),
+        formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
+      },
+      {
+        field: 'totalCount',
+        title: '变动后结存',
+        minWidth: 105,
+        ...createNumericColumnOptions(),
+        formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
+      },
+      {
+        field: 'bizNo',
+        title: '来源单号',
+        minWidth: 165,
+        slots: { default: 'bizNo' },
+      },
+      {
+        field: 'truckNo',
+        title: '车号',
+        minWidth: 110,
+        formatter: ({ cellValue }) => cellValue || '-',
+      },
+      {
+        field: 'remark',
+        title: '备注',
+        minWidth: 160,
+        showOverflow: 'tooltip',
+        formatter: ({ cellValue }) => cellValue || '-',
+      },
+    ];
+  }
+
+  return [
     {
       field: 'bizTime',
       title: '业务时间',
-      minWidth: 160,
+      minWidth: 155,
       formatter: 'formatDate',
     },
     {
       field: 'bizType',
       title: '业务类型',
-      width: 140,
+      width: 135,
       cellRender: {
         name: 'CellDict',
         props: { type: DICT_TYPE.ERP_STOCK_BIZ_TYPE },
       },
     },
-    { field: 'batchNo', title: '批次号', minWidth: 150 },
-    { field: 'bizNo', title: '来源单号', minWidth: 160 },
     {
       field: 'count',
       title: '变动数量',
-      minWidth: 110,
+      minWidth: 105,
       ...createNumericColumnOptions({ positiveColor: true }),
       formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
     },
     {
       field: 'totalCount',
       title: '变动后结存',
-      minWidth: 110,
+      minWidth: 105,
       ...createNumericColumnOptions(),
       formatter: ({ cellValue }) => erpCountInputFormatter(cellValue) || '-',
     },
+    {
+      field: 'unitCostTaxIncl',
+      title: '含税单价（元）',
+      minWidth: 115,
+      ...createNumericColumnOptions(),
+      formatter: ({ cellValue }) => erpPriceInputFormatter(cellValue) || '-',
+    },
+    {
+      field: 'amountTaxIncl',
+      title: '成本额（元）',
+      minWidth: 120,
+      ...createNumericColumnOptions(),
+      formatter: ({ cellValue }) => erpPriceInputFormatter(cellValue) || '-',
+    },
+    {
+      field: 'bizNo',
+      title: '来源单号',
+      minWidth: 165,
+      slots: { default: 'bizNo' },
+    },
+    { field: 'batchNo', title: '批次号', minWidth: 145 },
   ];
-  if (props.ownerType === 'B') {
-    cols.push(
-      {
-        field: 'unitCostTaxIncl',
-        title: '含税单价（元）',
-        minWidth: 110,
-        ...createNumericColumnOptions(),
-        formatter: ({ cellValue }) => erpPriceInputFormatter(cellValue) || '-',
-      },
-      {
-        field: 'amountTaxIncl',
-        title: '成本额（元）',
-        minWidth: 120,
-        ...createNumericColumnOptions(),
-        formatter: ({ cellValue }) => erpPriceInputFormatter(cellValue) || '-',
-      },
-    );
+}
+
+function applyBatchFilter() {
+  if (props.ownerType !== 'B') {
+    return;
   }
-  cols.push({
-    field: 'postingVersion',
-    title: '版本',
-    width: 80,
-  });
-  return cols;
+  const rows = batchOnlyPositive.value
+    ? allBatchRows.value.filter((row) => (row.remainCount || 0) > 0)
+    : allBatchRows.value;
+  void batchGridApi.grid?.reloadData(rows);
+}
+
+function applyRecordFilter() {
+  const rows =
+    props.ownerType === 'A'
+      ? buildOwnerMovementRows(rawRecordRows.value, {
+          category: ownerCategory.value,
+          showCancelled: showCancelledRecords.value,
+        })
+      : buildMaterialRecordRows(
+          rawRecordRows.value,
+          showCancelledRecords.value,
+        );
+  void recordGridApi.grid?.reloadData(rows);
 }
 
 async function loadDetails(row?: ErpStockLedgerApi.ProjectStock) {
+  const seq = ++detailRequestSeq;
   selectedStock.value = row;
   const effectiveItemId = row?.itemId ?? row?.boqItemId;
   if (!row?.projectId || !row.warehouseId || !effectiveItemId) {
     allBatchRows.value = [];
-    recordRows.value = [];
-    await batchGridApi.grid?.reloadData([]);
+    rawRecordRows.value = [];
+    if (props.ownerType === 'B') {
+      await batchGridApi.grid?.reloadData([]);
+    }
     await recordGridApi.grid?.reloadData([]);
     return;
   }
+
+  if (props.ownerType === 'A') {
+    const recordPage = await getStockRecordPage({
+      pageNo: 1,
+      pageSize: 200,
+      itemSource: row.itemSource,
+      itemId: effectiveItemId,
+      boqItemId: row.boqItemId,
+      ownerType: 'A',
+      projectId: row.projectId,
+      warehouseId: row.warehouseId,
+    });
+    if (seq !== detailRequestSeq) {
+      return;
+    }
+    rawRecordRows.value = recordPage.list || [];
+    applyRecordFilter();
+    return;
+  }
+
   const [batchPage, recordPage] = await Promise.all([
     getStockBatchPage({
       pageNo: 1,
@@ -408,22 +542,25 @@ async function loadDetails(row?: ErpStockLedgerApi.ProjectStock) {
       itemId: effectiveItemId,
       boqItemId: row.boqItemId,
       fifoOrder: true,
-      ownerType: props.ownerType,
+      ownerType: 'B',
       projectId: row.projectId,
       status: 20,
       warehouseId: row.warehouseId,
     }),
     getStockRecordPage({
       pageNo: 1,
-      pageSize: 100,
+      pageSize: 200,
       itemSource: row.itemSource,
       itemId: effectiveItemId,
       boqItemId: row.boqItemId,
-      ownerType: props.ownerType,
+      ownerType: 'B',
       projectId: row.projectId,
       warehouseId: row.warehouseId,
     }),
   ]);
+  if (seq !== detailRequestSeq) {
+    return;
+  }
   const batchDetails = await Promise.all(
     (batchPage.list || [])
       .filter((batch) => batch.id)
@@ -433,6 +570,9 @@ async function loadDetails(row?: ErpStockLedgerApi.ProjectStock) {
           : getStockBatch(batch.id as number),
       ),
   );
+  if (seq !== detailRequestSeq) {
+    return;
+  }
   allBatchRows.value = batchDetails.flatMap((batch) =>
     (batch.items || [])
       .filter(
@@ -449,24 +589,23 @@ async function loadDetails(row?: ErpStockLedgerApi.ProjectStock) {
         inCount: item.inCount,
         remainCount: item.remainCount,
         sourceNo: batch.sourceNo,
-        truckNo: batch.truckNo,
-        unitCostTaxIncl:
-          props.ownerType === 'A' ? undefined : item.unitCostTaxIncl,
-        valuation:
-          props.ownerType === 'A'
-            ? undefined
-            : (item.remainCount || 0) * (item.unitCostTaxIncl || 0),
+        sourceType: batch.sourceType,
+        unitCostTaxIncl: item.unitCostTaxIncl,
+        valuation: (item.remainCount || 0) * (item.unitCostTaxIncl || 0),
       })),
   );
-  recordRows.value = recordPage.list || [];
+  rawRecordRows.value = recordPage.list || [];
   applyBatchFilter();
-  await recordGridApi.grid?.reloadData(recordRows.value);
+  applyRecordFilter();
 }
 
 watch(activeDetailTab, async (tab) => {
+  if (props.ownerType !== 'B') {
+    return;
+  }
   await nextTick();
   if (tab === 'records') {
-    await recordGridApi.grid?.reloadData(recordRows.value);
+    applyRecordFilter();
     await recordGridApi.grid?.recalculate?.(true);
   } else {
     applyBatchFilter();
@@ -474,12 +613,9 @@ watch(activeDetailTab, async (tab) => {
   }
 });
 
-function applyBatchFilter() {
-  const rows = batchOnlyPositive.value
-    ? allBatchRows.value.filter((row) => (row.remainCount || 0) > 0)
-    : allBatchRows.value;
-  void batchGridApi.grid?.reloadData(rows);
-}
+watch([showCancelledRecords, ownerCategory], () => {
+  applyRecordFilter();
+});
 
 const [Grid, gridApi] = useVbenVxeGrid({
   formOptions: {
@@ -515,6 +651,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
     toolbarConfig: {
       refresh: true,
       search: true,
+      custom: true,
     },
   } as VxeTableGridOptions<ErpStockLedgerApi.ProjectStock>,
   gridEvents: {
@@ -546,7 +683,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
   },
 });
 
-const [BatchGrid, batchGridApi] = useVbenVxeGrid({
+const [BatchGrid, batchGridApi] = useVbenVxeGrid<BatchRow>({
   gridOptions: {
     columns: buildBatchColumns(),
     border: true,
@@ -558,7 +695,7 @@ const [BatchGrid, batchGridApi] = useVbenVxeGrid({
   },
 });
 
-const [RecordGrid, recordGridApi] = useVbenVxeGrid({
+const [RecordGrid, recordGridApi] = useVbenVxeGrid<ErpStockLedgerApi.StockRecord>({
   gridOptions: {
     columns: buildRecordColumns(),
     border: true,
@@ -566,7 +703,10 @@ const [RecordGrid, recordGridApi] = useVbenVxeGrid({
     height: 'auto',
     minHeight: 0,
     pagerConfig: { enabled: false },
-    rowConfig: { keyField: 'id', isHover: true },
+    rowConfig: {
+      keyField: props.ownerType === 'A' ? 'rowKey' : 'id',
+      isHover: true,
+    },
   },
 });
 
@@ -579,7 +719,7 @@ const summaryCards = computed(() =>
         },
         {
           label: '管理口径',
-          value: '只记数量（由每日计量与甲供退回驱动）',
+          value: '只记数量（由甲供入退与每日计量驱动）',
         },
       ]
     : [
@@ -622,7 +762,37 @@ const summaryCards = computed(() =>
             minHeight: '220px',
           }"
         >
-          <Grid :table-title="title" />
+          <Grid :table-title="title">
+            <template #toolbar-tools>
+              <div class="mr-2 flex items-center gap-2">
+                <template v-if="ownerType === 'A'">
+                  <Button
+                    v-if="hasAccessByCodes(['erp:owner-supplied:query'])"
+                    size="small"
+                    @click="router.push('/erp/stock/owner-supplied-in')"
+                  >
+                    甲供入库
+                  </Button>
+                  <Button
+                    v-if="hasAccessByCodes(['erp:owner-return:query'])"
+                    size="small"
+                    @click="router.push('/erp/stock/owner-return')"
+                  >
+                    甲供退回
+                  </Button>
+                </template>
+                <template v-else>
+                  <Button
+                    v-if="hasAccessByCodes(['erp:stock:query'])"
+                    size="small"
+                    @click="router.push('/erp/stock/material-usage')"
+                  >
+                    物料盘点登记
+                  </Button>
+                </template>
+              </div>
+            </template>
+          </Grid>
         </div>
 
         <!-- 拖拽分隔条 -->
@@ -638,28 +808,102 @@ const summaryCards = computed(() =>
           ></span>
         </div>
 
-        <!-- 子表：批次结存与库存流水 -->
+        <!-- 甲供库存子表（B1）：单表收发变动明细 + 分类筛选胶囊 -->
         <div
+          v-if="ownerType === 'A'"
+          class="flex min-h-0 flex-1 flex-col overflow-hidden rounded border border-border bg-card p-2"
+        >
+          <div
+            class="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2"
+          >
+            <div class="flex flex-wrap items-center gap-2">
+              <div class="text-sm font-medium">
+                <span>收发变动明细</span>
+                <template v-if="selectedStock">
+                  <span class="mx-1.5 text-muted-foreground">·</span>
+                  <span>
+                    {{ selectedStock.itemCode }} {{ selectedStock.itemName }}
+                  </span>
+                </template>
+                <span v-else class="ml-2 text-xs font-normal text-muted-foreground">
+                  请选择一条库存记录查看变动明细
+                </span>
+              </div>
+              <div class="flex flex-wrap items-center gap-1">
+                <button
+                  v-for="opt in OWNER_CATEGORY_OPTIONS"
+                  :key="opt.value"
+                  type="button"
+                  class="rounded-full border px-2.5 py-0.5 text-xs transition-colors"
+                  :class="
+                    ownerCategory === opt.value
+                      ? 'border-primary bg-primary/10 font-medium text-primary'
+                      : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                  "
+                  @click="ownerCategory = opt.value"
+                >
+                  {{ opt.label }}
+                  <span class="ml-1 tabular-nums">
+                    {{ ownerCategoryCounts[opt.value] }}
+                  </span>
+                </button>
+              </div>
+            </div>
+            <label
+              class="flex cursor-pointer items-center gap-1 text-xs text-muted-foreground"
+            >
+              <input v-model="showCancelledRecords" type="checkbox" />
+              显示撤回/作废记录
+            </label>
+          </div>
+          <div class="min-h-0 flex-1">
+            <RecordGrid>
+              <template #bizNo="{ row }">
+                <button
+                  v-if="resolveStockSourceRoute(row.sourceType, row.bizType)"
+                  type="button"
+                  class="text-primary hover:underline"
+                  @click="handleNavigateSource(row.sourceType, row.bizType)"
+                >
+                  {{ row.bizNo || '-' }}
+                </button>
+                <span v-else>{{ row.bizNo || '-' }}</span>
+              </template>
+            </RecordGrid>
+          </div>
+        </div>
+
+        <!-- 物料库存子表：计价批次（FIFO） + 变动流水 -->
+        <div
+          v-else
           class="stock-detail-tabs flex min-h-0 flex-1 flex-col overflow-hidden rounded border border-border bg-card p-2"
         >
-          <div class="mb-2 flex shrink-0 items-center justify-between">
+          <div class="mb-2 flex shrink-0 items-center justify-between gap-2">
             <div class="text-sm font-medium">
               <template v-if="selectedStock">
                 {{ selectedStock.itemCode }} {{ selectedStock.itemName }}
               </template>
               <span v-else class="text-muted-foreground">
-                请选择一条库存记录查看批次与流水
+                请选择一条库存记录查看计价批次与变动流水
               </span>
             </div>
             <label
-              class="flex items-center gap-1 text-xs text-muted-foreground"
+              v-if="activeDetailTab === 'batches'"
+              class="flex cursor-pointer items-center gap-1 text-xs text-muted-foreground"
             >
               <input
                 v-model="batchOnlyPositive"
                 type="checkbox"
                 @change="applyBatchFilter"
               />
-              批次仅看剩余 &gt; 0
+              仅看有余量
+            </label>
+            <label
+              v-else
+              class="flex cursor-pointer items-center gap-1 text-xs text-muted-foreground"
+            >
+              <input v-model="showCancelledRecords" type="checkbox" />
+              显示撤回/作废记录
             </label>
           </div>
           <Tabs
@@ -667,11 +911,35 @@ const summaryCards = computed(() =>
             class="min-h-0 flex-1"
             size="small"
           >
-            <Tabs.TabPane key="batches" tab="批次结存">
-              <BatchGrid table-title="批次结存" />
+            <Tabs.TabPane key="batches" tab="计价批次（FIFO）">
+              <BatchGrid>
+                <template #batchSourceNo="{ row }">
+                  <button
+                    v-if="resolveStockSourceRoute(row.sourceType)"
+                    type="button"
+                    class="text-primary hover:underline"
+                    @click="handleNavigateSource(row.sourceType)"
+                  >
+                    {{ row.sourceNo || '-' }}
+                  </button>
+                  <span v-else>{{ row.sourceNo || '-' }}</span>
+                </template>
+              </BatchGrid>
             </Tabs.TabPane>
-            <Tabs.TabPane key="records" tab="库存流水" force-render>
-              <RecordGrid table-title="库存流水" />
+            <Tabs.TabPane key="records" tab="变动流水" force-render>
+              <RecordGrid>
+                <template #bizNo="{ row }">
+                  <button
+                    v-if="resolveStockSourceRoute(row.sourceType, row.bizType)"
+                    type="button"
+                    class="text-primary hover:underline"
+                    @click="handleNavigateSource(row.sourceType, row.bizType)"
+                  >
+                    {{ row.bizNo || '-' }}
+                  </button>
+                  <span v-else>{{ row.bizNo || '-' }}</span>
+                </template>
+              </RecordGrid>
             </Tabs.TabPane>
           </Tabs>
         </div>

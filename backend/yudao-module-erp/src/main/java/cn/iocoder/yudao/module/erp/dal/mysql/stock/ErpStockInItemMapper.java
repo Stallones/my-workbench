@@ -98,7 +98,7 @@ public interface ErpStockInItemMapper extends BaseMapperX<ErpStockInItemDO> {
             + "INNER JOIN erp_stock_in h ON h.id = i.in_id "
             + "WHERE i.deleted = 0 AND h.deleted = 0 "
             + "  AND h.scene = 'OWNER_SUPPLIED' "
-            + "  AND h.status IN (10, 20) "
+            + "  AND h.status = 20 "
             + "  AND h.project_id = #{projectId} "
             + "  AND COALESCE(h.arrival_date, CAST(h.in_time AS date)) <= #{logDate} "
             + "ORDER BY COALESCE(h.arrival_date, CAST(h.in_time AS date)) ASC, h.id ASC, i.id ASC")

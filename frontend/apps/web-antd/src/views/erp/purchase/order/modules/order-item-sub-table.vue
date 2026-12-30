@@ -16,6 +16,7 @@ import { formatPurchaseCount, useItemGridColumns } from '../data';
 
 const props = defineProps<{
   order?: ErpPurchaseOrderApi.PurchaseOrder;
+  refreshKey?: number;
 }>();
 
 const emit = defineEmits<{
@@ -120,15 +121,13 @@ async function loadItems() {
 }
 
 watch(
-  () => props.order?.id,
+  [() => props.order?.id, () => props.refreshKey],
   async () => {
     await nextTick();
     await loadItems();
   },
   { immediate: true },
 );
-
-defineExpose({ refresh: loadItems });
 </script>
 
 <template>

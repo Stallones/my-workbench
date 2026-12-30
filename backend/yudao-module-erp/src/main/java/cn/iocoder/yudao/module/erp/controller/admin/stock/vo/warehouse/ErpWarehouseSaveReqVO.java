@@ -44,4 +44,10 @@ public class ErpWarehouseSaveReqVO {
     @InEnum(CommonStatusEnum.class)
     private Integer status;
 
+    @Schema(description = "所属项目编号（可选，一仓一项目）", example = "1024")
+    private Long projectId;
+
+    @Schema(description = "是否为所属项目默认现场仓", example = "false")
+    private Boolean projectDefault;
+
 }
