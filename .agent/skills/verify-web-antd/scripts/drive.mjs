@@ -12,6 +12,7 @@ import {
 } from './lib.mjs';
 
 const SUPPORTED_FEATURES = [
+  'erp-home',
   'attendance-meal-matrix',
   'meal-record',
   'daily-record',
@@ -21,6 +22,7 @@ const SUPPORTED_FEATURES = [
 const ROUTES = {
   'attendance-meal-matrix': '/erp/labor/attendance-meal-matrix',
   'daily-record': '/erp/labor/daily-record',
+  'erp-home': '/erp/home',
   'meal-record': '/erp/labor/meal-record',
   'payable-hub': '/erp/finance/payable-hub',
   'work-log-detail': '/erp/labor/work-log-detail',
@@ -214,6 +216,24 @@ async function snap(page, evidenceDir, relativePath, checker) {
 }
 
 async function collapseAiDock(page) {
+  await ensureAiDockState(page, false);
+}
+
+async function ensureAiDockState(page, shouldBeOpen) {
+  const dock = page.locator('[data-layout-region="ai-assistant-dock"]').first();
+  if (shouldBeOpen) {
+    if ((await dock.count()) > 0 && (await dock.isVisible().catch(() => false))) {
+      return;
+    }
+    const expand = page
+      .locator('button[aria-label="展开 ERP AI 对话助手"]:visible')
+      .first();
+    await expand.waitFor({ state: 'visible', timeout: 10000 });
+    await expand.click({ timeout: 5000 });
+    await dock.waitFor({ state: 'visible', timeout: 10000 });
+    await page.waitForTimeout(250);
+    return;
+  }
   const collapse = page.locator('button[aria-label="收起"]:visible').first();
   await collapse.waitFor({ state: 'visible', timeout: 3000 }).catch(() => {});
   if ((await collapse.count()) > 0) {
@@ -222,20 +242,14 @@ async function collapseAiDock(page) {
   }
 }
 
-async function navigateViaSidebar(page, route) {
+async function navigateViaSidebar(page, route, { keepAiDock = false } = {}) {
   const sidebar = page
     .locator('[data-layout-region="sidebar"]:visible')
     .first();
   await sidebar.waitFor({ state: 'visible', timeout: 15000 });
   const link = sidebar.locator(`a[href="${route}"]:visible`).first();
   if ((await link.count()) === 0) {
-    const labor = sidebar
-      .locator('.vben-sub-menu-content__title:visible')
-      .filter({ hasText: /^\s*劳务管理\s*$/ })
-      .first();
-    if ((await labor.count()) > 0) {
-      await labor.click();
-    } else {
+    if (route === ROUTES['erp-home']) {
       const erp = sidebar
         .locator('.vben-sub-menu-content__title:visible')
         .filter({ hasText: /^\s*ERP\s*系统\s*$/ })
@@ -243,15 +257,33 @@ async function navigateViaSidebar(page, route) {
       if ((await erp.count()) > 0) {
         await erp.click();
       }
-      await labor.waitFor({ state: 'visible', timeout: 10000 });
-      await labor.click();
+    } else {
+      const labor = sidebar
+        .locator('.vben-sub-menu-content__title:visible')
+        .filter({ hasText: /^\s*劳务管理\s*$/ })
+        .first();
+      if ((await labor.count()) > 0) {
+        await labor.click();
+      } else {
+        const erp = sidebar
+          .locator('.vben-sub-menu-content__title:visible')
+          .filter({ hasText: /^\s*ERP\s*系统\s*$/ })
+          .first();
+        if ((await erp.count()) > 0) {
+          await erp.click();
+        }
+        await labor.waitFor({ state: 'visible', timeout: 10000 });
+        await labor.click();
+      }
     }
   }
   await link.waitFor({ state: 'visible', timeout: 10000 });
   await link.click();
   await page.waitForURL((url) => url.pathname === route, { timeout: 15000 });
   await page.waitForLoadState('domcontentloaded');
-  await collapseAiDock(page);
+  if (!keepAiDock) {
+    await collapseAiDock(page);
+  }
 }
 
 async function expectToast(page, expected, checker, checkName) {
@@ -1162,6 +1194,74 @@ async function driveMealRecord(env) {
         `meal row ${expectedRow.no} shows ${part}`,
       );
     }
+  }
+
+  // PR 2 numeric column convention check on 餐费总额（元）
+  const numericAudit = await page.evaluate((tabSelector) => {
+    const root = document.querySelector(tabSelector);
+    if (!root) {
+      return { ok: false, reason: 'active meal tab not found' };
+    }
+    const headers = [...root.querySelectorAll('.vxe-table--header-wrapper th')];
+    const targetTh = headers.find(
+      (th) => th.innerText.replace(/\s+/g, ' ').trim() === '餐费总额（元）',
+    );
+    if (!targetTh) {
+      return { ok: false, reason: 'header 餐费总额（元） not found' };
+    }
+    const colid = targetTh.getAttribute('colid');
+    const headerAlign = getComputedStyle(targetTh).textAlign;
+    const cells = [
+      ...root.querySelectorAll(
+        `.vxe-table--main-wrapper .vxe-body--row td[colid="${colid}"]`,
+      ),
+    ];
+    const cellStats = cells.map((td) => {
+      const style = getComputedStyle(td);
+      return {
+        fontVariantNumeric: style.fontVariantNumeric,
+        text: td.innerText.trim(),
+        textAlign: style.textAlign,
+      };
+    });
+    return {
+      cellStats,
+      colid,
+      headerAlign,
+      ok: true,
+    };
+  }, MEAL_ACTIVE_TAB);
+  checker.assert(
+    numericAudit.ok,
+    'meal ledger numeric column 餐费总额（元） found',
+    numericAudit.reason || numericAudit.colid,
+  );
+  checker.equal(
+    numericAudit.headerAlign,
+    'right',
+    'meal ledger 餐费总额（元） header right-aligned',
+  );
+  checker.assert(
+    Array.isArray(numericAudit.cellStats) && numericAudit.cellStats.length >= 4,
+    'meal ledger 餐费总额（元） body cells present',
+    numericAudit.cellStats?.length,
+  );
+  for (const [idx, cell] of (numericAudit.cellStats ?? []).entries()) {
+    checker.equal(
+      cell.textAlign,
+      'right',
+      `meal ledger amount cell ${idx} right-aligned`,
+    );
+    checker.includes(
+      cell.fontVariantNumeric,
+      'tabular-nums',
+      `meal ledger amount cell ${idx} uses tabular-nums`,
+    );
+    checker.assert(
+      !cell.text.includes('¥') && !cell.text.includes('￥'),
+      `meal ledger amount cell ${idx} omits ¥ prefix`,
+      cell.text,
+    );
   }
   await snap(page, evidenceDir, 'screenshots/meal-record-ledger.png', checker);
 
@@ -2755,9 +2855,343 @@ async function driveWorkLogDetail(env) {
   );
 }
 
+async function driveErpHome(env) {
+  const { backendUrl, checker, evidenceDir, page, token } = env;
+  const overviewDefault = await apiGet(
+    backendUrl,
+    '/admin-api/erp/overview/summary?projectId=900001',
+    token,
+  );
+  const overviewAll = await apiGet(
+    backendUrl,
+    '/admin-api/erp/overview/summary',
+    token,
+  );
+  checker.apiReadbacks.overviewDefault = overviewDefault;
+  checker.apiReadbacks.overviewAll = overviewAll;
+
+  if (new URL(page.url()).pathname !== ROUTES['erp-home']) {
+    await navigateViaSidebar(page, ROUTES['erp-home']);
+  } else {
+    await collapseAiDock(page);
+  }
+  await page
+    .locator('h1')
+    .filter({ hasText: exactMatcher('概览') })
+    .waitFor({ state: 'visible', timeout: 15000 });
+  await page
+    .locator('button')
+    .filter({ hasText: FIXTURE.project.name })
+    .first()
+    .waitFor({ state: 'visible', timeout: 15000 });
+  await waitFor(
+    'erp-home default project overview loaded',
+    async () => {
+      const text = compactText(await page.locator('body').innerText());
+      return (
+        text.includes('(已筛选)') &&
+        text.includes('近 6 个月采购入库（全部项目）') &&
+        text.includes('记工单待确认')
+      );
+    },
+    { timeoutMs: 15000 },
+  );
+  checker.equal(
+    new URL(page.url()).pathname,
+    ROUTES['erp-home'],
+    'reached erp-home overview',
+  );
+
+  const pageText = compactText(await page.locator('body').innerText());
+  const kpi = overviewDefault?.kpi ?? {};
+  const expectedAttendance = Number(kpi.todayAttendance ?? 0);
+  const expectedActiveWorkers = Number(kpi.workerActive ?? 0);
+  checker.includes(pageText, '在建项目 3', 'KPI active projects 3');
+  checker.includes(
+    pageText,
+    '共 3 个，未开工 0 个',
+    'KPI total/not-started projects',
+  );
+  checker.includes(
+    pageText,
+    `今日出勤 ${expectedAttendance} 人`,
+    'KPI today attendance matches API',
+  );
+  checker.includes(
+    pageText,
+    `在职工人 ${expectedActiveWorkers} 人`,
+    'KPI active workers matches API',
+  );
+  checker.includes(
+    pageText,
+    '本月采购入库 ¥0.00',
+    'KPI month purchase in amount ¥0.00',
+  );
+  checker.includes(
+    pageText,
+    '本月每日计量产值 ¥0.00',
+    'KPI month daily measure amount ¥0.00',
+  );
+
+  // Split todo inbox check (finance redline vs business/AI)
+  checker.includes(
+    pageText,
+    '待人工确认（财务红线）',
+    'finance redline todo column visible',
+  );
+  checker.includes(
+    pageText,
+    '业务待办与 AI 待复核',
+    'business/AI todo column visible',
+  );
+  const financeSection = page
+    .locator('div')
+    .filter({ hasText: '待人工确认（财务红线）' })
+    .filter({ hasText: '当前无待处理项' })
+    .first();
+  checker.assert(
+    (await financeSection.count()) > 0,
+    'finance redline column shows 当前无待处理项 on clean seed',
+    'visible',
+  );
+  const workLogTodoBtn = page
+    .locator('button')
+    .filter({ hasText: '记工单待确认' })
+    .first();
+  checker.includes(
+    compactText(await workLogTodoBtn.innerText()),
+    '1',
+    'WORK_LOG_PENDING todo tag shows 1',
+  );
+
+  // Expand / collapse zero-count todos
+  const expandZerosBtn = page
+    .locator('button')
+    .filter({ hasText: '展开全部（' })
+    .first();
+  await expandZerosBtn.waitFor({ state: 'visible', timeout: 5000 });
+  await expandZerosBtn.click();
+  await page
+    .locator('button')
+    .filter({ hasText: exactMatcher('收起零项') })
+    .waitFor({ state: 'visible', timeout: 5000 });
+  const expandedText = compactText(await page.locator('body').innerText());
+  checker.includes(
+    expandedText,
+    '付款待审批/过账',
+    'zero-count finance todo visible after expand',
+  );
+  checker.includes(
+    expandedText,
+    'AI 录入待复核',
+    'zero-count AI todo visible after expand',
+  );
+  await page
+    .locator('button')
+    .filter({ hasText: exactMatcher('收起零项') })
+    .click();
+  await page
+    .locator('button')
+    .filter({ hasText: '展开全部（' })
+    .waitFor({ state: 'visible', timeout: 5000 });
+
+  // Projects table & default project marker
+  for (const projectName of [
+    FIXTURE.project.name,
+    FIXTURE.emptyProject.name,
+    FIXTURE.fullMonthProject.name,
+  ]) {
+    checker.includes(
+      pageText,
+      projectName,
+      `overview projects table lists ${projectName}`,
+    );
+  }
+  checker.includes(
+    compactText(
+      await page
+        .locator('button')
+        .filter({ hasText: FIXTURE.project.name })
+        .first()
+        .innerText(),
+    ),
+    '(已筛选)',
+    'default project marked (已筛选) on entry',
+  );
+  checker.includes(
+    pageText,
+    '近 6 个月采购入库（全部项目）',
+    'chart title notes 全部项目 when filtered to single project',
+  );
+  checker.includes(pageText, '甲供有货品项', 'owner A stock card visible');
+  checker.includes(pageText, '自购有货品项', 'owner B stock card visible');
+  checker.includes(pageText, '快捷入口', 'quick entries section visible');
+  await snap(page, evidenceDir, 'screenshots/erp-home-overview.png', checker);
+
+  // Filter to empty project via table click
+  const emptyOverview = await apiGet(
+    backendUrl,
+    '/admin-api/erp/overview/summary?projectId=900002',
+    token,
+  );
+  checker.apiReadbacks.overviewEmpty = emptyOverview;
+  const emptyWorkLogPending = (emptyOverview?.todos ?? []).find(
+    (item) => item.key === 'WORK_LOG_PENDING',
+  )?.count;
+  checker.equal(
+    Number(emptyWorkLogPending ?? -1),
+    0,
+    'API WORK_LOG_PENDING is 0 for empty project 900002',
+  );
+
+  const emptyProjectBtn = page
+    .locator('table button')
+    .filter({ hasText: FIXTURE.emptyProject.name })
+    .first();
+  await emptyProjectBtn.click();
+  await waitFor(
+    'overview filtered to empty project',
+    async () => {
+      const btnText = compactText(await emptyProjectBtn.innerText());
+      const bodyText = compactText(await page.locator('body').innerText());
+      return (
+        btnText.includes('(已筛选)') && !bodyText.includes('记工单待确认')
+      );
+    },
+    { timeoutMs: 10000 },
+  );
+  checker.assert(
+    true,
+    'switching to empty project hides WORK_LOG_PENDING todo',
+    FIXTURE.emptyProject.name,
+  );
+
+  // Click empty project again to clear filter (all projects)
+  await emptyProjectBtn.click();
+  await waitFor(
+    'overview cleared to all projects',
+    async () => {
+      const bodyText = compactText(await page.locator('body').innerText());
+      return (
+        !bodyText.includes('(已筛选)') &&
+        !bodyText.includes('近 6 个月采购入库（全部项目）') &&
+        bodyText.includes('记工单待确认')
+      );
+    },
+    { timeoutMs: 10000 },
+  );
+  checker.assert(
+    true,
+    'clearing project filter restores all-projects chart title and todo',
+    'all projects',
+  );
+
+  // Restore default project filter
+  await page
+    .locator('table button')
+    .filter({ hasText: FIXTURE.project.name })
+    .first()
+    .click();
+  await waitFor(
+    'overview restored to default project',
+    async () => {
+      const btnText = compactText(
+        await page
+          .locator('table button')
+          .filter({ hasText: FIXTURE.project.name })
+          .first()
+          .innerText(),
+      );
+      return btnText.includes('(已筛选)');
+    },
+    { timeoutMs: 10000 },
+  );
+
+  // PR 4: AI assistant context bar & route-aware quick prompts (no LLM required)
+  await ensureAiDockState(page, true);
+  const dock = page.locator('[data-layout-region="ai-assistant-dock"]').first();
+  await waitFor(
+    'AI assistant context summary populated on erp-home',
+    async () => {
+      const text = compactText(await dock.innerText());
+      return text.includes(`当前上下文：${FIXTURE.project.name} · 概览`);
+    },
+    { timeoutMs: 10000 },
+  );
+  checker.includes(
+    compactText(await dock.innerText()),
+    `当前上下文：${FIXTURE.project.name} · 概览`,
+    'AI context bar tracks default project and route title on erp-home',
+  );
+  const contextCheckbox = dock
+    .locator('label')
+    .filter({ hasText: '附带当前页上下文' })
+    .locator('input[type="checkbox"]')
+    .first();
+  checker.assert(
+    await contextCheckbox.isChecked(),
+    '附带当前页上下文 checked by default',
+    'checked',
+  );
+  checker.includes(
+    compactText(await dock.innerText()),
+    '在建项目概况',
+    'default quick prompt 在建项目概况 visible',
+  );
+  checker.includes(
+    compactText(await dock.innerText()),
+    '我的待办指引',
+    'default quick prompt 我的待办指引 visible',
+  );
+  await snap(page, evidenceDir, 'screenshots/erp-home-ai-context.png', checker);
+
+  // Navigate to daily-record while keeping AI dock open to verify route-aware prompts
+  await navigateViaSidebar(page, ROUTES['daily-record'], { keepAiDock: true });
+  await page
+    .locator('.daily-record-page')
+    .waitFor({ state: 'visible', timeout: 15000 });
+  await waitFor(
+    'AI assistant context updates for daily-record',
+    async () => {
+      const text = compactText(await dock.innerText());
+      return (
+        text.includes('每日考勤餐费') &&
+        text.includes('核对考勤餐费') &&
+        text.includes('登记今日打卡(带图)')
+      );
+    },
+    { timeoutMs: 10000 },
+  );
+  checker.assert(
+    true,
+    'AI context bar and quick prompts switch for /erp/labor/daily-record',
+    '每日考勤餐费',
+  );
+  const imgPromptBtn = dock
+    .locator('button')
+    .filter({ hasText: '登记今日打卡(带图)' })
+    .first();
+  await imgPromptBtn.click();
+  const textarea = dock.locator('textarea').first();
+  checker.equal(
+    await textarea.inputValue(),
+    '请按默认流程登记今日打卡',
+    'image quick prompt fills textarea without auto-send',
+  );
+  checker.includes(
+    compactText(await dock.innerText()),
+    '请粘贴或点击回形针上传今日打卡合照后再发送',
+    'image quick prompt displays upload hint',
+  );
+  await dock.locator('button[aria-label="关闭图片提示"]').click();
+  await textarea.fill('');
+  await ensureAiDockState(page, false);
+}
+
 const FEATURE_DRIVERS = {
   'attendance-meal-matrix': driveAttendanceMealMatrix,
   'daily-record': driveDailyRecord,
+  'erp-home': driveErpHome,
   'meal-record': driveMealRecord,
   'work-log-detail': driveWorkLogDetail,
 };

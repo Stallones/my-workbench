@@ -139,7 +139,7 @@ function printUsage() {
       '  cleanup --run-id <id>',
       '  prove [--run-id <id>] [--feature <name|all>] [--skip-build]',
       '',
-      'Supported feature drivers: attendance-meal-matrix, daily-record, meal-record, work-log-detail',
+      'Supported feature drivers: erp-home, attendance-meal-matrix, daily-record, meal-record, work-log-detail',
       '',
     ].join('\n'),
   );
@@ -1241,6 +1241,39 @@ async function runDoctor(runId) {
     probeLoginPage(manifest.urls.frontend),
   );
 
+  await record('aiOperatorRedline', async () => {
+    const count = Number(
+      await dbQuery(
+        runId,
+        manifest,
+        [
+          'SELECT COUNT(*)',
+          'FROM system_role_menu rm',
+          'JOIN system_role r ON r.id = rm.role_id',
+          'JOIN system_menu m ON m.id = rm.menu_id',
+          "WHERE r.code = 'ai_operator'",
+          '  AND r.deleted = 0',
+          '  AND m.deleted = 0',
+          '  AND rm.deleted = 0',
+          '  AND m.permission IN (',
+          "    'erp:meal-record:confirm',",
+          "    'erp:meal-record:unconfirm',",
+          "    'erp:meal-record:delete',",
+          "    'erp:construction-log:delete',",
+          "    'erp:purchase-order:update-status',",
+          "    'erp:purchase-in:update-status'",
+          '  )',
+        ].join('\n'),
+      ),
+    );
+    if (!Number.isInteger(count) || count !== 0) {
+      throw new Error(
+        `Expected 0 active forbidden ai_operator grants (V78 redline), found ${count}.`,
+      );
+    }
+    return { forbiddenGrants: 0 };
+  });
+
   const summary = {
     checkedAt: new Date().toISOString(),
     checks,
@@ -1615,6 +1648,7 @@ function featureListFromOptions(options) {
     : 'attendance-meal-matrix';
   if (requested === 'all') {
     return [
+      'erp-home',
       'attendance-meal-matrix',
       'meal-record',
       'daily-record',

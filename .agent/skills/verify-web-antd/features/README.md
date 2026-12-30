@@ -7,7 +7,7 @@ This directory is the maintained source for verifying user-facing labor flows in
 - Start a fresh isolated run with `node .agent/skills/verify-web-antd/scripts/verify.mjs launch --run-id <run-id>` (or `prove`); a run is driveable only when `run.json` has `status: "ready"` and `doctor` reports `ok: true`.
 - Use a unique run ID; `launch` refuses to reuse an existing `.local/verification/<run-id>/run.json`.
 - The run uses its own PostgreSQL and Redis containers, backend on a free `127.0.0.1` port, and Vite dev server on a free `127.0.0.1` port. Nothing connects to production or shared containers.
-- Credentials come from `VERIFY_USERNAME` / `VERIFY_PASSWORD` or `frontend/apps/web-antd/.env.development`; real login must have all `REQUIRED_PERMISSIONS` from `.agent/skills/verify-web-antd/scripts/lib.mjs` (matrix, daily labor, meal record query/create/update/confirm/unconfirm, payable query/return, payroll, project cost, work log query/create/update/confirm/void).
+- Credentials come from `VERIFY_USERNAME` / `VERIFY_PASSWORD` or `frontend/apps/web-antd/.env.development`; real login must have all `REQUIRED_PERMISSIONS` from `.agent/skills/verify-web-antd/scripts/lib.mjs` (project, stock, matrix, daily labor, meal record query/create/update/confirm/unconfirm, payable query/return, payroll, project cost, work log query/create/update/confirm/void).
 - The deterministic seed (`scripts/seed.sql`) creates:
   - Projects: `900001` `验收项目 2026年11月` (default, `2026-11-01` to `2026-11-30`), `900002` `验收空项目 2026年11月`, and `900003` `验收整月项目 2026年12月` (`2026-12-01` to `2026-12-31`, 31-day layout fixture).
   - Workers: `验收甲` (`900101`, daily wage 300), `验收乙` (`900102`, 270), `验收丙` (`900103`, 240), `验收丁` (`900104`, left before November), `验收戊` (`900105`, enters `2026-11-12`), and `验收全月` (`900106`, enters `2026-12-01`).
@@ -59,8 +59,9 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 
 ## Features
 
+- [ERP overview and AI assistant context](./erp-home.md) — KPI cards, split todo inbox (finance redline vs business/AI), zero-count toggle, project filter toggle, stock/quick-entry cards, and AI dock live context/route quick prompts (no LLM required).
 - [Attendance and meal matrix](./attendance-meal-matrix.md) — five amount-free summary cards, two-row color-coded cells, detail dialog, search, filters, empty project, month bounds, 31-day no-horizontal-scroll layout, and API readback.
-- [Meal ledger](./meal-record.md) — two-tab ledger (`餐费明细` and `餐费汇总单`), item/settlement drawers, `编辑` navigation into daily record, confirm into `CFHZ` meal settlement + `MEAL_SETTLEMENT` project cost, and `去应付台账` return via `/erp/finance/payable-hub?tab=payable` modal with cost reversal and soft-delete.
+- [Meal ledger](./meal-record.md) — two-tab ledger (`餐费明细` and `餐费汇总单`), numeric column alignment/`tabular-nums`/no-`¥` check, item/settlement drawers, `编辑` navigation into daily record, confirm into `CFHZ` meal settlement + `MEAL_SETTLEMENT` project cost, and `去应付台账` return via `/erp/finance/payable-hub?tab=payable` modal with cost reversal and soft-delete.
 - [Daily attendance and meal record](./daily-record.md) — date-based attendance entry and lock, `前往工单详情` navigation, lunch draft save (status 0, 0 project cost rows), `删除草稿` visibility, and `前往餐费台账` navigation.
 - [Work log detail](./work-log-detail.md) — stage views, fixture detail, confirm into draft project payroll, return to draft with payroll removal, and daily-record unlock.
-- Cross-feature order: `daily-record` must run before `work-log-detail` for `work-log-detail` to exercise the `2026-11-09` created log; standalone `work-log-detail` exercises seed fixture `WGVERIFY-WL-20261110` (`2026-11-10`).
+- Cross-feature order: `erp-home` runs first on the untouched seed; `daily-record` must run before `work-log-detail` for `work-log-detail` to exercise the `2026-11-09` created log (standalone `work-log-detail` exercises seed fixture `WGVERIFY-WL-20261110` on `2026-11-10`).

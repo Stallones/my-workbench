@@ -5,7 +5,7 @@
 ## Sub-features
 
 - `meal-summary` shows 4 records, 8 portions (4 lunch / 4 dinner), `¥186.00` total, `¥116.00` pending (`待入应付总额`), and `¥70.00` confirmed (`已入应付总额`).
-- `meal-rows` renders the four fixture records with date, meal type, unit price, total, status (`草稿`/`已入应付`), and legacy direct-confirm tag (`历史直进`) for confirmed seed fixtures with `settlement_id = NULL`.
+- `meal-rows` renders the four fixture records with date, meal type, unit price, total, status (`草稿`/`已入应付`), and legacy direct-confirm tag (`历史直进`) for confirmed seed fixtures with `settlement_id = NULL`. Also checks the PR 2 numeric column convention on `餐费总额（元）` (right-aligned header and cells, `tabular-nums`, no `¥` prefix inside table cells).
 - `meal-detail` opens `餐费记录明细` by clicking the record number link `WGVERIFY-CF-20261110-L` and shows its two worker items.
 - `meal-entry-link` navigates from `编辑` to `/erp/labor/daily-record` in the meal task for the same date, meal type, and project.
 - `meal-confirm` confirms `WGVERIFY-CF-20261110-L` into a `CFHZ` meal settlement (`erp_meal_settlement`), sets record status 10 / `confirmTime` / `settlementId` / `settlementNo`, and creates one `MEAL_SETTLEMENT` project cost row of `66` with direction `1`.
@@ -39,6 +39,7 @@ Preconditions:
   - `WGVERIFY-CF-20261110-L`: `2026-11-10`, `中餐`, `22.00`, `66.00`, `草稿`.
   - `WGVERIFY-CF-20261102-D`: `2026-11-02`, `晚餐`, `25.00`, `50.00`, `草稿`.
   - `WGVERIFY-CF-20261102-L`: `2026-11-02`, `中餐`, `20.00`, `20.00`, `已入应付`, `历史直进`.
+- **Check numeric column formatting.** In `MEAL_ACTIVE_TAB`, locate header `餐费总额（元）` by text and match its `colid` body cells; assert header and body `textAlign === 'right'`, body `fontVariantNumeric` contains `tabular-nums`, and no cell text contains `¥` or `￥`.
 - **Capture the ledger.** Screenshot `screenshots/meal-record-ledger.png`.
 - **Follow `编辑`.** Click fixed-right `编辑` for `WGVERIFY-CF-20261110-L` in `MEAL_ACTIVE_TAB`. Wait for `/erp/labor/daily-record` with `projectId=900001`, `date=2026-11-10`, `mealType=LUNCH`, and `task=meal`; verify date input `2026-11-10`, `中餐：草稿（可编辑）`, and `单号：WGVERIFY-CF-20261110-L`. Capture `screenshots/meal-record-entry-link.png`, then return to `/erp/labor/meal-record` via the sidebar.
 - **Inspect the detail drawer.** Click the `WGVERIFY-CF-20261110-L` link button in its main row. `div[role="dialog"].z-popup` containing `餐费记录明细` appears with 2 item rows and text including `WGVERIFY-CF-20261110-L`, `2026-11-10`, `验收项目 2026年11月`, `中餐`, `66.00`, `验收甲`, `验收乙`, `22.00`, and `44.00`. Capture `screenshots/meal-record-detail.png`, close with `取 消`.

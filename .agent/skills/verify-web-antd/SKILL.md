@@ -7,8 +7,9 @@ description: "Launch, inspect, and drive the web-antd ERP application (Vue 3 + A
 
 `verify-web-antd` is the project-local, agent-agnostic control skill for the primary surface of this repo: the single front end at `frontend/apps/web-antd`, talking to the real Spring Boot backend, PostgreSQL, and Redis. It runs an isolated local stack per run ID, seeds deterministic ERP labor fixtures, drives real browser journeys with Playwright, records UI/API/DB evidence, and cleans up without deleting evidence.
 
-Use it for changes in the ERP labor flows covered by the feature map:
+Use it for changes in the ERP overview and labor flows covered by the feature map:
 
+- 概览与 AI 助手上下文 (`/erp/home`)
 - 考勤就餐汇总 (`/erp/labor/attendance-meal-matrix`)
 - 餐费台账 (`/erp/labor/meal-record`)
 - 每日考勤餐费 (`/erp/labor/daily-record`)
@@ -57,7 +58,7 @@ Run one read-only check whenever an instance looks off or before driving:
 node .agent/skills/verify-web-antd/scripts/verify.mjs doctor --run-id <run-id>
 ```
 
-`doctor` never re-seeds or mutates the app. It writes `doctor.json` and fails nonzero if any of these 15 checks fail:
+`doctor` never re-seeds or mutates the app. It writes `doctor.json` and fails nonzero if any of these 16 checks fail:
 
 | Check | What it proves |
 | :--- | :--- |
@@ -76,6 +77,7 @@ node .agent/skills/verify-web-antd/scripts/verify.mjs doctor --run-id <run-id>
 | `realLoginAndPermissions` | Real API login succeeds and the user has all required ERP permissions from `.agent/skills/verify-web-antd/scripts/lib.mjs` (`REQUIRED_PERMISSIONS`). |
 | `frontendHttp` | `GET /` returns HTTP 200 and contains `id="app"`. |
 | `browserLoginProbe` | Headless Chromium renders the login page with username, password, and login button visible. |
+| `aiOperatorRedline` | Read-only SQL verifies role `ai_operator` holds `0` active grants for the 6 permissions revoked in V78 (`erp:meal-record:confirm`, `erp:meal-record:unconfirm`, `erp:meal-record:delete`, `erp:construction-log:delete`, `erp:purchase-order:update-status`, `erp:purchase-in:update-status`). |
 
 If `fixtureSeed` fails, run `seed --run-id <run-id>` (see Helpers) or launch a fresh run. `seed` upserts fixture rows; it does not undo arbitrary mutations, so a fresh run ID is safest for a clean baseline.
 
@@ -91,10 +93,11 @@ node .agent/skills/verify-web-antd/scripts/verify.mjs drive --run-id <run-id> --
 
 `--feature` accepts a comma-separated list; it defaults to `attendance-meal-matrix`. `all` drives in this order:
 
-1. `attendance-meal-matrix`
-2. `meal-record`
-3. `daily-record`
-4. `work-log-detail`
+1. `erp-home`
+2. `attendance-meal-matrix`
+3. `meal-record`
+4. `daily-record`
+5. `work-log-detail`
 
 The order matters: `daily-record` creates the `2026-11-09` work log (status 5, total 435) and draft lunch meal (status 0, total 66); `work-log-detail` prefers that `2026-11-09` log when present and otherwise falls back to seed fixture `WGVERIFY-WL-20261110` (`2026-11-10`, total 470). Thus `work-log-detail` run alone proves the seed-fixture path, while `daily-record` followed by `work-log-detail` proves the cross-feature unlock path.
 
@@ -108,8 +111,9 @@ The driver:
 
 Feature recipes:
 
+- [ERP overview and AI assistant context](./features/erp-home.md) — KPI cards, split todo inbox (finance redline vs business/AI), zero-count toggle, project filter toggle, stock/quick entries, and AI dock live context/route quick prompts (no LLM required).
 - [Attendance and meal matrix](./features/attendance-meal-matrix.md) — amount-free attendance/hours/overtime/meal cards, color-coded two-row cells, detail, search, filters, empty project, month bounds, 31-day no-horizontal-scroll layout, API readback.
-- [Meal ledger](./features/meal-record.md) — two-tab ledger (`餐费明细` + `餐费汇总单`), item/settlement drawers, `编辑` cross-link, confirm into `CFHZ` meal settlement + `MEAL_SETTLEMENT` project cost, `去应付台账` handoff to `/erp/finance/payable-hub?tab=payable` for reason-required return reversal and soft-delete.
+- [Meal ledger](./features/meal-record.md) — two-tab ledger (`餐费明细` + `餐费汇总单`), numeric column alignment/`tabular-nums`/no-`¥` check, item/settlement drawers, `编辑` cross-link, confirm into `CFHZ` meal settlement + `MEAL_SETTLEMENT` project cost, `去应付台账` handoff to `/erp/finance/payable-hub?tab=payable` for reason-required return reversal and soft-delete.
 - [Daily attendance and meal record](./features/daily-record.md) — attendance capture/lock, `前往工单详情` cross-link, draft meal save (0 cost rows), `前往餐费台账` cross-link.
 - [Work log detail](./features/work-log-detail.md) — stage list, fixture inspection, confirm into draft project payroll, return to draft, payroll removal, daily-record unlock.
 
@@ -123,7 +127,7 @@ Expected files:
 - `build.json` — backend build result (or `skipped: true` with jar size/mtime) and latest migration file.
 - `launch.json` — readiness summary returned by `launch`.
 - `seed.json` — deterministic fixture summary and row counts.
-- `doctor.json` — all 15 check results and failures.
+- `doctor.json` — all 16 check results and failures.
 - `drive.json` — per-feature results: `ok`, `checks` (name, actual, expected/missing detail, `ok`), `apiReadbacks`, `dbChecks`, `screenshots`, `knownProductIssues` (currently `[]`), timestamps, and any `error`.
 - `cleanup.json` — cleanup result: `ok`, `containersRemaining`, `processesRemaining`, `evidencePreserved`, `rawDirRemoved`, removed containers/volumes, errors.
 - `logs-sanitized.txt` — sanitized tails of build, backend console/app, and Vite logs; passwords, tokens, cookies, and secrets are redacted.
