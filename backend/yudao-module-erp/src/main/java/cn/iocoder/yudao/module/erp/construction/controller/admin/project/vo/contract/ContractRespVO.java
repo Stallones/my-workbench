@@ -48,6 +48,22 @@ public class ContractRespVO {
     @Schema(description = "相对方名称", example = "某某建设集团")
     private String partyName;
 
+    @Schema(description = "发包方（手填）", example = "某某建设有限公司")
+    @ExcelProperty("发包方")
+    private String employerName;
+
+    @Schema(description = "承包方（手填）", example = "某某施工有限公司")
+    @ExcelProperty("承包方")
+    private String contractorName;
+
+    @Schema(description = "合同签订地点", example = "上海市浦东新区")
+    @ExcelProperty("签订地点")
+    private String signLocation;
+
+    @Schema(description = "税点（%），0~100", example = "9.00")
+    @ExcelProperty("税点(%)")
+    private BigDecimal taxPercent;
+
     @Schema(description = "合同名称", requiredMode = Schema.RequiredMode.REQUIRED, example = "某某工程业主合同")
     @ExcelProperty("合同名称")
     private String name;

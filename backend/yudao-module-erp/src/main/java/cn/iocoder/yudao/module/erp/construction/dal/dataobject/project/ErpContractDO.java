@@ -1,7 +1,9 @@
 package cn.iocoder.yudao.module.erp.construction.dal.dataobject.project;
 
 import cn.iocoder.yudao.framework.mybatis.core.dataobject.BaseDO;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.KeySequence;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.*;
@@ -45,6 +47,7 @@ public class ErpContractDO extends BaseDO {
      *
      * 关联 {@link #getId()}，必须属于同一项目
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long parentContractId;
     /**
      * 合同类型
@@ -66,6 +69,26 @@ public class ErpContractDO extends BaseDO {
      * 业主合同的甲方即项目主体，可为空
      */
     private Long partyId;
+    /**
+     * 发包方（手填）
+     */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String employerName;
+    /**
+     * 承包方（手填）
+     */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String contractorName;
+    /**
+     * 合同签订地点
+     */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String signLocation;
+    /**
+     * 税点（百分比 0~100）
+     */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private BigDecimal taxPercent;
     /**
      * 合同名称
      */
@@ -95,14 +118,17 @@ public class ErpContractDO extends BaseDO {
     /**
      * 开始日期
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDate startDate;
     /**
      * 结束日期
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDate endDate;
     /**
      * 签订日期
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDate signDate;
     /**
      * 合同状态
@@ -113,6 +139,7 @@ public class ErpContractDO extends BaseDO {
     /**
      * 付款条款
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String paymentTerms;
     /**
      * 付款账期天数（应收到期日兜底 = 计量日 + paymentDays）
@@ -121,10 +148,12 @@ public class ErpContractDO extends BaseDO {
     /**
      * 合同文件地址
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String fileUrl;
     /**
      * 备注
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String remark;
 
 }

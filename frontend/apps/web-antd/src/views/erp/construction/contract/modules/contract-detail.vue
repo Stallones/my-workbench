@@ -24,29 +24,12 @@ const getTitle = computed(() =>
   contract.value?.name ? `合同详情 - ${contract.value.name}` : '合同详情',
 );
 
-/** 业主/补充合同：甲方即本项目主体 */
-function isOwnerPartyContract(data: ErpConstructionProjectApi.Contract) {
-  return data.contractType === 'OWNER' || data.contractType === 'SUPPLEMENT';
-}
-
-function getPartyTypeName(data: ErpConstructionProjectApi.Contract) {
-  if (isOwnerPartyContract(data)) {
-    return '甲方';
+function formatTaxPercent(value?: null | number | string) {
+  if (value === null || value === undefined || value === '') {
+    return '-';
   }
-  if (data.contractType === 'SUPPLIER' || data.contractType === 'LEASE') {
-    return '供应商';
-  }
-  return '-';
-}
-
-function getPartyName(data: ErpConstructionProjectApi.Contract) {
-  if (isOwnerPartyContract(data)) {
-    return '甲方（本项目）';
-  }
-  if (data.contractType === 'SUPPLIER' || data.contractType === 'LEASE') {
-    return data.partyName || '-';
-  }
-  return '-';
+  const num = Number(value);
+  return Number.isFinite(num) ? `${num.toFixed(2)}%` : '-';
 }
 
 function useDetailSchema(): VbenFormSchema[] {
@@ -62,6 +45,11 @@ function useDetailSchema(): VbenFormSchema[] {
       component: 'Input',
     },
     {
+      fieldName: 'projectNameText',
+      label: '所属项目',
+      component: 'Input',
+    },
+    {
       fieldName: 'contractType',
       label: '合同类型',
       component: 'Select',
@@ -70,13 +58,31 @@ function useDetailSchema(): VbenFormSchema[] {
       },
     },
     {
-      fieldName: 'partyTypeName',
-      label: '对方类型',
+      fieldName: 'parentContractNoText',
+      label: '父合同',
       component: 'Input',
     },
     {
-      fieldName: 'partyNameText',
-      label: '合同对方',
+      fieldName: 'status',
+      label: '合同状态',
+      component: 'Select',
+      componentProps: {
+        options: getDictOptions(ERP_PROJECT_DICT.CONTRACT_STATUS, 'number'),
+      },
+    },
+    {
+      fieldName: 'employerNameText',
+      label: '发包方',
+      component: 'Input',
+    },
+    {
+      fieldName: 'contractorNameText',
+      label: '承包方',
+      component: 'Input',
+    },
+    {
+      fieldName: 'signLocationText',
+      label: '合同签订地点',
       component: 'Input',
     },
     {
@@ -90,6 +96,16 @@ function useDetailSchema(): VbenFormSchema[] {
       component: 'Input',
     },
     {
+      fieldName: 'taxPercentText',
+      label: '税点',
+      component: 'Input',
+    },
+    {
+      fieldName: 'signDateText',
+      label: '签订日期',
+      component: 'Input',
+    },
+    {
       fieldName: 'startDateText',
       label: '开始日期',
       component: 'Input',
@@ -100,11 +116,12 @@ function useDetailSchema(): VbenFormSchema[] {
       component: 'Input',
     },
     {
-      fieldName: 'status',
-      label: '状态',
-      component: 'Select',
+      fieldName: 'paymentTermsText',
+      label: '付款条件',
+      component: 'Textarea',
+      formItemClass: 'col-span-2',
       componentProps: {
-        options: getDictOptions(ERP_PROJECT_DICT.CONTRACT_STATUS, 'number'),
+        rows: 2,
       },
     },
     {
@@ -150,12 +167,18 @@ const [Modal, modalApi] = useVbenModal({
       contract.value = await getContract(data.id);
       await formApi.setValues({
         ...contract.value,
-        partyTypeName: getPartyTypeName(contract.value),
-        partyNameText: getPartyName(contract.value),
+        projectNameText: contract.value.projectName || '-',
+        parentContractNoText: contract.value.parentContractNo || '-',
+        employerNameText: contract.value.employerName || '-',
+        contractorNameText: contract.value.contractorName || '-',
+        signLocationText: contract.value.signLocation || '-',
         contractAmountText: formatMoney(contract.value.contractAmount),
         retentionRateText: formatPercent(contract.value.retentionRate),
+        taxPercentText: formatTaxPercent(contract.value.taxPercent),
+        signDateText: toDateString(contract.value.signDate) ?? '-',
         startDateText: toDateString(contract.value.startDate) ?? '-',
         endDateText: toDateString(contract.value.endDate) ?? '-',
+        paymentTermsText: contract.value.paymentTerms || '-',
       });
     } finally {
       modalApi.unlock();

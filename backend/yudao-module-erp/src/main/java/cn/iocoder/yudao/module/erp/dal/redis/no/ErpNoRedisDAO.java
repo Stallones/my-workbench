@@ -207,7 +207,8 @@ public class ErpNoRedisDAO {
             Map.entry(CHANGE_ORDER_NO_PREFIX, new String[]{"erp_eng_change_order", "no"}),
             Map.entry(REWORK_NO_PREFIX, new String[]{"erp_eng_rework", "no"}),
             Map.entry(MEAL_RECORD_NO_PREFIX, new String[]{"erp_meal_record", "no"}),
-            Map.entry(MEAL_SETTLEMENT_NO_PREFIX, new String[]{"erp_meal_settlement", "no"})
+            Map.entry(MEAL_SETTLEMENT_NO_PREFIX, new String[]{"erp_meal_settlement", "no"}),
+            Map.entry(CONTRACT_NO_PREFIX, new String[]{"erp_contract", "no"})
     );
 
     @Resource

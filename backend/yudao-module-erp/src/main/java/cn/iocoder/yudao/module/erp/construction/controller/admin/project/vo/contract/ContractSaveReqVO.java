@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.erp.construction.controller.admin.project.vo.con
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -34,6 +35,21 @@ public class ContractSaveReqVO {
 
     @Schema(description = "相对方编号", example = "2048")
     private Long partyId;
+
+    @Schema(description = "发包方（手填）", example = "某某建设有限公司")
+    @Size(max = 128, message = "发包方长度不能超过 128 个字符")
+    private String employerName;
+
+    @Schema(description = "承包方（手填）", example = "某某施工有限公司")
+    @Size(max = 128, message = "承包方长度不能超过 128 个字符")
+    private String contractorName;
+
+    @Schema(description = "合同签订地点", example = "上海市浦东新区")
+    @Size(max = 255, message = "合同签订地点长度不能超过 255 个字符")
+    private String signLocation;
+
+    @Schema(description = "税点（%），0~100", example = "9.00")
+    private BigDecimal taxPercent;
 
     @Schema(description = "合同名称", requiredMode = Schema.RequiredMode.REQUIRED, example = "某某工程业主合同")
     @NotEmpty(message = "合同名称不能为空")

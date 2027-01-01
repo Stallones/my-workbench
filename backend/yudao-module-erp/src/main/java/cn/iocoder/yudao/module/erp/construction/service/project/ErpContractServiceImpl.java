@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.erp.construction.service.project;
 
 import cn.hutool.core.collection.CollUtil;
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
@@ -48,6 +49,7 @@ public class ErpContractServiceImpl implements ErpContractService {
      * 付款账期默认天数，与 erp_contract.payment_days 列的默认值保持一致
      */
     private static final int DEFAULT_PAYMENT_DAYS = 30;
+    private static final BigDecimal MAX_TAX_PERCENT = new BigDecimal("100");
 
     @Resource
     private ErpContractMapper contractMapper;
@@ -68,12 +70,27 @@ public class ErpContractServiceImpl implements ErpContractService {
     public Long createContract(ContractSaveReqVO createReqVO) {
         // 1. 校验合同字段、项目、父合同、相对方
         validateContractFields(createReqVO);
-        projectService.validateProjectExists(createReqVO.getProjectId());
+        projectService.validateConstructionProject(createReqVO.getProjectId());
         validateParentContract(createReqVO);
         validateParty(createReqVO);
-        // 2. 插入：编号由后端生成，忽略请求传入值；账期天数缺省 30
+        // 2. 插入：编号由后端生成，忽略请求传入值；缺省字段补默认值
         ErpContractDO contract = BeanUtils.toBean(createReqVO, ErpContractDO.class);
         contract.setNo(noRedisDAO.generate(ErpNoRedisDAO.CONTRACT_NO_PREFIX));
+        contract.setEmployerName(StrUtil.trimToNull(contract.getEmployerName()));
+        contract.setContractorName(StrUtil.trimToNull(contract.getContractorName()));
+        contract.setSignLocation(StrUtil.trimToNull(contract.getSignLocation()));
+        if (contract.getContractAmount() == null) {
+            contract.setContractAmount(BigDecimal.ZERO);
+        }
+        if (contract.getRetentionRate() == null) {
+            contract.setRetentionRate(BigDecimal.ZERO);
+        }
+        if (contract.getInvoiceRequired() == null) {
+            contract.setInvoiceRequired(Boolean.FALSE);
+        }
+        if (contract.getPricingMethod() == null) {
+            contract.setPricingMethod(ContractPricingMethodEnum.BOQ.getMethod());
+        }
         if (contract.getPaymentDays() == null) {
             contract.setPaymentDays(DEFAULT_PAYMENT_DAYS);
         }
@@ -88,7 +105,7 @@ public class ErpContractServiceImpl implements ErpContractService {
         ErpContractDO oldContract = validateContractExists(updateReqVO.getId());
         // 2. 校验合同字段、项目、父合同、相对方
         validateContractFields(updateReqVO);
-        projectService.validateProjectExists(updateReqVO.getProjectId());
+        projectService.validateConstructionProject(updateReqVO.getProjectId());
         validateParentContract(updateReqVO);
         validateParty(updateReqVO);
         // 3. 存在子合同时，不允许变更所属项目（避免子合同与父合同跨项目）
@@ -108,6 +125,15 @@ public class ErpContractServiceImpl implements ErpContractService {
         // 4. 更新：编号不允许修改，置空后 updateById 会保留数据库原值
         ErpContractDO updateObj = BeanUtils.toBean(updateReqVO, ErpContractDO.class);
         updateObj.setNo(null);
+        updateObj.setEmployerName(StrUtil.trimToNull(updateObj.getEmployerName()));
+        updateObj.setContractorName(StrUtil.trimToNull(updateObj.getContractorName()));
+        updateObj.setSignLocation(StrUtil.trimToNull(updateObj.getSignLocation()));
+        if (updateObj.getContractAmount() == null) {
+            updateObj.setContractAmount(BigDecimal.ZERO);
+        }
+        if (updateObj.getRetentionRate() == null) {
+            updateObj.setRetentionRate(BigDecimal.ZERO);
+        }
         contractMapper.updateById(updateObj);
         // 5. 状态变更时记录单据事件
         if (updateReqVO.getStatus() != null && !Objects.equals(oldContract.getStatus(), updateReqVO.getStatus())) {
@@ -247,6 +273,12 @@ public class ErpContractServiceImpl implements ErpContractService {
         if (retentionRate != null && (retentionRate.compareTo(BigDecimal.ZERO) < 0
                 || retentionRate.compareTo(BigDecimal.ONE) > 0)) {
             throw exception(CONTRACT_RETENTION_RATE_INVALID);
+        }
+        // 税点（百分比）必须在 0 到 100 之间
+        BigDecimal taxPercent = reqVO.getTaxPercent();
+        if (taxPercent != null && (taxPercent.compareTo(BigDecimal.ZERO) < 0
+                || taxPercent.compareTo(MAX_TAX_PERCENT) > 0)) {
+            throw exception(CONTRACT_TAX_PERCENT_INVALID);
         }
     }
 

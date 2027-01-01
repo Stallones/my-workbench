@@ -4,18 +4,28 @@ import type { VbenFormSchema } from '#/adapter/form';
 
 import { getDictOptions } from '@vben/hooks';
 
-import { z } from '#/adapter/form';
 import {
   getContractListByProjectId,
   getProjectSimpleList,
 } from '#/api/erp/construction/project';
-import { getSupplierSimpleList } from '#/api/erp/purchase/supplier';
 
 import { ERP_PROJECT_DICT } from '../../project/constants';
+
+const ALLOWED_CONTRACT_TYPES = new Set(['OWNER', 'SUPPLEMENT']);
+
+function getContractTypeOptions(editingContractType?: string) {
+  return getDictOptions(ERP_PROJECT_DICT.CONTRACT_TYPE).filter(
+    (option) =>
+      ALLOWED_CONTRACT_TYPES.has(String(option.value)) ||
+      (Boolean(editingContractType) &&
+        String(option.value) === editingContractType),
+  );
+}
 
 /** 新增/修改合同的表单 */
 export function useContractFormSchema(
   projectId: Ref<number | undefined>,
+  editingContractType?: Ref<string | undefined>,
 ): VbenFormSchema[] {
   return [
     {
@@ -32,7 +42,7 @@ export function useContractFormSchema(
       component: 'ApiSelect',
       rules: 'required',
       componentProps: {
-        api: getProjectSimpleList,
+        api: () => getProjectSimpleList({ projectType: 'PROJECT' }),
         labelField: 'name',
         valueField: 'id',
         showSearch: true,
@@ -53,12 +63,13 @@ export function useContractFormSchema(
       fieldName: 'contractType',
       label: '合同类型',
       component: 'Select',
-      componentProps: {
-        // 分包合同已退出新建流程（历史 SUBCONTRACT 数据仍只读展示）
-        options: getDictOptions(ERP_PROJECT_DICT.CONTRACT_TYPE).filter(
-          (option) => option.value !== 'SUBCONTRACT',
-        ),
-        placeholder: '请选择合同类型',
+      dependencies: {
+        triggerFields: ['id', 'contractType'],
+        componentProps: () => ({
+          // 采购和机械有独立菜单，新增仅开放业主/补充；编辑历史合同时保留原类型用于展示
+          options: getContractTypeOptions(editingContractType?.value),
+          placeholder: '请选择合同类型',
+        }),
       },
       defaultValue: 'OWNER',
       rules: 'required',
@@ -80,31 +91,35 @@ export function useContractFormSchema(
         valueField: 'id',
         allowClear: true,
         showSearch: true,
-        placeholder: '请选择父合同（补充/分包时）',
+        placeholder: '请选择父合同（补充合同时）',
       },
     },
     {
-      fieldName: 'partyId',
-      label: '供应商（采购/租赁）',
-      component: 'ApiSelect',
-      dependencies: {
-        triggerFields: ['contractType'],
-        // 仅采购/机械租赁合同选择供应商；业主/补充合同的甲方为项目主体，分包无相对方
-        show: (formValues) =>
-          formValues.contractType === 'SUPPLIER' ||
-          formValues.contractType === 'LEASE',
-      },
+      fieldName: 'employerName',
+      label: '发包方',
+      component: 'Input',
       componentProps: {
-        api: getSupplierSimpleList,
-        immediate: false,
-        alwaysLoad: true,
-        labelField: 'name',
-        valueField: 'id',
-        allowClear: true,
-        showSearch: true,
-        placeholder: '请选择供应商',
+        maxlength: 128,
+        placeholder: '请输入发包方',
       },
-      rules: 'required',
+    },
+    {
+      fieldName: 'contractorName',
+      label: '承包方',
+      component: 'Input',
+      componentProps: {
+        maxlength: 128,
+        placeholder: '请输入承包方',
+      },
+    },
+    {
+      fieldName: 'signLocation',
+      label: '合同签订地点',
+      component: 'Input',
+      componentProps: {
+        maxlength: 255,
+        placeholder: '请输入合同签订地点',
+      },
     },
     {
       fieldName: 'contractAmount',
@@ -115,21 +130,8 @@ export function useContractFormSchema(
         min: 0,
         precision: 2,
         step: 0.01,
-        placeholder: '请输入合同金额，单位：元',
+        placeholder: '请输入合同金额，单位：元（选填）',
       },
-      defaultValue: 0,
-      rules: 'required',
-    },
-    {
-      fieldName: 'pricingMethod',
-      label: '计价方式',
-      component: 'Select',
-      componentProps: {
-        options: getDictOptions(ERP_PROJECT_DICT.CONTRACT_PRICING_METHOD),
-        placeholder: '请选择计价方式',
-      },
-      defaultValue: 'BOQ',
-      rules: 'required',
     },
     {
       fieldName: 'retentionRate',
@@ -145,11 +147,10 @@ export function useContractFormSchema(
         placeholder: '请输入质保金比例',
       },
       defaultValue: 0,
-      rules: 'required',
     },
     {
-      fieldName: 'advanceRate',
-      label: '预付款比例',
+      fieldName: 'taxPercent',
+      label: '税点',
       component: 'InputNumber',
       componentProps: {
         class: '!w-full',
@@ -158,41 +159,8 @@ export function useContractFormSchema(
         precision: 2,
         step: 0.01,
         addonAfter: '%',
-        placeholder: '请输入预付款比例',
+        placeholder: '请输入税点，如 9',
       },
-    },
-    {
-      fieldName: 'paymentDays',
-      label: '账期天数',
-      component: 'InputNumber',
-      componentProps: {
-        class: '!w-full',
-        min: 0,
-        precision: 0,
-        step: 1,
-        addonAfter: '天',
-        placeholder: '应收到期日兜底 = 计量日 + 账期天数',
-      },
-      defaultValue: 30,
-      rules: z
-        .number({ message: '账期天数不能为空' })
-        .int('账期天数必须为整数')
-        .min(0, '账期天数不能小于 0'),
-    },
-    {
-      fieldName: 'invoiceRequired',
-      label: '要求发票',
-      component: 'RadioGroup',
-      componentProps: {
-        options: [
-          { label: '是', value: true },
-          { label: '否', value: false },
-        ],
-        buttonStyle: 'solid',
-        optionType: 'button',
-      },
-      defaultValue: false,
-      rules: 'required',
     },
     {
       fieldName: 'signDate',
@@ -258,6 +226,7 @@ export function useContractFormSchema(
       fieldName: 'remark',
       label: '备注',
       component: 'Textarea',
+      formItemClass: 'col-span-2',
       componentProps: {
         placeholder: '请输入备注',
         rows: 2,

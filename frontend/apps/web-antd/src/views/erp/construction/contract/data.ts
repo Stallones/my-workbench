@@ -13,39 +13,13 @@ import {
   toDateString,
 } from '../project/constants';
 
-/** 业主/补充合同：甲方即本项目主体 */
-function isOwnerPartyContract(contract: Record<string, any>) {
-  return (
-    contract.contractType === 'OWNER' || contract.contractType === 'SUPPLEMENT'
-  );
-}
-
-/** 对方类型展示：业主/补充 → 甲方，采购/租赁 → 供应商，其余 → - */
-function getPartyTypeName(contract: Record<string, any>) {
-  if (isOwnerPartyContract(contract)) {
-    return '甲方';
+/** 税点展示（0~100 百分比数值） */
+function formatTaxPercent(value?: null | number | string) {
+  if (value === null || value === undefined || value === '') {
+    return '-';
   }
-  if (
-    contract.contractType === 'SUPPLIER' ||
-    contract.contractType === 'LEASE'
-  ) {
-    return '供应商';
-  }
-  return '-';
-}
-
-/** 合同对方展示：业主/补充显示甲方（本项目），采购/租赁显示供应商名称，其余不显示 */
-function getPartyName(contract: Record<string, any>) {
-  if (isOwnerPartyContract(contract)) {
-    return '甲方（本项目）';
-  }
-  if (
-    contract.contractType === 'SUPPLIER' ||
-    contract.contractType === 'LEASE'
-  ) {
-    return contract.partyName || '-';
-  }
-  return '-';
+  const num = Number(value);
+  return Number.isFinite(num) ? `${num.toFixed(2)}%` : '-';
 }
 
 /** 合同列表搜索表单 */
@@ -56,7 +30,7 @@ export function useGridFormSchema(): VbenFormSchema[] {
       label: '所属项目',
       component: 'ApiSelect',
       componentProps: {
-        api: getProjectSimpleList,
+        api: () => getProjectSimpleList({ projectType: 'PROJECT' }),
         labelField: 'name',
         valueField: 'id',
         allowClear: true,
@@ -87,7 +61,9 @@ export function useGridFormSchema(): VbenFormSchema[] {
       label: '合同类型',
       component: 'Select',
       componentProps: {
-        options: getDictOptions(ERP_PROJECT_DICT.CONTRACT_TYPE),
+        options: getDictOptions(ERP_PROJECT_DICT.CONTRACT_TYPE).filter(
+          (option) => option.value === 'OWNER' || option.value === 'SUPPLEMENT',
+        ),
         allowClear: true,
         placeholder: '请选择合同类型',
       },
@@ -137,17 +113,25 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionProjectApi.
       },
     },
     {
-      field: 'partyType',
-      title: '对方类型',
-      width: 85,
-      formatter: ({ row }) => getPartyTypeName(row),
+      field: 'employerName',
+      title: '发包方',
+      minWidth: 140,
+      showOverflow: 'tooltip',
+      formatter: ({ cellValue }) => cellValue || '-',
     },
     {
-      field: 'partyName',
-      title: '合同对方',
-      minWidth: 120,
+      field: 'contractorName',
+      title: '承包方',
+      minWidth: 140,
       showOverflow: 'tooltip',
-      formatter: ({ row }) => getPartyName(row),
+      formatter: ({ cellValue }) => cellValue || '-',
+    },
+    {
+      field: 'signLocation',
+      title: '签订地点',
+      minWidth: 130,
+      showOverflow: 'tooltip',
+      formatter: ({ cellValue }) => cellValue || '-',
     },
     {
       field: 'contractAmount',
@@ -164,6 +148,21 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionProjectApi.
       headerAlign: 'right',
       className: 'tabular-nums',
       formatter: ({ cellValue }) => formatPercent(cellValue),
+    },
+    {
+      field: 'taxPercent',
+      title: '税点',
+      width: 85,
+      align: 'right',
+      headerAlign: 'right',
+      className: 'tabular-nums',
+      formatter: ({ cellValue }) => formatTaxPercent(cellValue),
+    },
+    {
+      field: 'signDate',
+      title: '签订日期',
+      width: 105,
+      formatter: ({ cellValue }) => toDateString(cellValue) ?? '-',
     },
     {
       field: 'startDate',

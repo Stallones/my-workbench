@@ -30,6 +30,7 @@ interface ContractFormData {
 const emit = defineEmits(['success']);
 const formData = ref<ErpConstructionProjectApi.Contract>();
 const projectId = ref<number>();
+const editingContractType = ref<string>();
 const initializing = ref(false);
 
 const getTitle = computed(() => {
@@ -47,7 +48,7 @@ const [Form, formApi] = useVbenForm({
   },
   wrapperClass: 'grid-cols-2',
   layout: 'horizontal',
-  schema: useContractFormSchema(projectId),
+  schema: useContractFormSchema(projectId, editingContractType),
   showDefaultActions: false,
   handleValuesChange: (values, changedFields) => {
     if (initializing.value) {
@@ -56,14 +57,6 @@ const [Form, formApi] = useVbenForm({
     if (changedFields.includes('projectId')) {
       projectId.value = values.projectId;
       formApi.setValues({ parentContractId: undefined });
-    }
-    // 仅采购/机械租赁合同保留供应商，切换合同类型时清空旧的相对方
-    if (
-      changedFields.includes('contractType') &&
-      values.contractType !== 'SUPPLIER' &&
-      values.contractType !== 'LEASE'
-    ) {
-      formApi.setValues({ partyId: undefined });
     }
   },
 });
@@ -78,28 +71,39 @@ const [Modal, modalApi] = useVbenModal({
     try {
       const values =
         (await formApi.getValues()) as ErpConstructionProjectApi.Contract;
+      const rawTaxPercent = values.taxPercent as unknown;
+      const isLegacyContract =
+        values.contractType !== 'OWNER' &&
+        values.contractType !== 'SUPPLEMENT';
       const data: ErpConstructionProjectApi.Contract = {
-        ...values,
+        id: values.id,
+        no: values.no,
         projectId: values.projectId as number,
+        parentContractId: values.parentContractId,
+        name: values.name,
+        contractType: values.contractType,
+        employerName: values.employerName,
+        contractorName: values.contractorName,
+        signLocation: values.signLocation,
+        contractAmount: values.contractAmount ?? 0,
         retentionRate: fromPercentValue(values.retentionRate) ?? 0,
-        advanceRate: fromPercentValue(values.advanceRate),
-        invoiceRequired: Boolean(values.invoiceRequired),
+        taxPercent:
+          rawTaxPercent === '' ||
+          rawTaxPercent === null ||
+          rawTaxPercent === undefined
+            ? undefined
+            : Number(rawTaxPercent),
+        signDate: values.signDate,
+        startDate: values.startDate,
+        endDate: values.endDate,
+        status: values.status,
+        paymentTerms: values.paymentTerms,
+        fileUrl: values.fileUrl,
+        remark: values.remark,
+        // 历史采购/租赁/分包编辑时保留原相对方关联，避免触发后端 validateParty 失败
+        partyType: isLegacyContract ? formData.value?.partyType : undefined,
+        partyId: isLegacyContract ? formData.value?.partyId : undefined,
       };
-      // 相对方由合同类型决定：
-      // 业主/补充合同甲方即本项目主体，分包无相对方；采购/机械租赁合同携带供应商
-      if (
-        values.contractType === 'SUPPLIER' ||
-        values.contractType === 'LEASE'
-      ) {
-        data.partyType = 'SUPPLIER';
-        data.partyId = values.partyId;
-      } else if (values.contractType === 'SUBCONTRACT') {
-        data.partyType = 'OTHER';
-        data.partyId = undefined;
-      } else {
-        data.partyType = undefined;
-        data.partyId = undefined;
-      }
       await (formData.value?.id ? updateContract(data) : createContract(data));
       await modalApi.close();
       emit('success');
@@ -112,11 +116,13 @@ const [Modal, modalApi] = useVbenModal({
     if (!isOpen) {
       formData.value = undefined;
       projectId.value = undefined;
+      editingContractType.value = undefined;
       return;
     }
     const data = modalApi.getData() as ContractFormData | undefined;
     projectId.value = data?.projectId;
     if (!data?.contract?.id) {
+      editingContractType.value = undefined;
       initializing.value = true;
       await formApi.reset();
       if (data?.projectId) {
@@ -129,11 +135,12 @@ const [Modal, modalApi] = useVbenModal({
     try {
       formData.value = await getContract(data.contract.id);
       projectId.value = formData.value.projectId;
+      editingContractType.value = formData.value.contractType;
       initializing.value = true;
       await formApi.setValues({
         ...formData.value,
         retentionRate: toPercentValue(formData.value.retentionRate),
-        advanceRate: toPercentValue(formData.value.advanceRate),
+        taxPercent: formData.value.taxPercent ?? undefined,
         // 后端 LocalDate 为数组，DatePicker 需要 YYYY-MM-DD 字符串
         signDate: toDateString(formData.value.signDate),
         startDate: toDateString(formData.value.startDate),

@@ -18,6 +18,8 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.math.BigDecimal;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verify;
@@ -172,6 +174,118 @@ class ErpContractServiceImplTest {
         verify(contractMapper).updateById(captor.capture());
         assertThat(captor.getValue().getNo()).isNull();
         assertThat(captor.getValue().getPaymentDays()).isEqualTo(60);
+    }
+
+    @Test
+    void createContract_supplementWithNewFieldsAndDefaults() {
+        when(noRedisDAO.generate(ErpNoRedisDAO.CONTRACT_NO_PREFIX))
+                .thenReturn("HT20261231000001");
+        ContractSaveReqVO createReqVO = buildReqVO("HANDMADE008");
+        createReqVO.setContractType(ContractTypeEnum.SUPPLEMENT.getType());
+        createReqVO.setPartyType(null);
+        createReqVO.setPartyId(null);
+        createReqVO.setEmployerName("  发包有限公司  ");
+        createReqVO.setContractorName("  承包有限公司  ");
+        createReqVO.setSignLocation("  上海浦东  ");
+        createReqVO.setTaxPercent(new BigDecimal("9.00"));
+        createReqVO.setContractAmount(null);
+        createReqVO.setRetentionRate(null);
+        createReqVO.setInvoiceRequired(null);
+        createReqVO.setPricingMethod(null);
+        createReqVO.setPaymentDays(null);
+
+        contractService.createContract(createReqVO);
+
+        ArgumentCaptor<ErpContractDO> captor =
+                ArgumentCaptor.forClass(ErpContractDO.class);
+        verify(contractMapper).insert(captor.capture());
+        ErpContractDO saved = captor.getValue();
+        assertThat(saved.getPartyType()).isNull();
+        assertThat(saved.getPartyId()).isNull();
+        assertThat(saved.getEmployerName()).isEqualTo("发包有限公司");
+        assertThat(saved.getContractorName()).isEqualTo("承包有限公司");
+        assertThat(saved.getSignLocation()).isEqualTo("上海浦东");
+        assertThat(saved.getTaxPercent()).isEqualByComparingTo("9.00");
+        assertThat(saved.getContractAmount()).isEqualByComparingTo("0");
+        assertThat(saved.getRetentionRate()).isEqualByComparingTo("0");
+        assertThat(saved.getInvoiceRequired()).isFalse();
+        assertThat(saved.getPricingMethod()).isEqualTo("BOQ");
+        assertThat(saved.getPaymentDays()).isEqualTo(30);
+    }
+
+    @Test
+    void createContract_rejectsOutOfRangeTaxPercent() {
+        ContractSaveReqVO negative = buildReqVO("HANDMADE009");
+        negative.setTaxPercent(new BigDecimal("-0.01"));
+        assertThatThrownBy(() -> contractService.createContract(negative))
+                .isInstanceOf(ServiceException.class)
+                .hasMessage("合同税点必须在 0 到 100 之间");
+
+        ContractSaveReqVO overHundred = buildReqVO("HANDMADE010");
+        overHundred.setTaxPercent(new BigDecimal("100.01"));
+        assertThatThrownBy(() -> contractService.createContract(overHundred))
+                .isInstanceOf(ServiceException.class)
+                .hasMessage("合同税点必须在 0 到 100 之间");
+    }
+
+    @Test
+    void updateContract_normalizesAndClearsNewOptionalFields() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(ErpContractDO.builder()
+                .id(CONTRACT_ID)
+                .no("HT20261231000002")
+                .projectId(PROJECT_ID)
+                .name("测试合同")
+                .contractType(ContractTypeEnum.OWNER.getType())
+                .employerName("原发包方")
+                .contractorName("原承包方")
+                .signLocation("原地点")
+                .taxPercent(new BigDecimal("9.00"))
+                .status(ContractStatusEnum.DRAFT.getStatus())
+                .build());
+        when(machineShiftMapper.selectCountByContractId(CONTRACT_ID)).thenReturn(0L);
+        when(machineSettlementMapper.selectCountByContractId(CONTRACT_ID)).thenReturn(0L);
+        ContractSaveReqVO updateReqVO = buildReqVO("HANDMADE011");
+        updateReqVO.setId(CONTRACT_ID);
+        updateReqVO.setPartyType(null);
+        updateReqVO.setEmployerName("   ");
+        updateReqVO.setContractorName("新承包方");
+        updateReqVO.setSignLocation("");
+        updateReqVO.setTaxPercent(null);
+        updateReqVO.setContractAmount(null);
+        updateReqVO.setRetentionRate(null);
+
+        contractService.updateContract(updateReqVO);
+
+        ArgumentCaptor<ErpContractDO> captor =
+                ArgumentCaptor.forClass(ErpContractDO.class);
+        verify(contractMapper).updateById(captor.capture());
+        ErpContractDO updated = captor.getValue();
+        assertThat(updated.getNo()).isNull();
+        assertThat(updated.getEmployerName()).isNull();
+        assertThat(updated.getContractorName()).isEqualTo("新承包方");
+        assertThat(updated.getSignLocation()).isNull();
+        assertThat(updated.getTaxPercent()).isNull();
+        assertThat(updated.getContractAmount()).isEqualByComparingTo("0");
+        assertThat(updated.getRetentionRate()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    void updateContract_rejectsOutOfRangeTaxPercent() {
+        when(contractMapper.selectById(CONTRACT_ID)).thenReturn(ErpContractDO.builder()
+                .id(CONTRACT_ID)
+                .no("HT20261231000003")
+                .projectId(PROJECT_ID)
+                .name("测试合同")
+                .contractType(ContractTypeEnum.OWNER.getType())
+                .status(ContractStatusEnum.DRAFT.getStatus())
+                .build());
+        ContractSaveReqVO updateReqVO = buildReqVO("HANDMADE012");
+        updateReqVO.setId(CONTRACT_ID);
+        updateReqVO.setTaxPercent(new BigDecimal("101"));
+
+        assertThatThrownBy(() -> contractService.updateContract(updateReqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasMessage("合同税点必须在 0 到 100 之间");
     }
 
     @Test
