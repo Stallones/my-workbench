@@ -1492,7 +1492,7 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
     }
 
     private void validateConsumptionProject(Long projectId) {
-        ErpProjectDO project = projectService.validateProjectExists(projectId);
+        ErpProjectDO project = projectService.validateConstructionProject(projectId);
         if (!PROJECT_CONSUMPTION_SOURCE_MEASUREMENT.equals(project.getConsumptionSource())) {
             throw exception(MEASUREMENT_CONSUMPTION_SOURCE_INVALID, projectId,
                     project.getConsumptionSource() != null ? project.getConsumptionSource() : "NONE");
@@ -1825,7 +1825,7 @@ public class ErpMeasurementServiceImpl implements ErpMeasurementService {
     }
 
     private ErpContractDO validateContract(Long projectId, Long contractId) {
-        projectService.validateProjectExists(projectId);
+        projectService.validateConstructionProject(projectId);
         ErpContractDO contract = contractMapper.selectById(contractId);
         // V30 口径：甲方 = 项目主体，不再强制合同 party_type = CUSTOMER
         boolean valid = contract != null

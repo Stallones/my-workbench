@@ -327,7 +327,7 @@ export function useGridFormSchema(): VbenFormSchema[] {
       label: '项目',
       component: 'ApiSelect',
       componentProps: {
-        api: getProjectSimpleList,
+        api: () => getProjectSimpleList({ projectType: 'PROJECT' }),
         labelField: 'name',
         valueField: 'id',
         allowClear: true,
@@ -454,7 +454,7 @@ export function useMeasurementFormSchema(): VbenFormSchema[] {
       label: '项目',
       component: 'ApiSelect',
       componentProps: {
-        api: getProjectSimpleList,
+        api: () => getProjectSimpleList({ projectType: 'PROJECT' }),
         labelField: 'name',
         valueField: 'id',
         allowClear: true,

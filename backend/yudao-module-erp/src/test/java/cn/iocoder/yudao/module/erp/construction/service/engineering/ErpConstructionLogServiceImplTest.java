@@ -266,7 +266,7 @@ class ErpConstructionLogServiceImplTest {
     @Test
     void createConstructionLog_withoutMaterials_doesNotAutoBindOwnerSuppliedItems() {
         LocalDate logDate = LocalDate.of(2026, 12, 9);
-        when(projectService.validateProjectExists(PROJECT_ID))
+        when(projectService.validateConstructionProject(PROJECT_ID))
                 .thenReturn(ErpProjectDO.builder().id(PROJECT_ID).name("亨峰隆 车间钢架平台").build());
         when(constructionLogMapper.selectLatestByProjectId(PROJECT_ID)).thenReturn(null);
 
@@ -300,7 +300,7 @@ class ErpConstructionLogServiceImplTest {
     @Test
     void createConstructionLog_withApprovedOwnerSuppliedMaterial_bindsSourceStockIn() {
         LocalDate logDate = LocalDate.of(2026, 12, 9);
-        when(projectService.validateProjectExists(PROJECT_ID))
+        when(projectService.validateConstructionProject(PROJECT_ID))
                 .thenReturn(ErpProjectDO.builder().id(PROJECT_ID).name("项目A").build());
         when(constructionLogMapper.selectLatestByProjectId(PROJECT_ID)).thenReturn(null);
         when(stockInMapper.selectByIds(any())).thenReturn(List.of(
@@ -344,7 +344,7 @@ class ErpConstructionLogServiceImplTest {
     @Test
     void createConstructionLog_withUnapprovedOwnerSuppliedMaterial_doesNotBindSourceStockIn() {
         LocalDate logDate = LocalDate.of(2026, 12, 9);
-        when(projectService.validateProjectExists(PROJECT_ID))
+        when(projectService.validateConstructionProject(PROJECT_ID))
                 .thenReturn(ErpProjectDO.builder().id(PROJECT_ID).name("项目A").build());
         when(constructionLogMapper.selectLatestByProjectId(PROJECT_ID)).thenReturn(null);
         when(stockInMapper.selectByIds(any())).thenReturn(List.of(
@@ -387,7 +387,7 @@ class ErpConstructionLogServiceImplTest {
 
     @Test
     void createConstructionLog_invalidWeather_throwsValidationException() {
-        when(projectService.validateProjectExists(PROJECT_ID))
+        when(projectService.validateConstructionProject(PROJECT_ID))
                 .thenReturn(ErpProjectDO.builder().id(PROJECT_ID).name("项目").build());
 
         ConstructionLogSaveReqVO reqVO = new ConstructionLogSaveReqVO();
@@ -414,7 +414,7 @@ class ErpConstructionLogServiceImplTest {
                 .sourceType("MANUAL")
                 .build();
         when(constructionLogMapper.selectById(601L)).thenReturn(existing);
-        when(projectService.validateProjectExists(PROJECT_ID))
+        when(projectService.validateConstructionProject(PROJECT_ID))
                 .thenReturn(ErpProjectDO.builder().id(PROJECT_ID).name("原工程").build());
 
         ConstructionLogSaveReqVO reqVO = new ConstructionLogSaveReqVO();
@@ -471,7 +471,7 @@ class ErpConstructionLogServiceImplTest {
                 .sourceType("MANUAL")
                 .build();
         when(constructionLogMapper.selectById(801L)).thenReturn(existing);
-        when(projectService.validateProjectExists(PROJECT_ID))
+        when(projectService.validateConstructionProject(PROJECT_ID))
                 .thenReturn(ErpProjectDO.builder().id(PROJECT_ID).name("工程").build());
         when(purchaseInMapper.selectByIds(any())).thenReturn(List.of(
                 new ErpPurchaseInDO().setId(20L).setStatus(ErpAuditStatus.APPROVE.getStatus())));
@@ -523,7 +523,7 @@ class ErpConstructionLogServiceImplTest {
 
     @Test
     void createConstructionLog_missingRequiredMaterialField_throwsValidationException() {
-        when(projectService.validateProjectExists(PROJECT_ID))
+        when(projectService.validateConstructionProject(PROJECT_ID))
                 .thenReturn(ErpProjectDO.builder().id(PROJECT_ID).name("项目").build());
 
         ConstructionLogMaterialSaveReqVO invalidMat = new ConstructionLogMaterialSaveReqVO();

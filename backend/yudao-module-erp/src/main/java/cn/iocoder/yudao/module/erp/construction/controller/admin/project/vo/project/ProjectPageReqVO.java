@@ -21,6 +21,9 @@ public class ProjectPageReqVO extends PageParam {
     @Schema(description = "项目名称", example = "某某工程")
     private String name;
 
+    @Schema(description = "项目类型：PROJECT 工程项目，OVERHEAD 公司公共费用", example = "PROJECT")
+    private String projectType;
+
     @Schema(description = "项目状态", example = "10")
     private Integer status;
 

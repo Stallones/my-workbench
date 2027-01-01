@@ -141,12 +141,7 @@ export function useGridFormSchema(): VbenFormSchema[] {
 }
 
 /** 列表的字段 */
-export function useGridColumns(
-  onDefaultStatusChange?: (
-    newStatus: boolean,
-    row: any,
-  ) => Promise<boolean | undefined>,
-): VxeTableGridOptions['columns'] {
+export function useGridColumns(): VxeTableGridOptions['columns'] {
   return [
     {
       field: 'no',
@@ -157,7 +152,8 @@ export function useGridColumns(
     {
       field: 'name',
       title: '项目名称',
-      minWidth: 200,
+      minWidth: 220,
+      slots: { default: 'name' },
     },
     {
       field: 'status',
@@ -172,14 +168,7 @@ export function useGridColumns(
       field: 'defaultStatus',
       title: '是否默认',
       minWidth: 90,
-      cellRender: {
-        attrs: { beforeChange: onDefaultStatusChange },
-        name: 'CellSwitch',
-        props: {
-          checkedValue: true,
-          unCheckedValue: false,
-        },
-      },
+      slots: { default: 'defaultStatus' },
     },
     {
       field: 'contractAmount',

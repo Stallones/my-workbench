@@ -9,6 +9,7 @@ export namespace ErpConstructionReportApi {
     projectId: number; // 项目编号
     projectNo?: string; // 项目编号（业务编号）
     projectName?: string; // 项目名称
+    projectType?: 'OVERHEAD' | 'PROJECT'; // 项目类型
     projectStatus?: number; // 项目状态
     ownerContractAmount?: number; // 业主合同额
     approvedOutputAmount?: number; // 累计审定产值
@@ -44,7 +45,10 @@ export namespace ErpConstructionReportApi {
 
   /** 项目毛利报表汇总（页底兜底栏） */
   export interface ProjectProfitSummary {
-    projectCount?: number; // 项目数
+    projectCount?: number; // 真实工程项目数（不含 OVERHEAD）
+    projectInvestedGrossProfitSubtotal?: number; // 工程项目投入口径毛利小计
+    projectReferenceGrossProfitSubtotal?: number; // 工程项目含库存参考毛利小计
+    overheadCostTotal?: number; // 公司公共费用合计（OVERHEAD）
     unattributedHistoricalPaymentAmount?: number; // 未归属项目历史采购付款
     totalEndingStockValuation?: number; // 期末在库 B 料估值合计
     totalOwnerContractAmount?: number; // 业主合同额合计

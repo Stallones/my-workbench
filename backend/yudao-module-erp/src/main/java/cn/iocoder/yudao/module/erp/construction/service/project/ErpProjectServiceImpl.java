@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.erp.construction.service.project;
 
 import cn.hutool.core.collection.CollUtil;
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
@@ -15,6 +16,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.project.ErpProjectMapp
 import cn.iocoder.yudao.module.erp.dal.redis.no.ErpNoRedisDAO;
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.enums.ProjectStatusEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.ProjectTypeEnum;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -55,9 +57,10 @@ public class ErpProjectServiceImpl implements ErpProjectService {
     public Long createProject(ProjectSaveReqVO createReqVO) {
         // 1. 校验项目状态
         validateProjectStatus(createReqVO.getStatus());
-        // 2. 插入：编号由后端生成，忽略请求传入值
+        // 2. 插入：编号由后端生成，项目类型强制为 PROJECT，忽略请求传入值
         ErpProjectDO project = BeanUtils.toBean(createReqVO, ErpProjectDO.class);
         project.setNo(noRedisDAO.generate(ErpNoRedisDAO.PROJECT_NO_PREFIX));
+        project.setProjectType(ProjectTypeEnum.PROJECT.getType());
         if (project.getDefaultStatus() == null) {
             project.setDefaultStatus(Boolean.FALSE);
         }
@@ -71,9 +74,10 @@ public class ErpProjectServiceImpl implements ErpProjectService {
         // 1. 校验存在、状态
         ErpProjectDO oldProject = validateProjectExists(updateReqVO.getId());
         validateProjectStatus(updateReqVO.getStatus());
-        // 2. 更新：编号和默认标记不允许通过普通编辑覆盖
+        // 2. 更新：编号、项目类型和默认标记不允许通过普通编辑覆盖
         ErpProjectDO updateObj = BeanUtils.toBean(updateReqVO, ErpProjectDO.class);
         updateObj.setNo(null);
+        updateObj.setProjectType(null);
         updateObj.setDefaultStatus(null);
         projectMapper.updateById(updateObj);
         // 3. 状态变更时记录单据事件
@@ -88,8 +92,11 @@ public class ErpProjectServiceImpl implements ErpProjectService {
     @Transactional(rollbackFor = Exception.class)
     public void updateProjectDefaultStatus(Long id, Boolean defaultStatus) {
         // 1. 校验存在
-        validateProjectExists(id);
+        ErpProjectDO project = validateProjectExists(id);
         boolean nextDefault = Boolean.TRUE.equals(defaultStatus);
+        if (nextDefault && isOverheadProject(project)) {
+            throw exception(PROJECT_OVERHEAD_DEFAULT_FORBIDDEN);
+        }
         // 2. 若设为默认，先清除原有的默认项目
         if (nextDefault) {
             ErpProjectDO existing = projectMapper.selectByDefaultStatus();
@@ -108,7 +115,10 @@ public class ErpProjectServiceImpl implements ErpProjectService {
     @Override
     public void deleteProject(Long id) {
         // 1. 校验存在
-        validateProjectExists(id);
+        ErpProjectDO project = validateProjectExists(id);
+        if (isOverheadProject(project)) {
+            throw exception(PROJECT_OVERHEAD_DELETE_FORBIDDEN);
+        }
         // 2. 存在合同时拒绝删除
         if (contractMapper.selectCountByProjectId(id) > 0) {
             throw exception(PROJECT_DELETE_FAIL_CONTRACT_EXISTS, id);
@@ -133,6 +143,24 @@ public class ErpProjectServiceImpl implements ErpProjectService {
     }
 
     @Override
+    public ErpProjectDO validateConstructionProject(Long id) {
+        ErpProjectDO project = validateProjectExists(id);
+        if (isOverheadProject(project)) {
+            throw exception(PROJECT_OVERHEAD_OPERATION_FORBIDDEN);
+        }
+        return project;
+    }
+
+    @Override
+    public ErpProjectDO getOverheadProject() {
+        ErpProjectDO overhead = projectMapper.selectOverheadProject();
+        if (overhead == null) {
+            throw exception(PROJECT_OVERHEAD_NOT_EXISTS);
+        }
+        return overhead;
+    }
+
+    @Override
     public ProjectRespVO getProjectVO(Long id) {
         ErpProjectDO project = validateProjectExists(id);
         return buildProjectRespVOList(Collections.singletonList(project)).get(0);
@@ -148,7 +176,19 @@ public class ErpProjectServiceImpl implements ErpProjectService {
 
     @Override
     public List<ErpProjectDO> getProjectSimpleList() {
-        return projectMapper.selectSimpleList();
+        return getProjectSimpleList(null);
+    }
+
+    @Override
+    public List<ErpProjectDO> getProjectSimpleList(String projectType) {
+        if (StrUtil.isNotBlank(projectType) && !ProjectTypeEnum.isValid(projectType)) {
+            throw exception(PROJECT_TYPE_INVALID, projectType);
+        }
+        return projectMapper.selectSimpleList(StrUtil.isNotBlank(projectType) ? projectType : null);
+    }
+
+    private static boolean isOverheadProject(ErpProjectDO project) {
+        return project != null && ProjectTypeEnum.OVERHEAD.getType().equals(project.getProjectType());
     }
 
     @Override

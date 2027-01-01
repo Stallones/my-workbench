@@ -7,6 +7,7 @@
         SELECT CAST(status AS VARCHAR) AS biz_key, COUNT(*) AS count
         FROM erp_project
         WHERE deleted = 0
+          AND project_type = 'PROJECT'
         GROUP BY status
     </select>
 
@@ -253,6 +254,7 @@
                ) AS pending_count
         FROM erp_project p
         WHERE p.deleted = 0
+          AND p.project_type = 'PROJECT'
           AND p.status IN (0, 10)
         ORDER BY p.status DESC, p.id ASC
     </select>

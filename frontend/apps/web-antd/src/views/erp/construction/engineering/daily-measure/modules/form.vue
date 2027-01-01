@@ -301,7 +301,7 @@ const defaultProjectId = ref<number>();
 
 async function loadProjects() {
   try {
-    const list = await getProjectSimpleList();
+    const list = await getProjectSimpleList({ projectType: 'PROJECT' });
     defaultProjectId.value = resolveDefaultProjectId(list);
     projectOptions.value = (list ?? []).flatMap((item) =>
       item.id === undefined

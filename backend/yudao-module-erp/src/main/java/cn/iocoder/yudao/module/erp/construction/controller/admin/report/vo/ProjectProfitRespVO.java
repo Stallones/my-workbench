@@ -26,6 +26,10 @@ public class ProjectProfitRespVO {
     @ExcelProperty("项目名称")
     private String projectName;
 
+    @Schema(description = "项目类型：PROJECT 工程项目，OVERHEAD 公司公共费用", example = "PROJECT")
+    @ExcelProperty("项目类型")
+    private String projectType;
+
     @Schema(description = "项目状态：0 未开工，10 在建，20 已完工，30 已结算，40 已关闭", example = "10")
     @ExcelProperty("项目状态")
     private Integer projectStatus;

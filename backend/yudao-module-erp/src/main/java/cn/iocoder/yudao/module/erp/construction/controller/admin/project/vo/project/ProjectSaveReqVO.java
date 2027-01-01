@@ -39,6 +39,9 @@ public class ProjectSaveReqVO {
     @Schema(description = "合同金额，单位：元", example = "1000000.00")
     private BigDecimal contractAmount;
 
+    @Schema(description = "项目类型：PROJECT 工程项目，OVERHEAD 公司公共费用（创建强制为 PROJECT，更新禁止修改）", example = "PROJECT")
+    private String projectType;
+
     @Schema(description = "备注", example = "备注")
     private String remark;
 

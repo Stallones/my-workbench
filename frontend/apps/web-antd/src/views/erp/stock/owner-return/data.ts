@@ -24,7 +24,7 @@ export function useGridFormSchema(): VbenFormSchema[] {
         placeholder: '请选择项目',
         allowClear: true,
         showSearch: true,
-        api: getProjectSimpleList,
+        api: () => getProjectSimpleList({ projectType: 'PROJECT' }),
         labelField: 'name',
         valueField: 'id',
       },

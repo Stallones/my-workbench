@@ -9,8 +9,17 @@ import java.math.BigDecimal;
 @Data
 public class ProjectProfitSummaryRespVO {
 
-    @Schema(description = "当前筛选范围内的项目数量", example = "10")
+    @Schema(description = "当前筛选范围内的真实工程项目数量（不含公司公共费用项目 OVERHEAD）", example = "10")
     private Integer projectCount;
+
+    @Schema(description = "工程项目投入口径毛利小计（不含 OVERHEAD），单位：元", example = "1350000.000000")
+    private BigDecimal projectInvestedGrossProfitSubtotal;
+
+    @Schema(description = "工程项目含期末库存参考毛利小计（不含 OVERHEAD），单位：元", example = "1750000.000000")
+    private BigDecimal projectReferenceGrossProfitSubtotal;
+
+    @Schema(description = "公司公共费用合计（OVERHEAD 项目总成本），单位：元", example = "50000.000000")
+    private BigDecimal overheadCostTotal;
 
     @Schema(description = "未归属项目历史采购付款（全公司兜底校验栏，不随筛选条件变化），单位：元",
             example = "12000.000000")

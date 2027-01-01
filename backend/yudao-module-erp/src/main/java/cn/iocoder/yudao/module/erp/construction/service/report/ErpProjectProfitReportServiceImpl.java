@@ -15,6 +15,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.report.ErpProjectProfi
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.report.ErpProjectProfitReportMapper.ProjectCostRow;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.report.ErpProjectProfitReportMapper.ProjectDocRow;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPayableQueryService;
+import cn.iocoder.yudao.module.erp.construction.enums.ProjectTypeEnum;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
@@ -116,8 +117,22 @@ public class ErpProjectProfitReportServiceImpl implements ErpProjectProfitReport
         for (ErpProjectDO project : projects) {
             rows.add(buildRespVO(project, context));
         }
+        List<ProjectProfitRespVO> projectRows = new ArrayList<>();
+        List<ProjectProfitRespVO> overheadRows = new ArrayList<>();
+        for (ProjectProfitRespVO row : rows) {
+            if (ProjectTypeEnum.OVERHEAD.getType().equals(row.getProjectType())) {
+                overheadRows.add(row);
+            } else {
+                projectRows.add(row);
+            }
+        }
         ProjectProfitSummaryRespVO summary = new ProjectProfitSummaryRespVO();
-        summary.setProjectCount(rows.size());
+        summary.setProjectCount(projectRows.size());
+        summary.setProjectInvestedGrossProfitSubtotal(
+                sum(projectRows, ProjectProfitRespVO::getInvestedGrossProfit));
+        summary.setProjectReferenceGrossProfitSubtotal(
+                sum(projectRows, ProjectProfitRespVO::getReferenceGrossProfitWithStock));
+        summary.setOverheadCostTotal(sum(overheadRows, ProjectProfitRespVO::getTotalCost));
         summary.setUnattributedHistoricalPaymentAmount(normalize(context.unattributedHistoricalPaymentAmount));
         summary.setTotalEndingStockValuation(sum(rows, ProjectProfitRespVO::getEndingStockValuation));
         summary.setTotalOwnerContractAmount(sum(rows, ProjectProfitRespVO::getOwnerContractAmount));
@@ -147,7 +162,7 @@ public class ErpProjectProfitReportServiceImpl implements ErpProjectProfitReport
                 .eqIfPresent(ErpProjectDO::getId, reqVO.getProjectId())
                 .likeIfPresent(ErpProjectDO::getName, reqVO.getProjectName())
                 .eqIfPresent(ErpProjectDO::getStatus, reqVO.getProjectStatus());
-        query.orderByDesc(ErpProjectDO::getId);
+        query.last("ORDER BY CASE WHEN project_type = 'OVERHEAD' THEN 1 ELSE 0 END ASC, id DESC");
         return query;
     }
 
@@ -253,6 +268,7 @@ public class ErpProjectProfitReportServiceImpl implements ErpProjectProfitReport
         vo.setProjectId(projectId);
         vo.setProjectNo(project.getNo());
         vo.setProjectName(project.getName());
+        vo.setProjectType(project.getProjectType());
         vo.setProjectStatus(project.getStatus());
 
         // 收入侧

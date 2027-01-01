@@ -324,7 +324,7 @@ public class ErpConstructionLogServiceImpl implements ErpConstructionLogService 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long createConstructionLog(ConstructionLogSaveReqVO createReqVO) {
-        ErpProjectDO project = projectService.validateProjectExists(createReqVO.getProjectId());
+        ErpProjectDO project = projectService.validateConstructionProject(createReqVO.getProjectId());
         String weatherJoined = normalizeAndValidateWeather(createReqVO.getWeatherTypes());
         if (createReqVO.getMaterials() != null) {
             validateMaterialsForSave(createReqVO.getMaterials());
@@ -393,7 +393,7 @@ public class ErpConstructionLogServiceImpl implements ErpConstructionLogService 
     @Transactional(rollbackFor = Exception.class)
     public void updateConstructionLog(ConstructionLogSaveReqVO updateReqVO) {
         ErpConstructionLogDO existing = validateLogExists(updateReqVO.getId());
-        ErpProjectDO project = projectService.validateProjectExists(updateReqVO.getProjectId());
+        ErpProjectDO project = projectService.validateConstructionProject(updateReqVO.getProjectId());
         String weatherJoined = normalizeAndValidateWeather(updateReqVO.getWeatherTypes());
         if (updateReqVO.getMaterials() != null) {
             validateMaterialsForSave(updateReqVO.getMaterials());

@@ -153,7 +153,7 @@ const totalCount = computed(() =>
 /** 加载基础下拉（项目、甲方、全量仓库） */
 async function loadBaseOptions() {
   const [projects, customers, warehouses] = await Promise.all([
-    getProjectSimpleList().catch(() => []),
+    getProjectSimpleList({ projectType: 'PROJECT' }).catch(() => []),
     getCustomerSimpleList().catch(() => []),
     getWarehouseSimpleList().catch(() => []),
   ]);

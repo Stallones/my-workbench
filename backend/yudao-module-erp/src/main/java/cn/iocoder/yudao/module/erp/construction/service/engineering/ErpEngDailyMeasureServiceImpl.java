@@ -438,7 +438,7 @@ public class ErpEngDailyMeasureServiceImpl implements ErpEngDailyMeasureService 
     }
 
     private ErpEngDailyMeasureDO buildDailyMeasureDO(EngDailyMeasureSaveReqVO reqVO) {
-        projectService.validateProjectExists(reqVO.getProjectId());
+        projectService.validateConstructionProject(reqVO.getProjectId());
         validateOwnerContract(reqVO.getProjectId(), reqVO.getContractId());
         if (projectWarehouseMapper.selectByProjectIdAndWarehouseId(reqVO.getProjectId(), reqVO.getWarehouseId()) == null) {
             throw exception(DAILY_MEASURE_WAREHOUSE_INVALID, reqVO.getWarehouseId(), reqVO.getProjectId());

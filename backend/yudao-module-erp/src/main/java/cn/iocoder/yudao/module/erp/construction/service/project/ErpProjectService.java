@@ -56,6 +56,21 @@ public interface ErpProjectService {
     ErpProjectDO validateProjectExists(Long id);
 
     /**
+     * 校验项目为可参与工程业务的真实工程项目（排除公司公共费用项目 OVERHEAD）
+     *
+     * @param id 编号
+     * @return 项目
+     */
+    ErpProjectDO validateConstructionProject(Long id);
+
+    /**
+     * 获得唯一的公司公共费用项目（OVERHEAD）
+     *
+     * @return 公司公共费用项目
+     */
+    ErpProjectDO getOverheadProject();
+
+    /**
      * 获得项目
      *
      * @param id 编号
@@ -77,6 +92,14 @@ public interface ErpProjectService {
      * @return 项目精简列表
      */
     List<ErpProjectDO> getProjectSimpleList();
+
+    /**
+     * 按项目类型获得项目精简列表
+     *
+     * @param projectType 项目类型（可选：PROJECT / OVERHEAD）
+     * @return 项目精简列表
+     */
+    List<ErpProjectDO> getProjectSimpleList(String projectType);
 
     /**
      * 获得项目分页

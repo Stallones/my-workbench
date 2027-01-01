@@ -6,7 +6,7 @@ import { useAccess } from '@vben/access';
 import { confirm, Page, useVbenModal } from '@vben/common-ui';
 import { downloadFileFromBlobPart } from '@vben/utils';
 
-import { Button, message } from 'ant-design-vue';
+import { Button, message, Switch, Tag } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -48,6 +48,9 @@ async function handleDefaultStatusChange(
   newStatus: boolean,
   row: ErpConstructionProjectApi.Project,
 ): Promise<boolean | undefined> {
+  if (row.projectType === 'OVERHEAD') {
+    return false;
+  }
   const text = newStatus ? '设置' : '取消';
   try {
     await confirm(`确认要${text}"${row.name}"为默认项目吗?`);
@@ -104,7 +107,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
     schema: useGridFormSchema(),
   },
   gridOptions: {
-    columns: useGridColumns(handleDefaultStatusChange),
+    columns: useGridColumns(),
     height: 'auto',
     keepSource: true,
     proxyConfig: {
@@ -167,6 +170,28 @@ const [Grid, gridApi] = useVbenVxeGrid({
         </Button>
         <span v-else>{{ row.no }}</span>
       </template>
+      <template #name="{ row }">
+        <span>{{ row.name }}</span>
+        <Tag v-if="row.projectType === 'OVERHEAD'" class="ml-1" color="purple">
+          公共费用
+        </Tag>
+      </template>
+      <template #defaultStatus="{ row }">
+        <span
+          v-if="row.projectType === 'OVERHEAD'"
+          class="text-xs text-muted-foreground"
+        >
+          不可设默认
+        </span>
+        <Switch
+          v-else
+          :checked="Boolean(row.defaultStatus)"
+          :disabled="!hasAccessByCodes(['erp:project:update'])"
+          @change="
+            (checked) => handleDefaultStatusChange(Boolean(checked), row)
+          "
+        />
+      </template>
       <template #actions="{ row }">
         <TableAction
           :actions="[
@@ -183,6 +208,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
               danger: true,
               icon: ACTION_ICON.DELETE,
               auth: ['erp:project:delete'],
+              ifShow: row.projectType !== 'OVERHEAD',
               popConfirm: {
                 title: $t('ui.actionMessage.deleteConfirm', [row.name]),
                 confirm: handleDelete.bind(null, row),

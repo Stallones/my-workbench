@@ -7,6 +7,8 @@ import { computed, ref } from 'vue';
 import { useVbenModal } from '@vben/common-ui';
 import { getDictOptions } from '@vben/hooks';
 
+import { Tag } from 'ant-design-vue';
+
 import { useVbenForm } from '#/adapter/form';
 import { getProject } from '#/api/erp/construction/project';
 
@@ -28,6 +30,11 @@ function useDetailSchema(): VbenFormSchema[] {
     {
       fieldName: 'name',
       label: '项目名称',
+      component: 'Input',
+    },
+    {
+      fieldName: 'projectTypeLabel',
+      label: '项目类型',
       component: 'Input',
     },
     {
@@ -105,6 +112,8 @@ const [Modal, modalApi] = useVbenModal({
       project.value = await getProject(data.id);
       await formApi.setValues({
         ...project.value,
+        projectTypeLabel:
+          project.value.projectType === 'OVERHEAD' ? '公司公共费用' : '工程项目',
         contractAmountText: formatMoney(project.value.contractAmount),
         startDateText: toDateString(project.value.startDate) ?? '-',
         endDateText: toDateString(project.value.endDate) ?? '-',
@@ -123,6 +132,15 @@ const [Modal, modalApi] = useVbenModal({
     :show-cancel-button="false"
     :show-confirm-button="false"
   >
+    <div
+      v-if="project?.projectType === 'OVERHEAD'"
+      class="mx-4 mb-3 flex items-center gap-2"
+    >
+      <Tag color="purple">公共费用</Tag>
+      <span class="text-xs text-muted-foreground">
+        系统内置公司公共费用成本中心，不可删除、不可设为默认项目，不可用于工程业务单据。
+      </span>
+    </div>
     <Form class="mx-4" />
   </Modal>
 </template>

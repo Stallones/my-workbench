@@ -86,8 +86,10 @@ public class ErpProjectController {
 
     @GetMapping("/simple-list")
     @Operation(summary = "获得项目精简列表", description = "主要用于前端的项目下拉选项")
-    public CommonResult<List<ProjectSimpleRespVO>> getProjectSimpleList() {
-        return success(BeanUtils.toBean(projectService.getProjectSimpleList(), ProjectSimpleRespVO.class));
+    @Parameter(name = "projectType", description = "项目类型：PROJECT 工程项目，OVERHEAD 公司公共费用", example = "PROJECT")
+    public CommonResult<List<ProjectSimpleRespVO>> getProjectSimpleList(
+            @RequestParam(value = "projectType", required = false) String projectType) {
+        return success(BeanUtils.toBean(projectService.getProjectSimpleList(projectType), ProjectSimpleRespVO.class));
     }
 
     @GetMapping("/export-excel")

@@ -197,7 +197,7 @@ public class ErpOwnerReturnServiceImpl implements ErpOwnerReturnService {
     }
 
     private void validateHeader(Long projectId, Long warehouseId, Long customerId) {
-        projectService.validateProjectExists(projectId);
+        projectService.validateConstructionProject(projectId);
         // V30 口径：甲方 = 项目主体，客户为可选历史字段，仅在显式传入时校验
         if (customerId != null && customerId > 0) {
             customerService.validateCustomer(customerId);

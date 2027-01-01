@@ -556,8 +556,8 @@ public class ErpEngReworkServiceImpl implements ErpEngReworkService {
      * 校验项目、责任归属及关联主数据并构造单头字段（不含明细金额汇总）
      */
     private ErpEngReworkDO buildReworkDO(EngReworkSaveReqVO reqVO) {
-        // 1. 项目必须存在
-        projectService.validateProjectExists(reqVO.getProjectId());
+        // 1. 项目必须存在且为工程项目（排除公司公共费用项目 OVERHEAD）
+        projectService.validateConstructionProject(reqVO.getProjectId());
         // 2. 责任归属合法
         String liabilityType = reqVO.getLiabilityType();
         if (!EngReworkLiabilityEnum.isValid(liabilityType)) {

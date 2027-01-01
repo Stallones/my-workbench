@@ -76,6 +76,12 @@ public class ErpProjectDO extends BaseDO {
      */
     private String consumptionSource;
     /**
+     * 项目类型
+     *
+     * 枚举 {@link cn.iocoder.yudao.module.erp.construction.enums.ProjectTypeEnum}
+     */
+    private String projectType;
+    /**
      * 是否默认项目
      */
     private Boolean defaultStatus;

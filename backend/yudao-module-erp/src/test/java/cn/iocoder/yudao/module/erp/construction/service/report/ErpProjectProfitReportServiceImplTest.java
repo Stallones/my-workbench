@@ -13,8 +13,11 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.report.ErpProjectProfi
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.report.ErpProjectProfitReportMapper.ProjectCostRow;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.report.ErpProjectProfitReportMapper.ProjectDocRow;
 import cn.iocoder.yudao.module.erp.construction.service.finance.ErpPayableQueryService;
+import cn.iocoder.yudao.module.erp.construction.enums.ProjectTypeEnum;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -226,6 +229,49 @@ class ErpProjectProfitReportServiceImplTest {
                 .isInstanceOf(ServiceException.class);
     }
 
+    @Test
+    void getProjectProfitSummary_shouldSeparateOverheadAndOrderOverheadLast() {
+        ErpProjectDO p1 = ErpProjectDO.builder()
+                .id(1L).no("PRJ001").name("工程A").status(10)
+                .projectType(ProjectTypeEnum.PROJECT.getType()).build();
+        ErpProjectDO overhead = ErpProjectDO.builder()
+                .id(2L).no("PRJ-OVERHEAD").name("公司（公共费用）").status(10)
+                .projectType(ProjectTypeEnum.OVERHEAD.getType()).build();
+        ArgumentCaptor<LambdaQueryWrapper<ErpProjectDO>> queryCaptor =
+                ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+        when(projectMapper.selectList(queryCaptor.capture())).thenReturn(List.of(p1, overhead));
+        stubAllAggregatesEmpty();
+        when(reportMapper.selectApprovedOutputAmounts(anyCollection()))
+                .thenReturn(List.of(amount(1L, "500000")));
+        when(reportMapper.selectCostAmounts(anyCollection())).thenReturn(List.of(
+                cost(1L, "LABOR", "300000"),
+                cost(2L, "EXPENSE", "50000")));
+        when(reportMapper.selectEndingStockValuations(anyCollection()))
+                .thenReturn(List.of(amount(1L, "40000")));
+
+        ProjectProfitSummaryRespVO summary =
+                reportService.getProjectProfitSummary(new ProjectProfitPageReqVO());
+
+        // 仅统计 PROJECT 类型真实工程项目
+        assertThat(summary.getProjectCount()).isEqualTo(1);
+        assertThat(summary.getProjectInvestedGrossProfitSubtotal())
+                .isEqualTo(new BigDecimal("200000.000000"));
+        assertThat(summary.getProjectReferenceGrossProfitSubtotal())
+                .isEqualTo(new BigDecimal("240000.000000"));
+        assertThat(summary.getOverheadCostTotal())
+                .isEqualTo(new BigDecimal("50000.000000"));
+        // 公司总口径 = 工程项目小计 - 公司公共费用
+        assertThat(summary.getTotalCost()).isEqualTo(new BigDecimal("350000.000000"));
+        assertThat(summary.getTotalInvestedGrossProfit())
+                .isEqualTo(summary.getProjectInvestedGrossProfitSubtotal()
+                        .subtract(summary.getOverheadCostTotal()));
+        assertThat(summary.getTotalReferenceGrossProfitWithStock())
+                .isEqualTo(new BigDecimal("190000.000000"));
+        // 查询排序把 OVERHEAD 置底
+        assertThat(queryCaptor.getValue().getCustomSqlSegment())
+                .contains("ORDER BY CASE WHEN project_type = 'OVERHEAD' THEN 1 ELSE 0 END ASC, id DESC");
+    }
+
     // ========== 辅助 ==========
 
     /**
@@ -272,6 +318,7 @@ class ErpProjectProfitReportServiceImplTest {
                 .id(PROJECT_ID)
                 .no("PRJ001")
                 .name("测试项目")
+                .projectType(ProjectTypeEnum.PROJECT.getType())
                 .status(10)
                 .build();
     }

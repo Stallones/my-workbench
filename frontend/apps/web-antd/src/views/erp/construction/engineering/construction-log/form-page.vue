@@ -439,7 +439,9 @@ async function initFromRoute() {
   recordId.value = editId;
   loadingPage.value = true;
   try {
-    const projects = await getProjectSimpleList().catch(() => []);
+    const projects = await getProjectSimpleList({ projectType: 'PROJECT' }).catch(
+      () => [],
+    );
     if (seq !== initSeq) {
       return;
     }

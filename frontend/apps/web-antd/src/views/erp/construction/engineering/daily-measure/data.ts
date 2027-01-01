@@ -216,7 +216,7 @@ export function useGridFormSchema(): VbenFormSchema[] {
         showSearch: true,
         optionFilterProp: 'label',
         placeholder: '全部项目',
-        api: getProjectSimpleList,
+        api: () => getProjectSimpleList({ projectType: 'PROJECT' }),
         labelField: 'name',
         valueField: 'id',
       },

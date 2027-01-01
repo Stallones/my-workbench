@@ -113,6 +113,11 @@ const [Grid, gridApi] = useVbenVxeGrid({
       keyField: 'projectId',
       isHover: true,
     },
+    rowClassName: ({
+      row,
+    }: {
+      row: ErpConstructionReportApi.ProjectProfit;
+    }) => (row?.projectType === 'OVERHEAD' ? 'erp-profit-overhead-row' : ''),
     toolbarConfig: {
       refresh: true,
       search: true,
@@ -154,6 +159,58 @@ const [Grid, gridApi] = useVbenVxeGrid({
         </span>
       </template>
     </Alert>
+    <div class="grid shrink-0 grid-cols-2 gap-2 md:grid-cols-4">
+      <div class="rounded-lg border border-border bg-card px-3 py-2">
+        <div class="text-xs text-muted-foreground">工程项目数</div>
+        <div class="mt-0.5 text-lg font-semibold tabular-nums">
+          {{ summary?.projectCount ?? '-' }}
+        </div>
+        <div class="text-[11px] text-muted-foreground">不含公司公共费用</div>
+      </div>
+      <div class="rounded-lg border border-border bg-card px-3 py-2">
+        <div class="text-xs text-muted-foreground">工程项目毛利小计</div>
+        <div
+          class="mt-0.5 text-lg font-semibold tabular-nums"
+          :class="
+            Number(summary?.projectInvestedGrossProfitSubtotal ?? 0) < 0
+              ? 'text-destructive'
+              : ''
+          "
+        >
+          {{ formatMoneyOrDash(summary?.projectInvestedGrossProfitSubtotal) }}
+        </div>
+        <div class="text-[11px] text-muted-foreground tabular-nums">
+          含库存参考：{{
+            formatMoneyOrDash(summary?.projectReferenceGrossProfitSubtotal)
+          }}
+        </div>
+      </div>
+      <div class="rounded-lg border border-border bg-card px-3 py-2">
+        <div class="text-xs text-muted-foreground">公司公共费用</div>
+        <div class="mt-0.5 text-lg font-semibold tabular-nums">
+          {{ formatMoneyOrDash(summary?.overheadCostTotal) }}
+        </div>
+        <div class="text-[11px] text-muted-foreground">OVERHEAD 成本合计</div>
+      </div>
+      <div class="rounded-lg border border-border bg-card px-3 py-2">
+        <div class="text-xs text-muted-foreground">公司参考净利</div>
+        <div
+          class="mt-0.5 text-lg font-semibold tabular-nums"
+          :class="
+            Number(summary?.totalInvestedGrossProfit ?? 0) < 0
+              ? 'text-destructive'
+              : ''
+          "
+        >
+          {{ formatMoneyOrDash(summary?.totalInvestedGrossProfit) }}
+        </div>
+        <div class="text-[11px] text-muted-foreground tabular-nums">
+          含库存参考：{{
+            formatMoneyOrDash(summary?.totalReferenceGrossProfitWithStock)
+          }}
+        </div>
+      </div>
+    </div>
     <div class="min-h-0 flex-1">
       <Grid table-title="项目毛利与资金看板">
         <template #toolbar-tools>
@@ -183,6 +240,13 @@ const [Grid, gridApi] = useVbenVxeGrid({
         </template>
         <template #projectName="{ row }">
           <span>{{ row.projectName || '-' }}</span>
+          <Tag
+            v-if="row.projectType === 'OVERHEAD'"
+            class="ml-1"
+            color="purple"
+          >
+            公共费用
+          </Tag>
           <Tag v-if="hasResidualStock(row)" class="ml-1" color="warning">
             余料预警
           </Tag>
@@ -269,3 +333,16 @@ const [Grid, gridApi] = useVbenVxeGrid({
     </div>
   </div>
 </template>
+
+<style scoped>
+:deep(.erp-profit-overhead-row) {
+  background-color: rgb(245 243 255 / 65%);
+}
+</style>
+
+<style>
+.dark .erp-profit-overhead-row,
+.dark .erp-profit-overhead-row .vxe-body--column {
+  background-color: rgb(76 29 149 / 24%);
+}
+</style>

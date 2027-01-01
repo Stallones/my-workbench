@@ -52,6 +52,10 @@ public class ProjectRespVO {
     @ExcelProperty("合同金额")
     private BigDecimal contractAmount;
 
+    @Schema(description = "项目类型：PROJECT 工程项目，OVERHEAD 公司公共费用", example = "PROJECT")
+    @ExcelProperty("项目类型")
+    private String projectType;
+
     @Schema(description = "是否默认项目", example = "false")
     private Boolean defaultStatus;
 

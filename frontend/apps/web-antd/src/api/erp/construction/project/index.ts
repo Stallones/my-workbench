@@ -3,11 +3,24 @@ import type { PageParam, PageResult } from '@vben/request';
 import { requestClient } from '#/api/request';
 
 export namespace ErpConstructionProjectApi {
+  /** 项目类型：PROJECT 工程项目 / OVERHEAD 公司公共费用成本中心 */
+  export type ProjectType = 'OVERHEAD' | 'PROJECT';
+
+  /** 项目精简项 */
+  export interface ProjectSimple {
+    id: number; // 项目编号
+    no: string; // 项目编号
+    name: string; // 项目名称
+    projectType?: ProjectType; // 项目类型
+    defaultStatus?: boolean; // 是否默认项目
+  }
+
   /** 项目 */
   export interface Project {
     id?: number; // 项目编号
     no: string; // 项目编号
     name: string; // 项目名称
+    projectType?: ProjectType; // 项目类型
     status: number; // 项目状态
     managerUserId?: number; // 项目经理用户编号
     managerUserName?: string; // 项目经理名称
@@ -20,7 +33,7 @@ export namespace ErpConstructionProjectApi {
     createTime?: string; // 创建时间
   }
 
-  /** 合同（业主/补充/采购/分包） */
+  /** 合同（业主/补充/历史采购/租赁/分包） */
   export interface Contract {
     id?: number; // 合同编号
     no: string; // 合同编号
@@ -29,21 +42,25 @@ export namespace ErpConstructionProjectApi {
     parentContractId?: number; // 父合同编号
     parentContractNo?: string; // 父合同编号
     contractType: string; // 合同类型
-    partyType?: string; // 合同对方类型（采购=SUPPLIER，分包=OTHER，业主/补充不传）
-    partyId?: number; // 合同对方编号（仅采购合同传供应商）
-    partyName?: string; // 合同对方名称
+    partyType?: string; // 合同对方类型（历史数据保留）
+    partyId?: number; // 合同对方编号（历史数据保留）
+    partyName?: string; // 合同对方名称（历史数据保留）
+    employerName?: string; // 发包方（手填）
+    contractorName?: string; // 承包方（手填）
+    signLocation?: string; // 合同签订地点
+    taxPercent?: number; // 税点（%，0~100）
     name: string; // 合同名称
-    contractAmount: number; // 合同金额
-    pricingMethod: string; // 计价方式
-    retentionRate: number; // 质保金比例
-    advanceRate?: number; // 预付款比例
-    invoiceRequired: boolean; // 是否要求发票
+    contractAmount?: number; // 合同金额（选填）
+    pricingMethod?: string; // 计价方式（后台默认 BOQ）
+    retentionRate?: number; // 质保金比例（选填，默认 0）
+    advanceRate?: number; // 预付款比例（历史字段）
+    invoiceRequired?: boolean; // 是否要求发票（后台默认 false）
     startDate?: string; // 开始日期
     endDate?: string; // 结束日期
     signDate?: string; // 签订日期
     status: number; // 合同状态
     paymentTerms?: string; // 付款条件
-    paymentDays?: number; // 付款账期天数（应收到期日兜底）
+    paymentDays?: number; // 付款账期天数（后台默认 30）
     fileUrl?: string; // 合同附件
     remark?: string; // 备注
     createTime?: string; // 创建时间
@@ -94,9 +111,12 @@ export function getProjectPage(params: PageParam) {
 }
 
 /** 查询项目精简列表 */
-export function getProjectSimpleList() {
+export function getProjectSimpleList(params?: {
+  projectType?: ErpConstructionProjectApi.ProjectType;
+}) {
   return requestClient.get<ErpConstructionProjectApi.Project[]>(
     '/erp/project/simple-list',
+    { params },
   );
 }
 

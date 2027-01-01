@@ -65,6 +65,9 @@ const [Modal, modalApi] = useVbenModal({
     <template v-if="record">
       <div class="mb-3 flex flex-wrap items-center gap-2">
         <Tag color="blue">{{ record.projectNo ?? record.projectId }}</Tag>
+        <Tag v-if="record.projectType === 'OVERHEAD'" color="purple">
+          公共费用
+        </Tag>
         <Tag>{{ getProjectStatusLabel(record.projectStatus) }}</Tag>
         <Tag v-if="record.crossProjectEstimated" color="orange">
           含跨项目按比例估算

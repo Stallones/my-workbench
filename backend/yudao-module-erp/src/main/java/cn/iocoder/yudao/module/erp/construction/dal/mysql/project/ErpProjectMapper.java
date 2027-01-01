@@ -5,6 +5,7 @@ import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.project.vo.project.ProjectPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpProjectDO;
+import cn.iocoder.yudao.module.erp.construction.enums.ProjectTypeEnum;
 import org.apache.ibatis.annotations.Mapper;
 
 import java.util.List;
@@ -19,6 +20,7 @@ public interface ErpProjectMapper extends BaseMapperX<ErpProjectDO> {
         return selectPage(reqVO, new LambdaQueryWrapperX<ErpProjectDO>()
                 .likeIfPresent(ErpProjectDO::getNo, reqVO.getNo())
                 .likeIfPresent(ErpProjectDO::getName, reqVO.getName())
+                .eqIfPresent(ErpProjectDO::getProjectType, reqVO.getProjectType())
                 .eqIfPresent(ErpProjectDO::getStatus, reqVO.getStatus())
                 .eqIfPresent(ErpProjectDO::getManagerUserId, reqVO.getManagerUserId())
                 .betweenIfPresent(ErpProjectDO::getCreateTime, reqVO.getCreateTime())
@@ -33,8 +35,17 @@ public interface ErpProjectMapper extends BaseMapperX<ErpProjectDO> {
         return selectOne(ErpProjectDO::getDefaultStatus, true);
     }
 
+    default ErpProjectDO selectOverheadProject() {
+        return selectOne(ErpProjectDO::getProjectType, ProjectTypeEnum.OVERHEAD.getType());
+    }
+
     default List<ErpProjectDO> selectSimpleList() {
+        return selectSimpleList(null);
+    }
+
+    default List<ErpProjectDO> selectSimpleList(String projectType) {
         return selectList(new LambdaQueryWrapperX<ErpProjectDO>()
+                .eqIfPresent(ErpProjectDO::getProjectType, projectType)
                 .orderByDesc(ErpProjectDO::getDefaultStatus)
                 .orderByDesc(ErpProjectDO::getId));
     }

@@ -475,7 +475,7 @@ public class ErpEngChangeOrderServiceImpl implements ErpEngChangeOrderService {
      * 校验项目、业主合同并构造单头字段（不含明细金额汇总）
      */
     private ErpEngChangeOrderDO buildChangeOrderDO(EngChangeOrderSaveReqVO reqVO) {
-        projectService.validateProjectExists(reqVO.getProjectId());
+        projectService.validateConstructionProject(reqVO.getProjectId());
         validateOwnerContract(reqVO.getProjectId(), reqVO.getContractId());
         String changeType = StrUtil.blankToDefault(
                 StrUtil.trimToNull(reqVO.getChangeType()), EngChangeTypeEnum.SITE_VISA.getType());
