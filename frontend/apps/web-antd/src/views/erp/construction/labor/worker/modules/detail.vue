@@ -16,6 +16,10 @@ import {
 } from '#/api/erp/construction/labor';
 import { DictTag } from '#/components/dict-tag';
 import { formatBankCodeForDisplay } from '#/views/erp/shared/bank-code-format';
+import {
+  maskBankAccountForDisplay,
+  maskIdCardForDisplay,
+} from '#/views/erp/shared/sensitive-mask';
 
 import {
   ERP_LABOR_DICT,
@@ -218,6 +222,11 @@ const [Drawer, drawerApi] = useVbenDrawer({
         <Descriptions.Item label="手机号">
           {{ worker.mobile || '-' }}
         </Descriptions.Item>
+        <Descriptions.Item label="身份证号">
+          <span class="tabular-nums">
+            {{ maskIdCardForDisplay(worker.idCard) || '-' }}
+          </span>
+        </Descriptions.Item>
         <Descriptions.Item label="计薪方式">
           {{ getOptionLabel(WORKER_PAY_MODE_OPTIONS, worker.payMode ?? 'DAILY') }}
         </Descriptions.Item>
@@ -270,16 +279,21 @@ const [Drawer, drawerApi] = useVbenDrawer({
         <Descriptions.Item label="开户银行">
           {{ worker.bankName || '-' }}
         </Descriptions.Item>
+        <Descriptions.Item label="开户户名">
+          {{ worker.bankAccountName || '-' }}
+        </Descriptions.Item>
+        <Descriptions.Item label="银行卡号">
+          <span class="tabular-nums">
+            {{ maskBankAccountForDisplay(worker.bankAccount) || '-' }}
+          </span>
+        </Descriptions.Item>
         <Descriptions.Item label="开户省市">
           {{
             [worker.bankProvince, worker.bankCity].filter(Boolean).join(' / ') ||
             '-'
           }}
         </Descriptions.Item>
-        <Descriptions.Item label="开户户名">
-          {{ worker.bankAccountName || '-' }}
-        </Descriptions.Item>
-        <Descriptions.Item label="开户支行" :span="2">
+        <Descriptions.Item label="开户支行">
           {{ worker.bankBranchName || '-' }}
         </Descriptions.Item>
         <Descriptions.Item label="联行号">

@@ -16,6 +16,7 @@ const props = withDefaults(
     allowClear?: boolean;
     disabled?: boolean;
     maxlength?: number;
+    modelValue?: null | string;
     placeholder?: string;
     value?: null | string;
   }>(),
@@ -23,22 +24,31 @@ const props = withDefaults(
     allowClear: true,
     disabled: false,
     maxlength: undefined,
+    modelValue: undefined,
     placeholder: '',
-    value: '',
+    value: undefined,
   },
 );
 
 const emit = defineEmits<{
   blur: [event: FocusEvent];
   change: [value: string];
+  'update:modelValue': [value: string];
   'update:value': [value: string];
 }>();
 
 const inputRef = ref<InstanceType<typeof Input>>();
 
-const displayValue = computed(() => formatBankCodeForDisplay(props.value));
+const currentValue = computed(() =>
+  props.modelValue === undefined ? props.value : props.modelValue,
+);
+
+const displayValue = computed(() =>
+  formatBankCodeForDisplay(currentValue.value),
+);
 
 function emitRaw(raw: string): void {
+  emit('update:modelValue', raw);
   emit('update:value', raw);
   emit('change', raw);
 }
@@ -79,7 +89,7 @@ async function handleInput(event: Event): Promise<void> {
 function handleChange(event: Event): void {
   // 处理点击 allowClear 清空按钮（不触发 input 事件）
   const el = event.target as HTMLInputElement | null;
-  if (el && el.value === '' && stripBankCodeSpaces(props.value) !== '') {
+  if (el && el.value === '' && stripBankCodeSpaces(currentValue.value) !== '') {
     emitRaw('');
   }
 }
