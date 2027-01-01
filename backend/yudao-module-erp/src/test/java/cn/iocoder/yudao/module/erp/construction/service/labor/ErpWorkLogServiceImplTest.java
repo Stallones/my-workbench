@@ -124,6 +124,10 @@ class ErpWorkLogServiceImplTest {
                 buildWorker(13L, "300", WORK_TYPE_ID)));
         when(workTypeService.validateWorkTypeExists(WORK_TYPE_ID)).thenReturn(buildWorkType(350));
         when(noRedisDAO.generate(anyString())).thenReturn("WG20260401000001");
+        doAnswer(inv -> {
+            inv.<ErpWorkLogDO>getArgument(0).setId(WORK_LOG_ID);
+            return 1;
+        }).when(workLogMapper).insert(any(ErpWorkLogDO.class));
 
         workLogService.createWorkLog(reqVO);
 
@@ -178,6 +182,10 @@ class ErpWorkLogServiceImplTest {
                 buildWorker(11L, null, WORK_TYPE_ID)));
         when(workTypeService.validateWorkTypeExists(WORK_TYPE_ID)).thenReturn(buildWorkType(350));
         when(noRedisDAO.generate(anyString())).thenReturn("WG20260401000001");
+        doAnswer(inv -> {
+            inv.<ErpWorkLogDO>getArgument(0).setId(WORK_LOG_ID);
+            return 1;
+        }).when(workLogMapper).insert(any(ErpWorkLogDO.class));
 
         workLogService.createWorkLog(reqVO);
 
@@ -195,6 +203,10 @@ class ErpWorkLogServiceImplTest {
                 buildWorker(11L, "300", WORK_TYPE_ID)));
         when(workTypeService.validateWorkTypeExists(WORK_TYPE_ID)).thenReturn(buildWorkType(350));
         when(noRedisDAO.generate(anyString())).thenReturn("WG20260401000001");
+        doAnswer(inv -> {
+            inv.<ErpWorkLogDO>getArgument(0).setId(WORK_LOG_ID);
+            return 1;
+        }).when(workLogMapper).insert(any(ErpWorkLogDO.class));
 
         workLogService.createWorkLog(buildCreateReqVO(itemReq));
 
@@ -264,6 +276,10 @@ class ErpWorkLogServiceImplTest {
         when(workerService.getWorkerList(anyCollection())).thenReturn(List.of(
                 buildWorker(11L, null, null)));
         when(noRedisDAO.generate(anyString())).thenReturn("WG20260401000001");
+        doAnswer(inv -> {
+            inv.<ErpWorkLogDO>getArgument(0).setId(WORK_LOG_ID);
+            return 1;
+        }).when(workLogMapper).insert(any(ErpWorkLogDO.class));
 
         workLogService.createWorkLog(reqVO);
 
@@ -304,6 +320,11 @@ class ErpWorkLogServiceImplTest {
         itemReq.setWorkTypeId(999L);
         when(workerService.getWorkerList(anyCollection())).thenReturn(List.of(buildWorker(11L, null, null)));
         when(workTypeService.validateWorkTypeExists(999L)).thenReturn(buildWorkType(350));
+        when(noRedisDAO.generate(ErpNoRedisDAO.WORK_LOG_NO_PREFIX)).thenReturn("WG20261118000099");
+        doAnswer(inv -> {
+            inv.<ErpWorkLogDO>getArgument(0).setId(WORK_LOG_ID);
+            return 1;
+        }).when(workLogMapper).insert(any(ErpWorkLogDO.class));
 
         workLogService.createWorkLog(buildCreateReqVO(itemReq));
 

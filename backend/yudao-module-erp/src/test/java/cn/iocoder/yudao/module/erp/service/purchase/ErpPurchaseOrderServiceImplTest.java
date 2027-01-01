@@ -538,6 +538,10 @@ class ErpPurchaseOrderServiceImplTest {
         catalog.setDefaultTaxPercent(BigDecimal.ZERO);
         catalog.setStatus(0);
         when(purchaseCatalogService.validatePurchaseCatalogUsable(CATALOG_ID)).thenReturn(catalog);
+        org.mockito.Mockito.doAnswer(inv -> {
+            inv.<ErpPurchaseOrderDO>getArgument(0).setId(ORDER_ID);
+            return 1;
+        }).when(purchaseOrderMapper).insert(any(ErpPurchaseOrderDO.class));
 
         ErpPurchaseOrderSaveReqVO reqVO = buildOrderReqVO();
         reqVO.setInvoiceType("NONE");
@@ -634,6 +638,10 @@ class ErpPurchaseOrderServiceImplTest {
                 .setSupplierId(SUPPLIER_ID).setRefUnitPrice(new BigDecimal("1238.50"))
                 .setDefaultInvoiceType("NONE").setDefaultTaxPercent(BigDecimal.ZERO).setStatus(0);
         when(purchaseCatalogService.validatePurchaseCatalogUsable(CATALOG_ID)).thenReturn(catalog);
+        org.mockito.Mockito.doAnswer(inv -> {
+            inv.<ErpPurchaseOrderDO>getArgument(0).setId(ORDER_ID);
+            return 1;
+        }).when(purchaseOrderMapper).insert(any(ErpPurchaseOrderDO.class));
 
         ErpPurchaseOrderSaveReqVO reqVO = buildOrderReqVO();
         reqVO.setInvoiceType("NONE");

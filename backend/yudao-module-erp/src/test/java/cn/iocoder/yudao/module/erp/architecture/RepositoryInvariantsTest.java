@@ -1,5 +1,9 @@
 package cn.iocoder.yudao.module.erp.architecture;
 
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.project.ErpContractDO;
+import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
+import com.baomidou.mybatisplus.annotation.TableName;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -8,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -32,6 +37,12 @@ class RepositoryInvariantsTest {
 
     private static final Pattern COST_LEDGER_WRITE_PATTERN = Pattern.compile(
             "\\bprojectCostMapper\\.(?:insert|update|delete|reactivate)\\w*\\s*\\(");
+
+    private static final Pattern CASH_FLOW_MAPPER_WRITE_PATTERN = Pattern.compile(
+            "\\b(?:paymentMapper|ownerReceiptMapper|accountTransferMapper|otherEntryMapper)\\.(?:insert|update)\\w*\\s*\\(");
+
+    private static final Pattern FUND_GUARD_CALL_PATTERN = Pattern.compile(
+            "\\bfundBalanceGuard\\.(?:validateSufficient|validateAccountFlowDate|validateTransfer)\\s*\\(");
 
     private static final Pattern STOCK_LEDGER_WRITE_PATTERN = Pattern.compile(
             "\\b(?:stockMapper|stockBatchMapper|batchMapper|stockBatchItemMapper|batchItemMapper|stockRecordMapper)"
@@ -88,6 +99,14 @@ class RepositoryInvariantsTest {
                 "backend/yudao-module-erp/src/main/java/cn/iocoder/yudao/module/erp/construction/dal/mysql/report/"
                         + "ErpProjectProfitReportMapper.java"), StandardCharsets.UTF_8);
         assertThat(findProfitReportCostSourceViolations(profitMapperSource)).isEmpty();
+    }
+
+    @Test
+    void fin2_cashFlowWritersAndOpening_enforceAccountOpeningDateGuard() throws IOException {
+        Path repoRoot = resolveRepoRoot();
+        Map<String, String> erpSources = readJavaSources(repoRoot.resolve("backend/yudao-module-erp/src/main/java"));
+
+        assertThat(findFundOpeningGuardViolations(erpSources)).isEmpty();
     }
 
     @Test
@@ -257,6 +276,35 @@ class RepositoryInvariantsTest {
         assertThat(findAiOperatorRedlineViolations(migrations)).isEmpty();
     }
 
+    @Test
+    void db4_doEntities_matchFlywaySchemaColumns() throws IOException, ClassNotFoundException {
+        Path sourceRoot = resolveRepoRoot().resolve("backend/yudao-module-erp/src/main/java");
+        FlywaySchemaRegistry registry = FlywaySchemaRegistry.current();
+        List<String> violations = new ArrayList<>();
+        int scannedErpDos = 0;
+
+        try (Stream<Path> files = Files.walk(sourceRoot)) {
+            List<Path> doFiles = files
+                    .filter(Files::isRegularFile)
+                    .filter(p -> p.getFileName().toString().endsWith("DO.java"))
+                    .sorted()
+                    .toList();
+            for (Path file : doFiles) {
+                String rel = sourceRoot.relativize(file).toString().replace('\\', '/');
+                String className = rel.substring(0, rel.length() - ".java".length()).replace('/', '.');
+                Class<?> clazz = Class.forName(className);
+                if (FlywaySchemaRegistry.resolveErpTableName(clazz) == null) {
+                    continue;
+                }
+                scannedErpDos++;
+                violations.addAll(registry.validateEntityColumns(clazz));
+            }
+        }
+
+        assertThat(scannedErpDos).as("Expected > 50 ERP DO classes scanned against Flyway schema").isGreaterThan(50);
+        assertThat(violations).isEmpty();
+    }
+
     // ========== 2. Negative Self-Tests (Proving Each Enforcer Catches Real Violations) ==========
 
     @Test
@@ -282,6 +330,53 @@ class RepositoryInvariantsTest {
         assertThat(findProfitReportCostSourceViolations(badReport))
                 .isNotEmpty()
                 .anyMatch(msg -> msg.contains("erp_project_cost"));
+    }
+
+    @Test
+    void negativeSelfTest_fin2_catchesUncheckedCashFlowWriterOrOpeningSave() {
+        Map<String, String> badSources = Map.of(
+                "ErpFinOwnerReceiptServiceImpl.java",
+                """
+                        class ErpFinOwnerReceiptServiceImpl {
+                            void postOwnerReceipt(ErpFinOwnerReceiptDO receipt) {
+                                ownerReceiptMapper.insert(receipt);
+                            }
+                        }
+                        """,
+                "ErpFundBalanceGuard.java",
+                """
+                        class ErpFundBalanceGuard {
+                            public void validateSufficient(Long accountId, BigDecimal amount, LocalDate bizDate) {
+                                erpAdapter.getAccountForUpdate(accountId);
+                            }
+                            public void validateAccountFlowDate(Long accountId, LocalDate bizDate) {
+                                validateBizDateNotBeforeOpening(accountId, bizDate);
+                            }
+                            public void validateTransfer(Long fromId, Long toId, BigDecimal amount, LocalDate d) {
+                                validateBizDateNotBeforeOpening(fromId, d);
+                            }
+                        }
+                        """,
+                "ErpFundLedgerServiceImpl.java",
+                """
+                        class ErpFundLedgerServiceImpl {
+                            public Long saveAccountOpening(ReqVO reqVO) {
+                                accountOpeningMapper.insert(opening);
+                                return opening.getId();
+                            }
+                        }
+                        """
+        );
+
+        assertThat(findFundOpeningGuardViolations(badSources))
+                .hasSize(3)
+                .anyMatch(msg -> msg.contains("ErpFinOwnerReceiptServiceImpl.java")
+                        && msg.contains("ErpFundBalanceGuard#validateSufficient / validateAccountFlowDate / validateTransfer"))
+                .anyMatch(msg -> msg.contains("ErpFundBalanceGuard.java")
+                        && msg.contains("validateSufficient")
+                        && msg.contains("validateBizDateNotBeforeOpening"))
+                .anyMatch(msg -> msg.contains("ErpFundLedgerServiceImpl.java")
+                        && msg.contains("validateOpeningDateNotAfterPostedFlows"));
     }
 
     @Test
@@ -605,6 +700,63 @@ class RepositoryInvariantsTest {
                         .contains("erp:meal-record:confirm"));
     }
 
+    @Test
+    void negativeSelfTest_db4_catchesRealPastNotNullMismatchesAndMissingColumns() {
+        // Real past mistake #1 (commit 8f25fb80): owner/supplement contract inserted with partyType = null before V83
+        ErpContractDO supplement = ErpContractDO.builder()
+                .no("HT20261231000001")
+                .projectId(1L)
+                .name("一车间蝶阀拆除补充合同")
+                .contractType("SUPPLEMENT")
+                .partyType(null)
+                .build();
+        assertThat(FlywaySchemaRegistry.loadThrough(82).validateInsert(supplement, "negativeSelfTest"))
+                .anySatisfy(msg -> assertThat(msg)
+                        .contains("erp_contract.party_type")
+                        .contains("V11__erp_project_core.sql")
+                        .contains("DROP NOT NULL"));
+        assertThat(FlywaySchemaRegistry.current().validateInsert(supplement, "negativeSelfTest")).isEmpty();
+
+        // Real past mistake #2 (fixed in V47): purchase_in draft inserted with accountId = null before V47
+        ErpPurchaseInDO purchaseIn = ErpPurchaseInDO.builder()
+                .no("CGRK20261201000001")
+                .status(10)
+                .supplierId(1L)
+                .accountId(null)
+                .inTime(LocalDateTime.of(2026, 12, 1, 10, 0))
+                .build();
+        assertThat(FlywaySchemaRegistry.loadThrough(46).validateInsert(purchaseIn, "negativeSelfTest"))
+                .anySatisfy(msg -> assertThat(msg)
+                        .contains("erp_purchase_in.account_id")
+                        .contains("DROP NOT NULL"));
+        assertThat(FlywaySchemaRegistry.loadThrough(47).validateInsert(purchaseIn, "negativeSelfTest"))
+                .noneMatch(msg -> msg.contains("erp_purchase_in.account_id"));
+
+        // Live bug #3 (caught by FlywayInsertNullabilityGuard and fixed in V84): manual OTHER payment item bizId = null
+        ErpFinPaymentItemDO paymentItem = ErpFinPaymentItemDO.builder()
+                .paymentId(1L)
+                .bizType("OTHER")
+                .bizId(null)
+                .build();
+        assertThat(FlywaySchemaRegistry.loadThrough(83).validateInsert(paymentItem, "negativeSelfTest"))
+                .anySatisfy(msg -> assertThat(msg)
+                        .contains("erp_fin_payment_item.biz_id")
+                        .contains("V13__erp_finance.sql")
+                        .contains("DROP NOT NULL"));
+        assertThat(FlywaySchemaRegistry.current().validateInsert(paymentItem, "negativeSelfTest")).isEmpty();
+
+        // Missing DO column detection
+        assertThat(FlywaySchemaRegistry.current().validateEntityColumns(DummyBadContractDO.class))
+                .singleElement()
+                .satisfies(msg -> assertThat(msg).contains("erp_contract.non_existent_column"));
+    }
+
+    @TableName("erp_contract")
+    private static final class DummyBadContractDO {
+        @SuppressWarnings("unused")
+        private String nonExistentColumn;
+    }
+
     // ========== 3. Pure Check Implementations ==========
 
     static List<String> findCostLedgerWriteViolations(Map<String, String> sources) {
@@ -634,6 +786,42 @@ class RepositoryInvariantsTest {
             if (matcher.find()) {
                 violations.add(path + ": direct stock/batch/record mutation (" + matcher.group().trim()
                         + "); use ErpStockLedgerService.post/reverse instead (FIN-1 / D-026).");
+            }
+        });
+        return violations;
+    }
+
+    static List<String> findFundOpeningGuardViolations(Map<String, String> sources) {
+        List<String> violations = new ArrayList<>();
+        sources.forEach((path, content) -> {
+            String stripped = stripCommentsAndStrings(content);
+            if (path.endsWith("ServiceImpl.java")
+                    && CASH_FLOW_MAPPER_WRITE_PATTERN.matcher(stripped).find()
+                    && !FUND_GUARD_CALL_PATTERN.matcher(stripped).find()) {
+                violations.add(path + ": cash-flow ledger mutation without opening-date guard; "
+                        + "call ErpFundBalanceGuard#validateSufficient / validateAccountFlowDate / validateTransfer (FIN-2).");
+            }
+            if (path.endsWith("ErpFundBalanceGuard.java")) {
+                List<MethodBlock> methods = extractMethodBlocks(stripped);
+                for (String methodName : List.of("validateSufficient", "validateAccountFlowDate", "validateTransfer")) {
+                    MethodBlock block = methods.stream()
+                            .filter(m -> m.name().equals(methodName))
+                            .findFirst()
+                            .orElse(null);
+                    if (block == null || !block.body().contains("validateBizDateNotBeforeOpening(")) {
+                        violations.add(path + ": " + methodName
+                                + " must call validateBizDateNotBeforeOpening(...) so bizDate is never ignored (FIN-2).");
+                    }
+                }
+            }
+            if (path.endsWith("ErpFundLedgerServiceImpl.java")) {
+                MethodBlock saveOpening = extractMethodBlocks(stripped).stream()
+                        .filter(m -> m.name().equals("saveAccountOpening"))
+                        .findFirst()
+                        .orElse(null);
+                if (saveOpening == null || !saveOpening.body().contains("validateOpeningDateNotAfterPostedFlows(")) {
+                    violations.add(path + ": saveAccountOpening must call validateOpeningDateNotAfterPostedFlows(...) (FIN-2).");
+                }
             }
         });
         return violations;

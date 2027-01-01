@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.erp.integration;
 
+import cn.iocoder.yudao.module.erp.architecture.FlywaySchemaRegistry;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinAttachmentDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpMasterDataReferenceMapper;
@@ -841,6 +842,129 @@ class ErpP0PostgresIntegrationTest {
                     .isZero();
         } finally {
             execute("DROP SCHEMA IF EXISTS " + v74Schema + " CASCADE");
+        }
+    }
+
+    // ==================== V83 合同字段重构与 party_type 可空 ====================
+
+    @Test
+    void v83ContractFieldsReorg_allowsNullPartyTypeAndValidatesTaxPercent() throws Exception {
+        String v83Schema = "it_erp_v83_" + System.currentTimeMillis();
+        execute("CREATE SCHEMA " + v83Schema);
+        try (Connection v83 = openSchemaConnection(v83Schema)) {
+            executeSqlScript(v83, readMigrationFile("V11__erp_project_core.sql"));
+            String v83Sql = readMigrationFile("V83__erp_contract_fields_reorg.sql");
+            // 连续执行两次验证幂等性
+            executeSqlScript(v83, v83Sql);
+            executeSqlScript(v83, v83Sql);
+
+            // 业主与补充合同允许 party_type = NULL，并写入新增字段
+            execute(v83, """
+                    INSERT INTO erp_contract
+                      (id, no, project_id, contract_type, party_type, name,
+                       employer_name, contractor_name, sign_location, tax_percent, deleted)
+                    VALUES
+                      (1, 'HT-V83-1', 100, 'OWNER', NULL, '业主合同',
+                       '发包方A', '承包方B', '上海', 9.0000, 0),
+                      (2, 'HT-V83-2', 100, 'SUPPLEMENT', NULL, '补充协议',
+                       '发包方A', '承包方B', '北京', 0, 0)
+                    """);
+            assertThat(queryLong(v83, "SELECT COUNT(*) FROM erp_contract WHERE party_type IS NULL"))
+                    .isEqualTo(2L);
+
+            // 税点越界必须被 CHECK 约束拒绝
+            assertThatThrownBy(() -> execute(v83, """
+                    INSERT INTO erp_contract
+                      (id, no, project_id, contract_type, party_type, name, tax_percent, deleted)
+                    VALUES (3, 'HT-V83-BAD1', 100, 'OWNER', NULL, '负税点', -0.01, 0)
+                    """))
+                    .isInstanceOf(SQLException.class)
+                    .hasMessageContaining("ck_erp_contract_tax_percent");
+
+            assertThatThrownBy(() -> execute(v83, """
+                    INSERT INTO erp_contract
+                      (id, no, project_id, contract_type, party_type, name, tax_percent, deleted)
+                    VALUES (4, 'HT-V83-BAD2', 100, 'OWNER', NULL, '超百税点', 100.01, 0)
+                    """))
+                    .isInstanceOf(SQLException.class)
+                    .hasMessageContaining("ck_erp_contract_tax_percent");
+        } finally {
+            execute("DROP SCHEMA IF EXISTS " + v83Schema + " CASCADE");
+        }
+    }
+
+    // ==================== DB-4: FlywaySchemaRegistry 与真实 PG 对齐 ====================
+
+    @Test
+    void flywaySchemaRegistry_matchesRealPostgresInformationSchema() throws Exception {
+        String db4Schema = "it_erp_db4_" + System.currentTimeMillis();
+        execute("CREATE SCHEMA " + db4Schema);
+        try (Connection conn = openSchemaConnection(db4Schema)) {
+            replayMigrationsThrough(conn, Integer.MAX_VALUE);
+
+            java.util.Map<String, java.util.Map<String, String>> pgColumns = new java.util.TreeMap<>();
+            try (Statement stmt = conn.createStatement();
+                 ResultSet rs = stmt.executeQuery("""
+                         SELECT table_name, column_name, is_nullable, column_default, is_generated
+                         FROM information_schema.columns
+                         WHERE table_schema = current_schema()
+                           AND table_name LIKE 'erp_%'
+                         ORDER BY table_name, ordinal_position
+                         """)) {
+                while (rs.next()) {
+                    String tbl = rs.getString("table_name");
+                    String col = rs.getString("column_name");
+                    boolean notNull = "NO".equalsIgnoreCase(rs.getString("is_nullable"));
+                    boolean generated = "ALWAYS".equalsIgnoreCase(rs.getString("is_generated"));
+                    boolean hasDefault = generated || rs.getString("column_default") != null;
+                    pgColumns.computeIfAbsent(tbl, k -> new java.util.TreeMap<>())
+                            .put(col, "notNull=" + notNull + ",hasDefault=" + hasDefault);
+                }
+            }
+
+            java.util.Map<String, java.util.Map<String, FlywaySchemaRegistry.ColumnSpec>> registryTables =
+                    FlywaySchemaRegistry.current().getErpTables();
+            java.util.List<String> diffs = new java.util.ArrayList<>();
+
+            java.util.Set<String> allTables = new java.util.TreeSet<>();
+            allTables.addAll(pgColumns.keySet());
+            allTables.addAll(registryTables.keySet());
+            for (String tbl : allTables) {
+                java.util.Map<String, String> pgCols = pgColumns.get(tbl);
+                java.util.Map<String, FlywaySchemaRegistry.ColumnSpec> regCols = registryTables.get(tbl);
+                if (pgCols == null) {
+                    diffs.add("Table only in registry: " + tbl);
+                    continue;
+                }
+                if (regCols == null) {
+                    diffs.add("Table only in PostgreSQL: " + tbl);
+                    continue;
+                }
+                java.util.Set<String> allCols = new java.util.TreeSet<>();
+                allCols.addAll(pgCols.keySet());
+                allCols.addAll(regCols.keySet());
+                for (String col : allCols) {
+                    String pgSpec = pgCols.get(col);
+                    FlywaySchemaRegistry.ColumnSpec regSpec = regCols.get(col);
+                    if (pgSpec == null) {
+                        diffs.add("Column only in registry: " + tbl + "." + col);
+                    } else if (regSpec == null) {
+                        diffs.add("Column only in PostgreSQL: " + tbl + "." + col);
+                    } else {
+                        String regStr = "notNull=" + regSpec.notNull() + ",hasDefault=" + regSpec.hasDefault();
+                        if (!pgSpec.equals(regStr)) {
+                            diffs.add("Mismatch on " + tbl + "." + col
+                                    + ": PG(" + pgSpec + ") vs Registry(" + regStr + ")");
+                        }
+                    }
+                }
+            }
+
+            assertThat(diffs)
+                    .as("FlywaySchemaRegistry must match PostgreSQL information_schema.columns exactly")
+                    .isEmpty();
+        } finally {
+            execute("DROP SCHEMA IF EXISTS " + db4Schema + " CASCADE");
         }
     }
 
