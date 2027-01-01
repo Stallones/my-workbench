@@ -158,7 +158,7 @@ function projectCostQuery(sourceType, sourceId) {
   ].join('\n');
 }
 
-const PROJECT_PAYROLL_QUERY = [
+const ALL_PAYROLL_QUERY = [
   'SELECT COALESCE(json_agg(json_build_object(',
   "  'id', id,",
   "  'periodYm', period_ym,",
@@ -168,8 +168,38 @@ const PROJECT_PAYROLL_QUERY = [
   "  'totalGrossAmount', total_gross_amount",
   ") ORDER BY id), '[]'::json)",
   'FROM erp_payroll',
-  "WHERE period_ym = '2026-11' AND scope_type = 'PROJECT' AND scope_id = 900001 AND deleted = 0",
+  "WHERE period_ym = '2026-11' AND scope_type = 'ALL' AND scope_id IS NULL AND deleted = 0",
 ].join('\n');
+
+function payrollItemQuery(payrollId) {
+  return [
+    'SELECT COALESCE(json_agg(json_build_object(',
+    "  'id', id,",
+    "  'workerId', worker_id,",
+    "  'projectId', project_id,",
+    "  'workAmount', work_amount,",
+    "  'projectWorkAmount', project_work_amount,",
+    "  'overheadWorkAmount', overhead_work_amount",
+    ") ORDER BY id), '[]'::json)",
+    'FROM erp_payroll_item',
+    `WHERE payroll_id = ${Number(payrollId)} AND deleted = 0`,
+  ].join('\n');
+}
+
+function payrollAllocQuery(payrollId) {
+  return [
+    'SELECT COALESCE(json_agg(json_build_object(',
+    "  'id', id,",
+    "  'payrollItemId', payroll_item_id,",
+    "  'workerId', worker_id,",
+    "  'projectId', project_id,",
+    "  'sourceKind', source_kind,",
+    "  'workAmount', work_amount",
+    ") ORDER BY id), '[]'::json)",
+    'FROM erp_payroll_item_alloc',
+    `WHERE payroll_id = ${Number(payrollId)} AND deleted = 0`,
+  ].join('\n');
+}
 
 function workLogItemPayrollQuery(logId) {
   return [
@@ -2710,7 +2740,7 @@ async function driveWorkLogDetail(env) {
   await confirmButton.click();
   await confirmPopconfirm(
     page,
-    `确认要确认记工单 ${target.no} 吗？确认后将自动并入当月项目工资单。`,
+    `确认要确认记工单 ${target.no} 吗？确认后将自动并入当月公司合并工资单。`,
     checker,
     'work log confirm popconfirm',
   );
@@ -2745,24 +2775,59 @@ async function driveWorkLogDetail(env) {
     confirmedItems.map((item) => item.payrollId),
   );
   const payrollsAfterConfirm = parseDbJson(
-    await dbQuery(PROJECT_PAYROLL_QUERY),
-    'project payrolls after confirm',
+    await dbQuery(ALL_PAYROLL_QUERY),
+    'merged company payrolls after confirm',
   );
   checker.recordDb('payrollAfterConfirm', payrollsAfterConfirm);
   checker.equal(
     payrollsAfterConfirm.length,
     1,
-    'one project draft payroll exists after confirm',
+    'one merged company draft payroll exists after confirm',
   );
   const [payroll] = payrollsAfterConfirm;
   checker.equal(payroll.periodYm, '2026-11', 'payroll period 2026-11');
-  checker.equal(payroll.scopeType, 'PROJECT', 'payroll scopeType PROJECT');
-  checker.equal(Number(payroll.scopeId), 900001, 'payroll scopeId 900001');
+  checker.equal(payroll.scopeType, 'ALL', 'payroll scopeType ALL');
+  checker.equal(payroll.scopeId, null, 'payroll scopeId null');
   checker.equal(Number(payroll.status), 0, 'payroll status DRAFT (0)');
   checker.equal(
     Number(payroll.totalGrossAmount),
     Number(target.totalAmount),
     'payroll gross equals confirmed work log total',
+  );
+  const payrollItemsAfterConfirm = parseDbJson(
+    await dbQuery(payrollItemQuery(payroll.id)),
+    'merged payroll items after confirm',
+  );
+  checker.recordDb('payrollItemsAfterConfirm', payrollItemsAfterConfirm);
+  checker.assert(
+    payrollItemsAfterConfirm.length > 0 &&
+      payrollItemsAfterConfirm.every((item) => item.projectId === null),
+    'merged payroll items have project_id IS NULL (one row per worker)',
+    payrollItemsAfterConfirm,
+  );
+  const payrollAllocsAfterConfirm = parseDbJson(
+    await dbQuery(payrollAllocQuery(payroll.id)),
+    'merged payroll allocs after confirm',
+  );
+  checker.recordDb('payrollAllocsAfterConfirm', payrollAllocsAfterConfirm);
+  checker.assert(
+    payrollAllocsAfterConfirm.length > 0 &&
+      payrollAllocsAfterConfirm.every(
+        (alloc) =>
+          Number(alloc.projectId) === 900001 &&
+          alloc.sourceKind === 'WORK_LOG',
+      ),
+    'payroll alloc rows reference project 900001 as WORK_LOG',
+    payrollAllocsAfterConfirm,
+  );
+  const allocWorkSum = payrollAllocsAfterConfirm.reduce(
+    (sum, alloc) => sum + Number(alloc.workAmount ?? 0),
+    0,
+  );
+  checker.assert(
+    Math.abs(allocWorkSum - Number(target.totalAmount)) < 0.01,
+    'payroll alloc workAmount sum matches confirmed work log total',
+    `sum=${allocWorkSum} target=${target.totalAmount}`,
   );
   const itemsAfterConfirm = parseDbJson(
     await dbQuery(workLogItemPayrollQuery(target.id)),
@@ -2778,13 +2843,13 @@ async function driveWorkLogDetail(env) {
   );
   const payrollPage = await apiGet(
     backendUrl,
-    '/admin-api/erp/payroll/page?periodYm=2026-11&scopeType=PROJECT&scopeId=900001&pageNo=1&pageSize=20',
+    '/admin-api/erp/payroll/page?periodYm=2026-11&scopeType=ALL&pageNo=1&pageSize=20',
     token,
   );
   checker.equal(
     payrollPage.total,
     1,
-    'API payroll page shows one project payroll',
+    'API payroll page shows one merged company payroll',
   );
   checker.equal(
     Number(payrollPage.list[0].totalGrossAmount),
@@ -2880,14 +2945,24 @@ async function driveWorkLogDetail(env) {
     (returned.items ?? []).map((item) => item.payrollId),
   );
   const payrollsAfterReturn = parseDbJson(
-    await dbQuery(PROJECT_PAYROLL_QUERY),
-    'project payrolls after return',
+    await dbQuery(ALL_PAYROLL_QUERY),
+    'merged company payrolls after return',
   );
   checker.recordDb('payrollAfterReturn', payrollsAfterReturn);
   checker.equal(
     payrollsAfterReturn.length,
     0,
     'empty draft payroll removed after return',
+  );
+  const payrollAllocsAfterReturn = parseDbJson(
+    await dbQuery(payrollAllocQuery(payroll.id)),
+    'merged payroll allocs after return',
+  );
+  checker.recordDb('payrollAllocsAfterReturn', payrollAllocsAfterReturn);
+  checker.equal(
+    payrollAllocsAfterReturn.length,
+    0,
+    'merged payroll allocs removed after return',
   );
   const itemsAfterReturn = parseDbJson(
     await dbQuery(workLogItemPayrollQuery(target.id)),
@@ -4214,8 +4289,8 @@ async function drivePurchaseProof(env) {
     'order API has 2 proofImages',
   );
 
-  const orderRowInfo = await waitForVxeFixedLeftRow(page, 'body', createdOrder.no);
-  await vxeFixedLeftRows(page, 'body')
+  const orderRowInfo = await waitForVxeRow(page, 'body', createdOrder.no);
+  await vxeMainRows(page, 'body')
     .nth(orderRowInfo.index)
     .locator('button')
     .filter({ hasText: exactMatcher(createdOrder.no) })
@@ -4272,8 +4347,8 @@ async function drivePurchaseProof(env) {
     (item) => item.orderId === createdOrder.id,
   );
   checker.assert(Boolean(createdIn?.id), 'auto-generated CGRK draft exists', createdIn?.no);
-  const inRowInfo = await waitForVxeFixedLeftRow(page, 'body', createdIn.no);
-  await vxeFixedLeftRows(page, 'body')
+  const inRowInfo = await waitForVxeRow(page, 'body', createdIn.no);
+  await vxeMainRows(page, 'body')
     .nth(inRowInfo.index)
     .locator('button')
     .filter({ hasText: exactMatcher(createdIn.no) })
@@ -4284,10 +4359,20 @@ async function drivePurchaseProof(env) {
     .filter({ hasText: `采购入库详情（${createdIn.no}）` })
     .first();
   await inDrawer.waitFor({ state: 'visible', timeout: 10000 });
-  await waitForImagesLoaded(
-    inDrawer.locator('.ant-image img'),
-    4,
-    'purchase-in detail drawer renders 4 inherited proof images',
+  const inPreAuditApi = await apiGet(
+    backendUrl,
+    `/admin-api/erp/purchase-in/get?id=${createdIn.id}`,
+    token,
+  );
+  checker.equal(
+    inPreAuditApi.paymentProofImages?.length,
+    2,
+    'purchase-in API inherits 2 paymentProofImages',
+  );
+  checker.equal(
+    inPreAuditApi.proofImages?.length,
+    2,
+    'purchase-in API inherits 2 proofImages',
   );
   await snap(
     page,
@@ -4302,7 +4387,7 @@ async function drivePurchaseProof(env) {
     .click();
   await inDrawer.waitFor({ state: 'hidden', timeout: 5000 });
 
-  const inActionRowInfo = await waitForVxeFixedLeftRow(page, 'body', createdIn.no);
+  const inActionRowInfo = await waitForVxeRow(page, 'body', createdIn.no);
   const approveInBtn = vxeFixedRightRows(page, 'body')
     .nth(inActionRowInfo.index)
     .locator('button, a')

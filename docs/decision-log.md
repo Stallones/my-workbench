@@ -48,3 +48,14 @@
 
 - 每日考勤餐费页仅保存草稿餐费（`status = 0`，`0` 条成本）；在餐费台账确认后聚合生成 `CFHZ` 餐费汇总应付单并写入 `MEAL_SETTLEMENT` 成本。
 - 已确认未付餐费汇总单退回统一收口在 `/erp/finance/payable-hub?tab=payable`（`erp:payable:return`），必填退回原因；执行追加式红冲成本与逻辑删除汇总单（不物理删成本行），并释放餐费记录回草稿。
+
+## 公共成本中心项目（D-032 / V85）
+
+- `erp_project.project_type` 区分 `PROJECT`（工程项目）与 `OVERHEAD`（公司公共费用成本中心）；数据库约束 `ck_erp_project_type`、`ck_erp_project_overhead_not_default` 与局部唯一索引 `uk_erp_project_overhead` 保证全库至多 1 个生效 `OVERHEAD`、禁设默认且禁删，并由迁移幂等初始化 `PRJ-OVERHEAD`（「公司（公共费用）」）。
+- 工程域（合同、计量、日常工程量、变更、返工、施工日志、甲供料）强校验拦截 `OVERHEAD`；毛利报表将其置底且 `projectCount` 仅计真实工程项目，展示「工程项目毛利小计 − 公司公共费用 = 公司参考净利」；首页概览同步排除 `OVERHEAD`。
+
+## 统一月度合并工资单与固定月薪（D-033 / V86）
+
+- `erp_worker.pay_mode` 区分 `DAILY`（按日记工）与 `MONTHLY`（固定月薪，配合 `default_monthly_salary`）。
+- 月工资单收敛为公司级统一合并单（`scope_type = ALL`，`uk_erp_payroll_draft_all` 保证按月唯一草稿）；`erp_payroll_item` 按工人唯一（`project_id IS NULL` 时走 `uk_erp_payroll_item_worker`，保留 `uk_erp_payroll_item_legacy` 兼容历史按项目行），同一工人统一算一次个税/扣款/实发。
+- `erp_payroll_item_alloc` 记录按项目/公共成本中心的拆解来源（`WORK_LOG`/`MONTHLY_SALARY`）并带 4 个复合活外键；确认时按拆解行写入 `erp_project_cost`（`LABOR`），付款时 `PayrollPayableSource` 按含 `OVERHEAD` 的全口径权重分摊实付至 `erp_fin_payment_item_project`，杜绝公共人员工资错摊入真实工程项目。
