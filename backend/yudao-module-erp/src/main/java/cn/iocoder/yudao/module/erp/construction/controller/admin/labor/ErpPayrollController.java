@@ -100,6 +100,15 @@ public class ErpPayrollController {
         return success(true);
     }
 
+    @PostMapping("/sync-monthly-workers")
+    @Operation(summary = "同步固定月薪人员到合并草稿工资单")
+    @Parameter(name = "id", description = "工资单编号", required = true, example = "1024")
+    @PreAuthorize("@ss.hasPermission('erp:payroll:update')")
+    public CommonResult<Boolean> syncMonthlyWorkers(@RequestParam("id") Long id) {
+        payrollService.syncMonthlyWorkers(id);
+        return success(true);
+    }
+
     @GetMapping("/export-excel")
     @Operation(summary = "导出工资单 Excel")
     @PreAuthorize("@ss.hasPermission('erp:payroll:export')")

@@ -171,7 +171,7 @@ async function refreshAfterMutation(
   }
 }
 
-/** 确认记工单（并入当月项目工资单） */
+/** 确认记工单（并入当月公司合并工资单） */
 async function handleConfirm(row: ErpConstructionLaborApi.WorkLog) {
   if (!row.id) {
     return;
@@ -349,7 +349,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
                     row.status === WORK_LOG_STATUS_SUBMITTED ||
                     row.status === WORK_LOG_STATUS_DRAFT,
                   popConfirm: {
-                    title: `确认要确认记工单 ${row.no} 吗？确认后将自动并入当月项目工资单。`,
+                    title: `确认要确认记工单 ${row.no} 吗？确认后将自动并入当月公司合并工资单。`,
                     confirm: handleConfirm.bind(null, row),
                   },
                 },
@@ -419,7 +419,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
                 (selectedLog.status === WORK_LOG_STATUS_SUBMITTED ||
                   selectedLog.status === WORK_LOG_STATUS_DRAFT)
               "
-              :title="`确认要确认记工单 ${selectedLog.no} 吗？确认后将自动并入当月项目工资单。`"
+              :title="`确认要确认记工单 ${selectedLog.no} 吗？确认后将自动并入当月公司合并工资单。`"
               @confirm="handleConfirm(selectedLog)"
             >
               <Button size="small" type="primary">确认</Button>

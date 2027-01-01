@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worke
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -35,8 +36,32 @@ public class WorkerSaveReqVO {
     @DecimalMin(value = "0", message = "默认日工价不能为负")
     private BigDecimal defaultDailyWage;
 
+    @Schema(description = "计薪方式：DAILY 按日记工，MONTHLY 固定月薪", example = "DAILY")
+    private String payMode;
+
+    @Schema(description = "默认月薪，单位：元/月；固定月薪必填且大于 0", example = "12000.000000")
+    @DecimalMin(value = "0", message = "默认月薪不能为负")
+    private BigDecimal defaultMonthlySalary;
+
     @Schema(description = "开户行", example = "中国工商银行")
+    @Size(max = 128, message = "开户行长度不能超过 128 个字符")
     private String bankName;
+
+    @Schema(description = "开户支行全称", example = "中国建设银行股份有限公司沙洋支行")
+    @Size(max = 128, message = "开户支行全称长度不能超过 128 个字符")
+    private String bankBranchName;
+
+    @Schema(description = "开户省份", example = "湖北省")
+    @Size(max = 64, message = "开户省份长度不能超过 64 个字符")
+    private String bankProvince;
+
+    @Schema(description = "开户城市/地区", example = "荆门市")
+    @Size(max = 64, message = "开户城市长度不能超过 64 个字符")
+    private String bankCity;
+
+    @Schema(description = "联行号（CNAPS）", example = "105538300304")
+    @Size(max = 32, message = "联行号长度不能超过 32 个字符")
+    private String bankUnionNo;
 
     @Schema(description = "银行卡号；修改时传空表示不修改", example = "6222020000000000000")
     private String bankAccount;

@@ -89,4 +89,11 @@ public interface ErpWorkerService {
      */
     List<ErpWorkerDO> getCheckInWorkerList(LocalDate workDate);
 
+    /**
+     * 获得在职的固定月薪人员列表
+     *
+     * @return 在职固定月薪工人列表
+     */
+    List<ErpWorkerDO> getActiveMonthlyWorkerList();
+
 }

@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import type { ErpConstructionLaborApi } from '#/api/erp/construction/labor';
 
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 
@@ -15,6 +15,7 @@ import {
   updateWorker,
 } from '#/api/erp/construction/labor';
 import { $t } from '#/locales';
+import { useBankBranchCascade } from '#/views/erp/shared/bank-branch-cascade';
 
 import { toDateString } from '../../constants';
 import { useFormSchema } from '../data';
@@ -36,6 +37,9 @@ function isMasked(value?: string) {
   return typeof value === 'string' && value.includes('*');
 }
 
+let formApiRef: ReturnType<typeof useVbenForm>[1];
+const bankCascade = useBankBranchCascade(() => formApiRef, { initializing });
+
 const [Form, formApi] = useVbenForm({
   commonConfig: {
     componentProps: {
@@ -45,10 +49,17 @@ const [Form, formApi] = useVbenForm({
   },
   wrapperClass: 'grid-cols-2',
   layout: 'horizontal',
-  schema: useFormSchema(),
+  schema: useFormSchema(bankCascade),
   showDefaultActions: false,
   handleValuesChange: async (values, changedFields) => {
-    if (initializing.value || !changedFields.includes('workTypeId')) {
+    if (initializing.value) {
+      return;
+    }
+    await bankCascade.handleValuesChange(values, changedFields);
+    if (!changedFields.includes('workTypeId')) {
+      return;
+    }
+    if (values.payMode === 'MONTHLY') {
       return;
     }
     // 选择工种时自动带出该工种的默认日工价，用户仍可修改
@@ -64,6 +75,7 @@ const [Form, formApi] = useVbenForm({
     }
   },
 });
+formApiRef = formApi;
 
 const [Modal, modalApi] = useVbenModal({
   async onConfirm() {
@@ -75,7 +87,18 @@ const [Modal, modalApi] = useVbenModal({
     try {
       const values =
         (await formApi.getValues()) as ErpConstructionLaborApi.Worker;
-      const data: ErpConstructionLaborApi.Worker = { ...values };
+      const data: ErpConstructionLaborApi.Worker = {
+        ...values,
+        payMode: values.payMode ?? 'DAILY',
+      };
+      if (data.payMode === 'DAILY') {
+        if (
+          data.defaultMonthlySalary === undefined ||
+          data.defaultMonthlySalary === null
+        ) {
+          delete data.defaultMonthlySalary;
+        }
+      }
       if (formData.value?.id) {
         // 编辑时留空表示不修改：不提交空值，避免覆盖后端原值
         if (!data.idCard) {
@@ -101,28 +124,36 @@ const [Modal, modalApi] = useVbenModal({
       return;
     }
     const data = modalApi.getData() as ErpConstructionLaborApi.Worker;
-    if (!data || !data.id) {
-      await formApi.reset();
-      return;
-    }
-    modalApi.lock();
+    initializing.value = true;
     try {
-      formData.value = await getWorker(data.id);
-      // 脱敏值不回填，留空表示不修改
-      initializing.value = true;
-      await formApi.setValues({
-        ...formData.value,
-        idCard: isMasked(formData.value.idCard) ? '' : formData.value.idCard,
-        bankAccount: isMasked(formData.value.bankAccount)
-          ? ''
-          : formData.value.bankAccount,
-        // 后端 LocalDate 为数组，DatePicker 需要 YYYY-MM-DD 字符串
-        entryDate: toDateString(formData.value.entryDate),
-        leaveDate: toDateString(formData.value.leaveDate),
-      });
+      await bankCascade.loadMeta();
+      if (!data || !data.id) {
+        await formApi.reset();
+        await bankCascade.syncForInitialValues(undefined);
+        return;
+      }
+      modalApi.lock();
+      try {
+        formData.value = await getWorker(data.id);
+        // 脱敏值不回填，留空表示不修改
+        await formApi.setValues({
+          ...formData.value,
+          payMode: formData.value.payMode ?? 'DAILY',
+          idCard: isMasked(formData.value.idCard) ? '' : formData.value.idCard,
+          bankAccount: isMasked(formData.value.bankAccount)
+            ? ''
+            : formData.value.bankAccount,
+          // 后端 LocalDate 为数组，DatePicker 需要 YYYY-MM-DD 字符串
+          entryDate: toDateString(formData.value.entryDate),
+          leaveDate: toDateString(formData.value.leaveDate),
+        });
+        await bankCascade.syncForInitialValues(formData.value);
+      } finally {
+        modalApi.unlock();
+      }
     } finally {
+      await nextTick();
       initializing.value = false;
-      modalApi.unlock();
     }
   },
 });

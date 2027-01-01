@@ -190,6 +190,15 @@ public interface ErpFinReimburseMapper extends BaseMapperX<ErpFinReimburseDO> {
         return selectList(ErpFinReimburseDO::getPayrollId, payrollId);
     }
 
+    default List<ErpFinReimburseDO> selectListByPayrollIds(java.util.Collection<Long> payrollIds) {
+        if (cn.hutool.core.collection.CollUtil.isEmpty(payrollIds)) {
+            return java.util.Collections.emptyList();
+        }
+        return selectList(new LambdaQueryWrapperX<ErpFinReimburseDO>()
+                .in(ErpFinReimburseDO::getPayrollId, payrollIds)
+                .orderByAsc(ErpFinReimburseDO::getId));
+    }
+
     default List<ErpFinReimburseDO> selectListByStatus(Integer status) {
         return selectList(ErpFinReimburseDO::getStatus, status);
     }

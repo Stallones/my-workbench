@@ -31,7 +31,23 @@ public interface ErpPayrollItemMapper extends BaseMapperX<ErpPayrollItemDO> {
     }
 
     /**
-     * 查询工资单下「工人 × 项目」明细，用于记工确认归集/作废回退
+     * 查询合并工资单下某工人的唯一汇总明细（project_id IS NULL）
+     *
+     * @param payrollId 工资单编号
+     * @param workerId  工人编号
+     * @return 工资明细，不存在返回 null
+     */
+    default ErpPayrollItemDO selectByPayrollIdAndWorkerId(Long payrollId, Long workerId) {
+        List<ErpPayrollItemDO> list = selectList(new LambdaQueryWrapperX<ErpPayrollItemDO>()
+                .eq(ErpPayrollItemDO::getPayrollId, payrollId)
+                .eq(ErpPayrollItemDO::getWorkerId, workerId)
+                .isNull(ErpPayrollItemDO::getProjectId)
+                .orderByAsc(ErpPayrollItemDO::getId));
+        return list.isEmpty() ? null : list.get(0);
+    }
+
+    /**
+     * 查询工资单下「工人 × 项目」明细，用于记工确认归集/作废回退（兼容历史旧单）
      *
      * @param payrollId 工资单编号
      * @param workerId  工人编号

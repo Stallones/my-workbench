@@ -70,9 +70,35 @@ public class ErpWorkerDO extends BaseDO {
      */
     private BigDecimal defaultDailyWage;
     /**
+     * 计薪方式：DAILY 按日记工，MONTHLY 固定月薪
+     *
+     * 枚举 {@link cn.iocoder.yudao.module.erp.construction.enums.WorkerPayModeEnum}
+     */
+    private String payMode;
+    /**
+     * 默认月薪，单位：元/月；MONTHLY 必填且 > 0，DAILY 可为空
+     */
+    private BigDecimal defaultMonthlySalary;
+    /**
      * 开户行
      */
     private String bankName;
+    /**
+     * 开户支行全称
+     */
+    private String bankBranchName;
+    /**
+     * 开户省份
+     */
+    private String bankProvince;
+    /**
+     * 开户城市/地区
+     */
+    private String bankCity;
+    /**
+     * 联行号（CNAPS）
+     */
+    private String bankUnionNo;
     /**
      * 银行卡号（加密存储）
      */

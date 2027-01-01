@@ -5,6 +5,7 @@ import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worker.WorkerPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpWorkerDO;
+import cn.iocoder.yudao.module.erp.construction.enums.WorkerPayModeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.WorkerStatusEnum;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.apache.ibatis.annotations.Mapper;
@@ -27,6 +28,7 @@ public interface ErpWorkerMapper extends BaseMapperX<ErpWorkerDO> {
                 .eqIfPresent(ErpWorkerDO::getWorkTypeId, reqVO.getWorkTypeId())
                 .eqIfPresent(ErpWorkerDO::getDefaultTeamId, reqVO.getDefaultTeamId())
                 .eqIfPresent(ErpWorkerDO::getStatus, reqVO.getStatus())
+                .eqIfPresent(ErpWorkerDO::getPayMode, reqVO.getPayMode())
                 .betweenIfPresent(ErpWorkerDO::getCreateTime, reqVO.getCreateTime())
                 .orderByDesc(ErpWorkerDO::getId));
     }
@@ -66,6 +68,18 @@ public interface ErpWorkerMapper extends BaseMapperX<ErpWorkerDO> {
                         .or().le(ErpWorkerDO::getEntryDate, workDate))
                 .and(wrapper -> wrapper.isNull(ErpWorkerDO::getLeaveDate)
                         .or().ge(ErpWorkerDO::getLeaveDate, workDate))
+                .orderByAsc(ErpWorkerDO::getId));
+    }
+
+    /**
+     * 查询在职的固定月薪人员列表
+     *
+     * @return 在职固定月薪工人列表
+     */
+    default List<ErpWorkerDO> selectActiveMonthlyList() {
+        return selectList(new LambdaQueryWrapperX<ErpWorkerDO>()
+                .eq(ErpWorkerDO::getStatus, WorkerStatusEnum.ACTIVE.getStatus())
+                .eq(ErpWorkerDO::getPayMode, WorkerPayModeEnum.MONTHLY.getMode())
                 .orderByAsc(ErpWorkerDO::getId));
     }
 

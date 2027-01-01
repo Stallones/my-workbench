@@ -30,4 +30,10 @@ public class WorkerSimpleRespVO {
     @Schema(description = "有效日工价，单位：元/天：工人默认优先，否则工种默认", example = "400.000000")
     private BigDecimal effectiveDailyWage;
 
+    @Schema(description = "计薪方式：DAILY 按日记工，MONTHLY 固定月薪", example = "DAILY")
+    private String payMode;
+
+    @Schema(description = "默认月薪，单位：元/月", example = "12000.000000")
+    private BigDecimal defaultMonthlySalary;
+
 }

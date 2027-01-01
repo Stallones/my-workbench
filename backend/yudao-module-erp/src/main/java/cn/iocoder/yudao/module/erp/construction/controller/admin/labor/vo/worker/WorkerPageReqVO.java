@@ -33,6 +33,9 @@ public class WorkerPageReqVO extends PageParam {
     @Schema(description = "状态：0 在职，10 退场，20 停用", example = "0")
     private Integer status;
 
+    @Schema(description = "计薪方式：DAILY 按日记工，MONTHLY 固定月薪", example = "DAILY")
+    private String payMode;
+
     @Schema(description = "创建时间")
     @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND)
     private LocalDateTime[] createTime;

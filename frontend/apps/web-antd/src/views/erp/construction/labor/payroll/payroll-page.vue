@@ -161,8 +161,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
     <div
       class="mb-3 shrink-0 rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
     >
-      记工确认后会自动并入「当月 ×
-      项目」草稿工资单；「补录同步」仅用于历史记工或手工补录，正常月份无需手动生成。
+      记工确认后会自动并入当月「公司月度合并工资单」（每人一行，固定月薪人员自动归入「公司（公共费用）」）；如需提前生成无记工月份或补录历史数据，可点击「生成工资单」。
     </div>
     <div class="min-h-0 flex-1">
       <Grid table-title="工资单">
@@ -225,7 +224,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
           <TableAction
             :actions="[
               {
-                label: '补录同步',
+                label: '生成工资单',
                 icon: ACTION_ICON.ADD,
                 auth: ['erp:payroll:create'],
                 onClick: handleGenerate,

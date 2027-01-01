@@ -41,6 +41,13 @@ public interface ErpPayrollService {
     void deletePayroll(Long id);
 
     /**
+     * 将在职固定月薪人员幂等补入公司月度合并草稿工资单（已存在的月薪拆解行不覆盖手工调整金额）
+     *
+     * @param payrollId 工资单编号
+     */
+    void syncMonthlyWorkers(Long payrollId);
+
+    /**
      * 记工确认后自动并入「月份 × 项目」草稿工资单；不存在则创建，按工人 × 项目汇总工时与金额
      *
      * @param workLog     已确认的记工单

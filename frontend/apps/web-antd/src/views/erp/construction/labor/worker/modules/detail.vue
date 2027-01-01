@@ -15,12 +15,16 @@ import {
   updateWorkLogItem,
 } from '#/api/erp/construction/labor';
 import { DictTag } from '#/components/dict-tag';
+import { formatBankCodeForDisplay } from '#/views/erp/shared/bank-code-format';
 
 import {
   ERP_LABOR_DICT,
   formatHours,
   formatMoney,
+  formatMoneyThousand,
+  getOptionLabel,
   toDateString,
+  WORKER_PAY_MODE_OPTIONS,
 } from '../../constants';
 
 /** 工人详情（只读信息 + 记工记录） */
@@ -214,19 +218,41 @@ const [Drawer, drawerApi] = useVbenDrawer({
         <Descriptions.Item label="手机号">
           {{ worker.mobile || '-' }}
         </Descriptions.Item>
-        <Descriptions.Item label="默认日工价">
-          {{
-            !(Number(worker.defaultDailyWage) > 0)
-              ? '未设置（取工种默认）'
-              : `${formatMoney(worker.defaultDailyWage)} 元/天`
-          }}
+        <Descriptions.Item label="计薪方式">
+          {{ getOptionLabel(WORKER_PAY_MODE_OPTIONS, worker.payMode ?? 'DAILY') }}
         </Descriptions.Item>
-        <Descriptions.Item label="有效日工价">
-          {{
-            Number(worker.effectiveDailyWage) > 0
-              ? `${formatMoney(worker.effectiveDailyWage)} 元/天`
-              : '未设置'
-          }}
+        <Descriptions.Item
+          v-if="worker.payMode === 'MONTHLY'"
+          label="默认月薪（元/月）"
+        >
+          <span class="tabular-nums">
+            {{
+              Number(worker.defaultMonthlySalary) > 0
+                ? formatMoneyThousand(worker.defaultMonthlySalary)
+                : '-'
+            }}
+          </span>
+        </Descriptions.Item>
+        <Descriptions.Item v-else label="默认日工价（元/天）">
+          <span class="tabular-nums">
+            {{
+              !(Number(worker.defaultDailyWage) > 0)
+                ? '未设置（取工种默认）'
+                : formatMoneyThousand(worker.defaultDailyWage)
+            }}
+          </span>
+        </Descriptions.Item>
+        <Descriptions.Item
+          v-if="worker.payMode !== 'MONTHLY'"
+          label="有效日工价（元/天）"
+        >
+          <span class="tabular-nums">
+            {{
+              Number(worker.effectiveDailyWage) > 0
+                ? formatMoneyThousand(worker.effectiveDailyWage)
+                : '未设置'
+            }}
+          </span>
         </Descriptions.Item>
         <Descriptions.Item label="进场日期">
           {{ toDateString(worker.entryDate) || '-' }}
@@ -240,6 +266,26 @@ const [Drawer, drawerApi] = useVbenDrawer({
             :type="ERP_LABOR_DICT.WORKER_STATUS"
             :value="worker.status"
           />
+        </Descriptions.Item>
+        <Descriptions.Item label="开户银行">
+          {{ worker.bankName || '-' }}
+        </Descriptions.Item>
+        <Descriptions.Item label="开户省市">
+          {{
+            [worker.bankProvince, worker.bankCity].filter(Boolean).join(' / ') ||
+            '-'
+          }}
+        </Descriptions.Item>
+        <Descriptions.Item label="开户户名">
+          {{ worker.bankAccountName || '-' }}
+        </Descriptions.Item>
+        <Descriptions.Item label="开户支行" :span="2">
+          {{ worker.bankBranchName || '-' }}
+        </Descriptions.Item>
+        <Descriptions.Item label="联行号">
+          <span class="tabular-nums">{{
+            formatBankCodeForDisplay(worker.bankUnionNo) || '-'
+          }}</span>
         </Descriptions.Item>
         <Descriptions.Item label="备注" :span="3">
           {{ worker.remark || '-' }}

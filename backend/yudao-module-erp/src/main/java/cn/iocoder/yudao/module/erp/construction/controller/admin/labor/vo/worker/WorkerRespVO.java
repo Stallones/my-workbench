@@ -53,9 +53,33 @@ public class WorkerRespVO {
     @ExcelProperty("工种默认日工价")
     private BigDecimal workTypeDefaultDailyWage;
 
+    @Schema(description = "计薪方式：DAILY 按日记工，MONTHLY 固定月薪", example = "DAILY")
+    @ExcelProperty("计薪方式")
+    private String payMode;
+
+    @Schema(description = "默认月薪，单位：元/月", example = "12000.000000")
+    @ExcelProperty("默认月薪")
+    private BigDecimal defaultMonthlySalary;
+
     @Schema(description = "开户行", example = "中国工商银行")
     @ExcelProperty("开户行")
     private String bankName;
+
+    @Schema(description = "开户支行全称", example = "中国建设银行股份有限公司沙洋支行")
+    @ExcelProperty("开户支行")
+    private String bankBranchName;
+
+    @Schema(description = "开户省份", example = "湖北省")
+    @ExcelProperty("开户省份")
+    private String bankProvince;
+
+    @Schema(description = "开户城市/地区", example = "荆门市")
+    @ExcelProperty("开户城市")
+    private String bankCity;
+
+    @Schema(description = "联行号（CNAPS）", example = "105538300304")
+    @ExcelProperty("联行号")
+    private String bankUnionNo;
 
     @Schema(description = "银行卡号（默认脱敏）", example = "************0000")
     @ExcelProperty("银行卡号")

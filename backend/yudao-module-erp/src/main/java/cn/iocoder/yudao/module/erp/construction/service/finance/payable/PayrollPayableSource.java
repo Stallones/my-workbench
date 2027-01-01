@@ -4,21 +4,29 @@ import cn.hutool.core.collection.CollUtil;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.payable.PayableRespVO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimburseItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollItemAllocDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollItemDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseItemMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollItemAllocMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.PayeeTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PaymentItemBizTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayrollScopeTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.PayrollStatusEnum;
-import cn.iocoder.yudao.module.erp.construction.service.labor.ErpPayrollService;
+import cn.iocoder.yudao.module.erp.construction.service.finance.ErpReimburseAllocator;
 import cn.iocoder.yudao.module.erp.construction.service.finance.payable.PayableAmountSupport.ProjectWeights;
+import cn.iocoder.yudao.module.erp.construction.service.labor.ErpPayrollService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
@@ -44,24 +52,38 @@ import static cn.iocoder.yudao.module.erp.construction.service.finance.payable.P
 
 /**
  * 工资单应付源单生命周期实现
+ *
+ * 实付分摊权重基于 erp_payroll_item_alloc（包含 OVERHEAD 公共费用项目）及随工资报销分摊，
+ * 确保每人实发精确按自身项目权重分摊，尾差落最大权重项目，防止公共工资错摊到真实项目。
  */
 @Component
 @Order(30)
 public class PayrollPayableSource implements PayableSource {
 
+    private static final int AMOUNT_SCALE = 6;
+
     private final ErpPayrollService payrollService;
     private final ErpPayrollMapper payrollMapper;
     private final ErpPayrollItemMapper payrollItemMapper;
+    private final ErpPayrollItemAllocMapper payrollItemAllocMapper;
+    private final ErpFinReimburseMapper reimburseMapper;
+    private final ErpFinReimburseItemMapper reimburseItemMapper;
     private final PaymentAllocationWriter allocationWriter;
 
     public PayrollPayableSource(
             ErpPayrollService payrollService,
             ErpPayrollMapper payrollMapper,
             ErpPayrollItemMapper payrollItemMapper,
+            ErpPayrollItemAllocMapper payrollItemAllocMapper,
+            ErpFinReimburseMapper reimburseMapper,
+            ErpFinReimburseItemMapper reimburseItemMapper,
             PaymentAllocationWriter allocationWriter) {
         this.payrollService = payrollService;
         this.payrollMapper = payrollMapper;
         this.payrollItemMapper = payrollItemMapper;
+        this.payrollItemAllocMapper = payrollItemAllocMapper;
+        this.reimburseMapper = reimburseMapper;
+        this.reimburseItemMapper = reimburseItemMapper;
         this.allocationWriter = allocationWriter;
     }
 
@@ -99,7 +121,6 @@ public class PayrollPayableSource implements PayableSource {
 
     @Override
     public void post(ErpFinPaymentDO payment, ErpFinPaymentItemDO item) {
-        // 重新读取可付金额，由工资 Service 行锁内再次校验并回写
         ErpPayrollDO payroll = payrollService.validatePayrollExists(item.getBizId());
         item.setPayableAmount(scale(payroll.getTotalNetAmount()));
         item.setPaidAmount(scale(payroll.getPaidAmount()));
@@ -122,11 +143,10 @@ public class PayrollPayableSource implements PayableSource {
         if (CollUtil.isEmpty(payrolls)) {
             return Collections.emptyList();
         }
-        Map<Long, List<ErpPayrollItemDO>> payrollItemMap = loadPayrollItems(payrolls);
+        PayrollBatchContext ctx = loadBatchContext(payrolls);
         List<PayableRespVO> rows = new ArrayList<>();
         for (ErpPayrollDO payroll : payrolls) {
-            ProjectWeights weights = buildPayrollWeights(payroll,
-                    payrollItemMap.getOrDefault(payroll.getId(), Collections.emptyList()));
+            ProjectWeights weights = buildPayrollWeights(payroll, ctx);
             Long fallbackProjectId = PayrollScopeTypeEnum.PROJECT.getType().equals(payroll.getScopeType())
                     ? payroll.getScopeId() : null;
             BigDecimal totalAmount = scale(payroll.getTotalNetAmount());
@@ -188,15 +208,14 @@ public class PayrollPayableSource implements PayableSource {
         if (CollUtil.isEmpty(payrolls)) {
             return;
         }
-        Map<Long, List<ErpPayrollItemDO>> payrollItemMap = loadPayrollItems(payrolls);
+        PayrollBatchContext ctx = loadBatchContext(payrolls);
         for (ErpPayrollDO payroll : payrolls) {
             BigDecimal unpaidAmount = scale(payroll.getTotalNetAmount())
                     .subtract(scale(payroll.getPaidAmount()));
             if (unpaidAmount.signum() == 0) {
                 continue;
             }
-            ProjectWeights weights = buildPayrollWeights(payroll,
-                    payrollItemMap.getOrDefault(payroll.getId(), Collections.emptyList()));
+            ProjectWeights weights = buildPayrollWeights(payroll, ctx);
             if (weights.totalWeight().signum() > 0) {
                 distributeAmount(amountsByProject, unpaidAmount, weights, estimatedProjectIds);
             } else if (PayrollScopeTypeEnum.PROJECT.getType().equals(payroll.getScopeType())) {
@@ -208,22 +227,44 @@ public class PayrollPayableSource implements PayableSource {
     private void writePayrollAllocation(ErpFinPaymentDO payment, ErpFinPaymentItemDO item, ErpPayrollDO payroll) {
         Long scopeProjectId = PayrollScopeTypeEnum.PROJECT.getType().equals(payroll.getScopeType())
                 ? payroll.getScopeId() : null;
-        List<ErpPayrollItemDO> sourceItems = payrollItemMapper.selectListByPayrollId(item.getBizId());
-        ProjectWeights weights = buildPayrollWeights(payroll,
-                sourceItems != null ? sourceItems : Collections.emptyList());
+        PayrollBatchContext ctx = loadBatchContext(Collections.singletonList(payroll));
+        ProjectWeights weights = buildPayrollWeights(payroll, ctx);
         Long fallbackProjectId = scopeProjectId != null ? scopeProjectId : payment.getProjectId();
         allocationWriter.writeWeightedAllocation(payment, item, weights.weights(), fallbackProjectId, false);
     }
 
     private Set<Long> resolvePayrollProjectIds(ErpPayrollDO payroll, Long scopeProjectId) {
         Set<Long> projectIds = new LinkedHashSet<>();
-        List<ErpPayrollItemDO> sourceItems = payrollItemMapper.selectListByPayrollId(payroll.getId());
-        if (CollUtil.isNotEmpty(sourceItems)) {
-            for (ErpPayrollItemDO sourceItem : sourceItems) {
-                Long projectId = sourceItem.getProjectId() != null
-                        ? sourceItem.getProjectId() : scopeProjectId;
-                if (projectId != null) {
-                    projectIds.add(projectId);
+        List<ErpPayrollItemAllocDO> allocs = safeList(payrollItemAllocMapper.selectListByPayrollId(payroll.getId()));
+        for (ErpPayrollItemAllocDO alloc : allocs) {
+            if (alloc.getProjectId() != null) {
+                projectIds.add(alloc.getProjectId());
+            }
+        }
+        List<ErpPayrollItemDO> sourceItems = safeList(payrollItemMapper.selectListByPayrollId(payroll.getId()));
+        for (ErpPayrollItemDO sourceItem : sourceItems) {
+            Long projectId = sourceItem.getProjectId() != null
+                    ? sourceItem.getProjectId() : scopeProjectId;
+            if (projectId != null) {
+                projectIds.add(projectId);
+            }
+        }
+        List<ErpFinReimburseDO> reimburses = safeList(reimburseMapper.selectListByPayrollId(payroll.getId()));
+        if (CollUtil.isNotEmpty(reimburses)) {
+            Set<Long> reimburseIds = new LinkedHashSet<>();
+            Map<Long, Long> headerProjectByReimburseId = new LinkedHashMap<>();
+            for (ErpFinReimburseDO reimburse : reimburses) {
+                reimburseIds.add(reimburse.getId());
+                headerProjectByReimburseId.put(reimburse.getId(), reimburse.getProjectId());
+                if (reimburse.getProjectId() != null) {
+                    projectIds.add(reimburse.getProjectId());
+                }
+            }
+            for (ErpFinReimburseItemDO rItem : safeList(reimburseItemMapper.selectListByReimburseIds(reimburseIds))) {
+                Long pid = rItem.getProjectId() != null
+                        ? rItem.getProjectId() : headerProjectByReimburseId.get(rItem.getReimburseId());
+                if (pid != null) {
+                    projectIds.add(pid);
                 }
             }
         }
@@ -233,28 +274,154 @@ public class PayrollPayableSource implements PayableSource {
         return projectIds;
     }
 
-    private Map<Long, List<ErpPayrollItemDO>> loadPayrollItems(List<ErpPayrollDO> payrolls) {
+    private PayrollBatchContext loadBatchContext(List<ErpPayrollDO> payrolls) {
         Set<Long> payrollIds = new LinkedHashSet<>();
         payrolls.forEach(payroll -> payrollIds.add(payroll.getId()));
-        List<ErpPayrollItemDO> items = payrollItemMapper.selectList(
-                new LambdaQueryWrapper<ErpPayrollItemDO>().in(ErpPayrollItemDO::getPayrollId, payrollIds));
-        Map<Long, List<ErpPayrollItemDO>> itemMap = new LinkedHashMap<>();
-        items.forEach(item -> itemMap.computeIfAbsent(item.getPayrollId(), key -> new ArrayList<>()).add(item));
-        return itemMap;
-    }
-
-    private static ProjectWeights buildPayrollWeights(ErpPayrollDO payroll, List<ErpPayrollItemDO> items) {
-        Long fallbackProjectId = PayrollScopeTypeEnum.PROJECT.getType().equals(payroll.getScopeType())
-                ? payroll.getScopeId() : null;
-        Map<Long, BigDecimal> weights = new LinkedHashMap<>();
-        for (ErpPayrollItemDO item : items) {
-            Long projectId = item.getProjectId() != null ? item.getProjectId() : fallbackProjectId;
-            BigDecimal weight = scale(item.getNetAmount());
-            if (projectId != null && weight.signum() > 0) {
-                weights.merge(projectId, weight, BigDecimal::add);
+        Map<Long, List<ErpPayrollItemDO>> itemsByPayroll = new LinkedHashMap<>();
+        for (ErpPayrollItemDO item : safeList(payrollItemMapper.selectList(
+                new LambdaQueryWrapper<ErpPayrollItemDO>().in(ErpPayrollItemDO::getPayrollId, payrollIds)))) {
+            itemsByPayroll.computeIfAbsent(item.getPayrollId(), k -> new ArrayList<>()).add(item);
+        }
+        Map<Long, List<ErpPayrollItemAllocDO>> allocsByPayroll = new LinkedHashMap<>();
+        for (ErpPayrollItemAllocDO alloc : safeList(payrollItemAllocMapper.selectListByPayrollIds(payrollIds))) {
+            allocsByPayroll.computeIfAbsent(alloc.getPayrollId(), k -> new ArrayList<>()).add(alloc);
+        }
+        Map<Long, List<ErpFinReimburseDO>> reimbursesByPayroll = new LinkedHashMap<>();
+        Set<Long> reimburseIds = new LinkedHashSet<>();
+        for (ErpFinReimburseDO reimburse : safeList(reimburseMapper.selectListByPayrollIds(payrollIds))) {
+            reimbursesByPayroll.computeIfAbsent(reimburse.getPayrollId(), k -> new ArrayList<>()).add(reimburse);
+            reimburseIds.add(reimburse.getId());
+        }
+        Map<Long, List<ErpFinReimburseItemDO>> reimburseItemsByReimburse = new LinkedHashMap<>();
+        if (CollUtil.isNotEmpty(reimburseIds)) {
+            for (ErpFinReimburseItemDO rItem : safeList(reimburseItemMapper.selectListByReimburseIds(reimburseIds))) {
+                reimburseItemsByReimburse.computeIfAbsent(rItem.getReimburseId(), k -> new ArrayList<>()).add(rItem);
             }
         }
+        return new PayrollBatchContext(itemsByPayroll, allocsByPayroll, reimbursesByPayroll, reimburseItemsByReimburse);
+    }
+
+    private static ProjectWeights buildPayrollWeights(ErpPayrollDO payroll, PayrollBatchContext ctx) {
+        Long fallbackProjectId = PayrollScopeTypeEnum.PROJECT.getType().equals(payroll.getScopeType())
+                ? payroll.getScopeId() : null;
+        List<ErpPayrollItemDO> items = ctx.itemsByPayroll.getOrDefault(payroll.getId(), Collections.emptyList());
+        List<ErpPayrollItemAllocDO> allocs = ctx.allocsByPayroll.getOrDefault(payroll.getId(), Collections.emptyList());
+        List<ErpFinReimburseDO> reimburses = ctx.reimbursesByPayroll.getOrDefault(payroll.getId(),
+                Collections.emptyList());
+        if (CollUtil.isEmpty(allocs) && CollUtil.isEmpty(reimburses)) {
+            Map<Long, BigDecimal> legacyWeights = new LinkedHashMap<>();
+            for (ErpPayrollItemDO item : items) {
+                Long projectId = item.getProjectId() != null ? item.getProjectId() : fallbackProjectId;
+                BigDecimal weight = scale(item.getNetAmount());
+                if (projectId != null && weight.signum() > 0) {
+                    legacyWeights.merge(projectId, weight, BigDecimal::add);
+                }
+            }
+            return new ProjectWeights(legacyWeights, sumWeights(legacyWeights));
+        }
+        Map<Long, List<ErpPayrollItemAllocDO>> allocsByItemId = new LinkedHashMap<>();
+        for (ErpPayrollItemAllocDO alloc : allocs) {
+            allocsByItemId.computeIfAbsent(alloc.getPayrollItemId(), k -> new ArrayList<>()).add(alloc);
+        }
+        // workerId -> (projectId -> allocatedReimburseAmount)
+        Map<Long, Map<Long, BigDecimal>> reimburseWeightsByWorker = new LinkedHashMap<>();
+        for (ErpFinReimburseDO reimburse : reimburses) {
+            List<ErpFinReimburseItemDO> rItems = ctx.reimburseItemsByReimburse.getOrDefault(
+                    reimburse.getId(), Collections.emptyList());
+            if (CollUtil.isEmpty(rItems)) {
+                continue;
+            }
+            BigDecimal payableAmount = ErpReimburseAllocator.calculatePayableAmount(
+                    reimburse.getApprovedAmount(), reimburse.getLoanOffsetAmount());
+            if (payableAmount.signum() <= 0) {
+                continue;
+            }
+            Map<Long, BigDecimal> allocated = ErpReimburseAllocator.allocate(rItems, payableAmount);
+            for (ErpFinReimburseItemDO rItem : rItems) {
+                Long workerId = rItem.getWorkerId();
+                Long pid = rItem.getProjectId() != null ? rItem.getProjectId() : reimburse.getProjectId();
+                BigDecimal amt = scale(allocated.get(rItem.getId()));
+                if (workerId != null && pid != null && amt.signum() > 0) {
+                    reimburseWeightsByWorker.computeIfAbsent(workerId, k -> new LinkedHashMap<>())
+                            .merge(pid, amt, BigDecimal::add);
+                }
+            }
+        }
+        Map<Long, BigDecimal> weights = new LinkedHashMap<>();
+        for (ErpPayrollItemDO item : items) {
+            BigDecimal netAmount = scale(item.getNetAmount());
+            if (netAmount.signum() <= 0) {
+                continue;
+            }
+            Map<Long, BigDecimal> workerWeights = new LinkedHashMap<>();
+            for (ErpPayrollItemAllocDO alloc : allocsByItemId.getOrDefault(item.getId(), Collections.emptyList())) {
+                BigDecimal amt = scale(alloc.getWorkAmount());
+                if (alloc.getProjectId() != null && amt.signum() > 0) {
+                    workerWeights.merge(alloc.getProjectId(), amt, BigDecimal::add);
+                }
+            }
+            Map<Long, BigDecimal> workerReimburses = reimburseWeightsByWorker.getOrDefault(
+                    item.getWorkerId(), Collections.emptyMap());
+            if (item.getProjectId() == null) {
+                workerReimburses.forEach((pid, amt) -> workerWeights.merge(pid, amt, BigDecimal::add));
+            } else {
+                BigDecimal sameProjectReimburse = workerReimburses.get(item.getProjectId());
+                if (sameProjectReimburse != null && sameProjectReimburse.signum() > 0) {
+                    workerWeights.merge(item.getProjectId(), sameProjectReimburse, BigDecimal::add);
+                }
+            }
+            if (workerWeights.isEmpty()) {
+                Long pid = item.getProjectId() != null ? item.getProjectId() : fallbackProjectId;
+                if (pid != null) {
+                    weights.merge(pid, netAmount, BigDecimal::add);
+                }
+                continue;
+            }
+            allocateNetWithLargestProjectResidual(weights, netAmount, workerWeights);
+        }
         return new ProjectWeights(weights, sumWeights(weights));
+    }
+
+    /**
+     * 将单人实发金额按该项目权重精确分摊，尾差落最大权重项目（并列取最小 projectId），保证分摊和严格等于 netAmount。
+     */
+    private static void allocateNetWithLargestProjectResidual(Map<Long, BigDecimal> targetWeights,
+                                                              BigDecimal netAmount,
+                                                              Map<Long, BigDecimal> workerWeights) {
+        BigDecimal totalWeight = sumWeights(workerWeights);
+        if (totalWeight.signum() <= 0) {
+            return;
+        }
+        if (workerWeights.size() == 1) {
+            Long onlyProjectId = workerWeights.keySet().iterator().next();
+            targetWeights.merge(onlyProjectId, netAmount, BigDecimal::add);
+            return;
+        }
+        Long largestProjectId = null;
+        BigDecimal largestWeight = BigDecimal.valueOf(-1);
+        for (Map.Entry<Long, BigDecimal> entry : workerWeights.entrySet()) {
+            int cmp = entry.getValue().compareTo(largestWeight);
+            if (cmp > 0 || (cmp == 0 && (largestProjectId == null || entry.getKey() < largestProjectId))) {
+                largestWeight = entry.getValue();
+                largestProjectId = entry.getKey();
+            }
+        }
+        BigDecimal allocated = BigDecimal.ZERO.setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
+        for (Map.Entry<Long, BigDecimal> entry : workerWeights.entrySet()) {
+            if (Objects.equals(entry.getKey(), largestProjectId)) {
+                continue;
+            }
+            BigDecimal share = netAmount.multiply(entry.getValue())
+                    .divide(totalWeight, AMOUNT_SCALE, RoundingMode.HALF_UP);
+            targetWeights.merge(entry.getKey(), share, BigDecimal::add);
+            allocated = allocated.add(share);
+        }
+        BigDecimal residual = netAmount.subtract(allocated).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
+        targetWeights.merge(largestProjectId, residual, BigDecimal::add);
+    }
+
+    private static <T> List<T> safeList(List<T> list) {
+        return list != null ? list : Collections.emptyList();
     }
 
     private static LocalDate payrollPeriodEnd(String periodYm) {
@@ -266,6 +433,13 @@ public class PayrollPayableSource implements PayableSource {
         } catch (RuntimeException ex) {
             return null;
         }
+    }
+
+    private record PayrollBatchContext(
+            Map<Long, List<ErpPayrollItemDO>> itemsByPayroll,
+            Map<Long, List<ErpPayrollItemAllocDO>> allocsByPayroll,
+            Map<Long, List<ErpFinReimburseDO>> reimbursesByPayroll,
+            Map<Long, List<ErpFinReimburseItemDO>> reimburseItemsByReimburse) {
     }
 
 }

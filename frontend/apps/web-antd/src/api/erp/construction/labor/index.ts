@@ -27,7 +27,13 @@ export namespace ErpConstructionLaborApi {
     workTypeDefaultDailyWage?: number; // 工种默认日工价（元/天）
     defaultDailyWage?: number; // 默认日工价（元/天），为空表示使用工种默认工价
     effectiveDailyWage?: number; // 有效日工价（元/天）：个人默认优先，否则取工种默认
+    payMode?: 'DAILY' | 'MONTHLY'; // 计薪方式：DAILY 按日记工，MONTHLY 固定月薪
+    defaultMonthlySalary?: number; // 默认月薪（元/月），固定月薪必填
     bankName?: string; // 开户行
+    bankBranchName?: string; // 开户支行全称
+    bankProvince?: string; // 开户省份
+    bankCity?: string; // 开户城市/地区
+    bankUnionNo?: string; // 联行号（CNAPS）
     bankAccount?: string; // 银行卡号（脱敏后带 *，编辑时留空表示不修改）
     bankAccountName?: string; // 户名
     taxType: string; // 扣税方式
@@ -94,6 +100,8 @@ export namespace ErpConstructionLaborApi {
     workerId?: number; // 工人编号
     workerName?: string; // 工人姓名
     bankName?: string; // 开户行快照
+    bankBranchName?: string; // 开户支行全称快照
+    bankUnionNo?: string; // 联行号快照
     bankAccount?: string; // 银行卡号快照（脱敏）
     teamId?: number; // 班组编号
     workTypeId?: number; // 工种编号
@@ -197,6 +205,22 @@ export namespace ErpConstructionLaborApi {
     workDateRange?: string[]; // 记工日期区间
   }
 
+  /** 工资明细项目拆解 */
+  export interface PayrollItemAlloc {
+    id?: number; // 拆解编号
+    payrollId?: number; // 工资单编号
+    payrollItemId?: number; // 工资明细编号
+    workerId?: number; // 工人编号
+    projectId?: number; // 项目编号
+    projectName?: string; // 项目名称
+    projectType?: 'OVERHEAD' | 'PROJECT'; // 项目类型
+    sourceKind: 'MONTHLY_SALARY' | 'WORK_LOG'; // 来源类型
+    normalHours?: number; // 正常工时
+    overtimeHours?: number; // 加班工时
+    workAmount?: number; // 金额
+    remark?: string; // 备注
+  }
+
   /** 工资明细 */
   export interface PayrollItem {
     id?: number; // 明细编号
@@ -209,8 +233,11 @@ export namespace ErpConstructionLaborApi {
     projectName?: string; // 项目名称
     workTypeId?: number; // 工种编号
     workTypeName?: string; // 工种名称
+    payMode?: 'DAILY' | 'MONTHLY'; // 计薪方式快照
     normalHours?: number; // 正常工时
     overtimeHours?: number; // 加班工时
+    projectWorkAmount?: number; // 项目工费合计
+    overheadWorkAmount?: number; // 公共月薪合计
     workAmount?: number; // 工时金额
     reimburseAmount?: number; // 报销并入金额
     grossAmount?: number; // 应发金额
@@ -220,6 +247,12 @@ export namespace ErpConstructionLaborApi {
     taxableAmount?: number; // 应纳税所得额
     taxAmount?: number; // 税额
     netAmount?: number; // 实发金额
+    bankName?: string; // 开户行快照
+    bankBranchName?: string; // 开户支行全称快照
+    bankUnionNo?: string; // 联行号快照
+    bankAccount?: string; // 银行卡号快照
+    projectSummary?: string; // 归属项目摘要
+    allocs?: PayrollItemAlloc[]; // 项目拆解明细
     remark?: string; // 备注
   }
 
@@ -277,6 +310,13 @@ export namespace ErpConstructionLaborApi {
     remark?: string; // 备注
   }
 
+  /** 工资明细项目拆解更新项 */
+  export interface PayrollItemAllocUpdateReq {
+    id: number; // 拆解编号
+    workAmount?: number; // 月薪金额（仅 MONTHLY_SALARY 可改）
+    remark?: string; // 备注
+  }
+
   /** 工资单明细更新项 */
   export interface PayrollItemUpdateReq {
     id?: number; // 明细编号
@@ -284,6 +324,7 @@ export namespace ErpConstructionLaborApi {
     deductionAmount?: number; // 扣款金额
     taxAmount?: number; // 税额
     remark?: string; // 备注
+    allocs?: PayrollItemAllocUpdateReq[]; // 项目拆解更新项
   }
 
   /** 工资单更新请求 */
@@ -595,6 +636,11 @@ export function deletePayroll(id: number) {
 /** 确认工资单 */
 export function confirmPayroll(id: number) {
   return requestClient.post(`/erp/payroll/confirm?id=${id}`);
+}
+
+/** 同步固定月薪人员到合并草稿工资单 */
+export function syncPayrollMonthlyWorkers(id: number) {
+  return requestClient.post(`/erp/payroll/sync-monthly-workers?id=${id}`);
 }
 
 /** 退回工资单（已确认且未付款 -> 退回草稿，反冲成本与借支冲销） */

@@ -53,7 +53,22 @@ public interface ErpPayrollMapper extends BaseMapperX<ErpPayrollDO> {
     Long lockDraftScope(@Param("lockKey") String lockKey);
 
     /**
-     * 加行锁查询「月份 × 项目」草稿工资单，用于记工确认自动归集
+     * 加行锁查询指定月份的公司统一合并草稿工资单（scope_type = ALL, status = DRAFT）
+     *
+     * @param periodYm 工资月份，格式 yyyy-MM
+     * @return 草稿工资单，不存在返回 null
+     */
+    default ErpPayrollDO selectAllDraftForUpdate(String periodYm) {
+        List<ErpPayrollDO> drafts = selectListForUpdate(new LambdaQueryWrapperX<ErpPayrollDO>()
+                .eq(ErpPayrollDO::getPeriodYm, periodYm)
+                .eq(ErpPayrollDO::getScopeType, PayrollScopeTypeEnum.ALL.getType())
+                .eq(ErpPayrollDO::getStatus, PayrollStatusEnum.DRAFT.getStatus())
+                .orderByAsc(ErpPayrollDO::getId));
+        return drafts.isEmpty() ? null : drafts.get(0);
+    }
+
+    /**
+     * 加行锁查询「月份 × 项目」草稿工资单（兼容历史旧单）
      *
      * @param periodYm 工资月份，格式 yyyy-MM
      * @param projectId 项目编号

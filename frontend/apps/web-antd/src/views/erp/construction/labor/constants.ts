@@ -34,6 +34,18 @@ export const WORK_RATE_SCOPE_TYPE_OPTIONS = [
   { label: '项目', value: 'PROJECT' },
 ];
 
+/** 工人计薪方式 */
+export const WORKER_PAY_MODE_OPTIONS = [
+  { label: '按日记工', value: 'DAILY' },
+  { label: '固定月薪', value: 'MONTHLY' },
+];
+
+/** 工资明细拆解来源 */
+export const PAYROLL_ALLOC_SOURCE_KIND_OPTIONS = [
+  { label: '记工', value: 'WORK_LOG' },
+  { label: '固定月薪', value: 'MONTHLY_SALARY' },
+];
+
 /** 工资单范围类型 */
 export const PAYROLL_SCOPE_TYPE_OPTIONS = [
   { label: '全部', value: 'ALL' },
@@ -58,6 +70,18 @@ export function formatMoney(value?: null | number | string) {
     return '0.00';
   }
   return amount.toFixed(2);
+}
+
+/** 金额格式化：纯千分位 + 两位小数（无货币符号，符合 D-030） */
+export function formatMoneyThousand(value?: null | number | string) {
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) {
+    return '0.00';
+  }
+  return amount.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
 }
 
 /** 工时格式化：保留两位小数 */

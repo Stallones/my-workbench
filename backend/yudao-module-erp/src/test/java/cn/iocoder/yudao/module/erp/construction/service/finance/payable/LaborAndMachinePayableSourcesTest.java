@@ -10,6 +10,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinRei
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpMealRecordDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpMealSettlementDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollDO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollItemAllocDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollItemDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineSettlementItemDO;
@@ -19,6 +20,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburs
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinReimburseMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealRecordMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpMealSettlementMapper;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollItemAllocMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollItemMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpPayrollMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.machine.ErpMachineSettlementItemMapper;
@@ -72,6 +74,7 @@ class LaborAndMachinePayableSourcesTest {
     static {
         MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
         TableInfoHelper.initTableInfo(assistant, ErpFinReimburseItemDO.class);
+        TableInfoHelper.initTableInfo(assistant, ErpPayrollDO.class);
         TableInfoHelper.initTableInfo(assistant, ErpPayrollItemDO.class);
         TableInfoHelper.initTableInfo(assistant, ErpMachineSettlementItemDO.class);
     }
@@ -87,6 +90,8 @@ class LaborAndMachinePayableSourcesTest {
     private ErpPayrollMapper payrollMapper;
     @Mock
     private ErpPayrollItemMapper payrollItemMapper;
+    @Mock
+    private ErpPayrollItemAllocMapper payrollItemAllocMapper;
     @Mock
     private ErpFinReimburseService reimburseService;
     @Mock
@@ -120,13 +125,18 @@ class LaborAndMachinePayableSourcesTest {
     @Test
     void payrollSource_crossProjectPostWritesProportionalAllocationsAndReverseCallsService() {
         PayrollPayableSource source = new PayrollPayableSource(
-                payrollService, payrollMapper, payrollItemMapper, allocationWriter);
+                payrollService, payrollMapper, payrollItemMapper, payrollItemAllocMapper,
+                reimburseMapper, reimburseItemMapper, allocationWriter);
         ErpPayrollDO payroll = ErpPayrollDO.builder()
                 .id(500L).no("GZ-500").periodYm("2026-11").scopeType("ALL")
                 .status(PayrollStatusEnum.CONFIRMED.getStatus())
                 .totalNetAmount(new BigDecimal("400")).paidAmount(BigDecimal.ZERO).build();
         when(payrollService.validatePayrollExists(500L)).thenReturn(payroll);
         when(payrollItemMapper.selectListByPayrollId(500L)).thenReturn(List.of(
+                ErpPayrollItemDO.builder().id(1L).payrollId(500L).projectId(11L).netAmount(new BigDecimal("100")).build(),
+                ErpPayrollItemDO.builder().id(2L).payrollId(500L).projectId(12L).netAmount(new BigDecimal("100")).build(),
+                ErpPayrollItemDO.builder().id(3L).payrollId(500L).projectId(13L).netAmount(new BigDecimal("100")).build()));
+        when(payrollItemMapper.selectList(org.mockito.ArgumentMatchers.any())).thenReturn(List.of(
                 ErpPayrollItemDO.builder().id(1L).payrollId(500L).projectId(11L).netAmount(new BigDecimal("100")).build(),
                 ErpPayrollItemDO.builder().id(2L).payrollId(500L).projectId(12L).netAmount(new BigDecimal("100")).build(),
                 ErpPayrollItemDO.builder().id(3L).payrollId(500L).projectId(13L).netAmount(new BigDecimal("100")).build()));
@@ -154,6 +164,85 @@ class LaborAndMachinePayableSourcesTest {
 
         source.reverse(payment, item);
         verify(payrollService).reversePayment(500L, new BigDecimal("400"), PAYMENT_ID);
+    }
+
+    @Test
+    void payrollSource_unifiedAllocsWithOverheadAndReimburse_splitsByPersonWeights() {
+        PayrollPayableSource source = new PayrollPayableSource(
+                payrollService, payrollMapper, payrollItemMapper, payrollItemAllocMapper,
+                reimburseMapper, reimburseItemMapper, allocationWriter);
+        Long projectA = 1L;
+        Long overheadProject = 99L;
+        ErpPayrollDO payroll = ErpPayrollDO.builder()
+                .id(600L).no("GZ-600").periodYm("2026-11").scopeType("ALL")
+                .status(PayrollStatusEnum.CONFIRMED.getStatus())
+                .totalNetAmount(new BigDecimal("10000.000000"))
+                .paidAmount(BigDecimal.ZERO).build();
+        when(payrollService.validatePayrollExists(600L)).thenReturn(payroll);
+        // 工人 1：项目 A 记工 3000 + OVERHEAD 月薪 6000 + 项目 A 随薪报销 1000 = 应发 10000（实发 10000）
+        // 权重：项目 A = 4000 (40%)，OVERHEAD = 6000 (60%)
+        when(payrollItemMapper.selectListByPayrollId(600L)).thenReturn(List.of(
+                ErpPayrollItemDO.builder().id(10L).payrollId(600L).workerId(11L).projectId(null)
+                        .netAmount(new BigDecimal("10000.000000")).build()));
+        when(payrollItemMapper.selectList(org.mockito.ArgumentMatchers.any())).thenReturn(List.of(
+                ErpPayrollItemDO.builder().id(10L).payrollId(600L).workerId(11L).projectId(null)
+                        .netAmount(new BigDecimal("10000.000000")).build()));
+        when(payrollItemAllocMapper.selectListByPayrollId(600L)).thenReturn(List.of(
+                ErpPayrollItemAllocDO.builder().id(101L).payrollId(600L).payrollItemId(10L)
+                        .workerId(11L).projectId(projectA).sourceKind("WORK_LOG")
+                        .workAmount(new BigDecimal("3000.000000")).build(),
+                ErpPayrollItemAllocDO.builder().id(102L).payrollId(600L).payrollItemId(10L)
+                        .workerId(11L).projectId(overheadProject).sourceKind("MONTHLY_SALARY")
+                        .workAmount(new BigDecimal("6000.000000")).build()));
+        when(payrollItemAllocMapper.selectListByPayrollIds(org.mockito.ArgumentMatchers.anyCollection())).thenReturn(List.of(
+                ErpPayrollItemAllocDO.builder().id(101L).payrollId(600L).payrollItemId(10L)
+                        .workerId(11L).projectId(projectA).sourceKind("WORK_LOG")
+                        .workAmount(new BigDecimal("3000.000000")).build(),
+                ErpPayrollItemAllocDO.builder().id(102L).payrollId(600L).payrollItemId(10L)
+                        .workerId(11L).projectId(overheadProject).sourceKind("MONTHLY_SALARY")
+                        .workAmount(new BigDecimal("6000.000000")).build()));
+        when(reimburseMapper.selectListByPayrollId(600L)).thenReturn(List.of(
+                ErpFinReimburseDO.builder().id(700L).payrollId(600L).projectId(projectA)
+                        .approvedAmount(new BigDecimal("1000.000000"))
+                        .loanOffsetAmount(BigDecimal.ZERO).build()));
+        when(reimburseMapper.selectListByPayrollIds(org.mockito.ArgumentMatchers.anyCollection())).thenReturn(List.of(
+                ErpFinReimburseDO.builder().id(700L).payrollId(600L).projectId(projectA)
+                        .approvedAmount(new BigDecimal("1000.000000"))
+                        .loanOffsetAmount(BigDecimal.ZERO).build()));
+        when(reimburseItemMapper.selectListByReimburseIds(org.mockito.ArgumentMatchers.anyCollection()))
+                .thenReturn(List.of(ErpFinReimburseItemDO.builder().id(7001L).reimburseId(700L)
+                        .workerId(11L).projectId(projectA).amount(new BigDecimal("1000.000000")).build()));
+
+        // 验证项目列表含 OVERHEAD
+        PayableSourceSnapshot snapshot = source.resolveSnapshot(600L, new BigDecimal("10000"));
+        assertThat(snapshot.projectIds()).containsExactlyInAnyOrder(projectA, overheadProject);
+
+        // 验证全额付款按 40% / 60% 分摊，OVERHEAD 独立承担 6000
+        ErpFinPaymentDO payment = ErpFinPaymentDO.builder().id(PAYMENT_ID).build();
+        ErpFinPaymentItemDO item = ErpFinPaymentItemDO.builder()
+                .id(1L).bizType("PAYROLL").bizId(600L).amount(new BigDecimal("10000.000000")).build();
+        source.post(payment, item);
+        ArgumentCaptor<ErpFinPaymentItemProjectDO> allocCaptor =
+                ArgumentCaptor.forClass(ErpFinPaymentItemProjectDO.class);
+        verify(paymentItemProjectMapper, times(2)).insert(allocCaptor.capture());
+        assertThat(allocCaptor.getAllValues())
+                .extracting(ErpFinPaymentItemProjectDO::getProjectId,
+                        ErpFinPaymentItemProjectDO::getAmount)
+                .containsExactlyInAnyOrder(
+                        tuple(projectA, new BigDecimal("4000.000000")),
+                        tuple(overheadProject, new BigDecimal("6000.000000")));
+
+        // 验证按项目筛选应付台账
+        when(payrollMapper.selectList(org.mockito.ArgumentMatchers.any())).thenReturn(List.of(payroll));
+        when(payrollItemMapper.selectList(org.mockito.ArgumentMatchers.any())).thenReturn(List.of(
+                ErpPayrollItemDO.builder().id(10L).payrollId(600L).workerId(11L).projectId(null)
+                        .netAmount(new BigDecimal("10000.000000")).build()));
+        List<PayableRespVO> projectARows = source.loadPayableRows(projectA);
+        assertThat(projectARows).hasSize(1);
+        assertThat(projectARows.get(0).getTotalAmount()).isEqualByComparingTo("4000.000000");
+        List<PayableRespVO> overheadRows = source.loadPayableRows(overheadProject);
+        assertThat(overheadRows).hasSize(1);
+        assertThat(overheadRows.get(0).getTotalAmount()).isEqualByComparingTo("6000.000000");
     }
 
     @Test

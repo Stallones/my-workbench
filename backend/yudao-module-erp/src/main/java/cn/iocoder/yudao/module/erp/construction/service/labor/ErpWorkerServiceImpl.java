@@ -16,8 +16,10 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpMasterDataRe
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkTypeMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkerMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.TaxTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.WorkerPayModeEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.WorkerStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.util.ErpMaskUtils;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import jakarta.annotation.Resource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -64,17 +66,24 @@ public class ErpWorkerServiceImpl implements ErpWorkerService {
         }
         String idCardHash = DigestUtil.sha256Hex(idCard);
         validateWorkerIdCardUnique(null, idCardHash);
-        // 2. 校验个税类型、工种、默认日工价
+        // 2. 校验个税类型、工种、默认日工价、计薪方式与默认月薪
         validateWorkerTaxType(createReqVO.getTaxType());
         validateWorkerReferences(createReqVO.getWorkTypeId());
         validateWorkerDailyWage(createReqVO.getDefaultDailyWage());
+        String payMode = StrUtil.blankToDefault(StrUtil.trim(createReqVO.getPayMode()),
+                WorkerPayModeEnum.DAILY.getMode());
+        validateWorkerPayModeAndSalary(payMode, createReqVO.getDefaultMonthlySalary());
         // 3. 插入：工号由数据库序列从 50001 起自增生成，忽略请求传入值
         ErpWorkerDO worker = BeanUtils.toBean(createReqVO, ErpWorkerDO.class);
+        worker.setPayMode(payMode);
         worker.setNo(String.valueOf(workerMapper.nextWorkerNo()));
         worker.setIdCard(idCard);
         worker.setIdCardHash(idCardHash);
+        normalizeBankFields(worker);
         if (isBlankOrMasked(worker.getBankAccount())) {
             worker.setBankAccount(null);
+        } else {
+            worker.setBankAccount(StrUtil.cleanBlank(worker.getBankAccount()));
         }
         if (StrUtil.isBlank(worker.getTaxType())) {
             worker.setTaxType(TaxTypeEnum.NONE.getType());
@@ -94,9 +103,16 @@ public class ErpWorkerServiceImpl implements ErpWorkerService {
         validateWorkerTaxType(updateReqVO.getTaxType());
         validateWorkerReferences(updateReqVO.getWorkTypeId());
         validateWorkerDailyWage(updateReqVO.getDefaultDailyWage());
+        String payMode = StrUtil.isNotBlank(updateReqVO.getPayMode())
+                ? StrUtil.trim(updateReqVO.getPayMode())
+                : StrUtil.blankToDefault(oldWorker.getPayMode(), WorkerPayModeEnum.DAILY.getMode());
+        BigDecimal effectiveMonthlySalary = updateReqVO.getDefaultMonthlySalary() != null
+                ? updateReqVO.getDefaultMonthlySalary() : oldWorker.getDefaultMonthlySalary();
+        validateWorkerPayModeAndSalary(payMode, effectiveMonthlySalary);
         // 2. 身份证、银行卡传空（或回传脱敏值）表示不修改；传值时计算 hash 并校验唯一
         ErpWorkerDO updateObj = BeanUtils.toBean(updateReqVO, ErpWorkerDO.class);
         updateObj.setNo(null); // 工号不允许修改，置空后 updateById 会保留数据库原值
+        updateObj.setPayMode(payMode);
         if (isBlankOrMasked(updateReqVO.getIdCard())) {
             updateObj.setIdCard(null);
             updateObj.setIdCardHash(null);
@@ -109,12 +125,32 @@ public class ErpWorkerServiceImpl implements ErpWorkerService {
         }
         if (isBlankOrMasked(updateReqVO.getBankAccount())) {
             updateObj.setBankAccount(null);
+        } else {
+            updateObj.setBankAccount(StrUtil.cleanBlank(updateReqVO.getBankAccount()));
         }
         if (StrUtil.isBlank(updateReqVO.getTaxType())) {
             updateObj.setTaxType(null);
         }
-        // 3. 更新
-        workerMapper.updateById(updateObj);
+        normalizeBankFields(updateObj);
+        // 3. 更新（遵守 DB-3：可清空银行文本字段使用 3 参数 .set(cond, col, null)）
+        workerMapper.update(updateObj, new LambdaUpdateWrapper<ErpWorkerDO>()
+                .eq(ErpWorkerDO::getId, updateObj.getId())
+                .set(updateObj.getBankName() == null, ErpWorkerDO::getBankName, null)
+                .set(updateObj.getBankBranchName() == null, ErpWorkerDO::getBankBranchName, null)
+                .set(updateObj.getBankProvince() == null, ErpWorkerDO::getBankProvince, null)
+                .set(updateObj.getBankCity() == null, ErpWorkerDO::getBankCity, null)
+                .set(updateObj.getBankUnionNo() == null, ErpWorkerDO::getBankUnionNo, null)
+                .set(updateObj.getBankAccountName() == null, ErpWorkerDO::getBankAccountName, null));
+    }
+
+    private static void normalizeBankFields(ErpWorkerDO worker) {
+        worker.setBankName(StrUtil.trimToNull(worker.getBankName()));
+        worker.setBankBranchName(StrUtil.trimToNull(worker.getBankBranchName()));
+        worker.setBankProvince(StrUtil.trimToNull(worker.getBankProvince()));
+        worker.setBankCity(StrUtil.trimToNull(worker.getBankCity()));
+        worker.setBankAccountName(StrUtil.trimToNull(worker.getBankAccountName()));
+        String cleanedUnionNo = StrUtil.cleanBlank(worker.getBankUnionNo());
+        worker.setBankUnionNo(StrUtil.isBlank(cleanedUnionNo) ? null : cleanedUnionNo);
     }
 
     @Override
@@ -180,6 +216,11 @@ public class ErpWorkerServiceImpl implements ErpWorkerService {
     @Override
     public List<ErpWorkerDO> getCheckInWorkerList(LocalDate workDate) {
         return workerMapper.selectCheckInList(workDate);
+    }
+
+    @Override
+    public List<ErpWorkerDO> getActiveMonthlyWorkerList() {
+        return workerMapper.selectActiveMonthlyList();
     }
 
     /**
@@ -277,6 +318,19 @@ public class ErpWorkerServiceImpl implements ErpWorkerService {
     private void validateWorkerDailyWage(BigDecimal defaultDailyWage) {
         if (defaultDailyWage != null && defaultDailyWage.signum() < 0) {
             throw exception(WORKER_DAILY_WAGE_INVALID, defaultDailyWage);
+        }
+    }
+
+    private void validateWorkerPayModeAndSalary(String payMode, BigDecimal defaultMonthlySalary) {
+        if (!WorkerPayModeEnum.isValid(payMode)) {
+            throw exception(WORKER_PAY_MODE_INVALID, payMode);
+        }
+        if (WorkerPayModeEnum.MONTHLY.getMode().equals(payMode)) {
+            if (defaultMonthlySalary == null || defaultMonthlySalary.signum() <= 0) {
+                throw exception(WORKER_MONTHLY_SALARY_REQUIRED);
+            }
+        } else if (defaultMonthlySalary != null && defaultMonthlySalary.signum() < 0) {
+            throw exception(WORKER_MONTHLY_SALARY_REQUIRED);
         }
     }
 

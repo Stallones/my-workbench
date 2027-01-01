@@ -12,8 +12,7 @@ public class PayrollGenerateReqVO {
     @NotEmpty(message = "工资月份不能为空")
     private String periodYm;
 
-    @Schema(description = "范围类型：ALL/PROJECT/TEAM", requiredMode = Schema.RequiredMode.REQUIRED, example = "ALL")
-    @NotEmpty(message = "范围类型不能为空")
+    @Schema(description = "范围类型：默认 ALL（公司月度统一合并单）", example = "ALL")
     private String scopeType;
 
     @Schema(description = "范围编号：scopeType=PROJECT 时为项目编号，=TEAM 时为班组编号", example = "1024")

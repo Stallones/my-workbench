@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 @Schema(description = "管理后台 - 工资明细 Response VO")
 @Data
@@ -48,6 +49,21 @@ public class PayrollItemRespVO {
     @Schema(description = "工时金额，单位：元", example = "270.000000")
     private BigDecimal workAmount;
 
+    @Schema(description = "计薪方式快照：DAILY / MONTHLY", example = "DAILY")
+    private String payMode;
+
+    @Schema(description = "项目工费合计，单位：元", example = "270.000000")
+    private BigDecimal projectWorkAmount;
+
+    @Schema(description = "公共月薪合计，单位：元", example = "0.000000")
+    private BigDecimal overheadWorkAmount;
+
+    @Schema(description = "归属项目摘要", example = "项目A 5,400.00 / 公司（公共费用） 12,000.00")
+    private String projectSummary;
+
+    @Schema(description = "项目拆解明细列表")
+    private List<PayrollItemAllocRespVO> allocs;
+
     @Schema(description = "报销并入金额，单位：元", example = "0.000000")
     private BigDecimal reimburseAmount;
 
@@ -74,6 +90,12 @@ public class PayrollItemRespVO {
 
     @Schema(description = "开户行", example = "工商银行")
     private String bankName;
+
+    @Schema(description = "开户支行全称快照", example = "中国建设银行股份有限公司沙洋支行")
+    private String bankBranchName;
+
+    @Schema(description = "联行号（CNAPS）快照", example = "105538300304")
+    private String bankUnionNo;
 
     @Schema(description = "银行卡号", example = "622202********1234")
     private String bankAccount;

@@ -2,17 +2,26 @@ import type { VbenFormSchema } from '#/adapter/form';
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpConstructionLaborApi } from '#/api/erp/construction/labor';
 
+import type { BankBranchCascadeController } from '#/views/erp/shared/bank-branch-cascade';
+
+import { markRaw } from 'vue';
+
 import { getDictOptions } from '@vben/hooks';
 
 import { z } from '#/adapter/form';
 import { getWorkTypeSimpleList } from '#/api/erp/construction/labor';
+import { createBankBranchSchemas } from '#/views/erp/shared/bank-branch-cascade';
+import BankCodeInput from '#/views/erp/shared/bank-code-input.vue';
 
 import {
   ERP_LABOR_DICT,
   formatHours,
   formatMoney,
+  formatMoneyThousand,
   formatMultiplier,
+  getOptionLabel,
   toDateString,
+  WORKER_PAY_MODE_OPTIONS,
 } from '../constants';
 
 /** 列表的搜索表单 */
@@ -50,6 +59,16 @@ export function useGridFormSchema(): VbenFormSchema[] {
       },
     },
     {
+      fieldName: 'payMode',
+      label: '计薪方式',
+      component: 'Select',
+      componentProps: {
+        options: WORKER_PAY_MODE_OPTIONS,
+        allowClear: true,
+        placeholder: '请选择计薪方式',
+      },
+    },
+    {
       fieldName: 'status',
       label: '状态',
       component: 'Select',
@@ -63,7 +82,57 @@ export function useGridFormSchema(): VbenFormSchema[] {
 }
 
 /** 新增/修改的表单 */
-export function useFormSchema(): VbenFormSchema[] {
+export function useFormSchema(
+  bankCascade?: BankBranchCascadeController,
+): VbenFormSchema[] {
+  const bankSchemas: VbenFormSchema[] = bankCascade
+    ? createBankBranchSchemas(bankCascade, {
+        bankNameLabel: '开户行',
+        bankNamePlaceholder: '可选择或输入开户银行',
+      })
+    : [
+        {
+          component: 'Input',
+          fieldName: 'bankName',
+          label: '开户行',
+          componentProps: {
+            placeholder: '请输入开户行',
+          },
+        },
+        {
+          component: 'Input',
+          fieldName: 'bankProvince',
+          label: '开户省份',
+          componentProps: {
+            placeholder: '如：湖北省',
+          },
+        },
+        {
+          component: 'Input',
+          fieldName: 'bankCity',
+          label: '开户城市',
+          componentProps: {
+            placeholder: '如：荆门市',
+          },
+        },
+        {
+          component: 'Input',
+          fieldName: 'bankBranchName',
+          label: '开户支行',
+          formItemClass: 'col-span-2',
+          componentProps: {
+            placeholder: '请输入开户支行全称',
+          },
+        },
+        {
+          component: markRaw(BankCodeInput),
+          fieldName: 'bankUnionNo',
+          label: '联行号',
+          componentProps: {
+            placeholder: '选支行自动带出（12 位，可手填）',
+          },
+        },
+      ];
   return [
     {
       component: 'Input',
@@ -120,9 +189,25 @@ export function useFormSchema(): VbenFormSchema[] {
       },
     },
     {
+      fieldName: 'payMode',
+      label: '计薪方式',
+      component: 'RadioGroup',
+      defaultValue: 'DAILY',
+      componentProps: {
+        options: WORKER_PAY_MODE_OPTIONS,
+        optionType: 'button',
+        buttonStyle: 'solid',
+      },
+      rules: 'required',
+    },
+    {
       fieldName: 'defaultDailyWage',
       label: '默认日工价（元/天）',
       component: 'InputNumber',
+      dependencies: {
+        triggerFields: ['payMode'],
+        show: (values) => (values.payMode ?? 'DAILY') === 'DAILY',
+      },
       componentProps: {
         class: '!w-full',
         min: 0,
@@ -132,15 +217,30 @@ export function useFormSchema(): VbenFormSchema[] {
       },
     },
     {
-      component: 'Input',
-      fieldName: 'bankName',
-      label: '开户行',
+      fieldName: 'defaultMonthlySalary',
+      label: '默认月薪（元/月）',
+      component: 'InputNumber',
+      dependencies: {
+        triggerFields: ['payMode'],
+        show: (values) => values.payMode === 'MONTHLY',
+        rules: (values) =>
+          values.payMode === 'MONTHLY'
+            ? z
+                .number({ message: '请输入默认月薪' })
+                .gt(0, '默认月薪必须大于 0')
+            : z.number().min(0, '默认月薪不能为负').optional().nullable(),
+      },
       componentProps: {
-        placeholder: '请输入开户行',
+        class: '!w-full',
+        min: 0,
+        precision: 2,
+        step: 500,
+        placeholder: '请输入固定月薪（元/月）',
       },
     },
+    ...bankSchemas,
     {
-      component: 'Input',
+      component: markRaw(BankCodeInput),
       fieldName: 'bankAccount',
       label: '银行卡号',
       componentProps: {
@@ -229,15 +329,29 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionLaborApi.Wo
       minWidth: 120,
     },
     {
+      field: 'payMode',
+      title: '计薪方式',
+      minWidth: 100,
+      formatter: ({ cellValue }) =>
+        getOptionLabel(WORKER_PAY_MODE_OPTIONS, cellValue ?? 'DAILY'),
+    },
+    {
       field: 'defaultDailyWage',
-      title: '默认日工价（元/天）',
+      title: '薪资标准（元）',
       minWidth: 150,
       align: 'right',
-      formatter: ({ cellValue }) => {
-        if (cellValue === null || cellValue === undefined) {
+      className: 'tabular-nums',
+      formatter: ({ row }) => {
+        if (row.payMode === 'MONTHLY') {
+          return Number(row.defaultMonthlySalary) > 0
+            ? `${formatMoneyThousand(row.defaultMonthlySalary)} /月`
+            : '-';
+        }
+        const wage = row.defaultDailyWage;
+        if (wage === null || wage === undefined) {
           return '-';
         }
-        return Number(cellValue) > 0 ? formatMoney(cellValue) : '未设置';
+        return Number(wage) > 0 ? `${formatMoneyThousand(wage)} /天` : '未设置';
       },
     },
     {

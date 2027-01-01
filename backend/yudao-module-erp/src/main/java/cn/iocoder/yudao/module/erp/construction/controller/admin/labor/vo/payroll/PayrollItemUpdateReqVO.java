@@ -1,10 +1,12 @@
 package cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.payroll;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 @Schema(description = "管理后台 - 工资明细更新 Request VO")
 @Data
@@ -25,5 +27,9 @@ public class PayrollItemUpdateReqVO {
 
     @Schema(description = "备注", example = "备注")
     private String remark;
+
+    @Schema(description = "项目拆解更新项（仅 MONTHLY_SALARY 来源可改金额）")
+    @Valid
+    private List<PayrollItemAllocUpdateReqVO> allocs;
 
 }

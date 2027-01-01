@@ -71,9 +71,23 @@ public class ErpPayrollItemDO extends BaseDO {
      */
     private BigDecimal overtimeHours;
     /**
-     * 工时金额，单位：元
+     * 工时金额，单位：元（= projectWorkAmount + overheadWorkAmount）
      */
     private BigDecimal workAmount;
+    /**
+     * 计薪方式快照：DAILY 按日记工，MONTHLY 固定月薪
+     *
+     * 枚举 {@link cn.iocoder.yudao.module.erp.construction.enums.WorkerPayModeEnum}
+     */
+    private String payMode;
+    /**
+     * 归属真实工程项目的工费合计，单位：元
+     */
+    private BigDecimal projectWorkAmount;
+    /**
+     * 归属公司公共费用（OVERHEAD）的工费/月薪合计，单位：元
+     */
+    private BigDecimal overheadWorkAmount;
     /**
      * 报销并入金额，单位：元
      */
@@ -114,6 +128,14 @@ public class ErpPayrollItemDO extends BaseDO {
      * 开户行快照
      */
     private String bankName;
+    /**
+     * 开户支行全称快照
+     */
+    private String bankBranchName;
+    /**
+     * 联行号（CNAPS）快照
+     */
+    private String bankUnionNo;
     /**
      * 银行卡号快照（加密存储）
      */

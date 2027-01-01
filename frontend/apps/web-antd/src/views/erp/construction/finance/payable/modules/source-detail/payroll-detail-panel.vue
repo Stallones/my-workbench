@@ -6,12 +6,18 @@ import type { PayableSourceDetailPayload } from './types';
 
 import { onMounted, ref, watch } from 'vue';
 
-import { Descriptions, message } from 'ant-design-vue';
+import { Descriptions, message, Table, Tag } from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import { getPayroll } from '#/api/erp/construction/labor';
 
-import { formatMoney } from '../../../constants';
+import {
+  formatHours,
+  formatMoneyThousand,
+  getOptionLabel,
+  PAYROLL_ALLOC_SOURCE_KIND_OPTIONS,
+  WORKER_PAY_MODE_OPTIONS,
+} from '../../../../labor/constants';
 import { buildStaticGridOptions, getErrorMessage, reloadGrid } from './types';
 
 const props = defineProps<{
@@ -25,63 +31,110 @@ const emit = defineEmits<{
 
 const payroll = ref<ErpConstructionLaborApi.Payroll>();
 
+const allocColumns = [
+  { title: '归属项目', dataIndex: 'projectName', key: 'projectName', width: 180 },
+  { title: '归属类型', dataIndex: 'projectType', key: 'projectType', width: 110 },
+  { title: '来源', dataIndex: 'sourceKind', key: 'sourceKind', width: 100 },
+  {
+    title: '正常工时',
+    dataIndex: 'normalHours',
+    key: 'normalHours',
+    width: 90,
+    align: 'right' as const,
+  },
+  {
+    title: '加班工时',
+    dataIndex: 'overtimeHours',
+    key: 'overtimeHours',
+    width: 90,
+    align: 'right' as const,
+  },
+  {
+    title: '金额（元）',
+    dataIndex: 'workAmount',
+    key: 'workAmount',
+    width: 120,
+    align: 'right' as const,
+  },
+];
+
 const payrollGridColumns: VxeTableGridOptions<ErpConstructionLaborApi.PayrollItem>['columns'] =
   [
-    { type: 'seq', title: '序号', width: 60 },
-    { field: 'workerName', title: '工人', minWidth: 110 },
-    { field: 'teamName', title: '班组', minWidth: 110 },
-    { field: 'bankName', title: '开户行', minWidth: 130 },
-    { field: 'bankAccount', title: '银行卡快照', minWidth: 150 },
-    { field: 'projectName', title: '项目', minWidth: 150 },
-    { field: 'workTypeName', title: '工种', minWidth: 100 },
+    { type: 'expand', width: 44, slots: { content: 'expand' } },
+    { type: 'seq', title: '序号', width: 56 },
+    { field: 'workerName', title: '工人', minWidth: 100 },
     {
-      field: 'normalHours',
-      title: '正常工时',
-      minWidth: 100,
-      align: 'right',
+      field: 'payMode',
+      title: '计薪方式',
+      minWidth: 96,
+      formatter: ({ cellValue }) =>
+        getOptionLabel(WORKER_PAY_MODE_OPTIONS, cellValue ?? 'DAILY'),
     },
     {
-      field: 'overtimeHours',
-      title: '加班工时',
-      minWidth: 100,
+      field: 'projectWorkAmount',
+      title: '项目工费',
+      minWidth: 110,
       align: 'right',
+      className: 'tabular-nums',
+      formatter: ({ cellValue }) => formatMoneyThousand(cellValue),
+    },
+    {
+      field: 'overheadWorkAmount',
+      title: '公共月薪',
+      minWidth: 110,
+      align: 'right',
+      className: 'tabular-nums',
+      formatter: ({ cellValue }) => formatMoneyThousand(cellValue),
+    },
+    {
+      field: 'reimburseAmount',
+      title: '随薪报销',
+      minWidth: 110,
+      align: 'right',
+      className: 'tabular-nums',
+      formatter: ({ cellValue }) => formatMoneyThousand(cellValue),
     },
     {
       field: 'grossAmount',
-      title: '应发',
+      title: '应发合计',
       minWidth: 110,
       align: 'right',
-      formatter: ({ cellValue }) => formatMoney(cellValue),
-    },
-    {
-      field: 'loanOffsetAmount',
-      title: '借支冲销',
-      minWidth: 110,
-      align: 'right',
-      formatter: ({ cellValue }) => formatMoney(cellValue),
+      className: 'tabular-nums',
+      formatter: ({ cellValue }) => formatMoneyThousand(cellValue),
     },
     {
       field: 'deductionAmount',
       title: '扣款',
       minWidth: 100,
       align: 'right',
-      formatter: ({ cellValue }) => formatMoney(cellValue),
+      className: 'tabular-nums',
+      formatter: ({ cellValue }) => formatMoneyThousand(cellValue),
     },
     {
       field: 'taxAmount',
       title: '税额',
       minWidth: 100,
       align: 'right',
-      formatter: ({ cellValue }) => formatMoney(cellValue),
+      className: 'tabular-nums',
+      formatter: ({ cellValue }) => formatMoneyThousand(cellValue),
     },
     {
       field: 'netAmount',
       title: '实发',
       minWidth: 110,
       align: 'right',
-      formatter: ({ cellValue }) => formatMoney(cellValue),
+      className: 'tabular-nums font-medium',
+      formatter: ({ cellValue }) => formatMoneyThousand(cellValue),
     },
-    { field: 'remark', title: '备注', minWidth: 140 },
+    { field: 'bankName', title: '开户行', minWidth: 120 },
+    { field: 'bankAccount', title: '银行卡快照', minWidth: 140 },
+    {
+      field: 'projectSummary',
+      title: '归属项目摘要',
+      minWidth: 200,
+      formatter: ({ row }) => row.projectSummary || row.projectName || '-',
+    },
+    { field: 'remark', title: '备注', minWidth: 130 },
   ];
 
 const [PayrollItemGrid, payrollItemGridApi] = useVbenVxeGrid({
@@ -125,13 +178,19 @@ watch(
         {{ payroll.scopeName || payroll.scopeType }}
       </Descriptions.Item>
       <Descriptions.Item label="应发合计">
-        {{ formatMoney(payroll.totalGrossAmount) }}
+        <span class="tabular-nums">
+          {{ formatMoneyThousand(payroll.totalGrossAmount) }}
+        </span>
       </Descriptions.Item>
       <Descriptions.Item label="实发合计">
-        {{ formatMoney(payroll.totalNetAmount) }}
+        <span class="font-medium tabular-nums">
+          {{ formatMoneyThousand(payroll.totalNetAmount) }}
+        </span>
       </Descriptions.Item>
       <Descriptions.Item label="已付金额">
-        {{ formatMoney(payroll.paidAmount) }}
+        <span class="tabular-nums">
+          {{ formatMoneyThousand(payroll.paidAmount) }}
+        </span>
       </Descriptions.Item>
       <Descriptions.Item label="确认时间">
         {{ payroll.confirmTime || '-' }}
@@ -140,6 +199,48 @@ watch(
         {{ payroll.remark || '-' }}
       </Descriptions.Item>
     </Descriptions>
-    <PayrollItemGrid table-title="工人工资明细" />
+    <PayrollItemGrid table-title="工人工资明细">
+      <template #expand="{ row }">
+        <div class="bg-muted/20 px-5 py-2">
+          <Table
+            :columns="allocColumns"
+            :data-source="row.allocs ?? []"
+            :pagination="false"
+            bordered
+            row-key="id"
+            size="small"
+          >
+            <template #bodyCell="{ column, record }">
+              <template v-if="column.key === 'projectType'">
+                <Tag :color="record.projectType === 'OVERHEAD' ? 'orange' : 'blue'">
+                  {{ record.projectType === 'OVERHEAD' ? '公司公共费用' : '工程项目' }}
+                </Tag>
+              </template>
+              <template v-else-if="column.key === 'sourceKind'">
+                <Tag :color="record.sourceKind === 'MONTHLY_SALARY' ? 'purple' : 'cyan'">
+                  {{
+                    getOptionLabel(
+                      PAYROLL_ALLOC_SOURCE_KIND_OPTIONS,
+                      record.sourceKind,
+                    )
+                  }}
+                </Tag>
+              </template>
+              <template v-else-if="column.key === 'normalHours'">
+                <span class="tabular-nums">{{ formatHours(record.normalHours) }}</span>
+              </template>
+              <template v-else-if="column.key === 'overtimeHours'">
+                <span class="tabular-nums">{{ formatHours(record.overtimeHours) }}</span>
+              </template>
+              <template v-else-if="column.key === 'workAmount'">
+                <span class="tabular-nums">
+                  {{ formatMoneyThousand(record.workAmount) }}
+                </span>
+              </template>
+            </template>
+          </Table>
+        </div>
+      </template>
+    </PayrollItemGrid>
   </div>
 </template>

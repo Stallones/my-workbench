@@ -11,6 +11,11 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkTypeMappe
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.labor.ErpWorkerMapper;
 import cn.iocoder.yudao.module.erp.construction.enums.WorkerStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.util.ErpMaskUtils;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -23,6 +28,8 @@ import java.time.LocalDate;
 import java.util.List;
 
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.WORKER_DAILY_WAGE_INVALID;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.WORKER_MONTHLY_SALARY_REQUIRED;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.WORKER_PAY_MODE_INVALID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyCollection;
@@ -49,6 +56,12 @@ class ErpWorkerServiceImplTest {
 
     @InjectMocks
     private ErpWorkerServiceImpl workerService;
+
+    @BeforeAll
+    static void initTableInfo() {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""),
+                ErpWorkerDO.class);
+    }
 
     @Test
     void maskIdCard_keepsPrefix3AndSuffix4() {
@@ -185,9 +198,70 @@ class ErpWorkerServiceImplTest {
         workerService.updateWorker(updateReqVO);
 
         ArgumentCaptor<ErpWorkerDO> captor = ArgumentCaptor.forClass(ErpWorkerDO.class);
-        verify(workerMapper).updateById(captor.capture());
+        ArgumentCaptor<LambdaUpdateWrapper<ErpWorkerDO>> wrapperCaptor = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(workerMapper).update(captor.capture(), wrapperCaptor.capture());
         assertThat(captor.getValue().getNo()).isNull();
         assertThat(captor.getValue().getDefaultTeamId()).isNull();
+    }
+
+    @Test
+    void createWorker_normalizesBankCascadeFields() {
+        when(workerMapper.nextWorkerNo()).thenReturn(50003L);
+        when(workerMapper.selectByIdCardHash(anyString())).thenReturn(null);
+        WorkerSaveReqVO createReqVO = new WorkerSaveReqVO();
+        createReqVO.setName("李四");
+        createReqVO.setIdCard("123456789012345679");
+        createReqVO.setBankName("  中国建设银行  ");
+        createReqVO.setBankProvince(" 湖北省 ");
+        createReqVO.setBankCity(" 荆门市 ");
+        createReqVO.setBankBranchName(" 中国建设银行股份有限公司沙洋支行 ");
+        createReqVO.setBankUnionNo(" 1055 3830 0304 ");
+        createReqVO.setBankAccount(" 6222 0212 3456 7890 ");
+
+        workerService.createWorker(createReqVO);
+
+        ArgumentCaptor<ErpWorkerDO> captor = ArgumentCaptor.forClass(ErpWorkerDO.class);
+        verify(workerMapper).insert(captor.capture());
+        assertThat(captor.getValue().getBankName()).isEqualTo("中国建设银行");
+        assertThat(captor.getValue().getBankProvince()).isEqualTo("湖北省");
+        assertThat(captor.getValue().getBankCity()).isEqualTo("荆门市");
+        assertThat(captor.getValue().getBankBranchName()).isEqualTo("中国建设银行股份有限公司沙洋支行");
+        assertThat(captor.getValue().getBankUnionNo()).isEqualTo("105538300304");
+        assertThat(captor.getValue().getBankAccount()).isEqualTo("6222021234567890");
+    }
+
+    @Test
+    void updateWorker_clearsBankFieldsAndPreservesMaskedBankAccount() {
+        when(workerMapper.selectById(WORKER_ID)).thenReturn(buildWorker());
+        WorkerSaveReqVO updateReqVO = new WorkerSaveReqVO();
+        updateReqVO.setId(WORKER_ID);
+        updateReqVO.setName("张三");
+        updateReqVO.setBankAccount("************7890");
+        updateReqVO.setBankName("   ");
+        updateReqVO.setBankProvince("");
+        updateReqVO.setBankCity("  ");
+        updateReqVO.setBankBranchName("");
+        updateReqVO.setBankUnionNo("  ");
+        updateReqVO.setStatus(WorkerStatusEnum.ACTIVE.getStatus());
+
+        workerService.updateWorker(updateReqVO);
+
+        ArgumentCaptor<ErpWorkerDO> captor = ArgumentCaptor.forClass(ErpWorkerDO.class);
+        ArgumentCaptor<LambdaUpdateWrapper<ErpWorkerDO>> wrapperCaptor = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(workerMapper).update(captor.capture(), wrapperCaptor.capture());
+        assertThat(captor.getValue().getBankAccount()).isNull(); // masked -> unchanged
+        assertThat(captor.getValue().getBankName()).isNull();
+        assertThat(captor.getValue().getBankBranchName()).isNull();
+        assertThat(captor.getValue().getBankProvince()).isNull();
+        assertThat(captor.getValue().getBankCity()).isNull();
+        assertThat(captor.getValue().getBankUnionNo()).isNull();
+        String sqlSet = wrapperCaptor.getValue().getSqlSet();
+        assertThat(sqlSet)
+                .contains("bank_name=")
+                .contains("bank_branch_name=")
+                .contains("bank_province=")
+                .contains("bank_city=")
+                .contains("bank_union_no=");
     }
 
     @Test
@@ -201,6 +275,77 @@ class ErpWorkerServiceImplTest {
         assertThatThrownBy(() -> workerService.updateWorker(updateReqVO))
                 .isInstanceOf(ServiceException.class)
                 .hasFieldOrPropertyWithValue("code", WORKER_DAILY_WAGE_INVALID.getCode());
+    }
+
+    @Test
+    void createWorker_monthlyWithoutSalary_throws() {
+        when(workerMapper.selectByIdCardHash(anyString())).thenReturn(null);
+        WorkerSaveReqVO createReqVO = new WorkerSaveReqVO();
+        createReqVO.setName("王经理");
+        createReqVO.setIdCard("123456789012345678");
+        createReqVO.setPayMode("MONTHLY");
+
+        assertThatThrownBy(() -> workerService.createWorker(createReqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", WORKER_MONTHLY_SALARY_REQUIRED.getCode());
+    }
+
+    @Test
+    void createWorker_invalidPayMode_throws() {
+        when(workerMapper.selectByIdCardHash(anyString())).thenReturn(null);
+        WorkerSaveReqVO createReqVO = new WorkerSaveReqVO();
+        createReqVO.setName("张三");
+        createReqVO.setIdCard("123456789012345678");
+        createReqVO.setPayMode("HOURLY");
+
+        assertThatThrownBy(() -> workerService.createWorker(createReqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", WORKER_PAY_MODE_INVALID.getCode());
+    }
+
+    @Test
+    void createWorker_monthlyWithPositiveSalary_succeeds() {
+        when(workerMapper.nextWorkerNo()).thenReturn(50002L);
+        when(workerMapper.selectByIdCardHash(anyString())).thenReturn(null);
+        WorkerSaveReqVO createReqVO = new WorkerSaveReqVO();
+        createReqVO.setName("王经理");
+        createReqVO.setIdCard("123456789012345678");
+        createReqVO.setPayMode("MONTHLY");
+        createReqVO.setDefaultMonthlySalary(new BigDecimal("12000"));
+
+        workerService.createWorker(createReqVO);
+
+        ArgumentCaptor<ErpWorkerDO> captor = ArgumentCaptor.forClass(ErpWorkerDO.class);
+        verify(workerMapper).insert(captor.capture());
+        assertThat(captor.getValue().getPayMode()).isEqualTo("MONTHLY");
+        assertThat(captor.getValue().getDefaultMonthlySalary()).isEqualByComparingTo("12000");
+    }
+
+    @Test
+    void createWorker_dailyNegativeMonthlySalary_throws() {
+        when(workerMapper.selectByIdCardHash(anyString())).thenReturn(null);
+        WorkerSaveReqVO createReqVO = new WorkerSaveReqVO();
+        createReqVO.setName("张三");
+        createReqVO.setIdCard("123456789012345678");
+        createReqVO.setPayMode("DAILY");
+        createReqVO.setDefaultMonthlySalary(new BigDecimal("-100"));
+
+        assertThatThrownBy(() -> workerService.createWorker(createReqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", WORKER_MONTHLY_SALARY_REQUIRED.getCode());
+    }
+
+    @Test
+    void getActiveMonthlyWorkerList_delegatesToMapper() {
+        ErpWorkerDO monthly = buildWorker();
+        monthly.setPayMode("MONTHLY");
+        monthly.setDefaultMonthlySalary(new BigDecimal("12000"));
+        when(workerMapper.selectActiveMonthlyList()).thenReturn(List.of(monthly));
+
+        List<ErpWorkerDO> result = workerService.getActiveMonthlyWorkerList();
+
+        assertThat(result).hasSize(1);
+        verify(workerMapper).selectActiveMonthlyList();
     }
 
     private static ErpWorkerDO buildWorker() {
