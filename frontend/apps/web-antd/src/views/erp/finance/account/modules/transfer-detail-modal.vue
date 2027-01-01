@@ -149,7 +149,7 @@ const [Modal, modalApi] = useVbenModal({
                     [detail.fromBankProvince, detail.fromBankCity]
                       .filter(Boolean)
                       .join(' '),
-                    detail.fromBankUnionNo,
+                    formatBankAccountNo(detail.fromBankUnionNo),
                   ]
                     .filter(Boolean)
                     .join(' · ') || '-'
@@ -194,7 +194,7 @@ const [Modal, modalApi] = useVbenModal({
                     [detail.toBankProvince, detail.toBankCity]
                       .filter(Boolean)
                       .join(' '),
-                    detail.toBankUnionNo,
+                    formatBankAccountNo(detail.toBankUnionNo),
                   ]
                     .filter(Boolean)
                     .join(' · ') || '-'

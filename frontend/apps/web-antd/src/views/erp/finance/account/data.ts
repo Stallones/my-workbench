@@ -2,17 +2,96 @@ import type { VbenFormSchema } from '#/adapter/form';
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { ErpAccountApi } from '#/api/erp/finance/account';
 
+import type {
+  BankBranchCascadeController,
+  BankFieldDependencies,
+} from '#/views/erp/shared/bank-branch-cascade';
+
+import { markRaw } from 'vue';
+
 import { CommonStatusEnum, DICT_TYPE } from '@vben/constants';
 import { getDictOptions } from '@vben/hooks';
 
 import { z } from '#/adapter/form';
 import { createNumericColumnOptions } from '#/adapter/vxe-table';
 import { formatMoney } from '#/views/erp/construction/finance/constants';
+import {
+  createBankBranchSchemas,
+  filterAutoCompleteWithExactBypass,
+} from '#/views/erp/shared/bank-branch-cascade';
+import BankCodeInput from '#/views/erp/shared/bank-code-input.vue';
 
 import { COMMON_BANK_OPTIONS, formatBankAccountNo } from './bank-helpers';
 
 /** 新增/修改的表单 */
-export function useFormSchema(): VbenFormSchema[] {
+export function useFormSchema(
+  bankCascade?: BankBranchCascadeController,
+): VbenFormSchema[] {
+  const bankNameDependencies: BankFieldDependencies = {
+    triggerFields: ['accountType'],
+    rules: (values) => (values.accountType === 'PRIVATE' ? null : 'required'),
+  };
+  const bankSchemas: VbenFormSchema[] = bankCascade
+    ? createBankBranchSchemas(bankCascade, {
+        bankNameDependencies,
+        bankNamePlaceholder: '公户必填，可选择或输入银行名',
+      })
+    : [
+        {
+          fieldName: 'bankName',
+          label: '开户银行',
+          component: 'AutoComplete',
+          dependencies: bankNameDependencies,
+          componentProps: {
+            options: COMMON_BANK_OPTIONS,
+            filterOption: (input: string, option: any) =>
+              filterAutoCompleteWithExactBypass(
+                input,
+                option,
+                COMMON_BANK_OPTIONS,
+              ),
+            placeholder: '公户必填，可选择或输入银行名',
+            allowClear: true,
+          },
+        },
+        {
+          fieldName: 'bankProvince',
+          label: '开户省份',
+          component: 'Input',
+          componentProps: {
+            placeholder: '如：湖北省',
+            allowClear: true,
+          },
+        },
+        {
+          fieldName: 'bankCity',
+          label: '开户城市',
+          component: 'Input',
+          componentProps: {
+            placeholder: '如：荆门市 / 武汉市',
+            allowClear: true,
+          },
+        },
+        {
+          fieldName: 'bankBranchName',
+          label: '开户支行',
+          component: 'Input',
+          formItemClass: 'col-span-2',
+          componentProps: {
+            placeholder: '如：中国建设银行股份有限公司沙洋支行',
+            allowClear: true,
+          },
+        },
+        {
+          fieldName: 'bankUnionNo',
+          label: '联行号',
+          component: markRaw(BankCodeInput),
+          componentProps: {
+            placeholder: '选择支行自动带出',
+            allowClear: true,
+          },
+        },
+      ];
   return [
     {
       component: 'Input',
@@ -79,7 +158,7 @@ export function useFormSchema(): VbenFormSchema[] {
     {
       fieldName: 'bankAccountNo',
       label: '银行账号',
-      component: 'Input',
+      component: markRaw(BankCodeInput),
       dependencies: {
         triggerFields: ['accountType'],
         rules: (values) =>
@@ -90,61 +169,7 @@ export function useFormSchema(): VbenFormSchema[] {
         allowClear: true,
       },
     },
-    {
-      fieldName: 'bankName',
-      label: '开户银行',
-      component: 'AutoComplete',
-      dependencies: {
-        triggerFields: ['accountType'],
-        rules: (values) =>
-          values.accountType === 'PRIVATE' ? null : 'required',
-      },
-      componentProps: {
-        options: COMMON_BANK_OPTIONS,
-        filterOption: (input: string, option: any) =>
-          String(option?.value ?? '')
-            .toLowerCase()
-            .includes(input.toLowerCase()),
-        placeholder: '公户必填，可选择或输入银行名',
-        allowClear: true,
-      },
-    },
-    {
-      fieldName: 'bankBranchName',
-      label: '开户支行',
-      component: 'Input',
-      componentProps: {
-        placeholder: '如：中国建设银行股份有限公司沙洋支行',
-        allowClear: true,
-      },
-    },
-    {
-      fieldName: 'bankProvince',
-      label: '开户省份',
-      component: 'Input',
-      componentProps: {
-        placeholder: '如：湖北省',
-        allowClear: true,
-      },
-    },
-    {
-      fieldName: 'bankCity',
-      label: '开户城市',
-      component: 'Input',
-      componentProps: {
-        placeholder: '如：沙洋县 / 武汉市',
-        allowClear: true,
-      },
-    },
-    {
-      fieldName: 'bankUnionNo',
-      label: '联行号',
-      component: 'Input',
-      componentProps: {
-        placeholder: '12 位 CNAPS 联行号（选填）',
-        allowClear: true,
-      },
-    },
+    ...bankSchemas,
     {
       fieldName: 'no',
       label: '编码',

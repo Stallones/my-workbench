@@ -357,7 +357,7 @@ const [Modal, modalApi] = useVbenModal({
                 }}
               </span>
               <span v-if="fromAccount.bankUnionNo" class="tabular-nums">
-                联行号：{{ fromAccount.bankUnionNo }}
+                联行号：{{ formatBankAccountNo(fromAccount.bankUnionNo) }}
               </span>
               <span
                 v-if="
@@ -454,7 +454,7 @@ const [Modal, modalApi] = useVbenModal({
                 }}
               </span>
               <span v-if="toAccount.bankUnionNo" class="tabular-nums">
-                联行号：{{ toAccount.bankUnionNo }}
+                联行号：{{ formatBankAccountNo(toAccount.bankUnionNo) }}
               </span>
               <span
                 v-if="

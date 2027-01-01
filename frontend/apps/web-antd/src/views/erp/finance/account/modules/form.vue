@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import type { ErpAccountApi } from '#/api/erp/finance/account';
 
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 
@@ -14,16 +14,22 @@ import {
   updateAccount,
 } from '#/api/erp/finance/account';
 import { $t } from '#/locales';
+import { useBankBranchCascade } from '#/views/erp/shared/bank-branch-cascade';
 
 import { useFormSchema } from '../data';
 
 const emit = defineEmits(['success']);
 const formData = ref<ErpAccountApi.Account>();
+/** 回填表单或自动补全联行号时避免触发下游级联重置 */
+const initializing = ref(false);
 const getTitle = computed(() => {
   return formData.value?.id
     ? $t('ui.actionTitle.edit', ['结算账户'])
     : $t('ui.actionTitle.create', ['结算账户']);
 });
+
+let formApiRef: ReturnType<typeof useVbenForm>[1];
+const bankCascade = useBankBranchCascade(() => formApiRef, { initializing });
 
 const [Form, formApi] = useVbenForm({
   commonConfig: {
@@ -34,9 +40,13 @@ const [Form, formApi] = useVbenForm({
   },
   wrapperClass: 'grid-cols-2',
   layout: 'horizontal',
-  schema: useFormSchema(),
+  schema: useFormSchema(bankCascade),
   showDefaultActions: false,
+  handleValuesChange: async (values, changedFields) => {
+    await bankCascade.handleValuesChange(values, changedFields);
+  },
 });
+formApiRef = formApi;
 
 const [Modal, modalApi] = useVbenModal({
   async onConfirm() {
@@ -62,19 +72,28 @@ const [Modal, modalApi] = useVbenModal({
       formData.value = undefined;
       return;
     }
-    await formApi.reset();
-    // 加载数据
-    const data = modalApi.getData() as ErpAccountApi.Account;
-    if (!data || !data.id) {
-      return;
-    }
-    modalApi.lock();
+    initializing.value = true;
     try {
-      formData.value = await getAccount(data.id);
-      // 设置到 values
-      await formApi.setValues(formData.value);
+      await formApi.reset();
+      await bankCascade.loadMeta();
+      // 加载数据
+      const data = modalApi.getData() as ErpAccountApi.Account;
+      if (!data || !data.id) {
+        await bankCascade.syncForInitialValues(undefined);
+        return;
+      }
+      modalApi.lock();
+      try {
+        formData.value = await getAccount(data.id);
+        // 设置到 values（保留历史文本快照，不触发下游重置）
+        await formApi.setValues(formData.value);
+        await bankCascade.syncForInitialValues(formData.value);
+      } finally {
+        modalApi.unlock();
+      }
     } finally {
-      modalApi.unlock();
+      await nextTick();
+      initializing.value = false;
     }
   },
 });
