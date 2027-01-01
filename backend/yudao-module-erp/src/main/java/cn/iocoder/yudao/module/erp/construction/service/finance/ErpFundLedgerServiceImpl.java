@@ -62,6 +62,7 @@ import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionU
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertMap;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertSet;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.FIN_ACCOUNT_OPENING_BALANCE_INVALID;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.FIN_ACCOUNT_OPENING_DATE_AFTER_POSTED_FLOWS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.FIN_ACCOUNT_OPENING_NOT_EXISTS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.FIN_LEDGER_DATE_RANGE_INVALID;
 
@@ -1151,11 +1152,13 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long saveAccountOpening(FundAccountOpeningSaveReqVO saveReqVO) {
-        // 1. 账户存在、余额非空
+        // 1. 账户存在、余额非空；先锁账户行，与四类资金流水过账串行化（DB-1）
         erpAdapter.validateAccount(saveReqVO.getAccountId());
         if (saveReqVO.getOpeningBalance() == null) {
             throw exception(FIN_ACCOUNT_OPENING_BALANCE_INVALID);
         }
+        ErpAccountDO lockedAccount = erpAdapter.getAccountForUpdate(saveReqVO.getAccountId());
+        validateOpeningDateNotAfterPostedFlows(saveReqVO.getAccountId(), lockedAccount, saveReqVO.getOpeningDate());
         BigDecimal openingBalance = saveReqVO.getOpeningBalance().setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
         // 2. 按 accountId upsert，保证一个账户只有一条期初
         ErpFinAccountOpeningDO opening = accountOpeningMapper.selectByAccountId(saveReqVO.getAccountId());
@@ -1171,6 +1174,88 @@ public class ErpFundLedgerServiceImpl implements ErpFundLedgerService {
             accountOpeningMapper.updateById(opening);
         }
         return opening.getId();
+    }
+
+    /**
+     * 校验期初日期不得晚于该账户已过账的任一资金流水业务日期，防止保存/前移期初日期导致历史流水被总账静默吞掉。
+     */
+    private void validateOpeningDateNotAfterPostedFlows(Long accountId, ErpAccountDO account, LocalDate openingDate) {
+        if (openingDate == null) {
+            return;
+        }
+        LocalDate beforeDate = openingDate.minusDays(1);
+        int count = 0;
+        LocalDate earliestDate = null;
+        String sampleBizNo = null;
+
+        List<ErpFinPaymentDO> payments = safeList(paymentMapper.selectListForLedger(accountId, null, null, beforeDate));
+        if (!payments.isEmpty()) {
+            Map<Long, BigDecimal> successAmounts = sumSuccessfulPaymentAmounts(payments);
+            for (ErpFinPaymentDO payment : payments) {
+                BigDecimal amount = successAmounts.get(payment.getId());
+                if (amount == null || amount.signum() <= 0 || payment.getPaymentDate() == null) {
+                    continue;
+                }
+                count++;
+                if (earliestDate == null || payment.getPaymentDate().isBefore(earliestDate)) {
+                    earliestDate = payment.getPaymentDate();
+                    sampleBizNo = StrUtil.blankToDefault(payment.getNo(), "FK#" + payment.getId());
+                }
+            }
+        }
+
+        List<ErpFinOwnerReceiptDO> receipts = safeList(
+                ownerReceiptMapper.selectListForLedger(accountId, null, null, beforeDate));
+        for (ErpFinOwnerReceiptDO receipt : receipts) {
+            BigDecimal netCashAmount = normalizeAmount(receipt.getNetCashAmount() != null
+                    ? receipt.getNetCashAmount() : receipt.getAmount());
+            if (netCashAmount.signum() <= 0 || receipt.getReceiptDate() == null) {
+                continue;
+            }
+            count++;
+            if (earliestDate == null || receipt.getReceiptDate().isBefore(earliestDate)) {
+                earliestDate = receipt.getReceiptDate();
+                sampleBizNo = StrUtil.blankToDefault(receipt.getNo(), "SK#" + receipt.getId());
+            }
+        }
+
+        List<ErpFinAccountTransferDO> transfers = safeList(
+                accountTransferMapper.selectListForLedger(accountId, beforeDate));
+        for (ErpFinAccountTransferDO transfer : transfers) {
+            if (transfer.getTransferDate() == null) {
+                continue;
+            }
+            count++;
+            if (earliestDate == null || transfer.getTransferDate().isBefore(earliestDate)) {
+                earliestDate = transfer.getTransferDate();
+                sampleBizNo = StrUtil.blankToDefault(transfer.getNo(), "ZZ#" + transfer.getId());
+            }
+        }
+
+        List<ErpFinOtherEntryDO> otherEntries = safeList(
+                otherEntryMapper.selectListForLedger(accountId, beforeDate));
+        for (ErpFinOtherEntryDO entry : otherEntries) {
+            if (entry.getEntryDate() == null) {
+                continue;
+            }
+            count++;
+            if (earliestDate == null || entry.getEntryDate().isBefore(earliestDate)) {
+                earliestDate = entry.getEntryDate();
+                sampleBizNo = StrUtil.blankToDefault(entry.getNo(), "QT#" + entry.getId());
+            }
+        }
+
+        if (count > 0) {
+            ErpAccountDO resolved = account != null ? account : erpAdapter.getAccount(accountId);
+            String accountLabel = resolved != null && StrUtil.isNotBlank(resolved.getName())
+                    ? resolved.getName() : "#" + accountId;
+            throw exception(FIN_ACCOUNT_OPENING_DATE_AFTER_POSTED_FLOWS,
+                    accountLabel, openingDate, count, sampleBizNo, earliestDate);
+        }
+    }
+
+    private static <T> List<T> safeList(List<T> list) {
+        return list != null ? list : Collections.emptyList();
     }
 
     @Override

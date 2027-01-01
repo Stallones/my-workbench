@@ -102,6 +102,7 @@ class ErpFundOtherEntryServiceImplTest {
         assertThat(entry.getProjectId()).isEqualTo(PROJECT_ID);
         assertThat(entry.getStatus()).isEqualTo(ErpFinOtherEntryMapper.STATUS_ACTIVE);
         verify(erpAdapter).validateAccount(ACCOUNT_ID);
+        verify(fundBalanceGuard).validateAccountFlowDate(ACCOUNT_ID, ENTRY_DATE);
         verify(projectService).validateProjectExists(PROJECT_ID);
         verify(documentEventService).record(eq(DocumentBizTypeConstants.OTHER_ENTRY),
                 eq(200L), eq("CREATE"), isNull(),
@@ -123,6 +124,7 @@ class ErpFundOtherEntryServiceImplTest {
         Long id = fundOtherEntryService.createFundOtherEntry(reqVO);
 
         assertThat(id).isEqualTo(201L);
+        verify(fundBalanceGuard).validateSufficient(ACCOUNT_ID, new BigDecimal("50.000000"), ENTRY_DATE);
         verify(projectService, never()).validateProjectExists(any());
     }
 

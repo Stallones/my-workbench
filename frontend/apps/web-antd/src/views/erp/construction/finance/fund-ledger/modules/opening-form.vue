@@ -5,7 +5,7 @@ import { computed, ref } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 
-import { message } from 'ant-design-vue';
+import { Alert, message } from 'ant-design-vue';
 import dayjs from 'dayjs';
 
 import { useVbenForm, z } from '#/adapter/form';
@@ -130,6 +130,12 @@ const [Modal, modalApi] = useVbenModal({
 
 <template>
   <Modal :title="getTitle" class="w-1/2">
+    <Alert
+      class="mx-4 mb-3"
+      type="info"
+      show-icon
+      message="期初日期须早于或等于该账户所有已过账收付款、转账与其他收支的业务日期；此后过账单据的业务日期也不能早于期初日期。"
+    />
     <Form class="mx-4" />
   </Modal>
 </template>

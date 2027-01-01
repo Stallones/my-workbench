@@ -16,6 +16,11 @@ public interface ErrorCodeConstants {
     ErrorCode PROJECT_DELETE_FAIL_CONTRACT_EXISTS = new ErrorCode(1_031_001_003, "项目({})存在合同，无法删除");
     ErrorCode PROJECT_STATUS_INVALID = new ErrorCode(1_031_001_004, "项目状态({})不合法");
     ErrorCode PROJECT_DELETE_FAIL_WORK_LOG_EXISTS = new ErrorCode(1_031_001_005, "项目({})存在记工单，无法删除");
+    ErrorCode PROJECT_TYPE_INVALID = new ErrorCode(1_031_001_006, "项目类型({})不合法");
+    ErrorCode PROJECT_OVERHEAD_DEFAULT_FORBIDDEN = new ErrorCode(1_031_001_007, "公司公共费用项目不能设为默认项目");
+    ErrorCode PROJECT_OVERHEAD_DELETE_FORBIDDEN = new ErrorCode(1_031_001_008, "公司公共费用项目不能删除");
+    ErrorCode PROJECT_OVERHEAD_OPERATION_FORBIDDEN = new ErrorCode(1_031_001_009, "公司公共费用项目不支持该工程业务操作");
+    ErrorCode PROJECT_OVERHEAD_NOT_EXISTS = new ErrorCode(1_031_001_010, "未配置公司公共费用项目");
 
     // ========== 合同（1-031-002-000） ==========
     ErrorCode CONTRACT_NOT_EXISTS = new ErrorCode(1_031_002_000, "合同不存在");
@@ -33,6 +38,7 @@ public interface ErrorCodeConstants {
     ErrorCode CONTRACT_SUPPLIER_REQUIRED = new ErrorCode(1_031_002_012, "供应商合同必须选择供应商");
     ErrorCode CONTRACT_DELETE_FAIL_REFERENCE = new ErrorCode(1_031_002_013, "合同({})已被台班或机械月结引用，无法删除");
     ErrorCode CONTRACT_UPDATE_FAIL_REFERENCE = new ErrorCode(1_031_002_014, "合同({})已被台班或机械月结引用，不能修改项目、合同类型或供应商");
+    ErrorCode CONTRACT_TAX_PERCENT_INVALID = new ErrorCode(1_031_002_015, "合同税点必须在 0 到 100 之间");
 
     // ========== 项目成员（1-031-003-000） ==========
     ErrorCode PROJECT_MEMBER_NOT_EXISTS = new ErrorCode(1_031_003_000, "项目成员不存在");
@@ -67,6 +73,8 @@ public interface ErrorCodeConstants {
     ErrorCode WORKER_LEAVE_HAS_LOAN = new ErrorCode(1_031_011_006, "工人({})存在未结清借支，无法办理退场");
     ErrorCode WORKER_DAILY_WAGE_INVALID = new ErrorCode(1_031_011_007, "工人默认日工价({})不合法，不能为负");
     ErrorCode WORKER_DELETE_HAS_REFERENCE = new ErrorCode(1_031_011_008, "工人({})已被业务单据引用，无法删除，请改为停用");
+    ErrorCode WORKER_PAY_MODE_INVALID = new ErrorCode(1_031_011_009, "工人计薪方式({})不合法");
+    ErrorCode WORKER_MONTHLY_SALARY_REQUIRED = new ErrorCode(1_031_011_010, "固定月薪人员的默认月薪必须大于 0");
 
     // ========== 班组（1-031-012-000） ==========
     ErrorCode TEAM_NOT_EXISTS = new ErrorCode(1_031_012_000, "班组不存在");
@@ -130,6 +138,8 @@ public interface ErrorCodeConstants {
     ErrorCode PAYROLL_WORK_LOG_WITHDRAW_NET_NEGATIVE = new ErrorCode(1_031_015_016, "记工单({})退出工资单后工人({})实发为负，请先调整借支冲销/扣款");
     ErrorCode PAYROLL_DRAFT_EXISTS = new ErrorCode(1_031_015_017, "该月项目已有草稿工资单({})，记工确认会自动归集；如需重算请先删除草稿");
     ErrorCode PAYROLL_REIMBURSE_SCOPE_NOT_MATCHED = new ErrorCode(1_031_015_018, "随工资报销的工人({})、项目({})、班组({})不在工资单范围内");
+    ErrorCode PAYROLL_ALLOC_NOT_EDITABLE = new ErrorCode(1_031_015_019, "记工来源的项目拆解金额不可手工修改，请通过记工单调整");
+    ErrorCode PAYROLL_ALLOC_AMOUNT_INVALID = new ErrorCode(1_031_015_020, "月薪金额不能为负");
 
     // ========== 借支（1-031-016-000） ==========
     ErrorCode LOAN_NOT_EXISTS = new ErrorCode(1_031_016_000, "借支不存在");
@@ -263,6 +273,10 @@ public interface ErrorCodeConstants {
     ErrorCode FIN_PUBLIC_ACCOUNT_BALANCE_INSUFFICIENT = new ErrorCode(1_031_080_017,
             "公户「{}」余额不足：本次支出 {}，可用余额 {}");
     ErrorCode FIN_ACCOUNT_TRANSFER_FEE_INVALID = new ErrorCode(1_031_080_018, "转账手续费不能为负");
+    ErrorCode FIN_BIZ_DATE_BEFORE_ACCOUNT_OPENING = new ErrorCode(1_031_080_019,
+            "账户「{}」期初日期为 {}，业务日期 {} 早于期初日期，禁止过账；请调整业务日期或期初日期");
+    ErrorCode FIN_ACCOUNT_OPENING_DATE_AFTER_POSTED_FLOWS = new ErrorCode(1_031_080_020,
+            "账户「{}」在 {} 之前已存在 {} 笔已过账资金流水（如 {}，日期 {}），期初日期不能晚于最早流水日期");
 
     // ========== 成本科目（1-031-070-000） ==========
     ErrorCode COST_CODE_NOT_EXISTS = new ErrorCode(1_031_070_000, "成本科目不存在");

@@ -112,6 +112,8 @@ class ErpFinOwnerReceiptServiceImplTest {
     private ErpFinReceivableService receivableService;
     @Mock
     private ErpProjectCostService projectCostService;
+    @Mock
+    private ErpFundBalanceGuard fundBalanceGuard;
 
     @InjectMocks
     private ErpFinOwnerReceiptServiceImpl ownerReceiptService;
@@ -736,9 +738,31 @@ class ErpFinOwnerReceiptServiceImplTest {
         assertThat(receipt.getStatus()).isEqualTo(OwnerReceiptStatusEnum.POSTED.getStatus());
         verify(ownerReceiptMapper, times(2)).updateById(receipt);
         verify(erpAdapter, times(2)).validateAccount(ACCOUNT_ID);
+        verify(fundBalanceGuard).validateAccountFlowDate(ACCOUNT_ID, RECEIPT_DATE);
         verify(documentEventService).record(DocumentBizTypeConstants.OWNER_RECEIPT, RECEIPT_ID,
                 "POST", OwnerReceiptStatusEnum.DRAFT.getStatus(),
                 OwnerReceiptStatusEnum.POSTED.getStatus(), null, null, null);
+    }
+
+    @Test
+    void postOwnerReceipt_nonCashOrZeroNetCash_skipsAccountOpeningDateGuard() {
+        ErpFinOwnerReceiptDO nonCash = draftReceipt();
+        nonCash.setSettlementType(SettlementTypeEnum.OWNER_DIRECT_PAY.getSettlementType());
+        nonCash.setAccountId(null);
+        when(ownerReceiptMapper.selectByIdForUpdate(RECEIPT_ID)).thenReturn(nonCash);
+        when(receiptAllocationMapper.selectListByReceiptId(RECEIPT_ID)).thenReturn(Collections.emptyList());
+
+        ownerReceiptService.postOwnerReceipt(RECEIPT_ID);
+
+        verifyNoInteractions(fundBalanceGuard);
+
+        ErpFinOwnerReceiptDO zeroNet = draftReceipt();
+        zeroNet.setNetCashAmount(BigDecimal.ZERO);
+        when(ownerReceiptMapper.selectByIdForUpdate(RECEIPT_ID)).thenReturn(zeroNet);
+
+        ownerReceiptService.postOwnerReceipt(RECEIPT_ID);
+
+        verifyNoInteractions(fundBalanceGuard);
     }
 
     @Test

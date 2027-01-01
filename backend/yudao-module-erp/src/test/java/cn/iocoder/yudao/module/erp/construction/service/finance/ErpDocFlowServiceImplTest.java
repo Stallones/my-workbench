@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.erp.construction.service.finance;
 
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.docflow.DocFlowStepVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.docflow.DocFlowTraceRespVO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinAccountOpeningDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinMeasurementDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinOwnerReceiptDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
@@ -12,6 +13,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinRei
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinReimbursePurchaseInDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinRetentionDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAccountOpeningMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinMeasurementMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinOwnerReceiptMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
@@ -46,6 +48,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
@@ -85,6 +88,8 @@ class ErpDocFlowServiceImplTest {
     private ErpFinOwnerReceiptMapper ownerReceiptMapper;
     @Mock
     private ErpFinReceiptAllocationMapper receiptAllocationMapper;
+    @Mock
+    private ErpFinAccountOpeningMapper accountOpeningMapper;
 
     @InjectMocks
     private ErpDocFlowServiceImpl docFlowService;
@@ -384,6 +389,81 @@ class ErpDocFlowServiceImplTest {
                 .containsExactly("PURCHASE_IN", "REIMBURSE", "PAYABLE", "CASH_PAYMENT", "FUND_LEDGER");
         assertThat(trace.getSteps().get(0).getDocNo()).isEqualTo("CGRK20261201000045");
         assertThat(trace.getSteps().get(2).getStatusLabel()).isEqualTo("待审批入应付");
+    }
+
+    @Test
+    void getTrace_payrollWithPartialUnconfirmedDraft_showsPartialPendingInsteadOfPartialPaid() {
+        ErpPayrollDO payroll = new ErpPayrollDO();
+        payroll.setId(32L);
+        payroll.setNo("GZ20261212000001");
+        payroll.setStatus(PayrollStatusEnum.CONFIRMED.getStatus());
+        payroll.setTotalNetAmount(new BigDecimal("10000.00"));
+        payroll.setPaidAmount(BigDecimal.ZERO);
+        when(payrollMapper.selectById(32L)).thenReturn(payroll);
+
+        ErpFinPaymentItemDO draftItem = new ErpFinPaymentItemDO();
+        draftItem.setPaymentId(23L);
+        draftItem.setBizType(PaymentItemBizTypeEnum.PAYROLL.getBizType());
+        draftItem.setBizId(32L);
+        draftItem.setAmount(new BigDecimal("3000.00"));
+        when(paymentItemMapper.selectListByBiz(PaymentItemBizTypeEnum.PAYROLL.getBizType(), 32L))
+                .thenReturn(List.of(draftItem));
+
+        ErpFinPaymentDO draftPayment = new ErpFinPaymentDO();
+        draftPayment.setId(23L);
+        draftPayment.setNo("FK20261212000001");
+        draftPayment.setStatus(PaymentStatusEnum.DRAFT.getStatus());
+        when(paymentMapper.selectBatchIds(Set.of(23L))).thenReturn(List.of(draftPayment));
+
+        DocFlowTraceRespVO trace = docFlowService.getTrace("PAYROLL", 32L);
+
+        DocFlowStepVO payableStep = trace.getSteps().get(1);
+        assertThat(payableStep.getStatusLabel()).isEqualTo("部分待确认");
+        assertThat(payableStep.getAmountSummary()).contains("3000.00").contains("7000.00");
+        DocFlowStepVO ledgerStep = trace.getSteps().get(3);
+        assertThat(ledgerStep.getState()).isEqualTo("PENDING");
+        assertThat(ledgerStep.getStatusLabel()).isEqualTo("待过账");
+    }
+
+    @Test
+    void getTrace_payrollWithPostedPaymentBeforeOpeningDate_showsExcludedWarning() {
+        ErpPayrollDO payroll = new ErpPayrollDO();
+        payroll.setId(33L);
+        payroll.setNo("GZ20261212000001");
+        payroll.setStatus(PayrollStatusEnum.CONFIRMED.getStatus());
+        payroll.setTotalNetAmount(new BigDecimal("10000.00"));
+        payroll.setPaidAmount(new BigDecimal("4000.00"));
+        when(payrollMapper.selectById(33L)).thenReturn(payroll);
+
+        ErpFinPaymentItemDO postedItem = new ErpFinPaymentItemDO();
+        postedItem.setPaymentId(24L);
+        postedItem.setBizType(PaymentItemBizTypeEnum.PAYROLL.getBizType());
+        postedItem.setBizId(33L);
+        postedItem.setAmount(new BigDecimal("4000.00"));
+        when(paymentItemMapper.selectListByBiz(PaymentItemBizTypeEnum.PAYROLL.getBizType(), 33L))
+                .thenReturn(List.of(postedItem));
+
+        ErpFinPaymentDO postedPayment = new ErpFinPaymentDO();
+        postedPayment.setId(24L);
+        postedPayment.setNo("FK20261212000002");
+        postedPayment.setStatus(PaymentStatusEnum.POSTED.getStatus());
+        postedPayment.setAccountId(9L);
+        postedPayment.setPaymentDate(LocalDate.of(2026, 12, 12));
+        when(paymentMapper.selectBatchIds(Set.of(24L))).thenReturn(List.of(postedPayment));
+        when(accountOpeningMapper.selectByAccountId(9L)).thenReturn(
+                ErpFinAccountOpeningDO.builder()
+                        .accountId(9L)
+                        .openingDate(LocalDate.of(2026, 12, 15))
+                        .build());
+
+        DocFlowTraceRespVO trace = docFlowService.getTrace("PAYROLL", 33L);
+
+        DocFlowStepVO ledgerStep = trace.getSteps().get(3);
+        assertThat(ledgerStep.getState()).isEqualTo("VOIDED");
+        assertThat(ledgerStep.getStatusLabel()).isEqualTo("早于期初未入账");
+        assertThat(ledgerStep.getStatusColor()).isEqualTo("error");
+        assertThat(ledgerStep.getAmountSummary()).contains("4000.00");
+        assertThat(ledgerStep.getRoutePath()).isEqualTo("/erp/finance/account-ledger");
     }
 
 }

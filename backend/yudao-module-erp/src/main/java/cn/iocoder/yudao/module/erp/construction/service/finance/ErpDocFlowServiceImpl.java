@@ -5,6 +5,7 @@ import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.docflow.DocFlowRefVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.docflow.DocFlowStepVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.docflow.DocFlowTraceRespVO;
+import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinAccountOpeningDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinMeasurementDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinOwnerReceiptDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinPaymentDO;
@@ -16,6 +17,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinRei
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.finance.ErpFinRetentionDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor.ErpPayrollDO;
 import cn.iocoder.yudao.module.erp.construction.dal.dataobject.machine.ErpMachineShiftDO;
+import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAccountOpeningMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinMeasurementMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinOwnerReceiptMapper;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinPaymentItemMapper;
@@ -40,19 +42,23 @@ import cn.iocoder.yudao.module.erp.construction.enums.ReceivableStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.ReimburseStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.RetentionStatusEnum;
 import cn.iocoder.yudao.module.erp.construction.enums.RetentionTypeEnum;
+import cn.iocoder.yudao.module.erp.construction.enums.SettlementTypeEnum;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseInDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpPurchaseReturnDO;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseInMapper;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpPurchaseReturnMapper;
 import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
 import jakarta.annotation.Resource;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -83,6 +89,7 @@ public class ErpDocFlowServiceImpl implements ErpDocFlowService {
     private static final String ROUTE_RECEIVABLE = "/erp/finance/receivable-hub?tab=receivable";
     private static final String ROUTE_RETENTION = "/erp/finance/receivable-hub?tab=retention";
     private static final String ROUTE_CASH_SETTLEMENT = "/erp/finance/cash-settlement";
+    private static final String ROUTE_ACCOUNT_LEDGER = "/erp/finance/account-ledger";
 
     @Resource
     private ErpFinReimburseMapper reimburseMapper;
@@ -110,6 +117,8 @@ public class ErpDocFlowServiceImpl implements ErpDocFlowService {
     private ErpFinOwnerReceiptMapper ownerReceiptMapper;
     @Resource
     private ErpFinReceiptAllocationMapper receiptAllocationMapper;
+    @Autowired(required = false)
+    private ErpFinAccountOpeningMapper accountOpeningMapper;
 
     @Override
     public DocFlowTraceRespVO getTrace(String docType, Long docId) {
@@ -886,8 +895,11 @@ public class ErpDocFlowServiceImpl implements ErpDocFlowService {
 
         BigDecimal pendingAmount = BigDecimal.ZERO;
         BigDecimal postedAmount = BigDecimal.ZERO;
+        BigDecimal excludedAmount = BigDecimal.ZERO;
         int pendingCount = 0;
         int postedCount = 0;
+        int excludedCount = 0;
+        Map<Long, LocalDate> openingDateCache = new HashMap<>();
         List<DocFlowRefVO> paymentRefs = new ArrayList<>();
         for (ErpFinPaymentItemDO item : items) {
             ErpFinPaymentDO payment = item.getPaymentId() != null ? paymentMap.get(item.getPaymentId()) : null;
@@ -903,6 +915,10 @@ public class ErpDocFlowServiceImpl implements ErpDocFlowService {
             } else if (Objects.equals(pStatus, PaymentStatusEnum.POSTED.getStatus())) {
                 postedAmount = postedAmount.add(itemAbs);
                 postedCount++;
+                if (isBeforeAccountOpening(payment.getAccountId(), payment.getPaymentDate(), openingDateCache)) {
+                    excludedCount++;
+                    excludedAmount = excludedAmount.add(itemAbs);
+                }
             }
             DocFlowRefVO ref = new DocFlowRefVO();
             ref.setDocType("PAYMENT");
@@ -934,11 +950,16 @@ public class ErpDocFlowServiceImpl implements ErpDocFlowService {
             payableStep.setStatusLabel("待出纳确认");
             payableStep.setStatusColor("processing");
             payableStep.setAmountSummary("在途 " + formatMoney(pendingAmount));
-        } else if (absPaid.signum() > 0 || pendingAmount.signum() > 0) {
+        } else if (absPaid.signum() > 0) {
             payableStep.setState(STATE_ACTIVE);
             payableStep.setStatusLabel("部分付款");
             payableStep.setStatusColor("warning");
             payableStep.setAmountSummary("可付 " + formatMoney(available));
+        } else if (pendingAmount.signum() > 0) {
+            payableStep.setState(STATE_ACTIVE);
+            payableStep.setStatusLabel("部分待确认");
+            payableStep.setStatusColor("processing");
+            payableStep.setAmountSummary("在途 " + formatMoney(pendingAmount) + " / 可付 " + formatMoney(available));
         } else {
             payableStep.setState(STATE_ACTIVE);
             payableStep.setStatusLabel("待发起付款");
@@ -988,9 +1009,19 @@ public class ErpDocFlowServiceImpl implements ErpDocFlowService {
         steps.add(cashStep);
 
         // 资金过账节点
-        if (postedCount > 0 && (sourceFullyPaid || absPaid.compareTo(absPayable) >= 0)) {
+        if (excludedCount > 0) {
+            DocFlowStepVO ledgerStep = new DocFlowStepVO();
+            ledgerStep.setStageKey("FUND_LEDGER");
+            ledgerStep.setStageLabel("资金过账");
+            ledgerStep.setState(STATE_VOIDED);
+            ledgerStep.setStatusLabel("早于期初未入账");
+            ledgerStep.setStatusColor("error");
+            ledgerStep.setAmountSummary("未入账 " + formatMoney(excludedAmount));
+            ledgerStep.setRoutePath(ROUTE_ACCOUNT_LEDGER);
+            steps.add(ledgerStep);
+        } else if (postedCount > 0 && (sourceFullyPaid || absPaid.compareTo(absPayable) >= 0)) {
             steps.add(buildDoneStep("FUND_LEDGER", "资金过账", "已入资金台账",
-                    formatMoney(postedAmount), ROUTE_CASH_SETTLEMENT));
+                    formatMoney(postedAmount), ROUTE_ACCOUNT_LEDGER));
         } else if (postedCount > 0) {
             DocFlowStepVO ledgerStep = new DocFlowStepVO();
             ledgerStep.setStageKey("FUND_LEDGER");
@@ -999,7 +1030,7 @@ public class ErpDocFlowServiceImpl implements ErpDocFlowService {
             ledgerStep.setStatusLabel("部分过账");
             ledgerStep.setStatusColor("processing");
             ledgerStep.setAmountSummary(formatMoney(postedAmount));
-            ledgerStep.setRoutePath(ROUTE_CASH_SETTLEMENT);
+            ledgerStep.setRoutePath(ROUTE_ACCOUNT_LEDGER);
             steps.add(ledgerStep);
         } else {
             steps.add(buildPendingStep("FUND_LEDGER", "资金过账", "待过账", ROUTE_CASH_SETTLEMENT));
@@ -1080,8 +1111,11 @@ public class ErpDocFlowServiceImpl implements ErpDocFlowService {
 
         BigDecimal draftAmount = BigDecimal.ZERO;
         BigDecimal postedAmount = BigDecimal.ZERO;
+        BigDecimal excludedAmount = BigDecimal.ZERO;
         int draftCount = 0;
         int postedCount = 0;
+        int excludedCount = 0;
+        Map<Long, LocalDate> openingDateCache = new HashMap<>();
         List<DocFlowRefVO> receiptRefs = new ArrayList<>();
         for (ErpFinReceiptAllocationDO alloc : activeAllocs) {
             ErpFinOwnerReceiptDO receipt = alloc.getReceiptId() != null
@@ -1096,6 +1130,13 @@ public class ErpDocFlowServiceImpl implements ErpDocFlowService {
             } else if (Objects.equals(rcStatus, OwnerReceiptStatusEnum.POSTED.getStatus())) {
                 postedAmount = postedAmount.add(nullToZero(alloc.getAmount()));
                 postedCount++;
+                BigDecimal netCash = firstNonNull(receipt.getNetCashAmount(), receipt.getAmount());
+                if (SettlementTypeEnum.CASH.getSettlementType().equals(receipt.getSettlementType())
+                        && nullToZero(netCash).signum() > 0
+                        && isBeforeAccountOpening(receipt.getAccountId(), receipt.getReceiptDate(), openingDateCache)) {
+                    excludedCount++;
+                    excludedAmount = excludedAmount.add(nullToZero(alloc.getAmount()));
+                }
             }
             DocFlowRefVO ref = new DocFlowRefVO();
             ref.setDocType("OWNER_RECEIPT");
@@ -1140,9 +1181,19 @@ public class ErpDocFlowServiceImpl implements ErpDocFlowService {
         }
         steps.add(receiptStep);
 
-        if (postedCount > 0 && Objects.equals(rStatus, ReceivableStatusEnum.RECEIVED.getStatus())) {
+        if (excludedCount > 0) {
+            DocFlowStepVO ledgerStep = new DocFlowStepVO();
+            ledgerStep.setStageKey("FUND_LEDGER");
+            ledgerStep.setStageLabel("资金过账");
+            ledgerStep.setState(STATE_VOIDED);
+            ledgerStep.setStatusLabel("早于期初未入账");
+            ledgerStep.setStatusColor("error");
+            ledgerStep.setAmountSummary("未入账 " + formatMoney(excludedAmount));
+            ledgerStep.setRoutePath(ROUTE_ACCOUNT_LEDGER);
+            steps.add(ledgerStep);
+        } else if (postedCount > 0 && Objects.equals(rStatus, ReceivableStatusEnum.RECEIVED.getStatus())) {
             steps.add(buildDoneStep("FUND_LEDGER", "资金过账", "已入资金台账",
-                    formatMoney(postedAmount), ROUTE_CASH_SETTLEMENT));
+                    formatMoney(postedAmount), ROUTE_ACCOUNT_LEDGER));
         } else if (postedCount > 0) {
             DocFlowStepVO ledgerStep = new DocFlowStepVO();
             ledgerStep.setStageKey("FUND_LEDGER");
@@ -1151,11 +1202,27 @@ public class ErpDocFlowServiceImpl implements ErpDocFlowService {
             ledgerStep.setStatusLabel("部分过账");
             ledgerStep.setStatusColor("processing");
             ledgerStep.setAmountSummary(formatMoney(postedAmount));
-            ledgerStep.setRoutePath(ROUTE_CASH_SETTLEMENT);
+            ledgerStep.setRoutePath(ROUTE_ACCOUNT_LEDGER);
             steps.add(ledgerStep);
         } else {
             steps.add(buildPendingStep("FUND_LEDGER", "资金过账", "待过账", ROUTE_CASH_SETTLEMENT));
         }
+    }
+
+    private boolean isBeforeAccountOpening(Long accountId, LocalDate bizDate,
+                                           Map<Long, LocalDate> openingDateCache) {
+        if (accountOpeningMapper == null || accountId == null || bizDate == null) {
+            return false;
+        }
+        LocalDate openingDate;
+        if (openingDateCache.containsKey(accountId)) {
+            openingDate = openingDateCache.get(accountId);
+        } else {
+            ErpFinAccountOpeningDO opening = accountOpeningMapper.selectByAccountId(accountId);
+            openingDate = opening != null ? opening.getOpeningDate() : null;
+            openingDateCache.put(accountId, openingDate);
+        }
+        return openingDate != null && bizDate.isBefore(openingDate);
     }
 
     // ========== 工具方法 ==========

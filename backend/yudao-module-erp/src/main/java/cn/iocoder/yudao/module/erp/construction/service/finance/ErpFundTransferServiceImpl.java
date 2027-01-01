@@ -94,8 +94,8 @@ public class ErpFundTransferServiceImpl implements ErpFundTransferService {
         // 2. 两个账户均存在且启用；公户余额校验包含手续费
         erpAdapter.validateAccount(createReqVO.getFromAccountId());
         erpAdapter.validateAccount(createReqVO.getToAccountId());
-        fundBalanceGuard.validateSufficient(createReqVO.getFromAccountId(), amount.add(feeAmount),
-                createReqVO.getTransferDate());
+        fundBalanceGuard.validateTransfer(createReqVO.getFromAccountId(), createReqVO.getToAccountId(),
+                amount.add(feeAmount), createReqVO.getTransferDate());
         ErpAccountDO fromAccount = erpAdapter.getAccount(createReqVO.getFromAccountId());
         ErpAccountDO toAccount = erpAdapter.getAccount(createReqVO.getToAccountId());
         // 3. 插入转账，保存即生效（固化双方银行信息快照）

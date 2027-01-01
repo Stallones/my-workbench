@@ -45,6 +45,7 @@ import java.util.List;
 import java.util.Map;
 
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.FIN_ACCOUNT_OPENING_BALANCE_INVALID;
+import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.FIN_ACCOUNT_OPENING_DATE_AFTER_POSTED_FLOWS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.FIN_ACCOUNT_OPENING_NOT_EXISTS;
 import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.FIN_LEDGER_DATE_RANGE_INVALID;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -307,6 +308,79 @@ class ErpFundLedgerServiceImplTest {
                 .isInstanceOf(ServiceException.class)
                 .hasFieldOrPropertyWithValue("code", FIN_ACCOUNT_OPENING_BALANCE_INVALID.getCode());
         verify(accountOpeningMapper, never()).insert(any(ErpFinAccountOpeningDO.class));
+    }
+
+    @Test
+    void saveAccountOpening_dateAfterPostedPayment_throws() {
+        FundAccountOpeningSaveReqVO reqVO = openingReq("1000.00");
+        LocalDate openingDate = LocalDate.of(2026, 12, 15);
+        reqVO.setOpeningDate(openingDate);
+        when(erpAdapter.getAccountForUpdate(ACCOUNT_ID)).thenReturn(account());
+        ErpFinPaymentDO payment = constructionPayment(12L, "FK20261212000001",
+                LocalDate.of(2026, 12, 12), "500.000000", PaymentTypeEnum.SALARY.getType());
+        when(paymentMapper.selectListForLedger(ACCOUNT_ID, null, null, openingDate.minusDays(1)))
+                .thenReturn(List.of(payment));
+        when(paymentItemMapper.selectListSuccessByPaymentIds(anyCollection()))
+                .thenReturn(List.of(paymentItem(1L, 12L, "500.000000", 10)));
+
+        assertThatThrownBy(() -> fundLedgerService.saveAccountOpening(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", FIN_ACCOUNT_OPENING_DATE_AFTER_POSTED_FLOWS.getCode())
+                .hasMessageContaining("基本户")
+                .hasMessageContaining("FK20261212000001")
+                .hasMessageContaining("2026-12-12");
+        verify(accountOpeningMapper, never()).insert(any(ErpFinAccountOpeningDO.class));
+        verify(accountOpeningMapper, never()).updateById(any(ErpFinAccountOpeningDO.class));
+    }
+
+    @Test
+    void saveAccountOpening_dateAfterPostedReceiptTransferOrOtherEntry_throws() {
+        FundAccountOpeningSaveReqVO reqVO = openingReq("1000.00");
+        LocalDate openingDate = LocalDate.of(2026, 12, 15);
+        reqVO.setOpeningDate(openingDate);
+        when(erpAdapter.getAccountForUpdate(ACCOUNT_ID)).thenReturn(account());
+        when(ownerReceiptMapper.selectListForLedger(ACCOUNT_ID, null, null, openingDate.minusDays(1)))
+                .thenReturn(List.of(ownerReceipt(21L, ACCOUNT_ID, LocalDate.of(2026, 12, 10), "800.000000")));
+        when(accountTransferMapper.selectListForLedger(ACCOUNT_ID, openingDate.minusDays(1)))
+                .thenReturn(List.of(ledgerTransfer(31L, "ZZ-01", ACCOUNT_ID, 2L,
+                        LocalDate.of(2026, 12, 11), "200.000000")));
+        when(otherEntryMapper.selectListForLedger(ACCOUNT_ID, openingDate.minusDays(1)))
+                .thenReturn(List.of(ledgerOtherEntry(41L, "QT-01", ACCOUNT_ID,
+                        LocalDate.of(2026, 12, 13), "OUT", "50.000000")));
+
+        assertThatThrownBy(() -> fundLedgerService.saveAccountOpening(reqVO))
+                .isInstanceOf(ServiceException.class)
+                .hasFieldOrPropertyWithValue("code", FIN_ACCOUNT_OPENING_DATE_AFTER_POSTED_FLOWS.getCode())
+                .hasMessageContaining("3 笔")
+                .hasMessageContaining("SKD-21")
+                .hasMessageContaining("2026-12-10");
+    }
+
+    @Test
+    void saveAccountOpening_dateOnOrBeforeEarliestPostedFlow_succeeds() {
+        FundAccountOpeningSaveReqVO reqVO = openingReq("1000.00");
+        LocalDate openingDate = LocalDate.of(2026, 12, 12);
+        reqVO.setOpeningDate(openingDate);
+        when(erpAdapter.getAccountForUpdate(ACCOUNT_ID)).thenReturn(account());
+        when(paymentMapper.selectListForLedger(ACCOUNT_ID, null, null, openingDate.minusDays(1)))
+                .thenReturn(List.of());
+        when(ownerReceiptMapper.selectListForLedger(ACCOUNT_ID, null, null, openingDate.minusDays(1)))
+                .thenReturn(List.of());
+        when(accountTransferMapper.selectListForLedger(ACCOUNT_ID, openingDate.minusDays(1)))
+                .thenReturn(List.of());
+        when(otherEntryMapper.selectListForLedger(ACCOUNT_ID, openingDate.minusDays(1)))
+                .thenReturn(List.of());
+        when(accountOpeningMapper.selectByAccountId(ACCOUNT_ID)).thenReturn(null);
+        doAnswer(invocation -> {
+            ErpFinAccountOpeningDO opening = invocation.getArgument(0);
+            opening.setId(51L);
+            return 1;
+        }).when(accountOpeningMapper).insert(any(ErpFinAccountOpeningDO.class));
+
+        Long id = fundLedgerService.saveAccountOpening(reqVO);
+
+        assertThat(id).isEqualTo(51L);
+        verify(accountOpeningMapper).insert(any(ErpFinAccountOpeningDO.class));
     }
 
     @Test

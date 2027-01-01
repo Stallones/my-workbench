@@ -125,6 +125,9 @@ public class ErpFundOtherEntryServiceImpl implements ErpFundOtherEntryService {
         if (DIRECTION_OUT.equals(createReqVO.getDirection())) {
             fundBalanceGuard.validateSufficient(createReqVO.getAccountId(), amount,
                     createReqVO.getEntryDate());
+        } else {
+            fundBalanceGuard.validateAccountFlowDate(createReqVO.getAccountId(),
+                    createReqVO.getEntryDate());
         }
         if (createReqVO.getProjectId() != null) {
             projectService.validateProjectExists(createReqVO.getProjectId());

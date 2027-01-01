@@ -96,6 +96,8 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
     private ErpFinReceivableService receivableService;
     @Resource
     private ErpProjectCostService projectCostService;
+    @Resource
+    private ErpFundBalanceGuard fundBalanceGuard;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -238,6 +240,11 @@ public class ErpFinOwnerReceiptServiceImpl implements ErpFinOwnerReceiptService 
                 ? receipt.getNetCashAmount() : receipt.getAmount();
         validateSettlementAccount(receipt.getSettlementType(), receipt.getAccountId(),
                 netCashAmount, true);
+        if (SettlementTypeEnum.CASH.getSettlementType().equals(receipt.getSettlementType())
+                && normalizeAmount(netCashAmount).signum() > 0
+                && receipt.getAccountId() != null) {
+            fundBalanceGuard.validateAccountFlowDate(receipt.getAccountId(), receipt.getReceiptDate());
+        }
         // 3. 读取有效分配，按应收 id 升序加锁并逐行复核
         BigDecimal amount = normalizeAmount(receipt.getAmount());
         List<ErpFinReceiptAllocationDO> allocations = sortByReceivableId(

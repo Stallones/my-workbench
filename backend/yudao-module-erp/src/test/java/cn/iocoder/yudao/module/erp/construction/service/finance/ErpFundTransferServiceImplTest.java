@@ -91,7 +91,7 @@ class ErpFundTransferServiceImplTest {
         assertThat(transfer.getStatus()).isEqualTo(ErpFinAccountTransferMapper.STATUS_ACTIVE);
         verify(erpAdapter).validateAccount(FROM_ACCOUNT_ID);
         verify(erpAdapter).validateAccount(TO_ACCOUNT_ID);
-        verify(fundBalanceGuard).validateSufficient(eq(FROM_ACCOUNT_ID),
+        verify(fundBalanceGuard).validateTransfer(eq(FROM_ACCOUNT_ID), eq(TO_ACCOUNT_ID),
                 eq(new BigDecimal("1000.000000")), eq(TRANSFER_DATE));
         verify(documentEventService).record(eq(DocumentBizTypeConstants.ACCOUNT_TRANSFER),
                 eq(100L), eq("CREATE"), isNull(),
@@ -144,7 +144,7 @@ class ErpFundTransferServiceImplTest {
         Long id = fundTransferService.createAccountTransfer(reqVO);
 
         assertThat(id).isEqualTo(101L);
-        verify(fundBalanceGuard).validateSufficient(eq(FROM_ACCOUNT_ID),
+        verify(fundBalanceGuard).validateTransfer(eq(FROM_ACCOUNT_ID), eq(TO_ACCOUNT_ID),
                 eq(new BigDecimal("100015.500000")), eq(TRANSFER_DATE));
         ArgumentCaptor<ErpFinAccountTransferDO> captor =
                 ArgumentCaptor.forClass(ErpFinAccountTransferDO.class);
