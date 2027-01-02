@@ -17,6 +17,7 @@ import {
 import { getAccountTransfer } from '#/api/erp/finance/account';
 import { formatMoney } from '#/views/erp/construction/finance/constants';
 import { toDateString } from '#/views/erp/construction/finance/owner-constants';
+import SensitiveText from '#/views/erp/shared/sensitive-text.vue';
 
 import {
   amountToChineseUpper,
@@ -126,16 +127,14 @@ const [Modal, modalApi] = useVbenModal({
                 {{ detail.fromAccountHolderName || '-' }}
               </Descriptions.Item>
               <Descriptions.Item label="银行账号">
-                <span class="tabular-nums">
-                  {{ formatBankAccountNo(detail.fromBankAccountNo) || '-' }}
-                </span>
-                <a
-                  v-if="detail.fromBankAccountNo"
-                  class="ml-2 text-xs text-primary"
-                  @click="copyText(detail.fromBankAccountNo, '付款账号')"
-                >
-                  复制
-                </a>
+                <SensitiveText
+                  biz-type="ACCOUNT_TRANSFER"
+                  :biz-id="detail.id"
+                  field="fromBankAccountNo"
+                  kind="bankAccount"
+                  :value="detail.fromBankAccountNo"
+                  copy-label="付款账号"
+                />
               </Descriptions.Item>
               <Descriptions.Item label="开户行">
                 {{ detail.fromBankName || '-' }}
@@ -171,16 +170,14 @@ const [Modal, modalApi] = useVbenModal({
                 {{ detail.toAccountHolderName || '-' }}
               </Descriptions.Item>
               <Descriptions.Item label="银行账号">
-                <span class="tabular-nums">
-                  {{ formatBankAccountNo(detail.toBankAccountNo) || '-' }}
-                </span>
-                <a
-                  v-if="detail.toBankAccountNo"
-                  class="ml-2 text-xs text-primary"
-                  @click="copyText(detail.toBankAccountNo, '收款账号')"
-                >
-                  复制
-                </a>
+                <SensitiveText
+                  biz-type="ACCOUNT_TRANSFER"
+                  :biz-id="detail.id"
+                  field="toBankAccountNo"
+                  kind="bankAccount"
+                  :value="detail.toBankAccountNo"
+                  copy-label="收款账号"
+                />
               </Descriptions.Item>
               <Descriptions.Item label="开户行">
                 {{ detail.toBankName || '-' }}

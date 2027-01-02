@@ -1,7 +1,7 @@
 package cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor;
 
 import cn.iocoder.yudao.framework.mybatis.core.dataobject.BaseDO;
-import cn.iocoder.yudao.framework.mybatis.core.type.EncryptTypeHandler;
+import cn.iocoder.yudao.module.erp.construction.framework.mybatis.ErpEncryptTypeHandler;
 import com.baomidou.mybatisplus.annotation.KeySequence;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -14,7 +14,7 @@ import java.time.LocalDate;
 /**
  * erp 工人档案 DO
  *
- * idCard、bankAccount 使用 {@link EncryptTypeHandler} 加密落库；
+ * idCard、mobile、bankAccount 使用 {@link ErpEncryptTypeHandler} 加密落库；
  * idCardHash 存 SHA-256 十六进制，用于唯一校验，禁止返回前端。
  */
 @TableName(value = "erp_worker", autoResultMap = true)
@@ -43,15 +43,16 @@ public class ErpWorkerDO extends BaseDO {
     /**
      * 身份证号（加密存储）
      */
-    @TableField(typeHandler = EncryptTypeHandler.class)
+    @TableField(typeHandler = ErpEncryptTypeHandler.class)
     private String idCard;
     /**
      * 身份证号 SHA-256 十六进制，用于唯一校验
      */
     private String idCardHash;
     /**
-     * 手机号
+     * 手机号（加密存储）
      */
+    @TableField(typeHandler = ErpEncryptTypeHandler.class)
     private String mobile;
     /**
      * 工种编号
@@ -102,7 +103,7 @@ public class ErpWorkerDO extends BaseDO {
     /**
      * 银行卡号（加密存储）
      */
-    @TableField(typeHandler = EncryptTypeHandler.class)
+    @TableField(typeHandler = ErpEncryptTypeHandler.class)
     private String bankAccount;
     /**
      * 开户名

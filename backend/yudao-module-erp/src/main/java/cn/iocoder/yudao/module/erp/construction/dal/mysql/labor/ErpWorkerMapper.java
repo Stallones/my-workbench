@@ -24,7 +24,6 @@ public interface ErpWorkerMapper extends BaseMapperX<ErpWorkerDO> {
         return selectPage(reqVO, new LambdaQueryWrapperX<ErpWorkerDO>()
                 .likeIfPresent(ErpWorkerDO::getNo, reqVO.getNo())
                 .likeIfPresent(ErpWorkerDO::getName, reqVO.getName())
-                .likeIfPresent(ErpWorkerDO::getMobile, reqVO.getMobile())
                 .eqIfPresent(ErpWorkerDO::getWorkTypeId, reqVO.getWorkTypeId())
                 .eqIfPresent(ErpWorkerDO::getDefaultTeamId, reqVO.getDefaultTeamId())
                 .eqIfPresent(ErpWorkerDO::getStatus, reqVO.getStatus())

@@ -4,7 +4,6 @@ import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
-import cn.iocoder.yudao.framework.security.core.service.SecurityFrameworkService;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.finance.vo.cost.ProjectCostSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.payroll.PayrollGenerateReqVO;
@@ -91,7 +90,6 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
     private static final int AMOUNT_SCALE = 6;
     private static final int HOURS_SCALE = 2;
     private static final int TAX_SCALE = 2;
-    private static final String SENSITIVE_PERMISSION = "erp:worker:sensitive";
     private static final DateTimeFormatter PERIOD_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM");
 
     @Resource
@@ -120,8 +118,6 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
     private ErpFinReimburseService reimburseService;
     @Resource
     private ErpDocumentEventService documentEventService;
-    @Resource
-    private SecurityFrameworkService securityFrameworkService;
     @Resource
     private ErpNoRedisDAO noRedisDAO;
 
@@ -1593,7 +1589,6 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
         Map<Long, ErpWorkTypeDO> workTypeMap = convertMap(
                 safeList(workTypeService.getWorkTypeList(convertSet(items, ErpPayrollItemDO::getWorkTypeId))),
                 ErpWorkTypeDO::getId);
-        boolean sensitive = securityFrameworkService.hasPermission(SENSITIVE_PERMISSION);
         return BeanUtils.toBean(items, PayrollItemRespVO.class, vo -> {
             ErpProjectDO project = projectMap.get(vo.getProjectId());
             if (project != null) {
@@ -1611,9 +1606,7 @@ public class ErpPayrollServiceImpl implements ErpPayrollService {
             if (workType != null) {
                 vo.setWorkTypeName(workType.getName());
             }
-            if (!sensitive) {
-                vo.setBankAccount(ErpMaskUtils.maskBankAccount(vo.getBankAccount()));
-            }
+            vo.setBankAccount(ErpMaskUtils.maskBankAccount(vo.getBankAccount()));
             List<ErpPayrollItemAllocDO> itemAllocs = allocsByItemId.getOrDefault(
                     vo.getId(), Collections.emptyList());
             List<PayrollItemAllocRespVO> allocVOs = BeanUtils.toBean(itemAllocs, PayrollItemAllocRespVO.class,

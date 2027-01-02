@@ -21,8 +21,6 @@ public interface ErpSupplierMapper extends BaseMapperX<ErpSupplierDO> {
         return selectPage(reqVO, new LambdaQueryWrapperX<ErpSupplierDO>()
                 .likeIfPresent(ErpSupplierDO::getName, reqVO.getName())
                 .eqIfPresent(ErpSupplierDO::getSupplierType, reqVO.getSupplierType())
-                .likeIfPresent(ErpSupplierDO::getMobile, reqVO.getMobile())
-                .likeIfPresent(ErpSupplierDO::getTelephone, reqVO.getTelephone())
                 .orderByDesc(ErpSupplierDO::getId));
     }
 

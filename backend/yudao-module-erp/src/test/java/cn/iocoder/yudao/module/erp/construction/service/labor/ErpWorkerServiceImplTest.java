@@ -73,29 +73,47 @@ class ErpWorkerServiceImplTest {
     @Test
     void maskBankAccount_keepsSuffix4() {
         assertThat(ErpMaskUtils.maskBankAccount("6222021234567890"))
-                .isEqualTo("************7890");
+                .isEqualTo("****" + "********7890");
     }
 
     @Test
-    void getWorkerVO_withoutSensitivePermission_masksFields() {
-        when(workerMapper.selectById(WORKER_ID)).thenReturn(buildWorker());
-        when(securityFrameworkService.hasPermission("erp:worker:sensitive")).thenReturn(false);
+    void maskMobile_keepsPrefix3AndSuffix4() {
+        assertThat(ErpMaskUtils.maskMobile("13800138000"))
+                .isEqualTo("138****8000");
+        assertThat(ErpMaskUtils.maskMobile("138****8000"))
+                .isEqualTo("138****8000");
+        assertThat(ErpMaskUtils.maskMobile("1234567"))
+                .isEqualTo("*******");
+    }
+
+    @Test
+    void getWorkerVO_alwaysMasksSensitiveFields() {
+        ErpWorkerDO worker = buildWorker();
+        worker.setMobile("13800138000");
+        when(workerMapper.selectById(WORKER_ID)).thenReturn(worker);
 
         WorkerRespVO result = workerService.getWorkerVO(WORKER_ID);
 
         assertThat(result.getIdCard()).isEqualTo("123***********5678");
+        assertThat(result.getMobile()).isEqualTo("138****8000");
         assertThat(result.getBankAccount()).isEqualTo("************7890");
     }
 
     @Test
-    void getWorkerVO_withSensitivePermission_returnsPlaintext() {
+    void updateWorker_preservesMaskedOrBlankMobile() {
         when(workerMapper.selectById(WORKER_ID)).thenReturn(buildWorker());
-        when(securityFrameworkService.hasPermission("erp:worker:sensitive")).thenReturn(true);
+        WorkerSaveReqVO updateReqVO = new WorkerSaveReqVO();
+        updateReqVO.setId(WORKER_ID);
+        updateReqVO.setName("张三");
+        updateReqVO.setMobile("138****8000");
+        updateReqVO.setStatus(WorkerStatusEnum.ACTIVE.getStatus());
 
-        WorkerRespVO result = workerService.getWorkerVO(WORKER_ID);
+        workerService.updateWorker(updateReqVO);
 
-        assertThat(result.getIdCard()).isEqualTo("123456789012345678");
-        assertThat(result.getBankAccount()).isEqualTo("6222021234567890");
+        ArgumentCaptor<ErpWorkerDO> captor = ArgumentCaptor.forClass(ErpWorkerDO.class);
+        ArgumentCaptor<LambdaUpdateWrapper<ErpWorkerDO>> wrapperCaptor = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(workerMapper).update(captor.capture(), wrapperCaptor.capture());
+        assertThat(captor.getValue().getMobile()).isNull();
     }
 
     @Test
@@ -105,7 +123,6 @@ class ErpWorkerServiceImplTest {
         worker.setDefaultDailyWage(new BigDecimal("400"));
         when(workerMapper.selectById(WORKER_ID)).thenReturn(worker);
         when(workTypeMapper.selectByIds(anyCollection())).thenReturn(List.of(buildWorkType(350)));
-        when(securityFrameworkService.hasPermission("erp:worker:sensitive")).thenReturn(false);
 
         WorkerRespVO result = workerService.getWorkerVO(WORKER_ID);
 
@@ -121,7 +138,6 @@ class ErpWorkerServiceImplTest {
         worker.setWorkTypeId(WORK_TYPE_ID);
         when(workerMapper.selectById(WORKER_ID)).thenReturn(worker);
         when(workTypeMapper.selectByIds(anyCollection())).thenReturn(List.of(buildWorkType(350)));
-        when(securityFrameworkService.hasPermission("erp:worker:sensitive")).thenReturn(false);
 
         WorkerRespVO result = workerService.getWorkerVO(WORKER_ID);
 

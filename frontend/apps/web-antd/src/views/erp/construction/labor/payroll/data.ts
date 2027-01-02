@@ -176,7 +176,12 @@ export function usePayrollItemColumns(): VxeTableGridOptions<ErpConstructionLabo
       formatter: ({ cellValue }) => formatMoneyThousand(cellValue),
     },
     { field: 'bankName', title: '开户行', minWidth: 120 },
-    { field: 'bankAccount', title: '银行卡', minWidth: 140 },
+    {
+      field: 'bankAccount',
+      title: '银行卡',
+      minWidth: 230,
+      slots: { default: 'bankAccount' },
+    },
     {
       field: 'projectSummary',
       title: '归属项目摘要',

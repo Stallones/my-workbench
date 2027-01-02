@@ -25,6 +25,11 @@ const getTitle = computed(() => {
     : $t('ui.actionTitle.create', ['供应商']);
 });
 
+/** 判断后端是否返回了脱敏值（含 *） */
+function isMasked(value?: string) {
+  return typeof value === 'string' && value.includes('*');
+}
+
 const [Form, formApi] = useVbenForm({
   commonConfig: {
     componentProps: {
@@ -47,6 +52,18 @@ const [Modal, modalApi] = useVbenModal({
     modalApi.lock();
     // 提交表单
     const data = (await formApi.getValues()) as ErpSupplierApi.Supplier;
+    if (formData.value?.id) {
+      // 敏感字段留空表示不修改，避免覆盖后端原值
+      if (!data.mobile) {
+        delete (data as Partial<ErpSupplierApi.Supplier>).mobile;
+      }
+      if (!data.telephone) {
+        delete (data as Partial<ErpSupplierApi.Supplier>).telephone;
+      }
+      if (!data.bankAccount) {
+        delete (data as Partial<ErpSupplierApi.Supplier>).bankAccount;
+      }
+    }
     try {
       await (formData.value?.id ? updateSupplier(data) : createSupplier(data));
       // 关闭并提示
@@ -70,8 +87,17 @@ const [Modal, modalApi] = useVbenModal({
     modalApi.lock();
     try {
       formData.value = await getSupplier(data.id);
-      // 设置到 values
-      await formApi.setValues(formData.value);
+      // 脱敏值不回填，编辑时留空表示不修改
+      await formApi.setValues({
+        ...formData.value,
+        mobile: isMasked(formData.value.mobile) ? '' : formData.value.mobile,
+        telephone: isMasked(formData.value.telephone)
+          ? ''
+          : formData.value.telephone,
+        bankAccount: isMasked(formData.value.bankAccount)
+          ? ''
+          : formData.value.bankAccount,
+      });
     } finally {
       modalApi.unlock();
     }

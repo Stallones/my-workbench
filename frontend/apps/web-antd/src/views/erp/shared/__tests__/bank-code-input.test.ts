@@ -8,6 +8,7 @@ import BankCodeInput from '../bank-code-input.vue';
 import {
   maskBankAccountForDisplay,
   maskIdCardForDisplay,
+  maskMobileForDisplay,
 } from '../sensitive-mask';
 
 let app: App | undefined;
@@ -157,6 +158,16 @@ describe('sensitive-mask helpers', () => {
     expect(maskIdCardForDisplay('   ')).toBe('');
     expect(maskIdCardForDisplay(null)).toBe('');
     expect(maskIdCardForDisplay(undefined)).toBe('');
+  });
+
+  it('masks mobile numbers keeping first 3 and last 4 digits', () => {
+    expect(maskMobileForDisplay('13800138000')).toBe('138****8000');
+    expect(maskMobileForDisplay('138 0013 8000')).toBe('138****8000');
+    expect(maskMobileForDisplay(' 138****8000 ')).toBe('138****8000');
+    expect(maskMobileForDisplay('1234567')).toBe('*******');
+    expect(maskMobileForDisplay('')).toBe('');
+    expect(maskMobileForDisplay(null)).toBe('');
+    expect(maskMobileForDisplay(undefined)).toBe('');
   });
 
   it('masks bank accounts keeping last 4 digits and grouping by 4', () => {

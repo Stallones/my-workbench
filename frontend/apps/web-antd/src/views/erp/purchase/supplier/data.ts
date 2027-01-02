@@ -58,7 +58,7 @@ export function useFormSchema(): VbenFormSchema[] {
       label: '手机号码',
       component: 'Input',
       componentProps: {
-        placeholder: '请输入手机号码',
+        placeholder: '请输入手机号码（编辑时留空表示不修改）',
       },
     },
     {
@@ -66,7 +66,7 @@ export function useFormSchema(): VbenFormSchema[] {
       label: '联系电话',
       component: 'Input',
       componentProps: {
-        placeholder: '请输入联系电话',
+        placeholder: '请输入联系电话（编辑时留空表示不修改）',
       },
     },
     {
@@ -138,7 +138,7 @@ export function useFormSchema(): VbenFormSchema[] {
       label: '开户账号',
       component: 'Input',
       componentProps: {
-        placeholder: '请输入开户账号',
+        placeholder: '请输入开户账号（编辑时留空表示不修改）',
       },
     },
     {
@@ -184,15 +184,6 @@ export function useGridFormSchema(): VbenFormSchema[] {
         allowClear: true,
       },
     },
-    {
-      fieldName: 'mobile',
-      label: '手机号码',
-      component: 'Input',
-      componentProps: {
-        placeholder: '请输入手机号码',
-        allowClear: true,
-      },
-    },
   ];
 }
 
@@ -221,12 +212,14 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
     {
       field: 'mobile',
       title: '手机号码',
-      minWidth: 130,
+      minWidth: 190,
+      slots: { default: 'mobile' },
     },
     {
       field: 'telephone',
       title: '联系电话',
-      minWidth: 130,
+      minWidth: 190,
+      slots: { default: 'telephone' },
     },
     {
       field: 'email',

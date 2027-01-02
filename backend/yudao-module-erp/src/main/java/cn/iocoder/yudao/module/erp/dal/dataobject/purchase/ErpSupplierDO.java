@@ -1,7 +1,9 @@
 package cn.iocoder.yudao.module.erp.dal.dataobject.purchase;
 
 import cn.iocoder.yudao.framework.mybatis.core.dataobject.BaseDO;
+import cn.iocoder.yudao.module.erp.construction.framework.mybatis.ErpEncryptTypeHandler;
 import com.baomidou.mybatisplus.annotation.KeySequence;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.*;
@@ -13,7 +15,7 @@ import java.math.BigDecimal;
  *
  * @author 芋道源码
  */
-@TableName("erp_supplier")
+@TableName(value = "erp_supplier", autoResultMap = true)
 @KeySequence("erp_supplier_seq") // 用于 Oracle、PostgreSQL、Kingbase、DB2、H2 数据库的主键自增。如果是 MySQL 等数据库，可不写。
 @Data
 @EqualsAndHashCode(callSuper = true)
@@ -43,12 +45,14 @@ public class ErpSupplierDO extends BaseDO {
      */
     private String contact;
     /**
-     * 手机号码
+     * 手机号码（加密存储）
      */
+    @TableField(typeHandler = ErpEncryptTypeHandler.class)
     private String mobile;
     /**
-     * 联系电话
+     * 联系电话（加密存储）
      */
+    @TableField(typeHandler = ErpEncryptTypeHandler.class)
     private String telephone;
     /**
      * 电子邮箱
@@ -85,8 +89,9 @@ public class ErpSupplierDO extends BaseDO {
      */
     private String bankName;
     /**
-     * 开户账号
+     * 开户账号（加密存储）
      */
+    @TableField(typeHandler = ErpEncryptTypeHandler.class)
     private String bankAccount;
     /**
      * 开户地址

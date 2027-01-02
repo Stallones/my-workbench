@@ -9,6 +9,7 @@ import cn.iocoder.yudao.module.erp.controller.admin.finance.vo.account.ErpAccoun
 import cn.iocoder.yudao.module.erp.controller.admin.finance.vo.account.ErpAccountSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.enums.AccountTypeEnum;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpMasterDataReferenceMapper;
+import cn.iocoder.yudao.module.erp.construction.util.ErpMaskUtils;
 import cn.iocoder.yudao.module.erp.dal.dataobject.finance.ErpAccountDO;
 import cn.iocoder.yudao.module.erp.dal.mysql.finance.ErpAccountMapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -45,7 +46,10 @@ public class ErpAccountServiceImpl implements ErpAccountService {
     public Long createAccount(ErpAccountSaveReqVO createReqVO) {
         // 归一化银行文本字段并校验账户类型
         normalizeFields(createReqVO);
-        validateAccountType(createReqVO);
+        if (ErpMaskUtils.isBlankOrMasked(createReqVO.getBankAccountNo())) {
+            createReqVO.setBankAccountNo(null);
+        }
+        validateAccountType(createReqVO, createReqVO.getBankAccountNo());
         // 若设为默认账户，先清除已有默认账户
         if (Boolean.TRUE.equals(createReqVO.getDefaultStatus())) {
             clearOtherDefaultAccount(null);
@@ -62,24 +66,29 @@ public class ErpAccountServiceImpl implements ErpAccountService {
     @Transactional(rollbackFor = Exception.class)
     public void updateAccount(ErpAccountSaveReqVO updateReqVO) {
         // 校验存在
-        validateAccountExists(updateReqVO.getId());
-        // 归一化银行文本字段并校验账户类型
+        ErpAccountDO oldAccount = validateAccountExists(updateReqVO.getId());
+        // 归一化银行文本字段并校验账户类型；编辑时银行账号留空或回传脱敏值表示不修改
         normalizeFields(updateReqVO);
-        validateAccountType(updateReqVO);
+        boolean keepOldBankAccountNo = ErpMaskUtils.isBlankOrMasked(updateReqVO.getBankAccountNo());
+        String effectiveBankAccountNo = keepOldBankAccountNo
+                ? oldAccount.getBankAccountNo() : updateReqVO.getBankAccountNo();
+        validateAccountType(updateReqVO, effectiveBankAccountNo);
         // 若设为默认账户，先清除其它默认账户
         if (Boolean.TRUE.equals(updateReqVO.getDefaultStatus())) {
             clearOtherDefaultAccount(updateReqVO.getId());
         }
-        // 更新（遵守 DB-3：可选字段置空必须使用 3 参数 .set(cond, col, null)）
+        // 更新（遵守 DB-3：可选字段置空必须使用 3 参数 .set(cond, col, null)；bankAccountNo 置空表示保留原值）
         ErpAccountDO updateObj = BeanUtils.toBean(updateReqVO, ErpAccountDO.class);
         updateObj.setAccountType(AccountTypeEnum.normalize(updateReqVO.getAccountType()));
+        if (keepOldBankAccountNo) {
+            updateObj.setBankAccountNo(null);
+        }
         accountMapper.update(updateObj, new LambdaUpdateWrapper<ErpAccountDO>()
                 .eq(ErpAccountDO::getId, updateObj.getId())
                 .set(updateObj.getNo() == null, ErpAccountDO::getNo, null)
                 .set(updateObj.getRemark() == null, ErpAccountDO::getRemark, null)
                 .set(updateObj.getHolderName() == null, ErpAccountDO::getHolderName, null)
                 .set(updateObj.getAccountHolderName() == null, ErpAccountDO::getAccountHolderName, null)
-                .set(updateObj.getBankAccountNo() == null, ErpAccountDO::getBankAccountNo, null)
                 .set(updateObj.getBankName() == null, ErpAccountDO::getBankName, null)
                 .set(updateObj.getBankBranchName() == null, ErpAccountDO::getBankBranchName, null)
                 .set(updateObj.getBankProvince() == null, ErpAccountDO::getBankProvince, null)
@@ -115,7 +124,7 @@ public class ErpAccountServiceImpl implements ErpAccountService {
      * - PRIVATE 私户必须填写持有人姓名，银行字段选填。
      * 余额规则：PRIVATE 私户允许负余额（累计垫付待公户补回），服务层不做余额拦截。
      */
-    private static void validateAccountType(ErpAccountSaveReqVO reqVO) {
+    private static void validateAccountType(ErpAccountSaveReqVO reqVO, String effectiveBankAccountNo) {
         String accountType = AccountTypeEnum.normalize(reqVO.getAccountType());
         if (!AccountTypeEnum.isValid(accountType)) {
             throw exception(ACCOUNT_TYPE_INVALID, reqVO.getAccountType());
@@ -129,7 +138,7 @@ public class ErpAccountServiceImpl implements ErpAccountService {
         if (StrUtil.isBlank(reqVO.getAccountHolderName())) {
             throw exception(ACCOUNT_PUBLIC_BANK_HOLDER_REQUIRED);
         }
-        if (StrUtil.isBlank(reqVO.getBankAccountNo())) {
+        if (StrUtil.isBlank(effectiveBankAccountNo)) {
             throw exception(ACCOUNT_PUBLIC_BANK_ACCOUNT_NO_REQUIRED);
         }
         if (StrUtil.isBlank(reqVO.getBankName())) {
@@ -172,10 +181,12 @@ public class ErpAccountServiceImpl implements ErpAccountService {
         }
     }
 
-    private void validateAccountExists(Long id) {
-        if (accountMapper.selectById(id) == null) {
+    private ErpAccountDO validateAccountExists(Long id) {
+        ErpAccountDO account = accountMapper.selectById(id);
+        if (account == null) {
             throw exception(ACCOUNT_NOT_EXISTS);
         }
+        return account;
     }
 
     @Override

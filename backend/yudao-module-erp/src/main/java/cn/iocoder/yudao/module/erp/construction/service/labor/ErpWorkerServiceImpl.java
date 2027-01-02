@@ -5,7 +5,6 @@ import cn.hutool.core.util.StrUtil;
 import cn.hutool.crypto.digest.DigestUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
-import cn.iocoder.yudao.framework.security.core.service.SecurityFrameworkService;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worker.WorkerPageReqVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worker.WorkerRespVO;
 import cn.iocoder.yudao.module.erp.construction.controller.admin.labor.vo.worker.WorkerSaveReqVO;
@@ -45,14 +44,10 @@ import static cn.iocoder.yudao.module.erp.construction.enums.ErrorCodeConstants.
 @Validated
 public class ErpWorkerServiceImpl implements ErpWorkerService {
 
-    private static final String SENSITIVE_PERMISSION = "erp:worker:sensitive";
-
     @Resource
     private ErpWorkerMapper workerMapper;
     @Resource
     private ErpWorkTypeMapper workTypeMapper;
-    @Resource
-    private SecurityFrameworkService securityFrameworkService;
     @Resource
     private ErpMasterDataReferenceMapper referenceMapper;
 
@@ -79,8 +74,13 @@ public class ErpWorkerServiceImpl implements ErpWorkerService {
         worker.setNo(String.valueOf(workerMapper.nextWorkerNo()));
         worker.setIdCard(idCard);
         worker.setIdCardHash(idCardHash);
+        if (ErpMaskUtils.isBlankOrMasked(worker.getMobile())) {
+            worker.setMobile(null);
+        } else {
+            worker.setMobile(StrUtil.trim(worker.getMobile()));
+        }
         normalizeBankFields(worker);
-        if (isBlankOrMasked(worker.getBankAccount())) {
+        if (ErpMaskUtils.isBlankOrMasked(worker.getBankAccount())) {
             worker.setBankAccount(null);
         } else {
             worker.setBankAccount(StrUtil.cleanBlank(worker.getBankAccount()));
@@ -113,7 +113,7 @@ public class ErpWorkerServiceImpl implements ErpWorkerService {
         ErpWorkerDO updateObj = BeanUtils.toBean(updateReqVO, ErpWorkerDO.class);
         updateObj.setNo(null); // 工号不允许修改，置空后 updateById 会保留数据库原值
         updateObj.setPayMode(payMode);
-        if (isBlankOrMasked(updateReqVO.getIdCard())) {
+        if (ErpMaskUtils.isBlankOrMasked(updateReqVO.getIdCard())) {
             updateObj.setIdCard(null);
             updateObj.setIdCardHash(null);
         } else {
@@ -123,7 +123,12 @@ public class ErpWorkerServiceImpl implements ErpWorkerService {
             updateObj.setIdCard(idCard);
             updateObj.setIdCardHash(idCardHash);
         }
-        if (isBlankOrMasked(updateReqVO.getBankAccount())) {
+        if (ErpMaskUtils.isBlankOrMasked(updateReqVO.getMobile())) {
+            updateObj.setMobile(null);
+        } else {
+            updateObj.setMobile(StrUtil.trim(updateReqVO.getMobile()));
+        }
+        if (ErpMaskUtils.isBlankOrMasked(updateReqVO.getBankAccount())) {
             updateObj.setBankAccount(null);
         } else {
             updateObj.setBankAccount(StrUtil.cleanBlank(updateReqVO.getBankAccount()));
@@ -226,7 +231,8 @@ public class ErpWorkerServiceImpl implements ErpWorkerService {
     /**
      * 将工人 DO 列表转换为 VO，并批量填充工种名称、日工价
      *
-     * 敏感字段默认脱敏；当前登录用户拥有 erp:worker:sensitive 权限时返回明文。
+     * 常规列表/详情/导出接口始终对身份证、手机号、银行卡号脱敏；
+     * 按需明文查看统一走 /erp/sensitive/reveal。
      *
      * @param list 工人列表
      * @return 工人 VO 列表
@@ -237,9 +243,7 @@ public class ErpWorkerServiceImpl implements ErpWorkerService {
         }
         // 1. 批量加载工种
         Map<Long, ErpWorkTypeDO> workTypeMap = getWorkTypeMap(convertSet(list, ErpWorkerDO::getWorkTypeId));
-        // 2. 判断敏感字段权限
-        boolean sensitive = securityFrameworkService.hasPermission(SENSITIVE_PERMISSION);
-        // 3. 转换并填充
+        // 2. 转换、填充并统一脱敏
         return BeanUtils.toBean(list, WorkerRespVO.class, vo -> {
             ErpWorkTypeDO workType = workTypeMap.get(vo.getWorkTypeId());
             if (workType != null) {
@@ -247,10 +251,9 @@ public class ErpWorkerServiceImpl implements ErpWorkerService {
                 vo.setWorkTypeDefaultDailyWage(workType.getDefaultDailyWage());
             }
             vo.setEffectiveDailyWage(resolveEffectiveDailyWage(vo.getDefaultDailyWage(), workType));
-            if (!sensitive) {
-                vo.setIdCard(ErpMaskUtils.maskIdCard(vo.getIdCard()));
-                vo.setBankAccount(ErpMaskUtils.maskBankAccount(vo.getBankAccount()));
-            }
+            vo.setIdCard(ErpMaskUtils.maskIdCard(vo.getIdCard()));
+            vo.setMobile(ErpMaskUtils.maskMobile(vo.getMobile()));
+            vo.setBankAccount(ErpMaskUtils.maskBankAccount(vo.getBankAccount()));
         });
     }
 
@@ -278,16 +281,6 @@ public class ErpWorkerServiceImpl implements ErpWorkerService {
             return Collections.emptyMap();
         }
         return convertMap(workTypeMapper.selectByIds(workTypeIds), ErpWorkTypeDO::getId);
-    }
-
-    /**
-     * 判断敏感字段是否为“未修改”：空值或前端回传的脱敏值（包含 *）
-     *
-     * @param value 身份证号或银行卡号
-     * @return 是否视为未修改
-     */
-    private boolean isBlankOrMasked(String value) {
-        return StrUtil.isBlank(value) || value.contains("*");
     }
 
     private void validateWorkerIdCardUnique(Long id, String idCardHash) {

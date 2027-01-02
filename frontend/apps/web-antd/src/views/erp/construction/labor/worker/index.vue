@@ -18,6 +18,7 @@ import {
   getWorkerWorkLogPage,
 } from '#/api/erp/construction/labor';
 import { $t } from '#/locales';
+import SensitiveText from '#/views/erp/shared/sensitive-text.vue';
 
 import { useResizablePane } from '../../shared/use-resizable-pane';
 import { WORK_LOG_STATUS_CONFIRMED } from '../constants';
@@ -320,6 +321,17 @@ const [Grid, gridApi] = useVbenVxeGrid({
               {{ row.no }}
             </Button>
             <span v-else>{{ row.no }}</span>
+          </template>
+          <template #mobile="{ row }">
+            <SensitiveText
+              biz-type="WORKER"
+              :biz-id="row.id"
+              field="mobile"
+              kind="mobile"
+              :value="row.mobile"
+              :can-reveal="hasAccessByCodes(['erp:worker:sensitive'])"
+              copy-label="手机号"
+            />
           </template>
           <template #actions="{ row }">
             <TableAction

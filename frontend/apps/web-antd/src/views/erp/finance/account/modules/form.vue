@@ -31,6 +31,11 @@ const getTitle = computed(() => {
 let formApiRef: ReturnType<typeof useVbenForm>[1];
 const bankCascade = useBankBranchCascade(() => formApiRef, { initializing });
 
+/** 判断后端是否返回了脱敏值（含 *） */
+function isMasked(value?: string) {
+  return typeof value === 'string' && value.includes('*');
+}
+
 const [Form, formApi] = useVbenForm({
   commonConfig: {
     componentProps: {
@@ -57,6 +62,9 @@ const [Modal, modalApi] = useVbenModal({
     modalApi.lock();
     // 提交表单
     const data = (await formApi.getValues()) as ErpAccountApi.Account;
+    if (formData.value?.id && !data.bankAccountNo) {
+      delete data.bankAccountNo;
+    }
     try {
       await (formData.value?.id ? updateAccount(data) : createAccount(data));
       // 关闭并提示
@@ -85,8 +93,13 @@ const [Modal, modalApi] = useVbenModal({
       modalApi.lock();
       try {
         formData.value = await getAccount(data.id);
-        // 设置到 values（保留历史文本快照，不触发下游重置）
-        await formApi.setValues(formData.value);
+        // 脱敏值不回填，编辑时留空表示不修改
+        await formApi.setValues({
+          ...formData.value,
+          bankAccountNo: isMasked(formData.value.bankAccountNo)
+            ? ''
+            : formData.value.bankAccountNo,
+        });
         await bankCascade.syncForInitialValues(formData.value);
       } finally {
         modalApi.unlock();

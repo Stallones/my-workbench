@@ -14,6 +14,7 @@ import {
   getSupplierPage,
 } from '#/api/erp/purchase/supplier';
 import { $t } from '#/locales';
+import SensitiveText from '#/views/erp/shared/sensitive-text.vue';
 
 import { useGridColumns, useGridFormSchema } from './data';
 import SupplierForm from './modules/form.vue';
@@ -122,6 +123,26 @@ const [Grid, gridApi] = useVbenVxeGrid({
               onClick: handleExport,
             },
           ]"
+        />
+      </template>
+      <template #mobile="{ row }">
+        <SensitiveText
+          biz-type="SUPPLIER"
+          :biz-id="row.id"
+          field="mobile"
+          kind="mobile"
+          :value="row.mobile"
+          copy-label="手机号码"
+        />
+      </template>
+      <template #telephone="{ row }">
+        <SensitiveText
+          biz-type="SUPPLIER"
+          :biz-id="row.id"
+          field="telephone"
+          kind="mobile"
+          :value="row.telephone"
+          copy-label="联系电话"
         />
       </template>
       <template #actions="{ row }">

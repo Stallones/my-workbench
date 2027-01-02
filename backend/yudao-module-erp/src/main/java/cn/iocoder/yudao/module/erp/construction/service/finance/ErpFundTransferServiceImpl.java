@@ -14,6 +14,7 @@ import cn.iocoder.yudao.module.erp.construction.dal.mysql.finance.ErpFinAccountT
 import cn.iocoder.yudao.module.erp.construction.enums.DocumentBizTypeConstants;
 import cn.iocoder.yudao.module.erp.construction.framework.masterdata.ErpMasterDataAdapter;
 import cn.iocoder.yudao.module.erp.construction.service.project.ErpDocumentEventService;
+import cn.iocoder.yudao.module.erp.construction.util.ErpMaskUtils;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -175,6 +176,8 @@ public class ErpFundTransferServiceImpl implements ErpFundTransferService {
             if (vo.getFeeAmount() == null) {
                 vo.setFeeAmount(BigDecimal.ZERO.setScale(AMOUNT_SCALE, RoundingMode.HALF_UP));
             }
+            vo.setFromBankAccountNo(ErpMaskUtils.maskBankAccount(vo.getFromBankAccountNo()));
+            vo.setToBankAccountNo(ErpMaskUtils.maskBankAccount(vo.getToBankAccountNo()));
             List<String> urls = receiptUrlsMap != null ? receiptUrlsMap.get(vo.getId()) : null;
             vo.setReceiptUrls(urls != null ? urls : Collections.emptyList());
         });

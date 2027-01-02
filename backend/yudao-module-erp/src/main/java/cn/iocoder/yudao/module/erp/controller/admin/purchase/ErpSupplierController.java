@@ -7,6 +7,7 @@ import cn.iocoder.yudao.framework.common.pojo.PageParam;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.framework.excel.core.util.ExcelUtils;
+import cn.iocoder.yudao.module.erp.construction.util.ErpMaskUtils;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.supplier.ErpSupplierPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.supplier.ErpSupplierQuickCreateReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.supplier.ErpSupplierRespVO;
@@ -76,7 +77,7 @@ public class ErpSupplierController {
     @PreAuthorize("@ss.hasPermission('erp:supplier:query')")
     public CommonResult<ErpSupplierRespVO> getSupplier(@RequestParam("id") Long id) {
         ErpSupplierDO supplier = supplierService.getSupplier(id);
-        return success(BeanUtils.toBean(supplier, ErpSupplierRespVO.class));
+        return success(maskSupplierRespVO(BeanUtils.toBean(supplier, ErpSupplierRespVO.class)));
     }
 
     @GetMapping("/page")
@@ -84,7 +85,9 @@ public class ErpSupplierController {
     @PreAuthorize("@ss.hasPermission('erp:supplier:query')")
     public CommonResult<PageResult<ErpSupplierRespVO>> getSupplierPage(@Valid ErpSupplierPageReqVO pageReqVO) {
         PageResult<ErpSupplierDO> pageResult = supplierService.getSupplierPage(pageReqVO);
-        return success(BeanUtils.toBean(pageResult, ErpSupplierRespVO.class));
+        PageResult<ErpSupplierRespVO> respPage = BeanUtils.toBean(pageResult, ErpSupplierRespVO.class);
+        respPage.getList().forEach(ErpSupplierController::maskSupplierRespVO);
+        return success(respPage);
     }
 
     @GetMapping("/simple-list")
@@ -106,9 +109,19 @@ public class ErpSupplierController {
               HttpServletResponse response) throws IOException {
         pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
         List<ErpSupplierDO> list = supplierService.getSupplierPage(pageReqVO).getList();
-        // 导出 Excel
-        ExcelUtils.write(response, "供应商.xls", "数据", ErpSupplierRespVO.class,
-                        BeanUtils.toBean(list, ErpSupplierRespVO.class));
+        List<ErpSupplierRespVO> voList = BeanUtils.toBean(list, ErpSupplierRespVO.class);
+        voList.forEach(ErpSupplierController::maskSupplierRespVO);
+        // 导出 Excel（敏感字段统一脱敏）
+        ExcelUtils.write(response, "供应商.xls", "数据", ErpSupplierRespVO.class, voList);
+    }
+
+    private static ErpSupplierRespVO maskSupplierRespVO(ErpSupplierRespVO vo) {
+        if (vo != null) {
+            vo.setMobile(ErpMaskUtils.maskMobile(vo.getMobile()));
+            vo.setTelephone(ErpMaskUtils.maskMobile(vo.getTelephone()));
+            vo.setBankAccount(ErpMaskUtils.maskBankAccount(vo.getBankAccount()));
+        }
+        return vo;
     }
 
 }

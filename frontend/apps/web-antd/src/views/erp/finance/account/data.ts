@@ -21,7 +21,7 @@ import {
 } from '#/views/erp/shared/bank-branch-cascade';
 import BankCodeInput from '#/views/erp/shared/bank-code-input.vue';
 
-import { COMMON_BANK_OPTIONS, formatBankAccountNo } from './bank-helpers';
+import { COMMON_BANK_OPTIONS } from './bank-helpers';
 
 /** 新增/修改的表单 */
 export function useFormSchema(
@@ -160,12 +160,12 @@ export function useFormSchema(
       label: '银行账号',
       component: markRaw(BankCodeInput),
       dependencies: {
-        triggerFields: ['accountType'],
+        triggerFields: ['id', 'accountType'],
         rules: (values) =>
-          values.accountType === 'PRIVATE' ? null : 'required',
+          values.id || values.accountType === 'PRIVATE' ? null : 'required',
       },
       componentProps: {
-        placeholder: '公户必填，私户银行卡选填',
+        placeholder: '公户新增必填，编辑时留空表示不修改',
         allowClear: true,
       },
     },
@@ -257,15 +257,6 @@ export function useGridFormSchema(): VbenFormSchema[] {
       },
     },
     {
-      fieldName: 'bankAccountNo',
-      label: '银行账号',
-      component: 'Input',
-      componentProps: {
-        placeholder: '请输入银行账号',
-        allowClear: true,
-      },
-    },
-    {
       fieldName: 'accountType',
       label: '账户类型',
       component: 'Select',
@@ -316,8 +307,8 @@ export function useGridColumns(
     {
       field: 'bankAccountNo',
       title: '银行账号',
-      minWidth: 200,
-      formatter: ({ cellValue }) => formatBankAccountNo(cellValue) || '-',
+      minWidth: 260,
+      slots: { default: 'bankAccountNo' },
     },
     {
       field: 'bankBranchName',

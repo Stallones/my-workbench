@@ -6,10 +6,12 @@ import type { PayableSourceDetailPayload } from './types';
 
 import { onMounted, ref, watch } from 'vue';
 
+import { useAccess } from '@vben/access';
 import { Descriptions, message, Table, Tag } from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import { getPayroll } from '#/api/erp/construction/labor';
+import SensitiveText from '#/views/erp/shared/sensitive-text.vue';
 
 import {
   formatHours,
@@ -29,6 +31,7 @@ const emit = defineEmits<{
   loadingChange: [loading: boolean];
 }>();
 
+const { hasAccessByCodes } = useAccess();
 const payroll = ref<ErpConstructionLaborApi.Payroll>();
 
 const allocColumns = [
@@ -127,7 +130,12 @@ const payrollGridColumns: VxeTableGridOptions<ErpConstructionLaborApi.PayrollIte
       formatter: ({ cellValue }) => formatMoneyThousand(cellValue),
     },
     { field: 'bankName', title: '开户行', minWidth: 120 },
-    { field: 'bankAccount', title: '银行卡快照', minWidth: 140 },
+    {
+      field: 'bankAccount',
+      title: '银行卡快照',
+      minWidth: 230,
+      slots: { default: 'bankAccount' },
+    },
     {
       field: 'projectSummary',
       title: '归属项目摘要',
@@ -200,6 +208,17 @@ watch(
       </Descriptions.Item>
     </Descriptions>
     <PayrollItemGrid table-title="工人工资明细">
+      <template #bankAccount="{ row }">
+        <SensitiveText
+          biz-type="PAYROLL_ITEM"
+          :biz-id="row.id"
+          field="bankAccount"
+          kind="bankAccount"
+          :value="row.bankAccount"
+          :can-reveal="hasAccessByCodes(['erp:worker:sensitive'])"
+          copy-label="银行卡号"
+        />
+      </template>
       <template #expand="{ row }">
         <div class="bg-muted/20 px-5 py-2">
           <Table

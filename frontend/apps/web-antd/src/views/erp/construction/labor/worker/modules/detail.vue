@@ -4,6 +4,7 @@ import type { ErpConstructionLaborApi } from '#/api/erp/construction/labor';
 
 import { computed, ref } from 'vue';
 
+import { useAccess } from '@vben/access';
 import { useVbenDrawer, useVbenModal } from '@vben/common-ui';
 
 import { Descriptions, InputNumber, message } from 'ant-design-vue';
@@ -16,10 +17,7 @@ import {
 } from '#/api/erp/construction/labor';
 import { DictTag } from '#/components/dict-tag';
 import { formatBankCodeForDisplay } from '#/views/erp/shared/bank-code-format';
-import {
-  maskBankAccountForDisplay,
-  maskIdCardForDisplay,
-} from '#/views/erp/shared/sensitive-mask';
+import SensitiveText from '#/views/erp/shared/sensitive-text.vue';
 
 import {
   ERP_LABOR_DICT,
@@ -30,6 +28,11 @@ import {
   toDateString,
   WORKER_PAY_MODE_OPTIONS,
 } from '../../constants';
+
+const { hasAccessByCodes } = useAccess();
+const canRevealSensitive = computed(() =>
+  hasAccessByCodes(['erp:worker:sensitive']),
+);
 
 /** 工人详情（只读信息 + 记工记录） */
 const worker = ref<ErpConstructionLaborApi.Worker>();
@@ -220,12 +223,26 @@ const [Drawer, drawerApi] = useVbenDrawer({
           {{ worker.workTypeName || '-' }}
         </Descriptions.Item>
         <Descriptions.Item label="手机号">
-          {{ worker.mobile || '-' }}
+          <SensitiveText
+            biz-type="WORKER"
+            :biz-id="worker.id"
+            field="mobile"
+            kind="mobile"
+            :value="worker.mobile"
+            :can-reveal="canRevealSensitive"
+            copy-label="手机号"
+          />
         </Descriptions.Item>
         <Descriptions.Item label="身份证号">
-          <span class="tabular-nums">
-            {{ maskIdCardForDisplay(worker.idCard) || '-' }}
-          </span>
+          <SensitiveText
+            biz-type="WORKER"
+            :biz-id="worker.id"
+            field="idCard"
+            kind="idCard"
+            :value="worker.idCard"
+            :can-reveal="canRevealSensitive"
+            copy-label="身份证号"
+          />
         </Descriptions.Item>
         <Descriptions.Item label="计薪方式">
           {{ getOptionLabel(WORKER_PAY_MODE_OPTIONS, worker.payMode ?? 'DAILY') }}
@@ -283,9 +300,15 @@ const [Drawer, drawerApi] = useVbenDrawer({
           {{ worker.bankAccountName || '-' }}
         </Descriptions.Item>
         <Descriptions.Item label="银行卡号">
-          <span class="tabular-nums">
-            {{ maskBankAccountForDisplay(worker.bankAccount) || '-' }}
-          </span>
+          <SensitiveText
+            biz-type="WORKER"
+            :biz-id="worker.id"
+            field="bankAccount"
+            kind="bankAccount"
+            :value="worker.bankAccount"
+            :can-reveal="canRevealSensitive"
+            copy-label="银行卡号"
+          />
         </Descriptions.Item>
         <Descriptions.Item label="开户省市">
           {{

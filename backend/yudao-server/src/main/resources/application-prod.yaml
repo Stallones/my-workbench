@@ -186,3 +186,7 @@ yudao:
     allow-dev-refresh: false
     runner-base-url: ${ERP_BACKUP_RUNNER_URL:http://host.docker.internal:18990}
     runner-token: ${ERP_BACKUP_RUNNER_TOKEN:}
+
+mybatis-plus:
+  encryptor:
+    password: ${ERP_ENCRYPTOR_PASSWORD:XDV71a+xqStEA3WH}

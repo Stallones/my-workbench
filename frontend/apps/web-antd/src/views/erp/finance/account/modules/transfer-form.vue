@@ -33,6 +33,7 @@ import {
 } from '#/api/erp/finance/account';
 import { uploadFile } from '#/api/infra/file';
 import { formatMoney } from '#/views/erp/construction/finance/constants';
+import SensitiveText from '#/views/erp/shared/sensitive-text.vue';
 
 import {
   amountToChineseUpper,
@@ -340,8 +341,16 @@ const [Modal, modalApi] = useVbenModal({
               <span v-if="fromAccount.accountHolderName">
                 户名：{{ fromAccount.accountHolderName }}
               </span>
-              <span v-if="fromAccount.bankAccountNo" class="tabular-nums">
-                账号：{{ formatBankAccountNo(fromAccount.bankAccountNo) }}
+              <span v-if="fromAccount.bankAccountNo" class="inline-flex items-center gap-1">
+                <span>账号：</span>
+                <SensitiveText
+                  biz-type="ACCOUNT"
+                  :biz-id="fromAccount.id"
+                  field="bankAccountNo"
+                  kind="bankAccount"
+                  :value="fromAccount.bankAccountNo"
+                  copy-label="付款账号"
+                />
               </span>
               <span v-if="fromAccount.bankName">
                 开户行：{{ fromAccount.bankName }}
@@ -431,14 +440,16 @@ const [Modal, modalApi] = useVbenModal({
                   复制
                 </a>
               </span>
-              <span v-if="toAccount.bankAccountNo" class="tabular-nums">
-                账号：{{ formatBankAccountNo(toAccount.bankAccountNo) }}
-                <a
-                  class="ml-1 text-primary"
-                  @click="copyText(toAccount.bankAccountNo, '收款账号')"
-                >
-                  复制
-                </a>
+              <span v-if="toAccount.bankAccountNo" class="inline-flex items-center gap-1">
+                <span>账号：</span>
+                <SensitiveText
+                  biz-type="ACCOUNT"
+                  :biz-id="toAccount.id"
+                  field="bankAccountNo"
+                  kind="bankAccount"
+                  :value="toAccount.bankAccountNo"
+                  copy-label="收款账号"
+                />
               </span>
               <span v-if="toAccount.bankName">
                 开户行：{{ toAccount.bankName }}

@@ -25,6 +25,7 @@ import {
 } from '#/api/erp/construction/labor';
 import { DictTag } from '#/components/dict-tag';
 import { $t } from '#/locales';
+import SensitiveText from '#/views/erp/shared/sensitive-text.vue';
 
 import DocFlowTimeline from '../../../shared/doc-flow-timeline.vue';
 import {
@@ -323,6 +324,17 @@ const [Modal, modalApi] = useVbenModal({
         <span v-else class="tabular-nums">
           {{ formatMoneyThousand(row.deductionAmount) }}
         </span>
+      </template>
+      <template #bankAccount="{ row }">
+        <SensitiveText
+          biz-type="PAYROLL_ITEM"
+          :biz-id="row.id"
+          field="bankAccount"
+          kind="bankAccount"
+          :value="row.bankAccount"
+          :can-reveal="hasAccessByCodes(['erp:worker:sensitive'])"
+          copy-label="银行卡号"
+        />
       </template>
       <template #remark="{ row }">
         <Input

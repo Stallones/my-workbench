@@ -28,7 +28,6 @@ public interface ErpAccountMapper extends BaseMapperX<ErpAccountDO> {
                 .eqIfPresent(ErpAccountDO::getRemark, reqVO.getRemark())
                 .eqIfPresent(ErpAccountDO::getAccountType, reqVO.getAccountType())
                 .likeIfPresent(ErpAccountDO::getBankName, reqVO.getBankName())
-                .likeIfPresent(ErpAccountDO::getBankAccountNo, reqVO.getBankAccountNo())
                 .orderByDesc(ErpAccountDO::getId));
     }
 

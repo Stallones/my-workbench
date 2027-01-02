@@ -7,6 +7,7 @@ import cn.iocoder.yudao.framework.common.pojo.PageParam;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.framework.excel.core.util.ExcelUtils;
+import cn.iocoder.yudao.module.erp.construction.util.ErpMaskUtils;
 import cn.iocoder.yudao.module.erp.controller.admin.finance.vo.account.ErpAccountPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.finance.vo.account.ErpAccountRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.finance.vo.account.ErpAccountSaveReqVO;
@@ -81,7 +82,7 @@ public class ErpAccountController {
     @PreAuthorize("@ss.hasPermission('erp:account:query') or @ss.hasPermission('erp:fund-ledger:query')")
     public CommonResult<ErpAccountRespVO> getAccount(@RequestParam("id") Long id) {
         ErpAccountDO account = accountService.getAccount(id);
-        return success(BeanUtils.toBean(account, ErpAccountRespVO.class));
+        return success(maskAccountRespVO(BeanUtils.toBean(account, ErpAccountRespVO.class)));
     }
 
     @GetMapping("/simple-list")
@@ -92,7 +93,7 @@ public class ErpAccountController {
                 .setName(account.getName()).setDefaultStatus(account.getDefaultStatus())
                 .setAccountType(account.getAccountType()).setHolderName(account.getHolderName())
                 .setAccountHolderName(account.getAccountHolderName())
-                .setBankAccountNo(account.getBankAccountNo())
+                .setBankAccountNo(ErpMaskUtils.maskBankAccount(account.getBankAccountNo()))
                 .setBankName(account.getBankName())
                 .setBankBranchName(account.getBankBranchName())
                 .setBankProvince(account.getBankProvince())
@@ -105,7 +106,9 @@ public class ErpAccountController {
     @PreAuthorize("@ss.hasPermission('erp:account:query') or @ss.hasPermission('erp:fund-ledger:query')")
     public CommonResult<PageResult<ErpAccountRespVO>> getAccountPage(@Valid ErpAccountPageReqVO pageReqVO) {
         PageResult<ErpAccountDO> pageResult = accountService.getAccountPage(pageReqVO);
-        return success(BeanUtils.toBean(pageResult, ErpAccountRespVO.class));
+        PageResult<ErpAccountRespVO> respPage = BeanUtils.toBean(pageResult, ErpAccountRespVO.class);
+        respPage.getList().forEach(ErpAccountController::maskAccountRespVO);
+        return success(respPage);
     }
 
     @GetMapping("/export-excel")
@@ -116,9 +119,17 @@ public class ErpAccountController {
               HttpServletResponse response) throws IOException {
         pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
         List<ErpAccountDO> list = accountService.getAccountPage(pageReqVO).getList();
-        // 导出 Excel
-        ExcelUtils.write(response, "结算账户.xls", "数据", ErpAccountRespVO.class,
-                        BeanUtils.toBean(list, ErpAccountRespVO.class));
+        List<ErpAccountRespVO> voList = BeanUtils.toBean(list, ErpAccountRespVO.class);
+        voList.forEach(ErpAccountController::maskAccountRespVO);
+        // 导出 Excel（敏感字段统一脱敏）
+        ExcelUtils.write(response, "结算账户.xls", "数据", ErpAccountRespVO.class, voList);
+    }
+
+    private static ErpAccountRespVO maskAccountRespVO(ErpAccountRespVO vo) {
+        if (vo != null) {
+            vo.setBankAccountNo(ErpMaskUtils.maskBankAccount(vo.getBankAccountNo()));
+        }
+        return vo;
     }
 
 }

@@ -9,6 +9,7 @@ import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.supplier.ErpSupp
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.supplier.ErpSupplierQuickCreateReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.supplier.ErpSupplierSaveReqVO;
 import cn.iocoder.yudao.module.erp.construction.dal.mysql.common.ErpMasterDataReferenceMapper;
+import cn.iocoder.yudao.module.erp.construction.util.ErpMaskUtils;
 import cn.iocoder.yudao.module.erp.dal.dataobject.purchase.ErpSupplierDO;
 import cn.iocoder.yudao.module.erp.dal.mysql.purchase.ErpSupplierMapper;
 import cn.iocoder.yudao.module.erp.enums.purchase.ErpSupplierTypeEnum;
@@ -45,6 +46,9 @@ public class ErpSupplierServiceImpl implements ErpSupplierService {
         ErpSupplierDO supplier = BeanUtils.toBean(createReqVO, ErpSupplierDO.class);
         supplier.setName(supplier.getName().trim());
         supplier.setSupplierType(ErpSupplierTypeEnum.defaultType(supplierType));
+        supplier.setMobile(normalizeSensitiveText(supplier.getMobile(), false));
+        supplier.setTelephone(normalizeSensitiveText(supplier.getTelephone(), false));
+        supplier.setBankAccount(normalizeSensitiveText(supplier.getBankAccount(), true));
         supplierMapper.insert(supplier);
         return supplier.getId();
     }
@@ -62,7 +66,7 @@ public class ErpSupplierServiceImpl implements ErpSupplierService {
                 .setName(name)
                 .setSupplierType(ErpSupplierTypeEnum.defaultType(supplierType))
                 .setContact(reqVO.getContact())
-                .setMobile(reqVO.getMobile())
+                .setMobile(normalizeSensitiveText(reqVO.getMobile(), false))
                 .setTaxPercent(reqVO.getTaxPercent())
                 .setStatus(CommonStatusEnum.ENABLE.getStatus())
                 .setSort(0);
@@ -76,13 +80,24 @@ public class ErpSupplierServiceImpl implements ErpSupplierService {
         validateSupplierExists(updateReqVO.getId());
         String supplierType = normalizeSupplierType(updateReqVO.getSupplierType());
         validateSupplierType(supplierType);
-        // 更新
+        // 更新（敏感字段传空或回传脱敏值时保留数据库原值）
         ErpSupplierDO updateObj = BeanUtils.toBean(updateReqVO, ErpSupplierDO.class);
         updateObj.setSupplierType(supplierType);
         if (updateObj.getName() != null) {
             updateObj.setName(updateObj.getName().trim());
         }
+        updateObj.setMobile(normalizeSensitiveText(updateReqVO.getMobile(), false));
+        updateObj.setTelephone(normalizeSensitiveText(updateReqVO.getTelephone(), false));
+        updateObj.setBankAccount(normalizeSensitiveText(updateReqVO.getBankAccount(), true));
         supplierMapper.updateById(updateObj);
+    }
+
+    private static String normalizeSensitiveText(String value, boolean cleanWhitespace) {
+        if (ErpMaskUtils.isBlankOrMasked(value)) {
+            return null;
+        }
+        String normalized = cleanWhitespace ? StrUtil.cleanBlank(value) : StrUtil.trim(value);
+        return StrUtil.isBlank(normalized) ? null : normalized;
     }
 
     private static String normalizeSupplierType(String supplierType) {

@@ -172,7 +172,7 @@ export function useFormSchema(
       label: '手机号',
       rules: 'mobile',
       componentProps: {
-        placeholder: '请输入手机号',
+        placeholder: '请输入手机号（编辑时留空表示不修改）',
       },
     },
     {
@@ -357,7 +357,8 @@ export function useGridColumns(): VxeTableGridOptions<ErpConstructionLaborApi.Wo
     {
       field: 'mobile',
       title: '手机号',
-      minWidth: 130,
+      minWidth: 190,
+      slots: { default: 'mobile' },
     },
     {
       field: 'taxType',

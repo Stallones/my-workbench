@@ -19,6 +19,7 @@ import {
   updateAccountDefaultStatus,
 } from '#/api/erp/finance/account';
 import { $t } from '#/locales';
+import SensitiveText from '#/views/erp/shared/sensitive-text.vue';
 import { formatMoney } from '#/views/erp/construction/finance/constants';
 import OpeningList from '#/views/erp/construction/finance/fund-ledger/modules/opening-list.vue';
 
@@ -243,6 +244,16 @@ const [Grid, gridApi] = useVbenVxeGrid({
               onClick: handleExport,
             },
           ]"
+        />
+      </template>
+      <template #bankAccountNo="{ row }">
+        <SensitiveText
+          biz-type="ACCOUNT"
+          :biz-id="row.id"
+          field="bankAccountNo"
+          kind="bankAccount"
+          :value="row.bankAccountNo"
+          copy-label="银行账号"
         />
       </template>
       <template #actions="{ row }">

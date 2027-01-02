@@ -1,7 +1,7 @@
 package cn.iocoder.yudao.module.erp.construction.dal.dataobject.labor;
 
 import cn.iocoder.yudao.framework.mybatis.core.dataobject.BaseDO;
-import cn.iocoder.yudao.framework.mybatis.core.type.EncryptTypeHandler;
+import cn.iocoder.yudao.module.erp.construction.framework.mybatis.ErpEncryptTypeHandler;
 import com.baomidou.mybatisplus.annotation.KeySequence;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -139,7 +139,7 @@ public class ErpPayrollItemDO extends BaseDO {
     /**
      * 银行卡号快照（加密存储）
      */
-    @TableField(typeHandler = EncryptTypeHandler.class)
+    @TableField(typeHandler = ErpEncryptTypeHandler.class)
     private String bankAccount;
     /**
      * 备注

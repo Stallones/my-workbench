@@ -616,7 +616,6 @@ class ErpPayrollServiceImplTest {
         when(payrollItemAllocMapper.selectListByPayrollId(PAYROLL_ID)).thenReturn(List.of(
                 alloc(101L, 10L, WORKER_ID, PROJECT_A, "WORK_LOG", "4000.000000"),
                 alloc(102L, 10L, WORKER_ID, OVERHEAD_PROJECT_ID, "MONTHLY_SALARY", "12000.000000")));
-        when(securityFrameworkService.hasPermission("erp:worker:sensitive")).thenReturn(false);
         when(workerService.getWorkerList(anyCollection()))
                 .thenReturn(List.of(worker(WORKER_ID, "NONE", "MONTHLY", new BigDecimal("12000"))));
         when(teamService.getTeamList(anyCollection())).thenReturn(List.of());

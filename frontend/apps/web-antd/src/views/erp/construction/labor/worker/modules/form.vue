@@ -104,6 +104,9 @@ const [Modal, modalApi] = useVbenModal({
         if (!data.idCard) {
           delete data.idCard;
         }
+        if (!data.mobile) {
+          delete data.mobile;
+        }
         if (!data.bankAccount) {
           delete data.bankAccount;
         }
@@ -140,6 +143,7 @@ const [Modal, modalApi] = useVbenModal({
           ...formData.value,
           payMode: formData.value.payMode ?? 'DAILY',
           idCard: isMasked(formData.value.idCard) ? '' : formData.value.idCard,
+          mobile: isMasked(formData.value.mobile) ? '' : formData.value.mobile,
           bankAccount: isMasked(formData.value.bankAccount)
             ? ''
             : formData.value.bankAccount,
